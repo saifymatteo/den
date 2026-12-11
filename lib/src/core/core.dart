@@ -22,10 +22,14 @@ class CoreOptions {
   /// Environment visible to extensions through `den.env`.
   final Map<String, String> env;
 
+  /// Session id or log path to continue. Null starts a new session.
+  final String? resume;
+
   CoreOptions({
     required this.dataDir,
     required this.cwd,
     this.provider,
+    this.resume,
     this.extensionDirs = const [],
     Map<String, String>? env,
   }) : env = env ?? Platform.environment;
@@ -35,7 +39,7 @@ class CoreOptions {
 /// protocol. Clients send messages with [send] and read [messages].
 ///
 /// Client to core: `{type: prompt, text}`.
-/// Core to client: `session` {id, log, provider}, `text_delta` {text},
+/// Core to client: `session` {id, log, provider, warnings}, `text_delta` {text},
 /// `tool_call` {id, name, input}, `tool_result` {id, content, is_error},
 /// `turn_end` {text}, `error` {message}.
 class Core {
@@ -52,7 +56,8 @@ class Core {
   Core._(this.options, this.log, this.registry, this.provider);
 
   /// Loads the bundled and extra extensions, selects the provider and opens a
-  /// new session. Throws [StateError] when the provider is missing.
+  /// session, or continues [CoreOptions.resume]. Throws [StateError] when the
+  /// provider or the session is missing.
   static Future<Core> start(CoreOptions options) async {
     final registry = Registry();
     late Core core;
@@ -76,12 +81,18 @@ class Core {
       if (provider == null) {
         throw StateError('unknown provider "$name"; known: ${registry.providers.keys.join(', ')}');
       }
-      core = Core._(options, EventLog.create(options.dataDir), registry, provider);
+      final resume = options.resume;
+      final log = resume == null ? EventLog.create(options.dataDir) : EventLog.open(options.dataDir, resume);
+      core = Core._(options, log, registry, provider);
     } catch (_) {
       registry.close();
       rethrow;
     }
-    core.log.append(EntryType.sessionStart, {'cwd': options.cwd, 'provider': core.provider.name});
+    core.log.append(EntryType.sessionStart, {
+      'cwd': options.cwd,
+      'provider': core.provider.name,
+      if (options.resume != null) 'resumed': true,
+    });
     await core._fire('session_start', {'session_id': core.log.sessionId, 'cwd': options.cwd});
     return core;
   }
@@ -105,6 +116,7 @@ class Core {
     'id': log.sessionId,
     'log': log.file.path,
     'provider': provider.name,
+    'warnings': log.warnings,
   };
 
   Future<void> close() async {
