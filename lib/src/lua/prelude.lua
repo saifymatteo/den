@@ -197,6 +197,7 @@ function den.tool(spec)
 end
 
 --- Registers a provider: {name, context_window, stream = function(request, emit)}.
+--- request = {system, messages, tools, purpose}; purpose is "turn", or "compact" for a summary request.
 --- `emit` sends one event: {type = "text"|"tool_call"|"usage"|"stop", ...}.
 function den.provider(spec)
   local stream = spec.stream
@@ -207,9 +208,16 @@ function den.provider(spec)
     handler = handler(run) })
 end
 
---- Registers an event handler for session_start, before_turn, tool_call, tool_result or stop.
+--- Registers an event handler for session_start, before_turn, tool_call, tool_result, compact or stop.
+--- A compact handler gets {summary, messages, from, to}; a string it returns replaces the summary.
 function den.on(event, fn)
   host("register", { kind = "event", event = event, handler = handler(fn) })
+end
+
+--- Registers a command the user runs as `/name args`. `fn(args)` gets the
+--- text after the name; a string it returns goes to the client.
+function den.command(name, fn)
+  host("register", { kind = "command", name = name, handler = handler(fn) })
 end
 
 den.ui = {}

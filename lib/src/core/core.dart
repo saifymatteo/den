@@ -12,6 +12,13 @@ import 'proc.dart';
 const systemPrompt =
     '''You are an agent working in a project directory. Use the tools to inspect and change it. Decide the workflow yourself. Be brief.''';
 
+/// The request that ends the messages of a summary call.
+const compactPrompt =
+    '''Summarize the conversation above for yourself, so that you can continue the work from the summary alone. Keep the task, decisions, changed files, open steps and facts you will need. Be brief.''';
+
+/// Share of the context window at which the core compacts before it asks the provider.
+const compactThreshold = 0.8;
+
 class CoreOptions {
   final String dataDir;
   final String cwd;
@@ -41,13 +48,15 @@ class CoreOptions {
 /// The core: runs the agent loop and talks to clients through the client
 /// protocol. Clients send messages with [send] and read [messages].
 ///
-/// Client to core: `{type: prompt, text}`, `{type: cancel}` (stops the running
-/// turn and kills its processes).
+/// Client to core: `{type: prompt, text}`, `{type: command, name, args}`
+/// (`/compact` is a core command; extensions add others with `den.command`),
+/// `{type: cancel}` (stops the running turn and kills its processes).
 /// Core to client: `session` {id, log, provider, status, warnings},
 /// `status` {id, text} (text null removes the item), `text_delta` {text},
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
 /// a running tool), `tool_result` {id, content, is_error},
 /// `meter` {used, limit} after each provider reply, `turn_end` {text},
+/// `compact` {from, to, summary} after a compaction, `command_end` {name, text},
 /// `error` {message}.
 class Core {
   final CoreOptions options;
@@ -125,6 +134,8 @@ class Core {
     switch (message['type']) {
       case 'prompt':
         _queue = _queue.then((_) => _turn(message['text'] as String));
+      case 'command':
+        _queue = _queue.then((_) => _command(message['name'] as String, message['args'] as String? ?? ''));
       case 'cancel':
         final running = _procs.turn;
         if (running == null) return;
@@ -161,7 +172,11 @@ class Core {
       final context = await _fire('before_turn', {'prompt': prompt});
       var text = '';
       while (true) {
-        final reply = await _ask([systemPrompt, ...context.whereType<String>()].join('\n\n'));
+        await _autoCompact();
+        final reply = await _ask(
+          [systemPrompt, ...context.whereType<String>()].join('\n\n'),
+          deriveHistory(log.entries),
+        );
         text = reply.text;
         log.append(EntryType.assistant, {'text': reply.text, 'stop_reason': reply.stopReason, 'usage': reply.usage});
         _out.add({'type': 'meter', ...meter(log.entries, provider.contextWindow)});
@@ -183,14 +198,78 @@ class Core {
     }
   }
 
-  Future<_Reply> _ask(String system) async {
+  Future<void> _command(String name, String args) async {
+    String? text;
+    try {
+      if (name == 'compact') {
+        if (!await _compact()) _error('/compact: nothing to compact');
+      } else {
+        final handler = registry.commands[name];
+        if (handler == null) {
+          _error('unknown command /$name');
+        } else {
+          final result = await handler.call([args]);
+          if (result is String) text = result;
+        }
+      }
+    } catch (e) {
+      _error('/$name: $e');
+    }
+    _out.add({'type': 'command_end', 'name': name, 'text': text});
+  }
+
+  /// Compacts when the meter reaches [compactThreshold] of the context window.
+  /// A failed compaction is reported; the turn goes on.
+  Future<void> _autoCompact() async {
+    final m = meter(log.entries, provider.contextWindow);
+    if (m['used']! < compactThreshold * m['limit']!) return;
+    try {
+      await _compact();
+    } catch (e) {
+      _error('compaction failed: $e');
+    }
+  }
+
+  /// Replaces everything before the last user prompt with a summary from the
+  /// provider, changed by the `compact` hook. Appends one `compact` entry.
+  /// Returns false when there is nothing before the last prompt.
+  Future<bool> _compact() async {
+    final path = compactedPath(log.entries);
+    final kept = path.lastIndexWhere((e) => e['type'] == EntryType.user);
+    final range = path.sublist(0, kept < 0 ? path.length : kept);
+    final messages = messagesOf(range);
+    if (messages.isEmpty) return false;
+    final request = [
+      ...messages,
+      {
+        'role': 'user',
+        'content': [
+          {'type': 'text', 'text': compactPrompt},
+        ],
+      },
+    ];
+    var summary = (await _ask(systemPrompt, request, purpose: 'compact')).text;
+    final (from, to) = (range.first['id'], range.last['id']);
+    final changed = await _fire('compact', {'summary': summary, 'messages': messages, 'from': from, 'to': to});
+    summary = changed.whereType<String>().lastOrNull ?? summary;
+    final data = {'from': from, 'to': to, 'summary': summary};
+    log.append(EntryType.compact, data);
+    _out.add({'type': 'compact', ...data});
+    _out.add({'type': 'meter', ...meter(log.entries, provider.contextWindow)});
+    return true;
+  }
+
+  /// Asks the provider. A turn ([purpose] `turn`) sends the tools and streams
+  /// text deltas to the client; a summary request ([purpose] `compact`) does neither.
+  Future<_Reply> _ask(String system, List<Message> messages, {String purpose = 'turn'}) async {
+    final stream = purpose == 'turn';
     final reply = _Reply();
     _emit = (event) {
       switch (event['type']) {
         case 'text':
           final delta = event['text'] as String? ?? '';
           reply.text += delta;
-          _out.add({'type': 'text_delta', 'text': delta});
+          if (stream) _out.add({'type': 'text_delta', 'text': delta});
         case 'tool_call':
           reply.toolCalls.add({
             'id': event['id'] ?? 'call_${reply.toolCalls.length + 1}',
@@ -209,8 +288,9 @@ class Core {
       await provider.stream.call([
         {
           'system': system,
-          'messages': deriveHistory(log.entries),
-          'tools': [for (final t in registry.tools.values) t.schema],
+          'messages': messages,
+          'tools': stream ? [for (final t in registry.tools.values) t.schema] : const <Object?>[],
+          'purpose': purpose,
         },
       ]);
     } on LuaError catch (e) {
