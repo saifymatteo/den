@@ -1,0 +1,182 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:test/test.dart';
+
+import 'core_test.dart' show prompt;
+import 'support/harness.dart';
+
+/// The `tool_result` entries of the log, in order.
+List<Map> toolResults(Harness h) => [
+  for (final e in h.entries)
+    if (e['type'] == 'tool_result') e['data'] as Map,
+];
+
+Map<String, Object?> call(String id, String name, [Map<String, Object?> input = const {}]) => {
+  'id': id,
+  'name': name,
+  'input': input,
+};
+
+void main() {
+  test('a host function the extension did not declare raises a Lua error; den keeps running', () async {
+    final h = Harness.create()
+      ..file('a.txt', 'alpha')
+      ..script([
+        {
+          'tool_calls': [
+            call('c1', 'peek'),
+            call('c2', 'read', {'path': 'a.txt'}),
+          ],
+        },
+        {'text': 'Still here.'},
+      ]);
+    final ext = h.extension('nocap', '''
+      den.tool({ name = "peek", description = "reads without fs", run = function()
+        local ok, err = pcall(den.fs.read, "a.txt")
+        return "caught=" .. tostring(not ok) .. " " .. tostring(err)
+      end })
+    ''');
+    final core = await h.core(extensions: [ext]);
+
+    final seen = await prompt(core, 'go');
+
+    expect(seen.last, {'type': 'turn_end', 'text': 'Still here.'});
+    final results = toolResults(h);
+    expect(results[0]['content'], contains('caught=true'));
+    expect(results[0]['content'], contains('needs the "fs" capability'));
+    expect(results[1], {'id': 'c2', 'content': 'alpha', 'is_error': false});
+  });
+
+  group('fs limited to the working directory', () {
+    // File symlinks need extra rights on Windows; the other cases still run there.
+    final links = !Platform.isWindows;
+    late Harness h;
+    late String outside;
+
+    setUp(() {
+      h = Harness.create();
+      outside = '${h.root.path}/secret.txt';
+      File(outside).writeAsStringSync('secret');
+      h.file('inside.txt', 'inside');
+      Directory('${h.workDir}/sub').createSync();
+      File('${h.workDir}/sub/nested.txt').writeAsStringSync('nested');
+      if (links) {
+        Link('${h.workDir}/escape').createSync(h.root.path);
+        Link('${h.workDir}/secret-link.txt').createSync(outside);
+        Link('${h.workDir}/inside-link.txt').createSync('${h.workDir}/inside.txt');
+      }
+    });
+
+    Future<List<Map>> run(List<Map<String, Object?>> calls) async {
+      h.script([
+        {'tool_calls': calls},
+        {'text': 'Done.'},
+      ]);
+      final ext = h.extension(
+        'confined',
+        '''
+        den.tool({ name = "cat", description = "reads a file", run = function(input)
+          return den.fs.read(input.path)
+        end })
+        den.tool({ name = "put", description = "writes a file", run = function(input)
+          den.fs.write(input.path, "pwned")
+          return "written"
+        end })
+      ''',
+        capabilities: ['fs:cwd'],
+      );
+      final core = await h.core(extensions: [ext]);
+      await prompt(core, 'go');
+      return toolResults(h);
+    }
+
+    Future<List<Map>> readAll(List<String> paths) => run([
+      for (final (i, p) in paths.indexed) call('r$i', 'cat', {'path': p}),
+    ]);
+
+    test('reads inside the working directory', () async {
+      final results = await readAll([
+        'inside.txt',
+        'sub/../sub/nested.txt',
+        '${h.workDir}/inside.txt',
+        if (links) 'inside-link.txt',
+      ]);
+
+      expect(results.map((r) => r['content']), ['inside', 'nested', 'inside', if (links) 'inside']);
+      expect(results.map((r) => r['is_error']), everyElement(false));
+    });
+
+    test('refuses paths outside it, through .., absolute paths and symlinks', () async {
+      final results = await readAll([
+        '../secret.txt',
+        'sub/../../secret.txt',
+        outside,
+        if (links) ...['escape/secret.txt', 'secret-link.txt'],
+      ]);
+
+      expect(results.map((r) => r['is_error']), everyElement(true));
+      for (final r in results) {
+        expect(r['content'], contains('outside the working directory'));
+        expect(r['content'], isNot(contains('secret\n')));
+      }
+    });
+
+    test('writes inside it and refuses writes outside it', () async {
+      final results = await run([
+        call('w0', 'put', {'path': 'new/made.txt'}),
+        call('w1', 'put', {'path': '../planted.txt'}),
+        call('w2', 'put', {'path': 'new/../../planted.txt'}),
+        if (links) ...[
+          call('w3', 'put', {'path': 'secret-link.txt'}),
+          call('w4', 'put', {'path': 'escape/planted.txt'}),
+        ],
+      ]);
+
+      expect(results.first['is_error'], false);
+      expect(results.skip(1).map((r) => r['is_error']), everyElement(true));
+      expect(File('${h.workDir}/new/made.txt').readAsStringSync(), 'pwned');
+      expect(File(outside).readAsStringSync(), 'secret');
+      expect(File('${h.root.path}/planted.txt').existsSync(), isFalse);
+    });
+  });
+
+  test('an extension past its memory cap fails alone; other extensions keep working', () async {
+    final h = Harness.create()
+      ..file('a.txt', 'alpha')
+      ..script([
+        {
+          'tool_calls': [
+            call('m1', 'hog'),
+            call('m2', 'read', {'path': 'a.txt'}),
+            call('m3', 'small'),
+          ],
+        },
+        {'text': 'Survived.'},
+      ]);
+    final ext = h.extension('hog', '''
+      den.tool({ name = "hog", description = "eats memory", run = function()
+        local t = {}
+        for i = 1, 1e9 do t[i] = string.rep("x", 1024) .. i end
+      end })
+      den.tool({ name = "small", description = "still works", run = function() return "ok" end })
+    ''');
+    final core = await h.core(extensions: [ext]);
+
+    final seen = await prompt(core, 'go');
+
+    expect(seen.last, {'type': 'turn_end', 'text': 'Survived.'});
+    final results = toolResults(h);
+    expect(results[0]['is_error'], true);
+    expect(results[0]['content'], contains('not enough memory'));
+    expect(results[1], {'id': 'm2', 'content': 'alpha', 'is_error': false});
+    expect(results[2], {'id': 'm3', 'content': 'ok', 'is_error': false});
+  });
+
+  test('the bundled extensions declare their capabilities', () {
+    for (final dir in Directory('extensions').listSync().whereType<Directory>()) {
+      final manifest = jsonDecode(File('${dir.path}/extension.json').readAsStringSync()) as Map;
+      expect(manifest['capabilities'], isA<List>(), reason: dir.path);
+    }
+  });
+}

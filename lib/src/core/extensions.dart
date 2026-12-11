@@ -8,7 +8,8 @@ import '../lua/host.dart';
 class Manifest {
   final String name;
 
-  /// Host function groups the extension may use: `fs`, `env`.
+  /// Host function groups the extension may use: `fs`, `fs:cwd` (fs limited
+  /// to the working directory), `env`.
   final Set<String> capabilities;
 
   Manifest(this.name, this.capabilities);

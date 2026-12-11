@@ -212,8 +212,17 @@ function den.on(event, fn)
   host("register", { kind = "event", event = event, handler = handler(fn) })
 end
 
+den.ui = {}
+
+--- Shows a status item in the client status line. A later call with the same
+--- id replaces the item; text nil removes it. Needs no capability.
+function den.ui.status(id, text) host("ui.status", { id = id, text = text }) end
+
 --- Reads a whole file as text. Needs the `fs` capability.
 function den.fs.read(path) return host("fs.read", { path = path }) end
+
+--- Writes text to a file: creates parent directories, replaces an existing file. Needs `fs`.
+function den.fs.write(path, content) return host("fs.write", { path = path, content = content }) end
 
 ---------------------------------------------------------------- den.proc
 -- Needs the `proc` capability. A cancel from the client kills the processes

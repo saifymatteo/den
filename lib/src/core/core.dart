@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:io';
 
 import '../lua/host.dart';
+import 'confine.dart';
 import 'event_log.dart';
 import 'extensions.dart';
 import 'history.dart';
+import 'meter.dart';
 import 'proc.dart';
 
 const systemPrompt =
@@ -23,10 +25,14 @@ class CoreOptions {
   /// Environment visible to extensions through `den.env`.
   final Map<String, String> env;
 
+  /// Session id or log path to continue. Null starts a new session.
+  final String? resume;
+
   CoreOptions({
     required this.dataDir,
     required this.cwd,
     this.provider,
+    this.resume,
     this.extensionDirs = const [],
     Map<String, String>? env,
   }) : env = env ?? Platform.environment;
@@ -37,10 +43,12 @@ class CoreOptions {
 ///
 /// Client to core: `{type: prompt, text}`, `{type: cancel}` (stops the running
 /// turn and kills its processes).
-/// Core to client: `session` {id, log, provider}, `text_delta` {text},
+/// Core to client: `session` {id, log, provider, status, warnings},
+/// `status` {id, text} (text null removes the item), `text_delta` {text},
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
 /// a running tool), `tool_result` {id, content, is_error},
-/// `turn_end` {text}, `error` {message}.
+/// `meter` {used, limit} after each provider reply, `turn_end` {text},
+/// `error` {message}.
 class Core {
   final CoreOptions options;
   final EventLog log;
@@ -51,13 +59,17 @@ class Core {
   Future<void> _queue = Future.value();
   var _cancelled = false;
 
+  /// Status items by id, as set with `den.ui.status`.
+  final _status = <String, String>{};
+
   /// Collects the events of the provider call that is running.
   void Function(Map<String, Object?> event)? _emit;
 
   Core._(this.options, this.log, this.registry, this.provider, this._procs);
 
   /// Loads the bundled and extra extensions, selects the provider and opens a
-  /// new session. Throws [StateError] when the provider is missing.
+  /// session, or continues [CoreOptions.resume]. Throws [StateError] when the
+  /// provider or the session is missing.
   static Future<Core> start(CoreOptions options) async {
     final registry = Registry();
     late Core core;
@@ -75,7 +87,9 @@ class Core {
       for (final src in sources) {
         final ext = await LuaExtension.load(src.manifest.name, src.source, (e, op, args) {
           if (op == 'register') return Future.sync(() => registry.register(e, args));
-          return _granted(manifests[e] ?? src.manifest, op) ? host(e, op, args) : _denied(e, op);
+          final manifest = manifests[e] ?? src.manifest;
+          if (!_granted(manifest, op)) return _denied(e, op);
+          return host(e, op, _confined(manifest, op, args, options.cwd));
         });
         manifests[ext] = src.manifest;
         registry.track(ext);
@@ -86,13 +100,19 @@ class Core {
       if (provider == null) {
         throw StateError('unknown provider "$name"; known: ${registry.providers.keys.join(', ')}');
       }
-      core = Core._(options, EventLog.create(options.dataDir), registry, provider, procs);
+      final resume = options.resume;
+      final log = resume == null ? EventLog.create(options.dataDir) : EventLog.open(options.dataDir, resume);
+      core = Core._(options, log, registry, provider, procs);
     } catch (_) {
       await procs.kill();
       registry.close();
       rethrow;
     }
-    core.log.append(EntryType.sessionStart, {'cwd': options.cwd, 'provider': core.provider.name});
+    core.log.append(EntryType.sessionStart, {
+      'cwd': options.cwd,
+      'provider': core.provider.name,
+      if (options.resume != null) 'resumed': true,
+    });
     await core._fire('session_start', {'session_id': core.log.sessionId, 'cwd': options.cwd});
     return core;
   }
@@ -121,6 +141,8 @@ class Core {
     'id': log.sessionId,
     'log': log.file.path,
     'provider': provider.name,
+    'status': Map.of(_status),
+    'warnings': log.warnings,
   };
 
   Future<void> close() async {
@@ -142,6 +164,7 @@ class Core {
         final reply = await _ask([systemPrompt, ...context.whereType<String>()].join('\n\n'));
         text = reply.text;
         log.append(EntryType.assistant, {'text': reply.text, 'stop_reason': reply.stopReason, 'usage': reply.usage});
+        _out.add({'type': 'meter', ...meter(log.entries, provider.contextWindow)});
         if (reply.toolCalls.isEmpty || _cancelled) break;
         for (final call in reply.toolCalls) {
           if (_cancelled) break;
@@ -261,10 +284,30 @@ class Core {
         } on FileSystemException catch (e) {
           throw HostError('den.fs.read: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
         }
+      case 'fs.write':
+        final path = args['path'];
+        final content = args['content'];
+        if (path is! String) throw HostError('den.fs.write: path must be a string');
+        if (content is! String) throw HostError('den.fs.write: content must be a string');
+        final file = File(_resolve(path));
+        try {
+          await file.parent.create(recursive: true);
+          await file.writeAsString(content, flush: true);
+          return null;
+        } on FileSystemException catch (e) {
+          throw HostError('den.fs.write: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
+        }
       case 'env':
         return options.env[args['name']];
       case 'tool.output':
         _out.add({'type': 'tool_output', 'id': args['id'], 'text': '${args['text'] ?? ''}'});
+        return null;
+      case 'ui.status':
+        final (id, text) = (args['id'], args['text']);
+        if (id is! String) throw HostError('den.ui.status: id must be a string');
+        if (text is! String?) throw HostError('den.ui.status: text must be a string or nil');
+        text == null ? _status.remove(id) : _status[id] = text;
+        _out.add({'type': 'status', 'id': id, 'text': text});
         return null;
       default:
         throw HostError('unknown host function $op');
@@ -281,15 +324,30 @@ class _Reply {
   String? stopReason;
 }
 
-/// Host functions each capability grants. `register`, `emit`, `platform` and
-/// `tool.output` need none.
-const _capabilityOf = {'fs.read': 'fs', 'env': 'env'};
+/// Host functions each capability grants. `register`, `emit`, `ui.status`,
+/// `platform` and `tool.output` need none.
+const _capabilityOf = {'fs.read': 'fs', 'fs.write': 'fs', 'env': 'env'};
 
+/// `fs:cwd` grants the `fs` host functions, limited to the working directory.
+const _fsCwd = 'fs:cwd';
+
+/// Host functions with a prefix, such as `proc.spawn`, need the prefix as capability.
 String? _capability(String op) => op.startsWith('proc.') ? 'proc' : _capabilityOf[op];
 
 bool _granted(Manifest manifest, String op) {
   final needed = _capability(op);
+  if (needed == 'fs' && manifest.capabilities.contains(_fsCwd)) return true;
   return needed == null || manifest.capabilities.contains(needed);
+}
+
+/// Replaces `args.path` with its real path inside [cwd] when [manifest] has
+/// only `fs:cwd`. Throws [HostError] for a path outside [cwd].
+Map<String, Object?> _confined(Manifest manifest, String op, Map<String, Object?> args, String cwd) {
+  final path = args['path'];
+  if (_capabilityOf[op] != 'fs' || manifest.capabilities.contains('fs') || path is! String) return args;
+  final real = confine(path, cwd);
+  if (real == null) throw HostError('den.$op: $path is outside the working directory');
+  return {...args, 'path': real};
 }
 
 Future<Object?> _denied(LuaExtension ext, String op) =>
