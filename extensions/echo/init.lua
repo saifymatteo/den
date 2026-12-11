@@ -24,8 +24,9 @@ den.provider({
     for _, call in ipairs(reply.tool_calls or {}) do
       emit({ type = "tool_call", id = call.id, name = call.name, input = call.input })
     end
-    emit({ type = "usage", input = reply.usage and reply.usage.input or 0,
-      output = reply.usage and reply.usage.output or 0 })
+    local usage = reply.usage or {}
+    emit({ type = "usage", input = usage.input or 0, output = usage.output or 0,
+      cache_read = usage.cache_read or 0, cache_write = usage.cache_write or 0 })
     emit({ type = "stop", reason = reply.stop or (reply.tool_calls and "tool_use" or "end_turn") })
   end,
 })
