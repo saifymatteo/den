@@ -1,6 +1,6 @@
 # 0001: Lua extensions, gated by a spike
 
-Status: proposed (waits for milestone 0)
+Status: accepted (2026-12-11, milestone 0 passed: [issue #1](https://github.com/saifymatteo/den/issues/1))
 
 ## Context
 
@@ -19,3 +19,13 @@ Lua is the common language for modding, and maki and Neovim use it. Process exte
 
 - If the spike fails, den uses the process transport only, and this ADR is superseded.
 - den must bundle a native Lua library for each platform.
+
+## Spike result
+
+All five checks passed on Linux x64, macOS arm64 and Windows x64 (GitHub Actions). One Dart-to-Lua call costs 69-111 ns.
+
+Patterns the core must keep from the spike (branch `spike/lua-ffi`):
+
+- `dart build cli` with a build hook compiles the vendored Lua source per platform (`native_toolchain_c`). No system Lua.
+- A C shim owns the sandbox: a capped allocator, an instruction-count hook, and only the safe standard libraries.
+- Host functions yield a request from a Lua coroutine; Dart serves it and resumes. A Lua error never unwinds through a Dart frame.
