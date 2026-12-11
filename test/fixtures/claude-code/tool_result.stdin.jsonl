@@ -1,0 +1,3 @@
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Use the read tool on notes.txt, then tell me what it says."}]},"shouldQuery":false}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_01K2M3XjQMacaWHUdYmwL3LN","name":"mcp__den__read","input":{"path":"notes.txt"}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_01K2M3XjQMacaWHUdYmwL3LN","content":"The secret word is PAPAYA."}]}}
