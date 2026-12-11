@@ -49,6 +49,8 @@ void main() {
   });
 
   group('fs limited to the working directory', () {
+    // File symlinks need extra rights on Windows; the other cases still run there.
+    final links = !Platform.isWindows;
     late Harness h;
     late String outside;
 
@@ -59,18 +61,16 @@ void main() {
       h.file('inside.txt', 'inside');
       Directory('${h.workDir}/sub').createSync();
       File('${h.workDir}/sub/nested.txt').writeAsStringSync('nested');
-      Link('${h.workDir}/escape').createSync(h.root.path);
-      Link('${h.workDir}/secret-link.txt').createSync(outside);
-      Link('${h.workDir}/inside-link.txt').createSync('${h.workDir}/inside.txt');
+      if (links) {
+        Link('${h.workDir}/escape').createSync(h.root.path);
+        Link('${h.workDir}/secret-link.txt').createSync(outside);
+        Link('${h.workDir}/inside-link.txt').createSync('${h.workDir}/inside.txt');
+      }
     });
 
-    Future<List<Map>> readAll(List<String> paths) async {
+    Future<List<Map>> run(List<Map<String, Object?>> calls) async {
       h.script([
-        {
-          'tool_calls': [
-            for (final (i, p) in paths.indexed) call('r$i', 'cat', {'path': p}),
-          ],
-        },
+        {'tool_calls': calls},
         {'text': 'Done.'},
       ]);
       final ext = h.extension(
@@ -78,6 +78,10 @@ void main() {
         '''
         den.tool({ name = "cat", description = "reads a file", run = function(input)
           return den.fs.read(input.path)
+        end })
+        den.tool({ name = "put", description = "writes a file", run = function(input)
+          den.fs.write(input.path, "pwned")
+          return "written"
         end })
       ''',
         capabilities: ['fs:cwd'],
@@ -87,15 +91,19 @@ void main() {
       return toolResults(h);
     }
 
+    Future<List<Map>> readAll(List<String> paths) => run([
+      for (final (i, p) in paths.indexed) call('r$i', 'cat', {'path': p}),
+    ]);
+
     test('reads inside the working directory', () async {
       final results = await readAll([
         'inside.txt',
         'sub/../sub/nested.txt',
         '${h.workDir}/inside.txt',
-        'inside-link.txt',
+        if (links) 'inside-link.txt',
       ]);
 
-      expect(results.map((r) => r['content']), ['inside', 'nested', 'inside', 'inside']);
+      expect(results.map((r) => r['content']), ['inside', 'nested', 'inside', if (links) 'inside']);
       expect(results.map((r) => r['is_error']), everyElement(false));
     });
 
@@ -104,8 +112,7 @@ void main() {
         '../secret.txt',
         'sub/../../secret.txt',
         outside,
-        'escape/secret.txt',
-        'secret-link.txt',
+        if (links) ...['escape/secret.txt', 'secret-link.txt'],
       ]);
 
       expect(results.map((r) => r['is_error']), everyElement(true));
@@ -113,6 +120,24 @@ void main() {
         expect(r['content'], contains('outside the working directory'));
         expect(r['content'], isNot(contains('secret\n')));
       }
+    });
+
+    test('writes inside it and refuses writes outside it', () async {
+      final results = await run([
+        call('w0', 'put', {'path': 'new/made.txt'}),
+        call('w1', 'put', {'path': '../planted.txt'}),
+        call('w2', 'put', {'path': 'new/../../planted.txt'}),
+        if (links) ...[
+          call('w3', 'put', {'path': 'secret-link.txt'}),
+          call('w4', 'put', {'path': 'escape/planted.txt'}),
+        ],
+      ]);
+
+      expect(results.first['is_error'], false);
+      expect(results.skip(1).map((r) => r['is_error']), everyElement(true));
+      expect(File('${h.workDir}/new/made.txt').readAsStringSync(), 'pwned');
+      expect(File(outside).readAsStringSync(), 'secret');
+      expect(File('${h.root.path}/planted.txt').existsSync(), isFalse);
     });
   });
 
