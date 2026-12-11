@@ -82,6 +82,22 @@ void meterTable() {
       ],
       10,
     ),
+    // The summary message (38 prefix characters + 'S' * 40 = 20 tokens) replaces the range; the kept reply's usage measured the old
+    // history, so it is estimated ('Reading.' = 2); the prompt after the compact entry adds 3.
+    'a compact entry resets used to the summary plus the kept entries': (
+      [
+        {'id': 'p', 'parent': null, ...prompt},
+        {'id': 'r1', 'parent': 'p', ...reply},
+        {'id': 'r2', 'parent': 'r1', ...reply},
+        {
+          'id': 'c',
+          'parent': 'r2',
+          ..._entry(EntryType.compact, {'from': 'p', 'to': 'r1', 'summary': 'S' * 40}),
+        },
+        {'id': 'p2', 'parent': 'c', ...prompt},
+      ],
+      25,
+    ),
     'session_start and error do not count': (
       [
         _entry(EntryType.sessionStart, {'cwd': '/x'}),

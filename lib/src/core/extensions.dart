@@ -63,13 +63,17 @@ class Provider {
 }
 
 /// Events an extension can handle with `den.on`.
-const events = {'session_start', 'before_turn', 'tool_call', 'tool_result', 'stop'};
+const events = {'session_start', 'before_turn', 'tool_call', 'tool_result', 'compact', 'stop'};
+
+/// Commands the core runs itself. Extensions cannot register these names.
+const coreCommands = {'compact'};
 
 /// Everything the loaded extensions registered.
 class Registry {
   final tools = <String, Tool>{};
   final providers = <String, Provider>{};
   final handlers = <String, List<Handler>>{};
+  final commands = <String, Handler>{};
   final List<LuaExtension> _loaded = [];
 
   /// Serves the `register` host request of [ext].
@@ -85,6 +89,12 @@ class Registry {
         if (name == null || name.isEmpty) throw HostError('den.provider: name is required');
         if (providers.containsKey(name)) throw HostError('den.provider: provider "$name" already exists');
         providers[name] = Provider(name, (args['context_window'] as num? ?? 0).toInt(), handler);
+      case 'command':
+        if (name == null || name.isEmpty) throw HostError('den.command: name is required');
+        if (commands.containsKey(name) || coreCommands.contains(name)) {
+          throw HostError('den.command: command "$name" already exists');
+        }
+        commands[name] = handler;
       case 'event':
         final event = args['event'] as String;
         if (!events.contains(event)) throw HostError('den.on: unknown event "$event"');

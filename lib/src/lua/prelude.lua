@@ -181,16 +181,23 @@ local function host(op, args)
   return reply.value
 end
 
-den = { json = json, fs = {} }
+den = { json = json, fs = {}, proc = {} }
 
---- Registers a tool: {name, description, parameters (JSON schema), run = function(input)}.
+--- Registers a tool: {name, description, parameters (JSON schema), run = function(input, call)}.
 --- `run` returns a string, or {content = string, is_error = bool}.
+--- `call.id` is the tool call id; `call.output(text)` streams partial output to clients.
 function den.tool(spec)
+  local tool_run = spec.run
+  if type(tool_run) ~= "function" then error("den.tool: run must be a function", 2) end
+  local function run(input, id)
+    return tool_run(input, { id = id, output = function(text) host("tool.output", { id = id, text = text }) end })
+  end
   host("register", { kind = "tool", name = spec.name, description = spec.description,
-    parameters = spec.parameters, handler = handler(spec.run) })
+    parameters = spec.parameters, handler = handler(run) })
 end
 
 --- Registers a provider: {name, context_window, stream = function(request, emit)}.
+--- request = {system, messages, tools, purpose}; purpose is "turn", or "compact" for a summary request.
 --- `emit` sends one event: {type = "text"|"tool_call"|"usage"|"stop", ...}.
 function den.provider(spec)
   local stream = spec.stream
@@ -201,9 +208,16 @@ function den.provider(spec)
     handler = handler(run) })
 end
 
---- Registers an event handler for session_start, before_turn, tool_call, tool_result or stop.
+--- Registers an event handler for session_start, before_turn, tool_call, tool_result, compact or stop.
+--- A compact handler gets {summary, messages, from, to}; a string it returns replaces the summary.
 function den.on(event, fn)
   host("register", { kind = "event", event = event, handler = handler(fn) })
+end
+
+--- Registers a command the user runs as `/name args`. `fn(args)` gets the
+--- text after the name; a string it returns goes to the client.
+function den.command(name, fn)
+  host("register", { kind = "command", name = name, handler = handler(fn) })
 end
 
 den.ui = {}
@@ -217,6 +231,46 @@ function den.fs.read(path) return host("fs.read", { path = path }) end
 
 --- Writes text to a file: creates parent directories, replaces an existing file. Needs `fs`.
 function den.fs.write(path, content) return host("fs.write", { path = path, content = content }) end
+
+---------------------------------------------------------------- den.proc
+-- Needs the `proc` capability. A cancel from the client kills the processes
+-- of the running turn.
+local Proc = {}
+Proc.__index = Proc
+
+--- Next output event; waits for one. {stream = "stdout"|"stderr", data = text},
+--- or at the end {exit = code, killed = bool, timed_out = bool}, repeated on later reads.
+function Proc:read() return host("proc.read", { id = self.id }) end
+--- Writes text to stdin. stdin stays open until close_stdin.
+function Proc:write(data) return host("proc.write", { id = self.id, data = data }) end
+function Proc:close_stdin() return host("proc.close_stdin", { id = self.id }) end
+--- Kills the process and its children; returns when it exited.
+function Proc:kill() return host("proc.kill", { id = self.id }) end
+--- Waits for the exit and returns {exit, killed, timed_out}. Unread output is kept for read.
+function Proc:wait() return host("proc.wait", { id = self.id }) end
+--- Reads to the end; returns stdout, stderr and the exit event.
+function Proc:collect()
+  local out, err = {}, {}
+  while true do
+    local event = self:read()
+    if event.exit ~= nil then return table.concat(out), table.concat(err), event end
+    local into = event.stream == "stdout" and out or err
+    into[#into + 1] = event.data
+  end
+end
+
+--- Starts a process without a shell: {cmd, args = {...}, cwd, env = {NAME = value or den.json.null},
+--- timeout = ms, lines = bool}. With `lines`, each event is one line without its line end.
+--- Returns a process: p.id, p.pid, p:read(), p:write(text), p:close_stdin(), p:kill(), p:wait(), p:collect().
+function den.proc.spawn(spec)
+  return setmetatable(host("proc.spawn", spec), Proc)
+end
+
+--- Full path of an executable on PATH, or nil.
+function den.proc.which(cmd) return host("proc.which", { cmd = cmd }) end
+
+--- The operating system: "linux", "macos", "windows", ...
+function den.platform() return host("platform") end
 
 --- Reads an environment variable, or nil. Needs the `env` capability.
 function den.env(name) return host("env", { name = name }) end

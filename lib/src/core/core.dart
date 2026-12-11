@@ -7,9 +7,17 @@ import 'event_log.dart';
 import 'extensions.dart';
 import 'history.dart';
 import 'meter.dart';
+import 'proc.dart';
 
 const systemPrompt =
     '''You are an agent working in a project directory. Use the tools to inspect and change it. Decide the workflow yourself. Be brief.''';
+
+/// The request that ends the messages of a summary call.
+const compactPrompt =
+    '''Summarize the conversation above for yourself, so that you can continue the work from the summary alone. Keep the task, decisions, changed files, open steps and facts you will need. Be brief.''';
+
+/// Share of the context window at which the core compacts before it asks the provider.
+const compactThreshold = 0.8;
 
 class CoreOptions {
   final String dataDir;
@@ -40,11 +48,15 @@ class CoreOptions {
 /// The core: runs the agent loop and talks to clients through the client
 /// protocol. Clients send messages with [send] and read [messages].
 ///
-/// Client to core: `{type: prompt, text}`.
+/// Client to core: `{type: prompt, text}`, `{type: command, name, args}`
+/// (`/compact` is a core command; extensions add others with `den.command`),
+/// `{type: cancel}` (stops the running turn and kills its processes).
 /// Core to client: `session` {id, log, provider, status, warnings},
 /// `status` {id, text} (text null removes the item), `text_delta` {text},
-/// `tool_call` {id, name, input}, `tool_result` {id, content, is_error},
+/// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
+/// a running tool), `tool_result` {id, content, is_error},
 /// `meter` {used, limit} after each provider reply, `turn_end` {text},
+/// `compact` {from, to, summary} after a compaction, `command_end` {name, text},
 /// `error` {message}.
 class Core {
   final CoreOptions options;
@@ -52,7 +64,9 @@ class Core {
   final Registry registry;
   final Provider provider;
   final _out = StreamController<Map<String, Object?>>.broadcast();
+  final Processes _procs;
   Future<void> _queue = Future.value();
+  var _cancelled = false;
 
   /// Status items by id, as set with `den.ui.status`.
   final _status = <String, String>{};
@@ -60,7 +74,7 @@ class Core {
   /// Collects the events of the provider call that is running.
   void Function(Map<String, Object?> event)? _emit;
 
-  Core._(this.options, this.log, this.registry, this.provider);
+  Core._(this.options, this.log, this.registry, this.provider, this._procs);
 
   /// Loads the bundled and extra extensions, selects the provider and opens a
   /// session, or continues [CoreOptions.resume]. Throws [StateError] when the
@@ -68,8 +82,13 @@ class Core {
   static Future<Core> start(CoreOptions options) async {
     final registry = Registry();
     late Core core;
-    Future<Object?> host(LuaExtension ext, String op, Map<String, Object?> args) =>
-        core._serveHost(ext, op, args, registry);
+    final procs = Processes();
+    // `platform` and `proc.*` also serve extensions while they load, before the core exists.
+    Future<Object?> host(LuaExtension ext, String op, Map<String, Object?> args) async => switch (op) {
+      'platform' => Platform.operatingSystem,
+      _ when op.startsWith('proc.') => procs.serve(ext, op, args, options.cwd),
+      _ => core._serveHost(ext, op, args, registry),
+    };
 
     final sources = [...ExtensionSource.bundled(), ...options.extensionDirs.map(ExtensionSource.fromDir)];
     final manifests = <LuaExtension, Manifest>{};
@@ -92,8 +111,9 @@ class Core {
       }
       final resume = options.resume;
       final log = resume == null ? EventLog.create(options.dataDir) : EventLog.open(options.dataDir, resume);
-      core = Core._(options, log, registry, provider);
+      core = Core._(options, log, registry, provider, procs);
     } catch (_) {
+      await procs.kill();
       registry.close();
       rethrow;
     }
@@ -114,6 +134,13 @@ class Core {
     switch (message['type']) {
       case 'prompt':
         _queue = _queue.then((_) => _turn(message['text'] as String));
+      case 'command':
+        _queue = _queue.then((_) => _command(message['name'] as String, message['args'] as String? ?? ''));
+      case 'cancel':
+        final running = _procs.turn;
+        if (running == null) return;
+        _cancelled = true;
+        _procs.kill(running);
       default:
         _error('unknown client message ${message['type']}');
     }
@@ -131,42 +158,118 @@ class Core {
 
   Future<void> close() async {
     await _queue;
+    await _procs.kill();
     log.close();
     registry.close();
     await _out.close();
   }
 
   Future<void> _turn(String prompt) async {
+    _cancelled = false;
+    _procs.turn = {};
     try {
       log.append(EntryType.user, {'text': prompt});
       final context = await _fire('before_turn', {'prompt': prompt});
       var text = '';
       while (true) {
-        final reply = await _ask([systemPrompt, ...context.whereType<String>()].join('\n\n'));
+        await _autoCompact();
+        final reply = await _ask(
+          [systemPrompt, ...context.whereType<String>()].join('\n\n'),
+          deriveHistory(log.entries),
+        );
         text = reply.text;
         log.append(EntryType.assistant, {'text': reply.text, 'stop_reason': reply.stopReason, 'usage': reply.usage});
         _out.add({'type': 'meter', ...meter(log.entries, provider.contextWindow)});
-        if (reply.toolCalls.isEmpty) break;
+        if (reply.toolCalls.isEmpty || _cancelled) break;
         for (final call in reply.toolCalls) {
+          if (_cancelled) break;
           await _runTool(call);
         }
+        if (_cancelled) break;
       }
+      if (_cancelled) _error('cancelled');
       await _fire('stop', {'text': text});
       _out.add({'type': 'turn_end', 'text': text});
     } catch (e) {
       _error('$e');
       _out.add({'type': 'turn_end', 'text': null});
+    } finally {
+      _procs.turn = null;
     }
   }
 
-  Future<_Reply> _ask(String system) async {
+  Future<void> _command(String name, String args) async {
+    String? text;
+    try {
+      if (name == 'compact') {
+        if (!await _compact()) _error('/compact: nothing to compact');
+      } else {
+        final handler = registry.commands[name];
+        if (handler == null) {
+          _error('unknown command /$name');
+        } else {
+          final result = await handler.call([args]);
+          if (result is String) text = result;
+        }
+      }
+    } catch (e) {
+      _error('/$name: $e');
+    }
+    _out.add({'type': 'command_end', 'name': name, 'text': text});
+  }
+
+  /// Compacts when the meter reaches [compactThreshold] of the context window.
+  /// A failed compaction is reported; the turn goes on.
+  Future<void> _autoCompact() async {
+    final m = meter(log.entries, provider.contextWindow);
+    if (m['used']! < compactThreshold * m['limit']!) return;
+    try {
+      await _compact();
+    } catch (e) {
+      _error('compaction failed: $e');
+    }
+  }
+
+  /// Replaces everything before the last user prompt with a summary from the
+  /// provider, changed by the `compact` hook. Appends one `compact` entry.
+  /// Returns false when there is nothing before the last prompt.
+  Future<bool> _compact() async {
+    final path = compactedPath(log.entries);
+    final kept = path.lastIndexWhere((e) => e['type'] == EntryType.user);
+    final range = path.sublist(0, kept < 0 ? path.length : kept);
+    final messages = messagesOf(range);
+    if (messages.isEmpty) return false;
+    final request = [
+      ...messages,
+      {
+        'role': 'user',
+        'content': [
+          {'type': 'text', 'text': compactPrompt},
+        ],
+      },
+    ];
+    var summary = (await _ask(systemPrompt, request, purpose: 'compact')).text;
+    final (from, to) = (range.first['id'], range.last['id']);
+    final changed = await _fire('compact', {'summary': summary, 'messages': messages, 'from': from, 'to': to});
+    summary = changed.whereType<String>().lastOrNull ?? summary;
+    final data = {'from': from, 'to': to, 'summary': summary};
+    log.append(EntryType.compact, data);
+    _out.add({'type': 'compact', ...data});
+    _out.add({'type': 'meter', ...meter(log.entries, provider.contextWindow)});
+    return true;
+  }
+
+  /// Asks the provider. A turn ([purpose] `turn`) sends the tools and streams
+  /// text deltas to the client; a summary request ([purpose] `compact`) does neither.
+  Future<_Reply> _ask(String system, List<Message> messages, {String purpose = 'turn'}) async {
+    final stream = purpose == 'turn';
     final reply = _Reply();
     _emit = (event) {
       switch (event['type']) {
         case 'text':
           final delta = event['text'] as String? ?? '';
           reply.text += delta;
-          _out.add({'type': 'text_delta', 'text': delta});
+          if (stream) _out.add({'type': 'text_delta', 'text': delta});
         case 'tool_call':
           reply.toolCalls.add({
             'id': event['id'] ?? 'call_${reply.toolCalls.length + 1}',
@@ -185,8 +288,9 @@ class Core {
       await provider.stream.call([
         {
           'system': system,
-          'messages': deriveHistory(log.entries),
-          'tools': [for (final t in registry.tools.values) t.schema],
+          'messages': messages,
+          'tools': stream ? [for (final t in registry.tools.values) t.schema] : const <Object?>[],
+          'purpose': purpose,
         },
       ]);
     } on LuaError catch (e) {
@@ -208,7 +312,7 @@ class Core {
       result = {'content': 'unknown tool "${call['name']}"', 'is_error': true};
     } else {
       try {
-        result = _toolResult(await tool.run.call([call['input']]));
+        result = _toolResult(await tool.run.call([call['input'], call['id']]));
       } on LuaError catch (e) {
         result = {'content': e.message, 'is_error': true};
       }
@@ -275,6 +379,9 @@ class Core {
         }
       case 'env':
         return options.env[args['name']];
+      case 'tool.output':
+        _out.add({'type': 'tool_output', 'id': args['id'], 'text': '${args['text'] ?? ''}'});
+        return null;
       case 'ui.status':
         final (id, text) = (args['id'], args['text']);
         if (id is! String) throw HostError('den.ui.status: id must be a string');
@@ -297,14 +404,18 @@ class _Reply {
   String? stopReason;
 }
 
-/// Host functions each capability grants. `register`, `emit` and `ui.status` need none.
+/// Host functions each capability grants. `register`, `emit`, `ui.status`,
+/// `platform` and `tool.output` need none.
 const _capabilityOf = {'fs.read': 'fs', 'fs.write': 'fs', 'env': 'env'};
 
 /// `fs:cwd` grants the `fs` host functions, limited to the working directory.
 const _fsCwd = 'fs:cwd';
 
+/// Host functions with a prefix, such as `proc.spawn`, need the prefix as capability.
+String? _capability(String op) => op.startsWith('proc.') ? 'proc' : _capabilityOf[op];
+
 bool _granted(Manifest manifest, String op) {
-  final needed = _capabilityOf[op];
+  final needed = _capability(op);
   if (needed == 'fs' && manifest.capabilities.contains(_fsCwd)) return true;
   return needed == null || manifest.capabilities.contains(needed);
 }
@@ -320,4 +431,4 @@ Map<String, Object?> _confined(Manifest manifest, String op, Map<String, Object?
 }
 
 Future<Object?> _denied(LuaExtension ext, String op) =>
-    Future.error(HostError('${ext.name}: $op needs the "${_capabilityOf[op]}" capability'));
+    Future.error(HostError('${ext.name}: $op needs the "${_capability(op)}" capability'));
