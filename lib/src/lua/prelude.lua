@@ -206,6 +206,12 @@ function den.on(event, fn)
   host("register", { kind = "event", event = event, handler = handler(fn) })
 end
 
+den.ui = {}
+
+--- Shows a status item in the client status line. A later call with the same
+--- id replaces the item; text nil removes it. Needs no capability.
+function den.ui.status(id, text) host("ui.status", { id = id, text = text }) end
+
 --- Reads a whole file as text. Needs the `fs` capability.
 function den.fs.read(path) return host("fs.read", { path = path }) end
 

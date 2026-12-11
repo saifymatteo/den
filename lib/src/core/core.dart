@@ -35,7 +35,8 @@ class CoreOptions {
 /// protocol. Clients send messages with [send] and read [messages].
 ///
 /// Client to core: `{type: prompt, text}`.
-/// Core to client: `session` {id, log, provider}, `text_delta` {text},
+/// Core to client: `session` {id, log, provider, status}, `status` {id, text}
+/// (text null removes the item), `text_delta` {text},
 /// `tool_call` {id, name, input}, `tool_result` {id, content, is_error},
 /// `turn_end` {text}, `error` {message}.
 class Core {
@@ -45,6 +46,9 @@ class Core {
   final Provider provider;
   final _out = StreamController<Map<String, Object?>>.broadcast();
   Future<void> _queue = Future.value();
+
+  /// Status items by id, as set with `den.ui.status`.
+  final _status = <String, String>{};
 
   /// Collects the events of the provider call that is running.
   void Function(Map<String, Object?> event)? _emit;
@@ -105,6 +109,7 @@ class Core {
     'id': log.sessionId,
     'log': log.file.path,
     'provider': provider.name,
+    'status': Map.of(_status),
   };
 
   Future<void> close() async {
@@ -239,6 +244,13 @@ class Core {
         }
       case 'env':
         return options.env[args['name']];
+      case 'ui.status':
+        final (id, text) = (args['id'], args['text']);
+        if (id is! String) throw HostError('den.ui.status: id must be a string');
+        if (text is! String?) throw HostError('den.ui.status: text must be a string or nil');
+        text == null ? _status.remove(id) : _status[id] = text;
+        _out.add({'type': 'status', 'id': id, 'text': text});
+        return null;
       default:
         throw HostError('unknown host function $op');
     }
@@ -254,7 +266,7 @@ class _Reply {
   String? stopReason;
 }
 
-/// Host functions each capability grants. `register` and `emit` need none.
+/// Host functions each capability grants. `register`, `emit` and `ui.status` need none.
 const _capabilityOf = {'fs.read': 'fs', 'env': 'env'};
 
 bool _granted(Manifest manifest, String op) {
