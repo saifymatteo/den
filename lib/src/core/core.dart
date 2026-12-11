@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import '../lua/host.dart';
+import 'confine.dart';
 import 'event_log.dart';
 import 'extensions.dart';
 import 'history.dart';
@@ -71,7 +72,9 @@ class Core {
       for (final src in sources) {
         final ext = await LuaExtension.load(src.manifest.name, src.source, (e, op, args) {
           if (op == 'register') return Future.sync(() => registry.register(e, args));
-          return _granted(manifests[e] ?? src.manifest, op) ? host(e, op, args) : _denied(e, op);
+          final manifest = manifests[e] ?? src.manifest;
+          if (!_granted(manifest, op)) return _denied(e, op);
+          return host(e, op, _confined(manifest, op, args, options.cwd));
         });
         manifests[ext] = src.manifest;
         registry.track(ext);
@@ -285,9 +288,23 @@ class _Reply {
 /// Host functions each capability grants. `register`, `emit` and `ui.status` need none.
 const _capabilityOf = {'fs.read': 'fs', 'fs.write': 'fs', 'env': 'env'};
 
+/// `fs:cwd` grants the `fs` host functions, limited to the working directory.
+const _fsCwd = 'fs:cwd';
+
 bool _granted(Manifest manifest, String op) {
   final needed = _capabilityOf[op];
+  if (needed == 'fs' && manifest.capabilities.contains(_fsCwd)) return true;
   return needed == null || manifest.capabilities.contains(needed);
+}
+
+/// Replaces `args.path` with its real path inside [cwd] when [manifest] has
+/// only `fs:cwd`. Throws [HostError] for a path outside [cwd].
+Map<String, Object?> _confined(Manifest manifest, String op, Map<String, Object?> args, String cwd) {
+  final path = args['path'];
+  if (_capabilityOf[op] != 'fs' || manifest.capabilities.contains('fs') || path is! String) return args;
+  final real = confine(path, cwd);
+  if (real == null) throw HostError('den.$op: $path is outside the working directory');
+  return {...args, 'path': real};
 }
 
 Future<Object?> _denied(LuaExtension ext, String op) =>
