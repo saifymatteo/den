@@ -5,6 +5,7 @@ import '../lua/host.dart';
 import 'event_log.dart';
 import 'extensions.dart';
 import 'history.dart';
+import 'meter.dart';
 
 const systemPrompt =
     '''You are an agent working in a project directory. Use the tools to inspect and change it. Decide the workflow yourself. Be brief.''';
@@ -38,7 +39,8 @@ class CoreOptions {
 /// Core to client: `session` {id, log, provider, status}, `status` {id, text}
 /// (text null removes the item), `text_delta` {text},
 /// `tool_call` {id, name, input}, `tool_result` {id, content, is_error},
-/// `turn_end` {text}, `error` {message}.
+/// `meter` {used, limit} after each provider reply, `turn_end` {text},
+/// `error` {message}.
 class Core {
   final CoreOptions options;
   final EventLog log;
@@ -128,6 +130,7 @@ class Core {
         final reply = await _ask([systemPrompt, ...context.whereType<String>()].join('\n\n'));
         text = reply.text;
         log.append(EntryType.assistant, {'text': reply.text, 'stop_reason': reply.stopReason, 'usage': reply.usage});
+        _out.add({'type': 'meter', ...meter(log.entries, provider.contextWindow)});
         if (reply.toolCalls.isEmpty) break;
         for (final call in reply.toolCalls) {
           await _runTool(call);

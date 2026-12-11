@@ -9,6 +9,7 @@ final _parser = ArgParser()
   ..addOption('provider', help: 'Provider extension to use.', defaultsTo: Platform.environment['DEN_PROVIDER'])
   ..addOption('cwd', help: 'Working directory of the session.')
   ..addOption('data-dir', help: 'Where den keeps sessions. Default: ~/.den')
+  ..addFlag('meter', negatable: false, help: 'With -p: print the final meter to stderr.')
   ..addMultiOption('extension', abbr: 'e', help: 'Load an extra extension from this directory.')
   ..addFlag('help', abbr: 'h', negatable: false);
 
@@ -51,16 +52,19 @@ Future<int> runCli(List<String> args, {Map<String, String>? env, StringSink? out
     err.writeln('den: $e');
     return 1;
   }
-  return _headless(core, prompt, out, err);
+  return _headless(core, prompt, out, err, showMeter: opts.flag('meter'));
 }
 
 /// Headless client: sends one prompt, prints errors to [err] and the final
-/// answer to [out].
-Future<int> _headless(Core core, String prompt, StringSink out, StringSink err) async {
+/// answer to [out]. With [showMeter], prints the last meter to [err].
+Future<int> _headless(Core core, String prompt, StringSink out, StringSink err, {bool showMeter = false}) async {
   var failed = false;
   String? answer;
+  Map<String, Object?>? meter;
   final done = core.messages.firstWhere((m) {
     switch (m['type']) {
+      case 'meter':
+        meter = m;
       case 'error':
         failed = true;
         err.writeln('den: ${m['message']}');
@@ -74,6 +78,7 @@ Future<int> _headless(Core core, String prompt, StringSink out, StringSink err) 
   await done;
   await core.close();
   if (answer != null) out.writeln(answer);
+  if (showMeter && meter != null) err.writeln('meter: ${meter!['used']} / ${meter!['limit']} tokens');
   return failed || answer == null ? 1 : 0;
 }
 
