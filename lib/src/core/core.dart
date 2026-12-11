@@ -237,6 +237,19 @@ class Core {
         } on FileSystemException catch (e) {
           throw HostError('den.fs.read: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
         }
+      case 'fs.write':
+        final path = args['path'];
+        final content = args['content'];
+        if (path is! String) throw HostError('den.fs.write: path must be a string');
+        if (content is! String) throw HostError('den.fs.write: content must be a string');
+        final file = File(_resolve(path));
+        try {
+          await file.parent.create(recursive: true);
+          await file.writeAsString(content, flush: true);
+          return null;
+        } on FileSystemException catch (e) {
+          throw HostError('den.fs.write: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
+        }
       case 'env':
         return options.env[args['name']];
       default:
@@ -255,7 +268,7 @@ class _Reply {
 }
 
 /// Host functions each capability grants. `register` and `emit` need none.
-const _capabilityOf = {'fs.read': 'fs', 'env': 'env'};
+const _capabilityOf = {'fs.read': 'fs', 'fs.write': 'fs', 'env': 'env'};
 
 bool _granted(Manifest manifest, String op) {
   final needed = _capabilityOf[op];
