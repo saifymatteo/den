@@ -1,0 +1,176 @@
+/* Sandbox helpers that must run in C: Lua errors use longjmp, which must not
+ * cross Dart frames. Dart only calls these; Lua never calls back into Dart.
+ * Every call that can allocate runs inside lua_pcall, so even an out-of-memory
+ * error stays in Lua. Data crosses the boundary only as strings (JSON). */
+#include <stdlib.h>
+
+#include "lauxlib.h"
+#include "lua.h"
+#include "lualib.h"
+
+#ifdef _WIN32
+#define DEN_API __declspec(dllexport)
+#else
+#define DEN_API __attribute__((visibility("default")))
+#endif
+
+#define HOOK_EVERY 1000
+
+typedef struct {
+  size_t used;
+  size_t limit;
+  long long budget; /* instructions left; refilled by den_set_budget */
+} DenLimits;
+
+/* Allocator that refuses to grow past the limit; Lua turns NULL into LUA_ERRMEM. */
+static void *limited_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
+  DenLimits *lim = (DenLimits *)ud;
+  size_t old = ptr ? osize : 0;
+  if (nsize == 0) {
+    lim->used -= old;
+    free(ptr);
+    return NULL;
+  }
+  if (nsize > old && lim->used + (nsize - old) > lim->limit) return NULL;
+  void *block = realloc(ptr, nsize);
+  if (block) lim->used = lim->used - old + nsize;
+  return block;
+}
+
+static void budget_hook(lua_State *L, lua_Debug *ar) {
+  (void)ar;
+  void *ud;
+  lua_getallocf(L, &ud);
+  DenLimits *lim = (DenLimits *)ud;
+  lim->budget -= HOOK_EVERY;
+  if (lim->budget <= 0) luaL_error(L, "instruction budget exceeded");
+}
+
+/* New state with a memory cap and only the safe standard libraries. */
+DEN_API lua_State *den_newstate(size_t memory_limit) {
+  DenLimits *lim = calloc(1, sizeof(DenLimits));
+  if (!lim) return NULL;
+  lim->limit = memory_limit;
+  lua_State *L = lua_newstate(limited_alloc, lim);
+  if (!L) {
+    free(lim);
+    return NULL;
+  }
+  const luaL_Reg safe[] = {
+      {LUA_GNAME, luaopen_base},          {LUA_COLIBNAME, luaopen_coroutine},
+      {LUA_TABLIBNAME, luaopen_table},    {LUA_STRLIBNAME, luaopen_string},
+      {LUA_MATHLIBNAME, luaopen_math},    {LUA_UTF8LIBNAME, luaopen_utf8},
+      {NULL, NULL}};
+  for (const luaL_Reg *lib = safe; lib->func; lib++) {
+    luaL_requiref(L, lib->name, lib->func, 1);
+    lua_pop(L, 1);
+  }
+  /* Base functions that reach the file system. */
+  const char *unsafe[] = {"dofile", "loadfile", NULL};
+  for (const char **name = unsafe; *name; name++) {
+    lua_pushnil(L);
+    lua_setglobal(L, *name);
+  }
+  return L;
+}
+
+/* Arms the instruction budget on one thread (each coroutine needs its own hook). */
+DEN_API void den_set_budget(lua_State *L, long long instructions) {
+  void *ud;
+  lua_getallocf(L, &ud);
+  ((DenLimits *)ud)->budget = instructions;
+  lua_sethook(L, budget_hook, LUA_MASKCOUNT, HOOK_EVERY);
+}
+
+DEN_API size_t den_memory_used(lua_State *L) {
+  void *ud;
+  lua_getallocf(L, &ud);
+  return ((DenLimits *)ud)->used;
+}
+
+DEN_API void den_close(lua_State *L) {
+  void *ud;
+  lua_getallocf(L, &ud);
+  lua_close(L);
+  free(ud);
+}
+
+/* Pushes one string; runs protected because the allocation can fail. */
+static int push_string(lua_State *L) {
+  const char *data = (const char *)lua_touserdata(L, 1);
+  size_t len = (size_t)lua_tointeger(L, 2);
+  lua_pushlstring(L, data, len);
+  return 1;
+}
+
+/* Pushes a copy of data onto L. Returns a Lua status (LUA_OK on success). */
+static int protected_push(lua_State *L, const char *data, size_t len) {
+  if (!lua_checkstack(L, 4)) return LUA_ERRMEM;
+  lua_pushcfunction(L, push_string);
+  lua_pushlightuserdata(L, (void *)data);
+  lua_pushinteger(L, (lua_Integer)len);
+  int status = lua_pcall(L, 2, 1, 0);
+  if (status != LUA_OK) lua_pop(L, 1);
+  return status;
+}
+
+/* Loads and runs a chunk on the main state. On error the message stays on
+ * the stack. */
+DEN_API int den_dostring(lua_State *L, const char *data, size_t len, const char *name) {
+  int status = luaL_loadbufferx(L, data, len, name, "t");
+  if (status == LUA_OK) status = lua_pcall(L, 0, 0, 0);
+  return status;
+}
+
+/* Creates a thread with global `entry` and the payload on its stack, anchors
+ * it in the registry, and returns (thread, ref). */
+static int new_task(lua_State *L) {
+  const char *entry = (const char *)lua_touserdata(L, 1);
+  const char *data = (const char *)lua_touserdata(L, 2);
+  size_t len = (size_t)lua_tointeger(L, 3);
+  lua_State *T = lua_newthread(L);
+  lua_getglobal(L, entry);
+  lua_pushlstring(L, data, len);
+  lua_xmove(L, T, 2);
+  lua_pushvalue(L, -1);
+  lua_pushinteger(L, luaL_ref(L, LUA_REGISTRYINDEX));
+  return 2;
+}
+
+/* Starts a task: a coroutine that will call global `entry` with one string.
+ * Returns the thread (resume it with den_resume and nargs 1) or NULL. */
+DEN_API lua_State *den_task(lua_State *L, const char *entry, const char *data, size_t len, int *ref) {
+  if (!lua_checkstack(L, 4)) return NULL;
+  lua_pushcfunction(L, new_task);
+  lua_pushlightuserdata(L, (void *)entry);
+  lua_pushlightuserdata(L, (void *)data);
+  lua_pushinteger(L, (lua_Integer)len);
+  if (lua_pcall(L, 3, 2, 0) != LUA_OK) {
+    lua_pop(L, 1);
+    return NULL;
+  }
+  lua_State *T = lua_tothread(L, -2);
+  *ref = (int)lua_tointeger(L, -1);
+  lua_pop(L, 2);
+  return T;
+}
+
+/* Resumes a task. With data != NULL it first passes data as the reply to the
+ * last yield. The thread's budget is refilled on each resume. */
+DEN_API int den_resume(lua_State *L, lua_State *T, const char *data, size_t len, long long budget, int *nresults) {
+  int nargs = 1; /* first resume: the payload is already on T's stack */
+  if (data) {
+    int status = protected_push(L, data, len);
+    if (status != LUA_OK) {
+      lua_settop(T, 0); /* no stale value is read as the error message */
+      return status;
+    }
+    lua_settop(T, 0);
+    lua_xmove(L, T, 1);
+  }
+  den_set_budget(T, budget);
+  return lua_resume(T, L, nargs, nresults);
+}
+
+/* Drops the registry anchor of a finished task so the GC can free it. */
+DEN_API void den_release(lua_State *L, int ref) { luaL_unref(L, LUA_REGISTRYINDEX, ref); }

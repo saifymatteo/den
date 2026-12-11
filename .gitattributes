@@ -1,0 +1,3 @@
+# Lua sources are embedded byte for byte; keep LF on every platform.
+* text=auto eol=lf
+vendor/** -diff linguist-vendored
