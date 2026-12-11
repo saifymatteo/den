@@ -47,4 +47,20 @@ void main() {
     expect(result['is_error'], false);
     expect(result['content'], 'line 2\n[lines 2-2 of 3; use offset 3 to continue]');
   });
+
+  test('den -p --meter prints the final meter to stderr after the answer', () async {
+    final h = Harness.create()
+      ..script([
+        {
+          'text': 'Hello.',
+          'usage': {'input': 1200, 'output': 34},
+        },
+      ]);
+
+    final (code, out, err) = await h.cli(['--provider', 'echo', '--meter', '-p', 'hi']);
+
+    expect(code, 0);
+    expect(out, 'Hello.\n');
+    expect(err, 'meter: 1234 / 200000 tokens\n');
+  });
 }

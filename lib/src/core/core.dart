@@ -5,6 +5,7 @@ import '../lua/host.dart';
 import 'event_log.dart';
 import 'extensions.dart';
 import 'history.dart';
+import 'meter.dart';
 
 const systemPrompt =
     '''You are an agent working in a project directory. Use the tools to inspect and change it. Decide the workflow yourself. Be brief.''';
@@ -39,9 +40,11 @@ class CoreOptions {
 /// protocol. Clients send messages with [send] and read [messages].
 ///
 /// Client to core: `{type: prompt, text}`.
-/// Core to client: `session` {id, log, provider, warnings}, `text_delta` {text},
+/// Core to client: `session` {id, log, provider, status, warnings},
+/// `status` {id, text} (text null removes the item), `text_delta` {text},
 /// `tool_call` {id, name, input}, `tool_result` {id, content, is_error},
-/// `turn_end` {text}, `error` {message}.
+/// `meter` {used, limit} after each provider reply, `turn_end` {text},
+/// `error` {message}.
 class Core {
   final CoreOptions options;
   final EventLog log;
@@ -49,6 +52,9 @@ class Core {
   final Provider provider;
   final _out = StreamController<Map<String, Object?>>.broadcast();
   Future<void> _queue = Future.value();
+
+  /// Status items by id, as set with `den.ui.status`.
+  final _status = <String, String>{};
 
   /// Collects the events of the provider call that is running.
   void Function(Map<String, Object?> event)? _emit;
@@ -116,6 +122,7 @@ class Core {
     'id': log.sessionId,
     'log': log.file.path,
     'provider': provider.name,
+    'status': Map.of(_status),
     'warnings': log.warnings,
   };
 
@@ -135,6 +142,7 @@ class Core {
         final reply = await _ask([systemPrompt, ...context.whereType<String>()].join('\n\n'));
         text = reply.text;
         log.append(EntryType.assistant, {'text': reply.text, 'stop_reason': reply.stopReason, 'usage': reply.usage});
+        _out.add({'type': 'meter', ...meter(log.entries, provider.contextWindow)});
         if (reply.toolCalls.isEmpty) break;
         for (final call in reply.toolCalls) {
           await _runTool(call);
@@ -249,8 +257,28 @@ class Core {
         } on FileSystemException catch (e) {
           throw HostError('den.fs.read: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
         }
+      case 'fs.write':
+        final path = args['path'];
+        final content = args['content'];
+        if (path is! String) throw HostError('den.fs.write: path must be a string');
+        if (content is! String) throw HostError('den.fs.write: content must be a string');
+        final file = File(_resolve(path));
+        try {
+          await file.parent.create(recursive: true);
+          await file.writeAsString(content, flush: true);
+          return null;
+        } on FileSystemException catch (e) {
+          throw HostError('den.fs.write: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
+        }
       case 'env':
         return options.env[args['name']];
+      case 'ui.status':
+        final (id, text) = (args['id'], args['text']);
+        if (id is! String) throw HostError('den.ui.status: id must be a string');
+        if (text is! String?) throw HostError('den.ui.status: text must be a string or nil');
+        text == null ? _status.remove(id) : _status[id] = text;
+        _out.add({'type': 'status', 'id': id, 'text': text});
+        return null;
       default:
         throw HostError('unknown host function $op');
     }
@@ -266,8 +294,8 @@ class _Reply {
   String? stopReason;
 }
 
-/// Host functions each capability grants. `register` and `emit` need none.
-const _capabilityOf = {'fs.read': 'fs', 'env': 'env'};
+/// Host functions each capability grants. `register`, `emit` and `ui.status` need none.
+const _capabilityOf = {'fs.read': 'fs', 'fs.write': 'fs', 'env': 'env'};
 
 bool _granted(Manifest manifest, String op) {
   final needed = _capabilityOf[op];
