@@ -1,0 +1,213 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
+import 'dart:io';
+
+import '../lua/host.dart';
+
+/// Processes that extensions start with `den.proc.spawn`. Output arrives as
+/// events that Lua takes one at a time with `read`: `{stream = "stdout" |
+/// "stderr", data}`, then one `{exit, killed, timed_out}`, which every later
+/// `read` repeats. stdin stays writable while output streams.
+class Processes {
+  final _procs = <int, _Proc>{};
+  var _next = 0;
+
+  /// Ids of the processes started while a turn runs; a cancel kills them.
+  Set<int>? turn;
+
+  /// Serves a `proc.*` host op for [owner]. [cwd] resolves relative paths.
+  Future<Object?> serve(Object owner, String op, Map<String, Object?> args, String cwd) async {
+    if (op == 'proc.spawn') return _spawn(owner, args, cwd);
+    if (op == 'proc.which') return _which('${args['cmd']}', Platform.environment);
+    final id = args['id'];
+    final proc = _procs[id];
+    if (proc == null || proc.owner != owner) throw HostError('den.proc: no process $id');
+    switch (op) {
+      case 'proc.read':
+        return proc.read();
+      case 'proc.write':
+        final data = args['data'];
+        if (data is! String) throw HostError('den.proc: write needs a string');
+        await proc.write(data);
+        return null;
+      case 'proc.close_stdin':
+        await proc.process.stdin.close().catchError((_) {});
+        return null;
+      case 'proc.kill':
+        await proc.kill();
+        return null;
+      case 'proc.wait':
+        return proc.done.future;
+      default:
+        throw HostError('unknown host function $op');
+    }
+  }
+
+  /// Kills the processes in [ids], or all processes, with their children.
+  Future<void> kill([Iterable<int>? ids]) =>
+      Future.wait([for (final id in (ids ?? _procs.keys).toList()) ?_procs[id]?.kill()]);
+
+  Future<Map<String, Object?>> _spawn(Object owner, Map<String, Object?> args, String cwd) async {
+    final cmd = args['cmd'];
+    if (cmd is! String || cmd.isEmpty) throw HostError('den.proc.spawn: cmd is required');
+    final argv = [for (final a in args['args'] as List? ?? const []) '$a'];
+    final dir = args['cwd'] is String ? _resolve(args['cwd'] as String, cwd) : cwd;
+    final env = _environment(args['env']);
+    final timeout = args['timeout'];
+    final Process process;
+    try {
+      process = await Process.start(
+        // Windows itself searches its system directory before PATH, where
+        // `bash.exe` is WSL, so den searches PATH first.
+        Platform.isWindows ? _which(cmd, env) ?? cmd : cmd,
+        argv,
+        workingDirectory: dir,
+        environment: env,
+        includeParentEnvironment: false,
+      );
+    } on ProcessException catch (e) {
+      throw HostError('den.proc.spawn: cannot start $cmd: ${e.message}');
+    }
+    final id = ++_next;
+    _procs[id] = _Proc(
+      owner,
+      process,
+      lines: args['lines'] == true,
+      timeout: timeout is num ? Duration(milliseconds: timeout.toInt()) : null,
+    );
+    turn?.add(id);
+    unawaited(_procs[id]!.done.future.then((_) => _procs.remove(id)));
+    return {'id': id, 'pid': process.pid};
+  }
+}
+
+/// The parent environment with [overrides] applied; a null value
+/// (`den.json.null` in Lua) removes a variable.
+Map<String, String> _environment(Object? overrides) {
+  final env = Map.of(Platform.environment);
+  if (overrides is! Map) return env;
+  for (final MapEntry(:key, :value) in overrides.entries) {
+    // Windows compares names without case.
+    if (Platform.isWindows) env.removeWhere((k, _) => k.toUpperCase() == '$key'.toUpperCase());
+    env.remove(key);
+    if (value != null) env['$key'] = '$value';
+  }
+  return env;
+}
+
+/// The full path of [cmd] on PATH (with PATHEXT on Windows), or null.
+String? _which(String cmd, Map<String, String> env) {
+  if (cmd.contains(RegExp(r'[\\/]'))) return File(cmd).existsSync() ? cmd : null;
+  // Windows compares names without case.
+  String? get(String name) => env.entries.where((e) => e.key.toUpperCase() == name).firstOrNull?.value;
+  final windows = Platform.isWindows;
+  final exts = windows ? (get('PATHEXT') ?? '.COM;.EXE;.BAT;.CMD').split(';') : [''];
+  for (final dir in (get('PATH') ?? '').split(windows ? ';' : ':').where((d) => d.isNotEmpty)) {
+    for (final ext in exts) {
+      final path = '$dir${Platform.pathSeparator}$cmd$ext';
+      if (File(path).existsSync()) return path;
+    }
+  }
+  return null;
+}
+
+String _resolve(String path, String cwd) => File(path).isAbsolute ? path : '$cwd${Platform.pathSeparator}$path';
+
+/// Time the output pipes may stay open after the process exited (a background
+/// child can hold them). Output after that is dropped.
+const _drainGrace = Duration(milliseconds: 500);
+
+class _Proc {
+  final Object owner;
+  final Process process;
+  final _events = Queue<Map<String, Object?>>();
+  final done = Completer<Map<String, Object?>>();
+  Completer<void>? _wake;
+  Timer? _timer;
+  var _killed = false;
+  var _timedOut = false;
+
+  _Proc(this.owner, this.process, {required bool lines, Duration? timeout}) {
+    // A write to a process that exited fails asynchronously; write() reports it.
+    process.stdin.done.catchError((_) {});
+    if (timeout != null) {
+      _timer = Timer(timeout, () {
+        _timedOut = true;
+        kill();
+      });
+    }
+    final out = _pipe('stdout', process.stdout, lines);
+    final err = _pipe('stderr', process.stderr, lines);
+    process.exitCode.then((code) async {
+      _timer?.cancel();
+      await Future.wait([out, err]).timeout(_drainGrace, onTimeout: () => []);
+      final exit = {'exit': code, 'killed': _killed, 'timed_out': _timedOut};
+      _push(exit);
+      done.complete(exit);
+    });
+  }
+
+  Future<void> _pipe(String name, Stream<List<int>> bytes, bool lines) {
+    final closed = Completer<void>();
+    var text = bytes.transform(const Utf8Decoder(allowMalformed: true));
+    if (lines) text = text.transform(const LineSplitter());
+    text.listen((data) => _push({'stream': name, 'data': data}), onDone: closed.complete);
+    return closed.future;
+  }
+
+  void _push(Map<String, Object?> event) {
+    if (done.isCompleted) return;
+    _events.add(event);
+    _wake?.complete();
+    _wake = null;
+  }
+
+  /// The next event; waits for one.
+  Future<Map<String, Object?>> read() async {
+    if (_events.isEmpty) {
+      if (done.isCompleted) return done.future;
+      await (_wake ??= Completer<void>()).future;
+    }
+    return _events.removeFirst();
+  }
+
+  Future<void> write(String data) async {
+    try {
+      process.stdin.add(utf8.encode(data));
+      await process.stdin.flush();
+    } catch (e) {
+      throw HostError('den.proc: cannot write to stdin: $e');
+    }
+  }
+
+  Future<void> kill() async {
+    if (done.isCompleted) return;
+    _killed = true;
+    await _killTree(process.pid);
+    await done.future;
+  }
+}
+
+/// Kills [pid] and all its descendants.
+Future<void> _killTree(int pid) async {
+  if (Platform.isWindows) {
+    await Process.run('taskkill', ['/F', '/T', '/PID', '$pid']);
+    return;
+  }
+  final children = <int, List<int>>{};
+  final ps = await Process.run('ps', ['-A', '-o', 'pid=,ppid=']);
+  for (final line in '${ps.stdout}'.split('\n')) {
+    final fields = line.trim().split(RegExp(r'\s+')).map(int.tryParse).toList();
+    if (fields.length == 2 && fields[0] != null && fields[1] != null) {
+      children.putIfAbsent(fields[1]!, () => []).add(fields[0]!);
+    }
+  }
+  final tree = [pid];
+  for (var i = 0; i < tree.length; i++) {
+    tree.addAll(children[tree[i]] ?? const []);
+  }
+  for (final p in tree) {
+    Process.killPid(p, ProcessSignal.sigkill);
+  }
+}

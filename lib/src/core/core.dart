@@ -5,6 +5,7 @@ import '../lua/host.dart';
 import 'event_log.dart';
 import 'extensions.dart';
 import 'history.dart';
+import 'proc.dart';
 
 const systemPrompt =
     '''You are an agent working in a project directory. Use the tools to inspect and change it. Decide the workflow yourself. Be brief.''';
@@ -34,9 +35,11 @@ class CoreOptions {
 /// The core: runs the agent loop and talks to clients through the client
 /// protocol. Clients send messages with [send] and read [messages].
 ///
-/// Client to core: `{type: prompt, text}`.
+/// Client to core: `{type: prompt, text}`, `{type: cancel}` (stops the running
+/// turn and kills its processes).
 /// Core to client: `session` {id, log, provider}, `text_delta` {text},
-/// `tool_call` {id, name, input}, `tool_result` {id, content, is_error},
+/// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
+/// a running tool), `tool_result` {id, content, is_error},
 /// `turn_end` {text}, `error` {message}.
 class Core {
   final CoreOptions options;
@@ -44,20 +47,27 @@ class Core {
   final Registry registry;
   final Provider provider;
   final _out = StreamController<Map<String, Object?>>.broadcast();
+  final Processes _procs;
   Future<void> _queue = Future.value();
+  var _cancelled = false;
 
   /// Collects the events of the provider call that is running.
   void Function(Map<String, Object?> event)? _emit;
 
-  Core._(this.options, this.log, this.registry, this.provider);
+  Core._(this.options, this.log, this.registry, this.provider, this._procs);
 
   /// Loads the bundled and extra extensions, selects the provider and opens a
   /// new session. Throws [StateError] when the provider is missing.
   static Future<Core> start(CoreOptions options) async {
     final registry = Registry();
     late Core core;
-    Future<Object?> host(LuaExtension ext, String op, Map<String, Object?> args) =>
-        core._serveHost(ext, op, args, registry);
+    final procs = Processes();
+    // `platform` and `proc.*` also serve extensions while they load, before the core exists.
+    Future<Object?> host(LuaExtension ext, String op, Map<String, Object?> args) async => switch (op) {
+      'platform' => Platform.operatingSystem,
+      _ when op.startsWith('proc.') => procs.serve(ext, op, args, options.cwd),
+      _ => core._serveHost(ext, op, args, registry),
+    };
 
     final sources = [...ExtensionSource.bundled(), ...options.extensionDirs.map(ExtensionSource.fromDir)];
     final manifests = <LuaExtension, Manifest>{};
@@ -76,8 +86,9 @@ class Core {
       if (provider == null) {
         throw StateError('unknown provider "$name"; known: ${registry.providers.keys.join(', ')}');
       }
-      core = Core._(options, EventLog.create(options.dataDir), registry, provider);
+      core = Core._(options, EventLog.create(options.dataDir), registry, provider, procs);
     } catch (_) {
+      await procs.kill();
       registry.close();
       rethrow;
     }
@@ -94,6 +105,11 @@ class Core {
     switch (message['type']) {
       case 'prompt':
         _queue = _queue.then((_) => _turn(message['text'] as String));
+      case 'cancel':
+        final running = _procs.turn;
+        if (running == null) return;
+        _cancelled = true;
+        _procs.kill(running);
       default:
         _error('unknown client message ${message['type']}');
     }
@@ -109,12 +125,15 @@ class Core {
 
   Future<void> close() async {
     await _queue;
+    await _procs.kill();
     log.close();
     registry.close();
     await _out.close();
   }
 
   Future<void> _turn(String prompt) async {
+    _cancelled = false;
+    _procs.turn = {};
     try {
       log.append(EntryType.user, {'text': prompt});
       final context = await _fire('before_turn', {'prompt': prompt});
@@ -123,16 +142,21 @@ class Core {
         final reply = await _ask([systemPrompt, ...context.whereType<String>()].join('\n\n'));
         text = reply.text;
         log.append(EntryType.assistant, {'text': reply.text, 'stop_reason': reply.stopReason, 'usage': reply.usage});
-        if (reply.toolCalls.isEmpty) break;
+        if (reply.toolCalls.isEmpty || _cancelled) break;
         for (final call in reply.toolCalls) {
+          if (_cancelled) break;
           await _runTool(call);
         }
+        if (_cancelled) break;
       }
+      if (_cancelled) _error('cancelled');
       await _fire('stop', {'text': text});
       _out.add({'type': 'turn_end', 'text': text});
     } catch (e) {
       _error('$e');
       _out.add({'type': 'turn_end', 'text': null});
+    } finally {
+      _procs.turn = null;
     }
   }
 
@@ -185,7 +209,7 @@ class Core {
       result = {'content': 'unknown tool "${call['name']}"', 'is_error': true};
     } else {
       try {
-        result = _toolResult(await tool.run.call([call['input']]));
+        result = _toolResult(await tool.run.call([call['input'], call['id']]));
       } on LuaError catch (e) {
         result = {'content': e.message, 'is_error': true};
       }
@@ -239,6 +263,9 @@ class Core {
         }
       case 'env':
         return options.env[args['name']];
+      case 'tool.output':
+        _out.add({'type': 'tool_output', 'id': args['id'], 'text': '${args['text'] ?? ''}'});
+        return null;
       default:
         throw HostError('unknown host function $op');
     }
@@ -254,13 +281,16 @@ class _Reply {
   String? stopReason;
 }
 
-/// Host functions each capability grants. `register` and `emit` need none.
+/// Host functions each capability grants. `register`, `emit`, `platform` and
+/// `tool.output` need none.
 const _capabilityOf = {'fs.read': 'fs', 'env': 'env'};
 
+String? _capability(String op) => op.startsWith('proc.') ? 'proc' : _capabilityOf[op];
+
 bool _granted(Manifest manifest, String op) {
-  final needed = _capabilityOf[op];
+  final needed = _capability(op);
   return needed == null || manifest.capabilities.contains(needed);
 }
 
 Future<Object?> _denied(LuaExtension ext, String op) =>
-    Future.error(HostError('${ext.name}: $op needs the "${_capabilityOf[op]}" capability'));
+    Future.error(HostError('${ext.name}: $op needs the "${_capability(op)}" capability'));
