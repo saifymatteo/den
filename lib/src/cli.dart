@@ -3,12 +3,15 @@ import 'dart:io';
 import 'package:args/args.dart';
 
 import 'core/core.dart';
+import 'core/event_log.dart';
 
 final _parser = ArgParser()
   ..addOption('print', abbr: 'p', help: 'Run one prompt headless and print the final answer.')
   ..addOption('provider', help: 'Provider extension to use.', defaultsTo: Platform.environment['DEN_PROVIDER'])
   ..addOption('cwd', help: 'Working directory of the session.')
   ..addOption('data-dir', help: 'Where den keeps sessions. Default: ~/.den')
+  ..addOption('resume', abbr: 'r', help: 'Continue the session with this id or log file.')
+  ..addFlag('continue', abbr: 'c', negatable: false, help: 'Continue the latest session of the working directory.')
   ..addFlag('meter', negatable: false, help: 'With -p: print the final meter to stderr.')
   ..addMultiOption('extension', abbr: 'e', help: 'Load an extra extension from this directory.')
   ..addFlag('help', abbr: 'h', negatable: false);
@@ -34,13 +37,29 @@ Future<int> runCli(List<String> args, {Map<String, String>? env, StringSink? out
     return 64;
   }
 
+  final dataDir = opts.option('data-dir') ?? _defaultDataDir(env ?? Platform.environment);
+  final cwd = opts.option('cwd') ?? Directory.current.path;
+  var resume = opts.option('resume');
+  if (opts.flag('continue')) {
+    if (resume != null) {
+      err.writeln('den: use --resume or --continue, not both');
+      return 64;
+    }
+    resume = EventLog.latest(dataDir, cwd);
+    if (resume == null) {
+      err.writeln('den: no session to continue in $cwd');
+      return 1;
+    }
+  }
+
   final Core core;
   try {
     core = await Core.start(
       CoreOptions(
-        dataDir: opts.option('data-dir') ?? _defaultDataDir(env ?? Platform.environment),
-        cwd: opts.option('cwd') ?? Directory.current.path,
+        dataDir: dataDir,
+        cwd: cwd,
         provider: opts.option('provider'),
+        resume: resume,
         extensionDirs: opts.multiOption('extension'),
         env: env,
       ),
@@ -58,6 +77,9 @@ Future<int> runCli(List<String> args, {Map<String, String>? env, StringSink? out
 /// Headless client: sends one prompt, prints errors to [err] and the final
 /// answer to [out]. With [showMeter], prints the last meter to [err].
 Future<int> _headless(Core core, String prompt, StringSink out, StringSink err, {bool showMeter = false}) async {
+  for (final warning in core.log.warnings) {
+    err.writeln('den: warning: $warning');
+  }
   var failed = false;
   String? answer;
   Map<String, Object?>? meter;
