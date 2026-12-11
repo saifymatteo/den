@@ -2,6 +2,9 @@
 -- list of replies; model call N plays reply N, where N counts the assistant
 -- messages already in the history (so a resumed session continues the script).
 -- Reply: {text = "...", tool_calls = {{id, name, input}}, usage = {...}, stop = "..."}.
+-- A summary request (purpose "compact") does not use the script. Its answer is
+-- "[echo: R replies] Summary of N messages.", and R counts the summarized replies, so
+-- the script continues at the right reply after a compaction.
 
 local function script()
   local path = den.env("DEN_ECHO_SCRIPT")
@@ -13,10 +16,18 @@ den.provider({
   name = "echo",
   context_window = 200000,
   stream = function(request, emit)
-    local n = 1
+    local replies = 0
     for _, message in ipairs(request.messages) do
-      if message.role == "assistant" then n = n + 1 end
+      if message.role == "assistant" then replies = replies + 1 end
+      for _, block in ipairs(message.content) do
+        replies = replies + tonumber((block.text or ""):match("%[echo: (%d+) replies%]") or 0)
+      end
     end
+    if request.purpose == "compact" then
+      emit({ type = "text", text = "[echo: " .. replies .. " replies] Summary of " .. #request.messages .. " messages." })
+      return
+    end
+    local n = replies + 1
     local reply = script()[n]
     if not reply then error("echo: the script has no reply " .. n, 0) end
     -- Stream the text word by word so clients see deltas.
