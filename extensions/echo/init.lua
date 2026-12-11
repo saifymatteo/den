@@ -1,0 +1,31 @@
+-- Scripted fake provider for tests. DEN_ECHO_SCRIPT names a JSON file with a
+-- list of replies; model call N plays reply N, where N counts the assistant
+-- messages already in the history (so a resumed session continues the script).
+-- Reply: {text = "...", tool_calls = {{id, name, input}}, usage = {...}, stop = "..."}.
+
+local function script()
+  local path = den.env("DEN_ECHO_SCRIPT")
+  if not path then error("echo: set DEN_ECHO_SCRIPT to a JSON file of replies", 0) end
+  return den.json.decode(den.fs.read(path))
+end
+
+den.provider({
+  name = "echo",
+  context_window = 200000,
+  stream = function(request, emit)
+    local n = 1
+    for _, message in ipairs(request.messages) do
+      if message.role == "assistant" then n = n + 1 end
+    end
+    local reply = script()[n]
+    if not reply then error("echo: the script has no reply " .. n, 0) end
+    -- Stream the text word by word so clients see deltas.
+    for chunk in (reply.text or ""):gmatch("%S+%s*") do emit({ type = "text", text = chunk }) end
+    for _, call in ipairs(reply.tool_calls or {}) do
+      emit({ type = "tool_call", id = call.id, name = call.name, input = call.input })
+    end
+    emit({ type = "usage", input = reply.usage and reply.usage.input or 0,
+      output = reply.usage and reply.usage.output or 0 })
+    emit({ type = "stop", reason = reply.stop or (reply.tool_calls and "tool_use" or "end_turn") })
+  end,
+})

@@ -1,0 +1,62 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:den/den.dart';
+import 'package:test/test.dart';
+
+/// A temporary den setup: data dir, working dir and an echo script.
+class Harness {
+  final Directory root;
+  Harness._(this.root);
+
+  static Harness create() {
+    final root = Directory.systemTemp.createTempSync('den_test_');
+    addTearDown(() => root.deleteSync(recursive: true));
+    Directory('${root.path}/data').createSync();
+    Directory('${root.path}/work').createSync();
+    return Harness._(root);
+  }
+
+  String get dataDir => '${root.path}/data';
+  String get workDir => '${root.path}/work';
+  String get scriptPath => '${root.path}/script.json';
+
+  /// Writes the replies the echo provider plays back, one per model call.
+  void script(List<Map<String, Object?>> replies) => File(scriptPath).writeAsStringSync(jsonEncode(replies));
+
+  /// Writes a file in the working directory.
+  void file(String name, String content) => File('$workDir/$name').writeAsStringSync(content);
+
+  /// Writes an extra extension and returns its directory.
+  String extension(String name, String source, {List<String> capabilities = const []}) {
+    final dir = Directory('${root.path}/ext/$name')..createSync(recursive: true);
+    File('${dir.path}/extension.json').writeAsStringSync(jsonEncode({'name': name, 'capabilities': capabilities}));
+    File('${dir.path}/init.lua').writeAsStringSync(source);
+    return dir.path;
+  }
+
+  Map<String, String> get env => {'DEN_ECHO_SCRIPT': scriptPath};
+
+  /// Runs the CLI in process and returns (exit code, stdout, stderr).
+  Future<(int, String, String)> cli(List<String> args) async {
+    final out = StringBuffer();
+    final err = StringBuffer();
+    final code = await runCli(['--data-dir', dataDir, '--cwd', workDir, ...args], env: env, out: out, err: err);
+    return (code, out.toString(), err.toString());
+  }
+
+  Future<Core> core({List<String> extensions = const []}) async {
+    final core = await Core.start(
+      CoreOptions(dataDir: dataDir, cwd: workDir, provider: 'echo', extensionDirs: extensions, env: env),
+    );
+    addTearDown(core.close);
+    return core;
+  }
+
+  /// The single session log in the data dir.
+  File get logFile => Directory('$dataDir/sessions').listSync().whereType<File>().single;
+
+  List<Map<String, Object?>> get entries => [
+    for (final line in logFile.readAsLinesSync()) jsonDecode(line) as Map<String, Object?>,
+  ];
+}

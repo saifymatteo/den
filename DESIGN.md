@@ -2,7 +2,7 @@
 
 `den` is a minimal agent harness: a room where an agent works. The core supplies the room. Extensions supply everything the agent uses in it.
 
-Status: design only. No code exists yet. Milestone 0 (the Lua spike) is the next step.
+Status: milestone 0 passed. Milestone 1 is in progress.
 
 ## Why den exists
 
@@ -59,7 +59,7 @@ Both transports use the same extension API.
 | `den.ui.message(...)` | `registerMessageRenderer` | 5 |
 | `den.key(...)` | `registerShortcut` | 9 |
 
-- Events: `session_start`, `before_turn`, `tool_call`, `tool_result`, `compact`.
+- Events: `session_start`, `before_turn`, `tool_call`, `tool_result`, `compact`, `stop` (the agent stops; for example retain to memory).
 - Host functions: `den.proc` (start a process, stream its output), `den.fs`, `den.http`.
 - Each extension declares the capabilities it needs. The core grants nothing else.
 - Custom TUI overlays are out of version 1.

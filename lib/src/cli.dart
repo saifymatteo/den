@@ -1,0 +1,83 @@
+import 'dart:io';
+
+import 'package:args/args.dart';
+
+import 'core/core.dart';
+
+final _parser = ArgParser()
+  ..addOption('print', abbr: 'p', help: 'Run one prompt headless and print the final answer.')
+  ..addOption('provider', help: 'Provider extension to use.', defaultsTo: Platform.environment['DEN_PROVIDER'])
+  ..addOption('cwd', help: 'Working directory of the session.')
+  ..addOption('data-dir', help: 'Where den keeps sessions. Default: ~/.den')
+  ..addMultiOption('extension', abbr: 'e', help: 'Load an extra extension from this directory.')
+  ..addFlag('help', abbr: 'h', negatable: false);
+
+/// Runs den with [args]. Returns the exit code.
+Future<int> runCli(List<String> args, {Map<String, String>? env, StringSink? out, StringSink? err}) async {
+  out ??= stdout;
+  err ??= stderr;
+  final ArgResults opts;
+  try {
+    opts = _parser.parse(args);
+  } on FormatException catch (e) {
+    err.writeln('den: ${e.message}\n${_parser.usage}');
+    return 64;
+  }
+  if (opts.flag('help')) {
+    out.writeln('Usage: den -p "<prompt>" --provider <name>\n${_parser.usage}');
+    return 0;
+  }
+  final prompt = opts.option('print');
+  if (prompt == null) {
+    err.writeln('den: the TUI does not exist yet; use -p "<prompt>"');
+    return 64;
+  }
+
+  final Core core;
+  try {
+    core = await Core.start(
+      CoreOptions(
+        dataDir: opts.option('data-dir') ?? _defaultDataDir(env ?? Platform.environment),
+        cwd: opts.option('cwd') ?? Directory.current.path,
+        provider: opts.option('provider'),
+        extensionDirs: opts.multiOption('extension'),
+        env: env,
+      ),
+    );
+  } on StateError catch (e) {
+    err.writeln('den: ${e.message}');
+    return 1;
+  } catch (e) {
+    err.writeln('den: $e');
+    return 1;
+  }
+  return _headless(core, prompt, out, err);
+}
+
+/// Headless client: sends one prompt, prints errors to [err] and the final
+/// answer to [out].
+Future<int> _headless(Core core, String prompt, StringSink out, StringSink err) async {
+  var failed = false;
+  String? answer;
+  final done = core.messages.firstWhere((m) {
+    switch (m['type']) {
+      case 'error':
+        failed = true;
+        err.writeln('den: ${m['message']}');
+      case 'turn_end':
+        answer = m['text'] as String?;
+        return true;
+    }
+    return false;
+  });
+  core.send({'type': 'prompt', 'text': prompt});
+  await done;
+  await core.close();
+  if (answer != null) out.writeln(answer);
+  return failed || answer == null ? 1 : 0;
+}
+
+String _defaultDataDir(Map<String, String> env) {
+  final home = env['HOME'] ?? env['USERPROFILE'] ?? '.';
+  return '$home${Platform.pathSeparator}.den';
+}
