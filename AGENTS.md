@@ -19,6 +19,7 @@ Platforms: Linux and macOS are first class. Windows must keep working. Code that
 ## Commands
 
 - Test: `dart test` (CI also runs `dart format --set-exit-if-changed .` and `dart analyze --fatal-infos`).
+- Test on macOS: `bash tool/mac-test.sh` runs `dart test` over SSH on `$DEN_MAC_HOST` (default `mac`); CI has no macOS while the repo is private.
 - Build: `dart build cli -t bin/den.dart`; the binary is in `build/cli/<os>_<arch>/bundle/bin/`.
 - Try: `DEN_ECHO_SCRIPT=script.json den --provider echo -p "hi"`, where `script.json` is `[{"text": "Hello."}]`.
 
