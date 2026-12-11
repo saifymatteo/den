@@ -1,0 +1,104 @@
+import 'dart:convert';
+import 'dart:io';
+
+import '../bundled.g.dart' show bundledExtensions;
+import '../lua/host.dart';
+
+/// What an extension declares in `extension.json`.
+class Manifest {
+  final String name;
+
+  /// Host function groups the extension may use: `fs`, `env`.
+  final Set<String> capabilities;
+
+  Manifest(this.name, this.capabilities);
+
+  factory Manifest.fromJson(Map<String, Object?> json) =>
+      Manifest(json['name'] as String, {...(json['capabilities'] as List? ?? []).cast<String>()});
+}
+
+/// The source of one extension: manifest plus `init.lua`.
+class ExtensionSource {
+  final Manifest manifest;
+  final String source;
+  ExtensionSource(this.manifest, this.source);
+
+  /// Reads `<dir>/extension.json` and `<dir>/init.lua`.
+  factory ExtensionSource.fromDir(String dir) {
+    final manifest = jsonDecode(File('$dir/extension.json').readAsStringSync()) as Map<String, Object?>;
+    return ExtensionSource(Manifest.fromJson(manifest), File('$dir/init.lua').readAsStringSync());
+  }
+
+  static List<ExtensionSource> bundled() => [
+    for (final MapEntry(key: manifest, value: source) in bundledExtensions.entries)
+      ExtensionSource(Manifest.fromJson(jsonDecode(manifest) as Map<String, Object?>), source),
+  ];
+}
+
+/// A Lua function registered by an extension.
+class Handler {
+  final LuaExtension extension;
+  final int id;
+  Handler(this.extension, this.id);
+
+  Future<Object?> call(List<Object?> args) => extension.call(id, args);
+}
+
+class Tool {
+  final String name;
+  final String description;
+  final Object? parameters;
+  final Handler run;
+  Tool(this.name, this.description, this.parameters, this.run);
+
+  Map<String, Object?> get schema => {'name': name, 'description': description, 'parameters': parameters};
+}
+
+class Provider {
+  final String name;
+  final int contextWindow;
+  final Handler stream;
+  Provider(this.name, this.contextWindow, this.stream);
+}
+
+/// Events an extension can handle with `den.on`.
+const events = {'session_start', 'before_turn', 'tool_call', 'tool_result', 'stop'};
+
+/// Everything the loaded extensions registered.
+class Registry {
+  final tools = <String, Tool>{};
+  final providers = <String, Provider>{};
+  final handlers = <String, List<Handler>>{};
+  final List<LuaExtension> _loaded = [];
+
+  /// Serves the `register` host request of [ext].
+  void register(LuaExtension ext, Map<String, Object?> args) {
+    final handler = Handler(ext, args['handler'] as int);
+    final name = args['name'] as String?;
+    switch (args['kind']) {
+      case 'tool':
+        if (name == null || name.isEmpty) throw HostError('den.tool: name is required');
+        if (tools.containsKey(name)) throw HostError('den.tool: tool "$name" already exists');
+        tools[name] = Tool(name, args['description'] as String? ?? '', args['parameters'], handler);
+      case 'provider':
+        if (name == null || name.isEmpty) throw HostError('den.provider: name is required');
+        if (providers.containsKey(name)) throw HostError('den.provider: provider "$name" already exists');
+        providers[name] = Provider(name, (args['context_window'] as num? ?? 0).toInt(), handler);
+      case 'event':
+        final event = args['event'] as String;
+        if (!events.contains(event)) throw HostError('den.on: unknown event "$event"');
+        handlers.putIfAbsent(event, () => []).add(handler);
+      default:
+        throw HostError('unknown registration ${args['kind']}');
+    }
+  }
+
+  void track(LuaExtension ext) => _loaded.add(ext);
+
+  void close() {
+    for (final ext in _loaded) {
+      ext.close();
+    }
+    _loaded.clear();
+  }
+}

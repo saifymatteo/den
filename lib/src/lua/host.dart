@@ -1,0 +1,139 @@
+import 'dart:convert';
+import 'dart:ffi';
+
+import 'package:ffi/ffi.dart';
+
+import '../bundled.g.dart' show prelude;
+import 'ffi.dart';
+
+/// Serves one host request that [ext] yielded (`op` plus JSON-like `args`).
+/// Throw [HostError] to raise a Lua error in the calling extension.
+typedef HostHandler = Future<Object?> Function(LuaExtension ext, String op, Map<String, Object?> args);
+
+/// An error the core returns to Lua; the extension sees it as a Lua error.
+class HostError implements Exception {
+  final String message;
+  HostError(this.message);
+  @override
+  String toString() => message;
+}
+
+/// A Lua error, a sandbox limit or a load failure inside an extension.
+class LuaError implements Exception {
+  final String message;
+  LuaError(this.message);
+  @override
+  String toString() => message;
+}
+
+const _memoryLimit = 64 * 1024 * 1024;
+const _budgetPerResume = 200 * 1000 * 1000;
+
+/// One extension in its own Lua state: memory cap, instruction budget, safe
+/// libraries, and the den prelude. Every call runs in a fresh coroutine; host
+/// functions yield a JSON request that [HostHandler] serves.
+class LuaExtension {
+  final String name;
+  final L _state;
+  final HostHandler _host;
+  bool _closed = false;
+
+  LuaExtension._(this.name, this._state, this._host);
+
+  /// Opens a state, runs the prelude, then runs the extension [source].
+  static Future<LuaExtension> load(String name, String source, HostHandler host) async {
+    final state = den_newstate(_memoryLimit);
+    if (state == nullptr) throw LuaError('$name: cannot create a Lua state');
+    final ext = LuaExtension._(name, state, host);
+    try {
+      ext._runPrelude();
+      await ext._task({'op': 'load', 'name': name, 'source': source});
+    } catch (_) {
+      ext.close();
+      rethrow;
+    }
+    return ext;
+  }
+
+  /// Calls the Lua function registered as [handler] with [args].
+  Future<Object?> call(int handler, List<Object?> args) => _task({'op': 'call', 'handler': handler, 'args': args});
+
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    den_close(_state);
+  }
+
+  void _runPrelude() {
+    using((arena) {
+      final (data, len) = _utf8(prelude, arena);
+      final status = den_dostring(_state, data, len, '=prelude'.toNativeUtf8(allocator: arena).cast());
+      if (status != luaOk) throw LuaError('$name: prelude failed: ${_stringAt(_state, -1)}');
+    });
+  }
+
+  Future<Object?> _task(Map<String, Object?> message) async {
+    if (_closed) throw LuaError('$name: extension is closed');
+    final ref = calloc<Int>();
+    final nresults = calloc<Int>();
+    final entry = '__den_entry'.toNativeUtf8();
+    final (data, len) = _utf8(jsonEncode(message), calloc);
+    L thread = nullptr;
+    try {
+      thread = den_task(_state, entry.cast(), data, len, ref);
+      if (thread == nullptr) throw LuaError('$name: out of memory');
+      var status = den_resume(_state, thread, nullptr, 0, _budgetPerResume, nresults);
+      while (status == luaYield) {
+        final request = jsonDecode(_stringAt(thread, -1) ?? '{}') as Map<String, Object?>;
+        final reply = await _serve(request);
+        if (_closed) throw LuaError('$name: extension closed while a call was running');
+        status = using((arena) {
+          final (replyData, replyLen) = _utf8(jsonEncode(reply), arena);
+          return den_resume(_state, thread, replyData, replyLen, _budgetPerResume, nresults);
+        });
+      }
+      if (status != luaOk) throw LuaError(_stringAt(thread, -1) ?? '$name: Lua error (status $status)');
+      final result = jsonDecode(_stringAt(thread, -1)!) as Map<String, Object?>;
+      if (result['error'] != null) throw LuaError(result['error'] as String);
+      return result['value'];
+    } finally {
+      if (thread != nullptr && !_closed) {
+        lua_settop(thread, 0);
+        den_release(_state, ref.value);
+      }
+      calloc
+        ..free(ref)
+        ..free(nresults)
+        ..free(entry)
+        ..free(data);
+    }
+  }
+
+  Future<Map<String, Object?>> _serve(Map<String, Object?> request) async {
+    try {
+      final args = (request['args'] as Map?)?.cast<String, Object?>() ?? {};
+      return {'value': await _host(this, request['op'] as String, args)};
+    } on HostError catch (e) {
+      return {'error': e.message};
+    }
+  }
+}
+
+(Pointer<Char>, int) _utf8(String text, Allocator allocator) {
+  final bytes = utf8.encode(text);
+  final data = allocator<Uint8>(bytes.isEmpty ? 1 : bytes.length);
+  data.asTypedList(bytes.length).setAll(0, bytes);
+  return (data.cast(), bytes.length);
+}
+
+/// Reads a string value without conversion (converting can raise a Lua error).
+String? _stringAt(L state, int index) {
+  if (lua_gettop(state) == 0 || lua_type(state, index) != 4 /* LUA_TSTRING */ ) return null;
+  final len = calloc<Size>();
+  try {
+    final data = lua_tolstring(state, index, len);
+    return utf8.decode(data.cast<Uint8>().asTypedList(len.value), allowMalformed: true);
+  } finally {
+    calloc.free(len);
+  }
+}

@@ -1,0 +1,266 @@
+import 'dart:async';
+import 'dart:io';
+
+import '../lua/host.dart';
+import 'event_log.dart';
+import 'extensions.dart';
+import 'history.dart';
+
+const systemPrompt =
+    '''You are an agent working in a project directory. Use the tools to inspect and change it. Decide the workflow yourself. Be brief.''';
+
+class CoreOptions {
+  final String dataDir;
+  final String cwd;
+
+  /// Name of the provider to use. Must be registered by an extension.
+  final String? provider;
+
+  /// Directories of extra extensions, loaded after the bundled ones.
+  final List<String> extensionDirs;
+
+  /// Environment visible to extensions through `den.env`.
+  final Map<String, String> env;
+
+  CoreOptions({
+    required this.dataDir,
+    required this.cwd,
+    this.provider,
+    this.extensionDirs = const [],
+    Map<String, String>? env,
+  }) : env = env ?? Platform.environment;
+}
+
+/// The core: runs the agent loop and talks to clients through the client
+/// protocol. Clients send messages with [send] and read [messages].
+///
+/// Client to core: `{type: prompt, text}`.
+/// Core to client: `session` {id, log, provider}, `text_delta` {text},
+/// `tool_call` {id, name, input}, `tool_result` {id, content, is_error},
+/// `turn_end` {text}, `error` {message}.
+class Core {
+  final CoreOptions options;
+  final EventLog log;
+  final Registry registry;
+  final Provider provider;
+  final _out = StreamController<Map<String, Object?>>.broadcast();
+  Future<void> _queue = Future.value();
+
+  /// Collects the events of the provider call that is running.
+  void Function(Map<String, Object?> event)? _emit;
+
+  Core._(this.options, this.log, this.registry, this.provider);
+
+  /// Loads the bundled and extra extensions, selects the provider and opens a
+  /// new session. Throws [StateError] when the provider is missing.
+  static Future<Core> start(CoreOptions options) async {
+    final registry = Registry();
+    late Core core;
+    Future<Object?> host(LuaExtension ext, String op, Map<String, Object?> args) =>
+        core._serveHost(ext, op, args, registry);
+
+    final sources = [...ExtensionSource.bundled(), ...options.extensionDirs.map(ExtensionSource.fromDir)];
+    final manifests = <LuaExtension, Manifest>{};
+    try {
+      for (final src in sources) {
+        final ext = await LuaExtension.load(src.manifest.name, src.source, (e, op, args) {
+          if (op == 'register') return Future.sync(() => registry.register(e, args));
+          return _granted(manifests[e] ?? src.manifest, op) ? host(e, op, args) : _denied(e, op);
+        });
+        manifests[ext] = src.manifest;
+        registry.track(ext);
+      }
+      final name = options.provider;
+      if (name == null) throw StateError('no provider selected; use --provider <name>');
+      final provider = registry.providers[name];
+      if (provider == null) {
+        throw StateError('unknown provider "$name"; known: ${registry.providers.keys.join(', ')}');
+      }
+      core = Core._(options, EventLog.create(options.dataDir), registry, provider);
+    } catch (_) {
+      registry.close();
+      rethrow;
+    }
+    core.log.append(EntryType.sessionStart, {'cwd': options.cwd, 'provider': core.provider.name});
+    await core._fire('session_start', {'session_id': core.log.sessionId, 'cwd': options.cwd});
+    return core;
+  }
+
+  /// Core-to-client messages. Subscribe before sending a prompt.
+  Stream<Map<String, Object?>> get messages => _out.stream;
+
+  /// Sends a client message to the core. Prompts run one after another.
+  void send(Map<String, Object?> message) {
+    switch (message['type']) {
+      case 'prompt':
+        _queue = _queue.then((_) => _turn(message['text'] as String));
+      default:
+        _error('unknown client message ${message['type']}');
+    }
+  }
+
+  /// Info a client shows at start.
+  Map<String, Object?> get info => {
+    'type': 'session',
+    'id': log.sessionId,
+    'log': log.file.path,
+    'provider': provider.name,
+  };
+
+  Future<void> close() async {
+    await _queue;
+    log.close();
+    registry.close();
+    await _out.close();
+  }
+
+  Future<void> _turn(String prompt) async {
+    try {
+      log.append(EntryType.user, {'text': prompt});
+      final context = await _fire('before_turn', {'prompt': prompt});
+      var text = '';
+      while (true) {
+        final reply = await _ask([systemPrompt, ...context.whereType<String>()].join('\n\n'));
+        text = reply.text;
+        log.append(EntryType.assistant, {'text': reply.text, 'stop_reason': reply.stopReason, 'usage': reply.usage});
+        if (reply.toolCalls.isEmpty) break;
+        for (final call in reply.toolCalls) {
+          await _runTool(call);
+        }
+      }
+      await _fire('stop', {'text': text});
+      _out.add({'type': 'turn_end', 'text': text});
+    } catch (e) {
+      _error('$e');
+      _out.add({'type': 'turn_end', 'text': null});
+    }
+  }
+
+  Future<_Reply> _ask(String system) async {
+    final reply = _Reply();
+    _emit = (event) {
+      switch (event['type']) {
+        case 'text':
+          final delta = event['text'] as String? ?? '';
+          reply.text += delta;
+          _out.add({'type': 'text_delta', 'text': delta});
+        case 'tool_call':
+          reply.toolCalls.add({
+            'id': event['id'] ?? 'call_${reply.toolCalls.length + 1}',
+            'name': event['name'],
+            'input': event['input'] ?? <String, Object?>{},
+          });
+        case 'usage':
+          reply.usage = {...event}..remove('type');
+        case 'stop':
+          reply.stopReason = event['reason'] as String?;
+        default:
+          throw HostError('emit: unknown event type ${event['type']}');
+      }
+    };
+    try {
+      await provider.stream.call([
+        {
+          'system': system,
+          'messages': deriveHistory(log.entries),
+          'tools': [for (final t in registry.tools.values) t.schema],
+        },
+      ]);
+    } on LuaError catch (e) {
+      throw LuaError('provider ${provider.name}: $e');
+    } finally {
+      _emit = null;
+    }
+    return reply;
+  }
+
+  Future<void> _runTool(Map<String, Object?> call) async {
+    log.append(EntryType.toolCall, call);
+    _out.add({'type': 'tool_call', ...call});
+    // Blocking a call (tool_call) and changing a result (tool_result) come later (#2, story 37).
+    await _fire('tool_call', call);
+    final tool = registry.tools[call['name']];
+    Map<String, Object?> result;
+    if (tool == null) {
+      result = {'content': 'unknown tool "${call['name']}"', 'is_error': true};
+    } else {
+      try {
+        result = _toolResult(await tool.run.call([call['input']]));
+      } on LuaError catch (e) {
+        result = {'content': e.message, 'is_error': true};
+      }
+    }
+    result = {'id': call['id'], ...result};
+    await _fire('tool_result', {...result, 'name': call['name']});
+    log.append(EntryType.toolResult, result);
+    _out.add({'type': 'tool_result', ...result});
+  }
+
+  Map<String, Object?> _toolResult(Object? value) => switch (value) {
+    String text => {'content': text, 'is_error': false},
+    Map map => {'content': '${map['content'] ?? ''}', 'is_error': map['is_error'] == true},
+    _ => {'content': '${value ?? ''}', 'is_error': false},
+  };
+
+  /// Runs the handlers of [event] in load order and returns their results.
+  /// A failing handler becomes an error message; the others still run.
+  Future<List<Object?>> _fire(String event, Map<String, Object?> payload) async {
+    final results = <Object?>[];
+    for (final handler in registry.handlers[event] ?? const <Handler>[]) {
+      try {
+        results.add(await handler.call([payload]));
+      } on LuaError catch (e) {
+        _error('${handler.extension.name}: $event handler failed: $e');
+      }
+    }
+    return results;
+  }
+
+  void _error(String message) {
+    log.append(EntryType.error, {'message': message});
+    _out.add({'type': 'error', 'message': message});
+  }
+
+  Future<Object?> _serveHost(LuaExtension ext, String op, Map<String, Object?> args, Registry registry) async {
+    switch (op) {
+      case 'emit':
+        final emit = _emit;
+        if (emit == null) throw HostError('emit: no provider call is running');
+        emit(args);
+        return null;
+      case 'fs.read':
+        final path = args['path'];
+        if (path is! String) throw HostError('den.fs.read: path must be a string');
+        final file = File(_resolve(path));
+        try {
+          return await file.readAsString();
+        } on FileSystemException catch (e) {
+          throw HostError('den.fs.read: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
+        }
+      case 'env':
+        return options.env[args['name']];
+      default:
+        throw HostError('unknown host function $op');
+    }
+  }
+
+  String _resolve(String path) => File(path).isAbsolute ? path : '${options.cwd}${Platform.pathSeparator}$path';
+}
+
+class _Reply {
+  String text = '';
+  final toolCalls = <Map<String, Object?>>[];
+  Map<String, Object?>? usage;
+  String? stopReason;
+}
+
+/// Host functions each capability grants. `register` and `emit` need none.
+const _capabilityOf = {'fs.read': 'fs', 'env': 'env'};
+
+bool _granted(Manifest manifest, String op) {
+  final needed = _capabilityOf[op];
+  return needed == null || manifest.capabilities.contains(needed);
+}
+
+Future<Object?> _denied(LuaExtension ext, String op) =>
+    Future.error(HostError('${ext.name}: $op needs the "${_capabilityOf[op]}" capability'));
