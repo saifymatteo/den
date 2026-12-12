@@ -14,7 +14,8 @@ local HEALTH_TIMEOUT = 2000
 local READY_TIMEOUT = 30000
 local READY_POLL = 500
 local DEFAULT_TEMPLATE = "coding-agent::{gitProject}"
-local RECALL_TIMEOUT = 5000
+-- The self-hosted server can take over 20 s to recall.
+local RECALL_TIMEOUT = 30000
 local RETAIN_TIMEOUT = 15000
 local REFLECT_TIMEOUT = 330000
 local ACTION_TARGET_CAP = 100

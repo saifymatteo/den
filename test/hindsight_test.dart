@@ -61,6 +61,23 @@ void main() {
     expect(seen.where((m) => m['type'] == 'error'), isEmpty);
   });
 
+  test('a slow recall (over 5 s, like the self-hosted server) still reaches the system prompt', () async {
+    final server = await FakeHttp.start({
+      '$_bankPath/memories/recall': answer({
+        'results': [
+          {'text': 'Slow but here.'},
+        ],
+      }, delay: const Duration(milliseconds: 5500)),
+    });
+    final h = Harness.create();
+    final env = hindsightHome(h, selfHosted(server));
+    final core = await h.core(extensions: [h.extension('system', _systemMirror)], provider: 'system', env: env);
+
+    final seen = await prompt(core, 'anything');
+
+    expect(seen.last['text'] as String, contains('- Slow but here.'));
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
   test('stop retains the session as one async document with the session id', () async {
     final server = await FakeHttp.start({
       '$_bankPath/memories': answer({'operation_id': 'op1'}),

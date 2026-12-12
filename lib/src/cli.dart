@@ -97,8 +97,18 @@ Future<int> _headless(Core core, String prompt, StringSink out, StringSink err, 
   var failed = false;
   String? answer;
   Map<String, Object?>? meter;
+  final statuses = <String, String>{};
   final done = core.messages.firstWhere((m) {
     switch (m['type']) {
+      case 'status':
+        final id = m['id'] as String;
+        final text = m['text'] as String?;
+        if (text == null) {
+          statuses.remove(id);
+        } else if (statuses[id] != text) {
+          statuses[id] = text;
+          err.writeln('den: $text');
+        }
       case 'meter':
         meter = m;
       case 'error':
