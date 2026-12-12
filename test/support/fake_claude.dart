@@ -2,7 +2,8 @@
 // test/fixtures/claude-code/ and checks the stdin protocol of ADR 0002.
 //
 // Config `<exe>.json`: {"fixtures": [path, ...], "overage": bool, "body": path,
-// "requests": n}; call N plays fixture N. Each call appends {args, env, stdin,
+// "requests": n, "bodies": [path, ...]}; call N plays fixture N and sends
+// body N of `bodies` (default: `body`). Each call appends {args, env, stdin,
 // relay} to `<exe>.calls.jsonl`.
 //
 // Like the real CLI, before its model reply it POSTs the recorded request body
@@ -57,7 +58,8 @@ Future<void> main(List<String> args) async {
     final base = Platform.environment['ANTHROPIC_BASE_URL'];
     final body = config['body'];
     if (base == null || body is! String || relayed.isNotEmpty) return;
-    final bytes = File(body).readAsBytesSync();
+    final bodies = config['bodies'];
+    final bytes = File(bodies is List ? bodies[n] as String : body).readAsBytesSync();
     final client = HttpClient();
     for (var i = 0; i < ((config['requests'] as int?) ?? 0); i++) {
       try {
