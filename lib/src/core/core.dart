@@ -6,6 +6,7 @@ import 'confine.dart';
 import 'event_log.dart';
 import 'extensions.dart';
 import 'history.dart';
+import 'http.dart';
 import 'meter.dart';
 import 'proc.dart';
 
@@ -379,6 +380,8 @@ class Core {
         }
       case 'env':
         return options.env[args['name']];
+      case 'http':
+        return httpRequest(args);
       case 'tool.output':
         _out.add({'type': 'tool_output', 'id': args['id'], 'text': '${args['text'] ?? ''}'});
         return null;
@@ -406,7 +409,7 @@ class _Reply {
 
 /// Host functions each capability grants. `register`, `emit`, `ui.status`,
 /// `platform` and `tool.output` need none.
-const _capabilityOf = {'fs.read': 'fs', 'fs.write': 'fs', 'env': 'env'};
+const _capabilityOf = {'fs.read': 'fs', 'fs.write': 'fs', 'env': 'env', 'http': 'http'};
 
 /// `fs:cwd` grants the `fs` host functions, limited to the working directory.
 const _fsCwd = 'fs:cwd';
