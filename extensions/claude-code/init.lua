@@ -171,6 +171,16 @@ den.provider({
       if line.type == "user" then last_user = i end
     end
     if last_user == 0 then fail("the history has no user message") end
+    -- Claude Code marks only the newest message for the prompt cache, so a
+    -- replayed history is never a cached prefix. Mark the previous user line
+    -- too (#26). The ttl must match Claude Code's own 1h marker.
+    for i = last_user - 1, 1, -1 do
+      if lines[i].type == "user" then
+        local content = lines[i].message.content
+        content[#content].cache_control = { type = "ephemeral", ttl = "1h" }
+        break
+      end
+    end
     for i = 1, last_user - 1 do
       local line = lines[i]
       if line.type == "user" then line.shouldQuery = false end

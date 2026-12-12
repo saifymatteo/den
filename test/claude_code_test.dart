@@ -102,7 +102,10 @@ void main() {
     final mcp = second.where((l) => (l as Map)['type'] == 'control_response').map((l) => (l as Map)['response']);
     final tools = mcp.map((r) => (r as Map)['response']['mcp_response']['result']?['tools']).whereType<List>();
     expect(tools.single.map((t) => t['name']), containsAll(['read', 'bash']));
-    final history = second.where((l) => (l as Map)['type'] == 'user' || l['type'] == 'assistant');
+    final history = second.where((l) => (l as Map)['type'] == 'user' || l['type'] == 'assistant').toList();
+    // The previous user line carries the prompt cache marker (#26); the rest matches the recording.
+    final marked = ((history.first as Map)['message']['content'] as List).last as Map;
+    expect(marked.remove('cache_control'), {'type': 'ephemeral', 'ttl': '1h'});
     expect(history, _stdinFixture('tool_result.stdin.jsonl'));
   });
 
