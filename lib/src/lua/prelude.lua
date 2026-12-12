@@ -272,6 +272,9 @@ function den.proc.which(cmd) return host("proc.which", { cmd = cmd }) end
 --- The operating system: "linux", "macos", "windows", ...
 function den.platform() return host("platform") end
 
+--- Waits `ms` milliseconds; other tasks run meanwhile. Needs no capability.
+function den.sleep(ms) host("sleep", { ms = ms }) end
+
 --- Reads an environment variable, or nil. Needs the `env` capability.
 function den.env(name) return host("env", { name = name }) end
 
