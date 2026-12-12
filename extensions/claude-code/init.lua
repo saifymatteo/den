@@ -443,10 +443,11 @@ local function rewrite_request(body, lines)
   return json.encode(payload)
 end
 
--- Starts the loopback relay for one turn (turn-relay.ts TurnRelay). It forwards
--- one POST /v1/messages unchanged and streams the reply back.
-local function start_relay(upstream, on_event, lines)
-  local relay = { used = false, denied = 0, active = 0, capture = new_capture(on_event), error_body = "" }
+-- Starts the loopback relay of one worker (turn-relay.ts TurnRelay). It stays up
+-- between turns; begin_turn arms it for one turn. Each turn it forwards one
+-- POST /v1/messages and streams the reply back.
+local function start_relay(upstream)
+  local relay = { used = false, denied = 0, active = 0, error_body = "" }
   local function handle(req)
     if req.method ~= "POST" or req.path ~= "/v1/messages" then
       req:respond({ status = 404 })
@@ -463,7 +464,7 @@ local function start_relay(upstream, on_event, lines)
     relay.active = relay.active + 1
     local res
     local ok, err = pcall(function()
-      local rewrote, rewritten = pcall(rewrite_request, req.body, lines)
+      local rewrote, rewritten = pcall(rewrite_request, req.body, relay.lines)
       if not rewrote then
         relay.rewrite_error = tostring(rewritten)
         req:respond({ status = 502 })
@@ -508,203 +509,401 @@ local function start_relay(upstream, on_event, lines)
     local message = ok and type(payload) == "table" and type(payload.error) == "table" and payload.error.message
     return type(message) == "string" and message or ""
   end
+  -- Arms the relay for one turn (turn-relay.ts beginTurn).
+  function relay:begin_turn(on_event, lines)
+    self.used, self.denied, self.error_body = false, 0, ""
+    self.status, self.failure, self.rewrite_error, self.upstream_failed = nil, nil, nil, nil
+    self.capture = new_capture(on_event)
+    self.lines = lines
+  end
   function relay:close()
     pcall(self.server.close, self.server)
   end
   return relay
 end
 
-local function start(model, system, base_url)
+-- Process reuse (ADR 0003, ported from pi-claude-code src/claude-cli.ts). One
+-- worker is one `claude` process with its relay. A request that exactly
+-- continues the history a worker has seen sends only its last user line; any
+-- other request replays on a fresh worker.
+local max_workers = 2
+local function max_age_ms()
+  return tonumber(den.env("DEN_CLAUDE_CODE_MAX_AGE_MS")) or 5 * 60 * 1000
+end
+
+local function canonical_json(value)
+  if value == json.null then return "null" end
+  if type(value) ~= "table" then return json.encode(value) end
+  if #value > 0 or next(value) == nil then
+    local parts = {}
+    for i, item in ipairs(value) do parts[i] = canonical_json(item) end
+    return "[" .. table.concat(parts, ",") .. "]"
+  end
+  local keys = {}
+  for k in pairs(value) do keys[#keys + 1] = tostring(k) end
+  table.sort(keys)
+  local parts = {}
+  for i, k in ipairs(keys) do parts[i] = json.encode(k) .. ":" .. canonical_json(value[k]) end
+  return "{" .. table.concat(parts, ",") .. "}"
+end
+
+-- FNV-1a style, 64 bits, eight bytes at a time. A cache key in memory, not a security tool.
+local function digest(h, text)
+  local n, i = #text, 1
+  while i + 7 <= n do
+    h = (h ~ string.unpack("<i8", text, i)) * 0x100000001b3
+    i = i + 8
+  end
+  while i <= n do
+    h = (h ~ text:byte(i)) * 0x100000001b3
+    i = i + 1
+  end
+  return (h ~ n) * 0x100000001b3
+end
+local digest_seed = 0xcbf29ce484222325
+
+-- The hash after each line: hashes[i] covers lines 1..i.
+local function history_hashes(lines)
+  local hashes, h = { [0] = digest_seed }, digest_seed
+  for i, line in ipairs(lines) do
+    h = digest(h, canonical_json(line))
+    hashes[i] = h
+  end
+  return hashes
+end
+
+local function new_uuid()
+  local r = function(n) return math.random(0, n) end
+  return string.format("%08x-%04x-4%03x-%04x-%06x%06x", r(0xffffffff), r(0xffff), r(0xfff),
+    0x8000 | r(0x3fff), r(0xffffff), r(0xffffff))
+end
+
+local workers = {} -- session id -> idle or busy worker
+
+-- Closes a worker. A graceful close ends stdin and waits for the exit, as claude does at the end of its input.
+local function close_worker(w, graceful)
+  for id, other in pairs(workers) do
+    if other == w then workers[id] = nil end
+  end
+  if graceful then
+    pcall(w.proc.close_stdin, w.proc)
+    pcall(w.proc.wait, w.proc)
+  end
+  pcall(w.proc.kill, w.proc)
+  pcall(w.relay.close, w.relay)
+end
+
+local function expire_workers()
+  local now = den.now()
+  for _, w in pairs(workers) do
+    if not w.busy and now - w.started >= max_age_ms() then close_worker(w, true) end
+  end
+end
+
+local function spawn_worker(request, upstream, fingerprint)
   local bin = den.env("DEN_CLAUDE_BIN") or "claude"
   local path = den.proc.which(bin)
   if not path then
     error("claude-code: `" .. bin .. "` not found. Install Claude Code: https://docs.claude.com/en/docs/claude-code", 0)
   end
+  local relay = start_relay(upstream)
   local args = { "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-    "--include-partial-messages", "--tools", "", "--system-prompt-file", system_prompt_file(system), "--setting-sources", "",
-    "--strict-mcp-config", "--disable-slash-commands", "--max-turns", "1", "--permission-mode", "dontAsk",
-    "--no-session-persistence", "--mcp-config", '{"mcpServers":{"den":{"type":"sdk","name":"den"}}}' }
-  if model then
+    "--include-partial-messages", "--tools", "", "--system-prompt-file", system_prompt_file(request.system),
+    "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands", "--max-turns", "1",
+    "--permission-mode", "dontAsk", "--no-session-persistence",
+    "--mcp-config", '{"mcpServers":{"den":{"type":"sdk","name":"den"}}}' }
+  if request.model then
     table.insert(args, 2, "--model")
-    table.insert(args, 3, model)
+    table.insert(args, 3, request.model)
   end
   local env = {}
   for k, v in pairs(child_env) do env[k] = v end
-  env.ANTHROPIC_BASE_URL = base_url
-  return den.proc.spawn({ cmd = path, args = args, env = env, lines = true })
+  env.ANTHROPIC_BASE_URL = relay.server.url
+  local ok, proc = pcall(den.proc.spawn, { cmd = path, args = args, env = env, lines = true })
+  if not ok then
+    relay:close()
+    error(proc, 0)
+  end
+  return { proc = proc, relay = relay, fingerprint = fingerprint, started = den.now(), last_used = den.now(),
+    busy = false, initialized = false, tools = request.tools, stderr = {} }
 end
 
-local function stream_turn(request, emit, cleanup)
-    check_billing()
-    local upstream = upstream_url()
-    local stop, tool_calls = nil, 0
-    local relay_usage
-    local lines = history_lines(request.messages)
-    local relay = start_relay(upstream, function(e)
-      if e.type == "content_block_delta" and e.delta.type == "text_delta" then
-        emit({ type = "text", text = e.delta.text })
-      elseif e.type == "content_block_delta" and e.delta.type == "thinking_delta" then
-        emit({ type = "thinking", text = e.delta.thinking })
-      end
-    end, lines)
-    cleanup[#cleanup + 1] = function() relay:close() end
-    local proc = start(request.model, request.system, relay.server.url)
-    cleanup[#cleanup + 1] = function() proc:kill() end
-    local stderr = {}
-    local function send(value) proc:write(json.encode(value) .. "\n") end
-    local function fail(message)
-      pcall(proc.kill, proc)
-      error("claude-code: " .. message, 0)
-    end
+-- Hash of everything that must match for a launch to be reusable.
+local function launch_fingerprint(request, upstream)
+  local bin = den.env("DEN_CLAUDE_BIN") or "claude"
+  local env = {}
+  for k, v in pairs(child_env) do env[k] = v end
+  return digest(digest_seed, canonical_json({ bin = bin, cwd = den.cwd(), env = env, model = request.model or json.null,
+    system = request.system or "", tools = request.tools or {}, extra_body = den.env("CLAUDE_CODE_EXTRA_BODY") or "",
+    upstream = upstream }))
+end
 
-    -- Reads stdout to the next `result`; answers control requests and passes
-    -- the other lines to on_line. Returns the result.
-    local function pump(on_line)
-      while true do
-        local event = proc:read()
-        if event.exit ~= nil then
-          if relay.rewrite_error then error("claude-code: " .. relay.rewrite_error, 0) end
-          local detail = table.concat(stderr, "\n")
-          error("claude-code: claude exited with code " .. event.exit .. " before its reply"
-            .. (detail ~= "" and ": " .. detail or ""), 0)
+-- A worker is reusable when its seen history is exactly the request's history
+-- minus the last user line.
+local function can_continue(w, hashes, last_user)
+  return w.seen_count == last_user - 1 and w.seen_hash == hashes[last_user - 1]
+end
+
+local function acquire(session, request, upstream, fingerprint, hashes, last_user)
+  expire_workers()
+  local cached = workers[session]
+  if cached and not cached.busy then
+    if cached.fingerprint == fingerprint and can_continue(cached, hashes, last_user) then
+      cached.busy = true
+      return cached, true, true
+    end
+    close_worker(cached, true)
+  end
+  local retain = session ~= "" and workers[session] == nil
+  if retain then
+    local count = 0
+    for _ in pairs(workers) do count = count + 1 end
+    while count >= max_workers do
+      local victim
+      for _, w in pairs(workers) do
+        if not w.busy and (not victim or w.last_used < victim.last_used) then victim = w end
+      end
+      if not victim then break end
+      close_worker(victim, true)
+      count = count - 1
+    end
+    retain = count < max_workers
+  end
+  local w = spawn_worker(request, upstream, fingerprint)
+  w.busy = true
+  if retain then workers[session] = w end
+  return w, false, retain
+end
+
+-- Runs one request on a worker. Returns { tool_calls, text } for the commit.
+local function run_turn(w, request, lines, last_user, continuation, emit)
+  local relay = w.relay
+  local stop, tool_calls, reply_text = nil, 0, ""
+  local relay_usage
+  w.output = false
+  w.stderr = {}
+  local function out(e)
+    w.output = true
+    if e.type == "text" then reply_text = reply_text .. e.text end
+    emit(e)
+  end
+  relay:begin_turn(function(e)
+    if e.type == "content_block_delta" and e.delta.type == "text_delta" then
+      out({ type = "text", text = e.delta.text })
+    elseif e.type == "content_block_delta" and e.delta.type == "thinking_delta" then
+      out({ type = "thinking", text = e.delta.thinking })
+    end
+  end, lines)
+  local proc, stderr = w.proc, w.stderr
+  local function send(value) proc:write(json.encode(value) .. "\n") end
+  local function fail(message)
+    pcall(proc.kill, proc)
+    error("claude-code: " .. message, 0)
+  end
+
+  -- Reads stdout to the result of the line with this uuid; answers control
+  -- requests and passes the other lines to on_line. A result that names other
+  -- messages is late output of an earlier turn and is skipped.
+  local function pump(uuid, on_line)
+    while true do
+      local event = proc:read()
+      if event.exit ~= nil then
+        if event.killed then
+          w.cancelled = true
+          error("claude-code: cancelled", 0)
         end
-        if event.stream == "stderr" then
+        if relay.rewrite_error then error("claude-code: " .. relay.rewrite_error, 0) end
+        local detail = table.concat(stderr, "\n")
+        error("claude-code: claude exited with code " .. event.exit .. " before its reply"
+          .. (detail ~= "" and ": " .. detail or ""), 0)
+      end
+      if event.stream == "stderr" then
+        stderr[#stderr + 1] = event.data
+      elseif event.data ~= "" then
+        local ok, line = pcall(json.decode, event.data)
+        if not ok then
           stderr[#stderr + 1] = event.data
-        elseif event.data ~= "" then
-          local ok, line = pcall(json.decode, event.data)
-          if not ok then
-            stderr[#stderr + 1] = event.data
-          elseif line.type == "result" then
-            return line
-          elseif line.type == "control_request" then
-            local response = {}
-            if line.request.subtype == "mcp_message" then
-              response.mcp_response = mcp_reply(line.request.message, request.tools)
+        elseif line.type == "result" then
+          local ids = line.user_message_uuids
+          local other = type(ids) == "table" and #ids > 0
+          if other then
+            for _, id in ipairs(ids) do
+              if id == uuid then other = false end
             end
-            send({ type = "control_response",
-              response = { subtype = "success", request_id = line.request_id, response = response } })
-          elseif on_line then
-            on_line(line)
           end
+          if not other then return line end
+        elseif line.type == "control_request" then
+          local response = {}
+          if line.request.subtype == "mcp_message" then
+            response.mcp_response = mcp_reply(line.request.message, w.tools)
+          end
+          send({ type = "control_response",
+            response = { subtype = "success", request_id = line.request_id, response = response } })
+        elseif on_line then
+          on_line(line)
         end
       end
     end
+  end
 
-    send({ type = "control_request", request_id = "init1",
-      request = { subtype = "initialize", sdkMcpServers = { "den" } } })
-    local last_user = 0
-    for i, line in ipairs(lines) do
-      if line.type == "user" then last_user = i end
+  if not continuation then
+    if not w.initialized then
+      send({ type = "control_request", request_id = "init1",
+        request = { subtype = "initialize", sdkMcpServers = { "den" } } })
+      w.initialized = true
     end
-    if last_user == 0 then fail("the history has no user message") end
     for i = 1, last_user - 1 do
       local line = lines[i]
-      if line.type == "user" then line.shouldQuery = false end
+      if line.type == "user" then
+        line.shouldQuery = false
+        line.uuid = new_uuid()
+      end
       send(line)
-      if line.type == "user" then pump() end
+      if line.type == "user" then pump(line.uuid) end
     end
-    send(lines[last_user])
+  end
+  local last = lines[last_user]
+  last.uuid = new_uuid()
+  send(last)
 
-    local rate_limit
-    local result = pump(function(line)
-      if relay.used then
-        -- The relay reads the reply from the upstream stream; stdout only
-        -- tells about rate limits.
-        if line.type == "rate_limit_event" then rate_limit = line.rate_limit_info end
-      elseif line.type == "stream_event" then
-        local e = line.event
-        if e.type == "content_block_delta" and e.delta.type == "text_delta" then
-          emit({ type = "text", text = e.delta.text })
-        elseif e.type == "content_block_delta" and e.delta.type == "thinking_delta" then
-          emit({ type = "thinking", text = e.delta.thinking })
-        elseif e.type == "message_delta" then
-          stop = e.delta.stop_reason or stop
-        end
-      elseif line.type == "assistant" then
-        if line.error == "authentication_failed" then
-          fail("Claude Code is not logged in. Run `claude auth login`.")
-        elseif line.error then
-          local text = line.message and line.message.content and line.message.content[1]
-          fail(line.error .. (text and text.text and ": " .. text.text or ""))
-        end
-        for _, block in ipairs(line.message.content or {}) do
-          if block.type == "tool_use" then
-            tool_calls = tool_calls + 1
-            local name = block.name:sub(1, #prefix) == prefix and block.name:sub(#prefix + 1) or block.name
-            emit({ type = "tool_call", id = block.id, name = name, input = block.input })
-          end
-        end
-      elseif line.type == "rate_limit_event" then
-        rate_limit = line.rate_limit_info
-      end
-    end)
-    proc:close_stdin()
-    proc:wait()
-    -- Let the relay task finish its last read.
-    for _ = 1, 500 do
-      if relay.active == 0 then break end
-      den.sleep(10)
-    end
-
-    if relay.rewrite_error then error("claude-code: " .. relay.rewrite_error, 0) end
+  local rate_limit
+  local result = pump(last.uuid, function(line)
     if relay.used then
-      local cap = relay.capture
-      if relay.status ~= 200 or not cap.complete or not cap.message then
-        local detail = "status " .. tostring(relay.status or "unknown") .. ", capture "
-          .. (cap.complete and "complete" or "incomplete")
-        if relay.failure then detail = detail .. ", relay failure " .. relay.failure end
-        if relay.denied > 0 then detail = detail .. ", native retries denied " .. relay.denied end
-        local said = relay:error_text()
-        if said ~= "" then
-          said = said:sub(1, 500)
-          if usage_credits_rejection(said) then error(billing_rejection(said), 0) end
-          detail = detail .. ", upstream said: " .. said
-        end
-        if relay.status == 200 and not cap.complete and said == "" then
-          error("claude-code: upstream stream ended before message_stop (" .. detail .. ")", 0)
-        elseif relay.status == nil and relay.upstream_failed then
-          error("claude-code: upstream connection lost before a response (" .. detail .. ")", 0)
-        elseif relay.status ~= nil and relay.status >= 500 then
-          error("claude-code: upstream server error (" .. detail .. ")", 0)
-        end
-        error("claude-code: incomplete upstream response (" .. detail .. ")", 0)
+      -- The relay reads the reply from the upstream stream; stdout only
+      -- tells about rate limits.
+      if line.type == "rate_limit_event" then rate_limit = line.rate_limit_info end
+    elseif line.type == "stream_event" then
+      local e = line.event
+      if e.type == "content_block_delta" and e.delta.type == "text_delta" then
+        out({ type = "text", text = e.delta.text })
+      elseif e.type == "content_block_delta" and e.delta.type == "thinking_delta" then
+        out({ type = "thinking", text = e.delta.thinking })
+      elseif e.type == "message_delta" then
+        stop = e.delta.stop_reason or stop
       end
-      for _, block in ipairs(cap:content()) do
+    elseif line.type == "assistant" then
+      if line.error == "authentication_failed" then
+        fail("Claude Code is not logged in. Run `claude auth login`.")
+      elseif line.error then
+        local text = line.message and line.message.content and line.message.content[1]
+        fail(line.error .. (text and text.text and ": " .. text.text or ""))
+      end
+      for _, block in ipairs(line.message.content or {}) do
         if block.type == "tool_use" then
           tool_calls = tool_calls + 1
           local name = block.name:sub(1, #prefix) == prefix and block.name:sub(#prefix + 1) or block.name
-          emit({ type = "tool_call", id = block.id, name = name, input = block.input })
+          out({ type = "tool_call", id = block.id, name = name, input = block.input })
         end
       end
-      stop = cap.message.stop_reason
-      relay_usage = cap.message.usage
+    elseif line.type == "rate_limit_event" then
+      rate_limit = line.rate_limit_info
     end
+  end)
+  -- Let the relay task finish its last read.
+  for _ = 1, 500 do
+    if relay.active == 0 then break end
+    den.sleep(10)
+  end
 
-    if rate_limit and rate_limit.isUsingOverage and not flag_on(den.env("DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS")) then
-      error("claude-code: the request uses overage billing (usage credits); den stops. Wait for the limit to reset, "
-        .. "or set DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS=1 to allow it.", 0)
+  if relay.rewrite_error then error("claude-code: " .. relay.rewrite_error, 0) end
+  if relay.used then
+    local cap = relay.capture
+    if relay.status ~= 200 or not cap.complete or not cap.message then
+      local detail = "status " .. tostring(relay.status or "unknown") .. ", capture "
+        .. (cap.complete and "complete" or "incomplete")
+      if relay.failure then detail = detail .. ", relay failure " .. relay.failure end
+      if relay.denied > 0 then detail = detail .. ", native retries denied " .. relay.denied end
+      local said = relay:error_text()
+      if said ~= "" then
+        said = said:sub(1, 500)
+        if usage_credits_rejection(said) then error(billing_rejection(said), 0) end
+        detail = detail .. ", upstream said: " .. said
+      end
+      if relay.status == 200 and not cap.complete and said == "" then
+        error("claude-code: upstream stream ended before message_stop (" .. detail .. ")", 0)
+      elseif relay.status == nil and relay.upstream_failed then
+        error("claude-code: upstream connection lost before a response (" .. detail .. ")", 0)
+      elseif relay.status ~= nil and relay.status >= 500 then
+        error("claude-code: upstream server error (" .. detail .. ")", 0)
+      end
+      error("claude-code: incomplete upstream response (" .. detail .. ")", 0)
     end
+    for _, block in ipairs(cap:content()) do
+      if block.type == "tool_use" then
+        tool_calls = tool_calls + 1
+        local name = block.name:sub(1, #prefix) == prefix and block.name:sub(#prefix + 1) or block.name
+        out({ type = "tool_call", id = block.id, name = name, input = block.input })
+      end
+    end
+    stop = cap.message.stop_reason
+    relay_usage = cap.message.usage
+  end
 
-    -- error_max_turns after a tool call is the normal stop: dontAsk refused the call.
-    if result.is_error and relay.denied == 0 and not (result.subtype == "error_max_turns" and tool_calls > 0) then
-      error("claude-code: " .. tostring(result.result or result.subtype), 0)
+  if rate_limit and rate_limit.isUsingOverage and not flag_on(den.env("DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS")) then
+    error("claude-code: the request uses overage billing (usage credits); den stops. Wait for the limit to reset, "
+      .. "or set DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS=1 to allow it.", 0)
+  end
+
+  -- error_max_turns after a tool call is the normal stop: dontAsk refused the call.
+  if result.is_error and relay.denied == 0 and not (result.subtype == "error_max_turns" and tool_calls > 0) then
+    error("claude-code: " .. tostring(result.result or result.subtype), 0)
+  end
+  local usage = relay_usage or result.usage or {}
+  local window
+  for _, model_usage in pairs(result.modelUsage or {}) do window = model_usage.contextWindow or window end
+  emit({ type = "usage", input = usage.input_tokens or 0, output = usage.output_tokens or 0,
+    cache_read = usage.cache_read_input_tokens or 0, cache_write = usage.cache_creation_input_tokens or 0,
+    context_window = window })
+  stop = stop or (tool_calls > 0 and "tool_use" or "end_turn")
+  emit({ type = "stop", reason = stop })
+  return { tool_calls = tool_calls, stop = stop, text = reply_text }
+end
+
+local function stream_turn(request, emit)
+  check_billing()
+  local upstream = upstream_url()
+  local lines = history_lines(request.messages)
+  local last_user = 0
+  for i, line in ipairs(lines) do
+    if line.type == "user" then last_user = i end
+  end
+  if last_user == 0 then error("claude-code: the history has no user message", 0) end
+  local hashes = history_hashes(lines)
+  local fingerprint = launch_fingerprint(request, upstream)
+  local session = session_id
+
+  for attempt = 1, 2 do
+    local w, continuation, retained = acquire(session, request, upstream, fingerprint, hashes, last_user)
+    local ok, result = pcall(run_turn, w, request, lines, last_user, continuation, emit)
+    if ok then
+      -- A reply with a tool_use is never a stable tip: Claude Code holds its
+      -- inert result, den will append the real one.
+      if retained and result.tool_calls == 0 and result.stop ~= "tool_use" and workers[session] == w then
+        local count, h = last_user, hashes[last_user]
+        if result.text ~= "" then
+          h = digest(h, canonical_json({ type = "assistant",
+            message = { role = "assistant", content = { { type = "text", text = result.text } } } }))
+          count = count + 1
+        end
+        w.seen_count, w.seen_hash, w.last_used, w.busy = count, h, den.now(), false
+        return
+      end
+      close_worker(w, true)
+      return
     end
-    local usage = relay_usage or result.usage or {}
-    local window
-    for _, model_usage in pairs(result.modelUsage or {}) do window = model_usage.contextWindow or window end
-    emit({ type = "usage", input = usage.input_tokens or 0, output = usage.output_tokens or 0,
-      cache_read = usage.cache_read_input_tokens or 0, cache_write = usage.cache_creation_input_tokens or 0,
-      context_window = window })
-    emit({ type = "stop", reason = stop or (tool_calls > 0 and "tool_use" or "end_turn") })
+    close_worker(w)
+    -- A warm process can hold stale hidden state. A failure before any output
+    -- or upstream request showed and charged nothing: replay once on a fresh one.
+    if not (continuation and not w.output and not w.relay.used and not w.cancelled and attempt == 1) then
+      error(result, 0)
+    end
+  end
 end
 
 den.provider({
   name = "claude-code",
   context_window = 200000,
   stream = function(request, emit)
-    local cleanup = {}
-    local ok, err = pcall(stream_turn, request, emit, cleanup)
-    for _, fn in ipairs(cleanup) do pcall(fn) end
-    if not ok then error(err, 0) end
+    stream_turn(request, emit)
   end,
 })

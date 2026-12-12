@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import 'package:den/den.dart';
+
 import 'support/fake_upstream.dart';
 import 'support/harness.dart';
 
@@ -20,6 +22,7 @@ File _fakeClaude(
   int requests = 0,
   String body = 'request.json',
   List<String>? bodies,
+  Map<String, Object?> extra = const {},
 }) {
   final exe = '${h.root.path}/claude${Platform.isWindows ? '.exe' : ''}';
   File(_fakeExe).copySync(exe);
@@ -29,6 +32,7 @@ File _fakeClaude(
       'overage': overage,
       'body': File(body.contains('/') ? body : '$_fixtures/$body').absolute.path,
       'requests': requests,
+      ...extra,
       if (bodies != null) 'bodies': [for (final b in bodies) File('$_fixtures/$b').absolute.path],
     }),
   );
@@ -42,6 +46,11 @@ List<Map<String, Object?>> _calls(File log) => [
 
 List<Object?> _stdinFixture(String name) => [
   for (final line in File('$_fixtures/$name').readAsLinesSync()) jsonDecode(line),
+];
+
+/// The stdin lines without their `uuid` stamp (a random value for each line).
+List<Object?> _unstamped(Iterable<Object?> lines) => [
+  for (final l in lines) {...(l as Map)}..remove('uuid'),
 ];
 
 /// Writes a session log in [h] from [entries] (`(type, data)`) and returns its id, for `--resume`.
@@ -131,7 +140,7 @@ void main() {
     final history = (call['stdin'] as List).where(
       (l) => (l as Map)['type'] != 'control_request' && l['type'] != 'control_response',
     );
-    expect(history, _stdinFixture('plain.stdin.jsonl'));
+    expect(_unstamped(history), _stdinFixture('plain.stdin.jsonl'));
     final usage = h.entries.singleWhere((e) => e['type'] == 'assistant')['data'] as Map;
     expect(usage['usage'], {'input': 2, 'output': 7, 'cache_read': 956, 'cache_write': 0});
   });
@@ -161,7 +170,7 @@ void main() {
     expect(tools.single.map((t) => t['name']), containsAll(['read', 'bash']));
     final history = second.where((l) => (l as Map)['type'] == 'user' || l['type'] == 'assistant').toList();
     // The relay owns the breakpoints (#31): no stdin line carries one.
-    expect(history, _stdinFixture('tool_result.stdin.jsonl'));
+    expect(_unstamped(history), _stdinFixture('tool_result.stdin.jsonl'));
   });
 
   test('a logged-out claude stops with the login hint', () async {
@@ -617,6 +626,165 @@ void main() {
         File('extensions/claude-code/init.lua').readAsLinesSync().first,
         '-- Ported from earendil-works/pi-claude-code. Copyright (c) 2026 Armin Ronacher. MIT licence: see THIRD_PARTY.md.',
       );
+    });
+  });
+
+  group('process reuse', () {
+    var closed = <Core>{};
+    Future<Core> start(Harness h, {List<String> extensions = const [], Map<String, String> env = const {}}) async {
+      final core = await Core.start(
+        CoreOptions(
+          dataDir: h.dataDir,
+          cwd: h.workDir,
+          provider: 'claude-code',
+          extensionDirs: extensions,
+          env: {...h.env, ...env},
+        ),
+      );
+      addTearDown(() => closed.add(core) ? core.close() : null);
+      return core;
+    }
+
+    Future<void> ask(Core core, String text) async {
+      final seen = <Map<String, Object?>>[];
+      final done = core.messages.firstWhere((m) {
+        seen.add(m);
+        return m['type'] == 'turn_end';
+      });
+      core.send({'type': 'prompt', 'text': text});
+      await done;
+      expect(seen.where((m) => m['type'] == 'error'), isEmpty, reason: '$seen');
+    }
+
+    List<int> pids(File calls) {
+      final f = File(calls.path.replaceFirst('.calls.jsonl', '.pids'));
+      return f.existsSync() ? [for (final l in f.readAsLinesSync()) int.parse(l)] : [];
+    }
+
+    /// The stdin lines of type [type] that the process [pid] received.
+    List<Map<String, Object?>> lines(File calls, int pid, [String type = 'user']) {
+      final f = File(calls.path.replaceFirst('.calls.jsonl', '.spawn.$pid.json'));
+      final stdin = (jsonDecode(f.readAsStringSync()) as Map)['stdin'] as List;
+      return [
+        for (final l in stdin)
+          if ((l as Map)['type'] == type) l.cast<String, Object?>(),
+      ];
+    }
+
+    bool alive(int pid) {
+      if (Platform.isWindows) {
+        return (Process.runSync('tasklist', ['/FI', 'PID eq $pid']).stdout as String).contains('$pid');
+      }
+      return Process.runSync('kill', ['-0', '$pid']).exitCode == 0;
+    }
+
+    Future<void> gone(int pid) async {
+      for (var i = 0; i < 150 && alive(pid); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(alive(pid), isFalse, reason: 'claude $pid still runs');
+    }
+
+    List<String> plain(int n) => List.filled(n, 'plain.jsonl');
+
+    test('3 linear prompts spawn one claude, and prompts 2 and 3 write only their user line', () async {
+      final h = Harness.create();
+      final calls = _fakeClaude(h, plain(3));
+      final core = await start(h);
+
+      for (final p in ['one', 'two', 'three']) {
+        await ask(core, p);
+      }
+
+      final all = pids(calls);
+      expect(all, hasLength(1));
+      final users = lines(calls, all.single);
+      expect([for (final u in users) (u['message'] as Map)['content'].first['text']], ['one', 'two', 'three']);
+      expect(users.every((u) => u['shouldQuery'] == null), isTrue);
+      expect(lines(calls, all.single, 'assistant'), isEmpty);
+      closed.add(core);
+      await core.close();
+      await gone(all.single);
+    });
+
+    test('a tool call closes the worker; the next call replays on a fresh process', () async {
+      final h = Harness.create()..file('notes.txt', 'The secret word is PAPAYA.');
+      final calls = _fakeClaude(h, ['tool_call.jsonl', 'tool_result.jsonl', 'plain.jsonl']);
+      final core = await start(h);
+
+      await ask(core, 'Use the read tool on notes.txt, then tell me what it says.');
+      await ask(core, 'thanks');
+
+      final all = pids(calls);
+      expect(all, hasLength(2));
+      await gone(all.first);
+    });
+
+    test('a changed system prompt starts a fresh process with a full replay', () async {
+      final h = Harness.create();
+      final ext = h.extension('ctx', '''
+        local n = 0
+        den.on("before_turn", function() n = n + 1; return "context " .. n end)
+      ''');
+      final calls = _fakeClaude(h, ['plain.jsonl', _plainAfterZeroTurns(h, 1)]);
+      final core = await start(h, extensions: [ext]);
+
+      await ask(core, 'one');
+      await ask(core, 'two');
+
+      final all = pids(calls);
+      expect(all, hasLength(2));
+      await gone(all.first);
+      expect(lines(calls, all.last), hasLength(2)); // the zero-turn replay of 'one', then 'two'
+      expect(lines(calls, all.last, 'assistant'), hasLength(1));
+    });
+
+    test('a changed model starts a fresh process', () async {
+      final h = Harness.create();
+      final calls = _fakeClaude(h, ['plain.jsonl', _plainAfterZeroTurns(h, 1)]);
+      final a = await start(h);
+      await ask(a, 'one');
+      final b = await Core.start(
+        CoreOptions(
+          dataDir: h.dataDir,
+          cwd: h.workDir,
+          provider: 'claude-code',
+          model: 'haiku',
+          resume: h.logFile.uri.pathSegments.last.replaceAll('.jsonl', ''),
+          env: h.env,
+        ),
+      );
+      addTearDown(b.close);
+      await ask(b, 'two');
+
+      expect(pids(calls), hasLength(2));
+    });
+
+    test('a worker older than the limit is replaced', () async {
+      final h = Harness.create();
+      final calls = _fakeClaude(h, ['plain.jsonl', _plainAfterZeroTurns(h, 1)]);
+      final core = await start(h, env: {'DEN_CLAUDE_CODE_MAX_AGE_MS': '50'});
+
+      await ask(core, 'one');
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      await ask(core, 'two');
+
+      final all = pids(calls);
+      expect(all, hasLength(2));
+      await gone(all.first);
+    });
+
+    test('a continuation that fails before output retries once on a fresh process', () async {
+      final h = Harness.create();
+      final calls = _fakeClaude(h, ['plain.jsonl', _plainAfterZeroTurns(h, 1)], extra: {'dieOnContinue': true});
+      final core = await start(h);
+
+      await ask(core, 'one');
+      await ask(core, 'two');
+
+      final all = pids(calls);
+      expect(all, hasLength(2));
+      expect(lines(calls, all.last), hasLength(2));
     });
   });
 }

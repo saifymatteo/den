@@ -324,6 +324,9 @@ function den.cwd() return host("cwd") end
 --- Today's local date as YYYY-MM-DD.
 function den.date() return host("date") end
 
+--- Milliseconds since the Unix epoch.
+function den.now() return host("now") end
+
 --- Waits `ms` milliseconds; other tasks run meanwhile. Needs no capability.
 function den.sleep(ms) host("sleep", { ms = ms }) end
 

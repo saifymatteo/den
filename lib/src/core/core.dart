@@ -96,6 +96,7 @@ class Core {
     Future<Object?> host(LuaExtension ext, String op, Map<String, Object?> args) async => switch (op) {
       'platform' => Platform.operatingSystem,
       'cwd' => Directory(options.cwd).absolute.path,
+      'now' => DateTime.now().millisecondsSinceEpoch,
       'date' => DateTime.now().toIso8601String().substring(0, 10),
       _ when op.startsWith('proc.') => procs.serve(ext, op, args, options.cwd),
       _ when op.startsWith('http.') => streams.serve(ext, op, args),
@@ -465,7 +466,7 @@ class _Reply {
 }
 
 /// Host functions each capability grants. `register`, `emit`, `ui.status`,
-/// `platform`, `cwd`, `date`, `sleep` and `tool.output` need none.
+/// `platform`, `cwd`, `date`, `now`, `sleep` and `tool.output` need none.
 const _capabilityOf = {'fs.read': 'fs', 'fs.write': 'fs', 'env': 'env', 'http': 'http'};
 
 /// `fs:cwd` grants the `fs` host functions, limited to the working directory.
