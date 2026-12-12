@@ -19,15 +19,17 @@ File _fakeClaude(
   bool overage = false,
   int requests = 0,
   String body = 'request.json',
+  List<String>? bodies,
 }) {
   final exe = '${h.root.path}/claude${Platform.isWindows ? '.exe' : ''}';
   File(_fakeExe).copySync(exe);
   File('$exe.json').writeAsStringSync(
     jsonEncode({
-      'fixtures': [for (final f in fixtures) File('$_fixtures/$f').absolute.path],
+      'fixtures': [for (final f in fixtures) File(f.contains('/') ? f : '$_fixtures/$f').absolute.path],
       'overage': overage,
       'body': File(body.contains('/') ? body : '$_fixtures/$body').absolute.path,
       'requests': requests,
+      if (bodies != null) 'bodies': [for (final b in bodies) File('$_fixtures/$b').absolute.path],
     }),
   );
   h.vars['DEN_CLAUDE_BIN'] = exe;
@@ -40,6 +42,52 @@ List<Map<String, Object?>> _calls(File log) => [
 
 List<Object?> _stdinFixture(String name) => [
   for (final line in File('$_fixtures/$name').readAsLinesSync()) jsonDecode(line),
+];
+
+/// Writes a session log in [h] from [entries] (`(type, data)`) and returns its id, for `--resume`.
+String _session(Harness h, List<(String, Map<String, Object?>)> entries) {
+  const id = '2026-12-12T00-00-00-000Z-test';
+  final lines = <String>[];
+  String? parent;
+  for (final (i, e) in [
+    ('session_start', <String, Object?>{'cwd': h.workDir, 'provider': 'claude-code'}),
+    ...entries,
+  ].indexed) {
+    final entry = {'id': 'e$i', 'parent': parent, 'type': e.$1, 'ts': '2026-12-12T00:00:00.000Z', 'data': e.$2};
+    lines.add(jsonEncode(entry));
+    parent = 'e$i';
+  }
+  Directory('${h.dataDir}/sessions').createSync(recursive: true);
+  File('${h.dataDir}/sessions/$id.jsonl').writeAsStringSync('${lines.join('\n')}\n');
+  return id;
+}
+
+/// A copy of `plain.jsonl` in [h] with [k] zero-turn results before the reply, as `claude` answers a
+/// replayed history of [k] user lines.
+String _plainAfterZeroTurns(Harness h, int k) {
+  final tool = File('$_fixtures/tool_result.jsonl').readAsLinesSync();
+  final plain = File('$_fixtures/plain.jsonl').readAsLinesSync();
+  final zero = tool.sublist(4, 6); // system init, the zero-turn result
+  final start = plain.indexWhere((l) => l.contains('"type":"stream_event"'));
+  final path = '${h.root.path}/zero$k.jsonl';
+  File(path).writeAsStringSync(
+    '${[...plain.sublist(0, start - 2), for (var i = 0; i < k; i++) ...zero, ...plain.sublist(start - 2)].join('\n')}\n',
+  );
+  return path;
+}
+
+/// The log entries of a reply that calls the read tool, and its result.
+List<(String, Map<String, Object?>)> _toolRound(int n, {String text = ''}) => [
+  ('assistant', {'text': text, 'stop_reason': 'tool_use', 'usage': <String, Object?>{}}),
+  (
+    'tool_call',
+    {
+      'id': 'toolu_$n',
+      'name': 'read',
+      'input': {'path': 'n$n.txt'},
+    },
+  ),
+  ('tool_result', {'id': 'toolu_$n', 'content': 'word$n', 'is_error': false}),
 ];
 
 void main() {
@@ -169,10 +217,11 @@ void main() {
       int requests = 1,
       bool overage = false,
       String body = 'request.json',
+      List<String>? bodies,
     }) async {
       final h = Harness.create();
       final up = await FakeUpstream.start(replies);
-      final calls = _fakeClaude(h, fixtures, requests: requests, overage: overage, body: body);
+      final calls = _fakeClaude(h, fixtures, requests: requests, overage: overage, body: body, bodies: bodies);
       h.vars['DEN_CLAUDE_UPSTREAM'] = up.url;
       return (h, up, calls);
     }
@@ -181,10 +230,16 @@ void main() {
       final (h, up, calls) = await setup(
         [UpstreamReply(fixture: fx('tool_call.jsonl')), UpstreamReply(fixture: fx('tool_result.jsonl'))],
         ['tool_call.jsonl', 'tool_result.jsonl'],
+        bodies: ['relay_snap1.request.json', 'relay_snap2.request.json'],
       );
       h.file('notes.txt', 'The secret word is PAPAYA.');
 
-      final (code, out, err) = await h.cli(['--provider', 'claude-code', '-p', 'Use the read tool on notes.txt.']);
+      final (code, out, err) = await h.cli([
+        '--provider',
+        'claude-code',
+        '-p',
+        'Use the read tool on notes.txt, then tell me what it says.',
+      ]);
 
       expect(code, 0, reason: err);
       expect(out, contains('PAPAYA'));
@@ -212,7 +267,7 @@ void main() {
       'the forwarded body is the body Claude Code sent plus the final breakpoint, and headers are cleaned',
       () async {
         final (h, up, _) = await setup([UpstreamReply(fixture: fx('plain.jsonl'))], ['plain.jsonl']);
-        final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+        final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'Say hi é é']);
         expect(code, 0, reason: err);
         final got = up.received.single;
         expect(
@@ -230,13 +285,20 @@ void main() {
     );
 
     group('cache breakpoints', () {
-      Future<void> expectRewrite(String name) async {
+      Future<void> expectRewrite(
+        String name, {
+        List<(String, Map<String, Object?>)> history = const [],
+        String prompt = 'hi',
+        int zero = 0,
+      }) async {
         final (h, up, calls) = await setup(
           [UpstreamReply(fixture: fx('plain.jsonl'))],
           ['plain.jsonl'],
           body: 'relay_$name.request.json',
         );
-        final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+        _fakeClaude(h, [_plainAfterZeroTurns(h, zero)], requests: 1, body: 'relay_$name.request.json');
+        final resume = history.isEmpty ? <String>[] : ['--resume', _session(h, history)];
+        final (code, _, err) = await h.cli(['--provider', 'claude-code', ...resume, '-p', prompt]);
         expect(code, 0, reason: err);
         final got = utf8.decode(up.received.single.body);
         expect(got, File('$_fixtures/relay_$name.expected.json').readAsStringSync());
@@ -248,10 +310,28 @@ void main() {
         return expectRewrite('plain');
       });
 
-      test('a tool round marks only the final message', () => expectRewrite('tool'));
+      test('a tool round marks only the final message', () {
+        return expectRewrite(
+          'tool',
+          prompt: 'next',
+          zero: 1,
+          history: [
+            ('user', {'text': 'go'}),
+            ..._toolRound(1, text: 'ok'),
+          ],
+        );
+      });
 
       test('a replay with 3+ user messages marks the previous user message and the final one', () {
-        return expectRewrite('replay');
+        return expectRewrite(
+          'replay',
+          prompt: 'next',
+          zero: 3,
+          history: [
+            ('user', {'text': 'go'}),
+            for (final n in [1, 2, 3]) ..._toolRound(n),
+          ],
+        );
       });
 
       test('two runs forward identical bytes', () async {
@@ -262,7 +342,18 @@ void main() {
             ['plain.jsonl'],
             body: 'relay_replay.request.json',
           );
-          await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+          _fakeClaude(h, [_plainAfterZeroTurns(h, 3)], requests: 1, body: 'relay_replay.request.json');
+          await h.cli([
+            '--provider',
+            'claude-code',
+            '--resume',
+            _session(h, [
+              ('user', {'text': 'go'}),
+              for (final n in [1, 2, 3]) ..._toolRound(n),
+            ]),
+            '-p',
+            'next',
+          ]);
           bodies.add(utf8.decode(up.received.single.body));
         }
         expect(bodies[0], bodies[1]);
@@ -302,7 +393,14 @@ void main() {
         expect(file.lengthSync(), greaterThan(4000000));
         final (h, up, _) = await setup([UpstreamReply(fixture: fx('plain.jsonl'))], ['plain.jsonl'], body: file.path);
         final watch = Stopwatch()..start();
-        final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+        _fakeClaude(h, [_plainAfterZeroTurns(h, 100)], requests: 1, body: file.path);
+        final session = _session(h, [
+          for (var i = 0; i < 100; i++) ...[
+            ('user', {'text': '$i $text'}),
+            ('assistant', {'text': text, 'stop_reason': 'end_turn', 'usage': <String, Object?>{}}),
+          ],
+        ]);
+        final (code, _, err) = await h.cli(['--provider', 'claude-code', '--resume', session, '-p', 'last']);
         print('4 MB relay turn: ${watch.elapsedMilliseconds} ms');
         expect(code, 0, reason: err);
         final sent = jsonDecode(utf8.decode(up.received.single.body)) as Map;
@@ -315,6 +413,42 @@ void main() {
             'cache_control': {'type': 'ephemeral', 'ttl': '1h'},
           },
         ]);
+      });
+    });
+
+    group('user content and native system messages', () {
+      const prompt = 'Use the read tool on notes.txt, then tell me what it says.';
+
+      test('reminders are dropped from the first message and from a tool result; the system messages stay', () async {
+        final (h, up, _) = await setup(
+          [UpstreamReply(fixture: fx('tool_call.jsonl')), UpstreamReply(fixture: fx('tool_result.jsonl'))],
+          ['tool_call.jsonl', 'tool_result.jsonl'],
+          bodies: ['relay_snap1.request.json', 'relay_snap2.request.json'],
+        );
+        h.file('notes.txt', 'The secret word is PAPAYA.');
+        final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', prompt]);
+        expect(code, 0, reason: err);
+        expect(up.received, hasLength(2));
+        for (final (i, name) in ['snap1', 'snap2'].indexed) {
+          final got = utf8.decode(up.received[i].body);
+          expect(got, File('$_fixtures/relay_$name.expected.json').readAsStringSync(), reason: name);
+          expect(got, isNot(contains('system-reminder')));
+          expect(got, isNot(contains('example.com')));
+          expect('"cache_control"'.allMatches(got).length, lessThanOrEqualTo(4));
+        }
+      });
+
+      test('a request with one user message more than den history fails and sends nothing', () async {
+        final (h, up, _) = await setup(
+          [UpstreamReply(fixture: fx('plain.jsonl'))],
+          ['plain.jsonl'],
+          body: 'relay_extra_user.request.json',
+        );
+        final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'go']);
+        expect(code, 1);
+        expect(err, contains('Claude Code request has 2 user messages where den'));
+        expect(err, contains('has 1'));
+        expect(up.received, isEmpty);
       });
     });
 
