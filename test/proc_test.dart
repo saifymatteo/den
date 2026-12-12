@@ -23,6 +23,7 @@ Future<Map> runTool(Harness h, List<String> exts, String name) async {
 }
 
 void main() {
+  hostErrors();
   test('den.proc keeps stdin writable while stdout streams line by line', () async {
     final h = Harness.create();
     // A conversation: each answer is read before the next line is written.
@@ -86,5 +87,36 @@ void main() {
 
     expect(result['is_error'], true);
     expect(result['content'], contains('cannot start den-no-such-program'));
+  });
+}
+
+void hostErrors() {
+  test('a host call that throws a non-HostError is a Lua error', () async {
+    final h = Harness.create();
+    final ext = h.extension(
+      'bad',
+      '''
+      den.tool({ name = "bad", run = function() den.proc.spawn({ cmd = "x", args = {} }) end })
+    ''',
+      capabilities: ['proc'],
+    );
+
+    final result = await runTool(h, [ext], 'bad');
+
+    expect(result['is_error'], true);
+    expect(result['content'], contains('proc.spawn'));
+  });
+
+  test('a host call at load time is an error, not an abort', () async {
+    final h = Harness.create();
+    h.script([
+      {'text': 'x'},
+    ]);
+    final ext = h.extension('early', 'den.proc.spawn({ cmd = "x", args = {} })', capabilities: ['proc']);
+
+    final (code, _, err) = await h.cli(['--provider', 'echo', '--extension', ext, '-p', 'hi']);
+
+    expect(code, isNot(0));
+    expect(err, contains('early:1: proc.spawn'));
   });
 }

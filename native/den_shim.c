@@ -43,7 +43,12 @@ static void budget_hook(lua_State *L, lua_Debug *ar) {
   lua_getallocf(L, &ud);
   DenLimits *lim = (DenLimits *)ud;
   lim->budget -= HOOK_EVERY;
-  if (lim->budget <= 0) luaL_error(L, "instruction budget exceeded");
+  if (lim->budget <= 0) {
+    /* A pcall may swallow this error; fire again on the next instruction so
+     * the error also escapes outside any pcall. */
+    lua_sethook(L, budget_hook, LUA_MASKCOUNT, 1);
+    luaL_error(L, "instruction budget exceeded");
+  }
 }
 
 /* New state with a memory cap and only the safe standard libraries. */

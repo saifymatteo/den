@@ -84,7 +84,12 @@ class LuaExtension {
       if (thread == nullptr) throw LuaError('$name: out of memory');
       var status = den_resume(_state, thread, nullptr, 0, _budgetPerResume, nresults);
       while (status == luaYield) {
-        final request = jsonDecode(_stringAt(thread, -1) ?? '{}') as Map<String, Object?>;
+        final Map<String, Object?> request;
+        try {
+          request = jsonDecode(_stringAt(thread, -1) ?? '{}') as Map<String, Object?>;
+        } catch (e) {
+          throw LuaError('$name: bad request yielded by Lua: $e');
+        }
         final reply = await _serve(request);
         if (_closed) throw LuaError('$name: extension closed while a call was running');
         status = using((arena) {
@@ -115,6 +120,9 @@ class LuaExtension {
       return {'value': await _host(this, request['op'] as String, args)};
     } on HostError catch (e) {
       return {'error': e.message};
+    } catch (e) {
+      // Any other failure (a cast, a bad header, a late field) is an error value for Lua.
+      return {'error': '${request['op']}: $e'};
     }
   }
 }
