@@ -140,7 +140,7 @@ The core answers 404 for any path outside the prefix and for any request with an
 ## Build and bundling
 
 - [hook/build.dart](hook/build.dart) compiles `vendor/lua-5.4.9/src` and [native/den_shim.c](native/den_shim.c) into one library, `den_lua`. `dart test`, `dart run` and `dart build cli` run the hook. No system Lua is used.
-- [tool/bundle.dart](tool/bundle.dart) embeds `prelude.lua` and every `extensions/<name>/` into [lib/src/bundled.g.dart](lib/src/bundled.g.dart). The binary is self-contained. Run `dart format lib/src/bundled.g.dart` after it.
+- [tool/bundle.dart](tool/bundle.dart) embeds `prelude.lua` and every `extensions/<name>/` into [lib/src/bundled.g.dart](lib/src/bundled.g.dart). The binary is self-contained. The tool formats its output.
 - `test/bundle_test.dart` fails when `bundled.g.dart` is out of date.
 
 ## Invariants

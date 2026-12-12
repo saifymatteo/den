@@ -30,12 +30,9 @@ Windows has no local script. Push the branch and read the `windows-latest` job o
 
 ## Bundled extensions
 
-The binary embeds `lib/src/lua/prelude.lua` and `extensions/`. After you change a `.lua` file or an `extension.json` file, run these two commands:
+The binary embeds `lib/src/lua/prelude.lua` and `extensions/`. After you change a `.lua` file or an `extension.json` file, run `dart run tool/bundle.dart`. It writes and formats the file.
 
-1. `dart run tool/bundle.dart`
-2. `dart format lib/src/bundled.g.dart` (the generator does not format its output, and CI checks the format)
-
-`test/bundle_test.dart` fails if you forget step 1.
+`test/bundle_test.dart` fails if you forget it.
 
 ## Rules for a change
 

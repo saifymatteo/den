@@ -22,7 +22,7 @@ Learned on milestone 1. Each rule has its reason after the dash.
 
 `ARCHITECTURE.md` maps every file and the life of a turn. Facts it does not repeat:
 
-- `lib/src/bundled.g.dart` is generated; it embeds `lib/src/lua/prelude.lua` and `extensions/`. After you change a `.lua` or `extension.json` file, run `dart run tool/bundle.dart`, then `dart format lib/src/bundled.g.dart` (the generator output is unformatted).
+- `lib/src/bundled.g.dart` is generated; it embeds `lib/src/lua/prelude.lua` and `extensions/`. After you change a `.lua` or `extension.json` file, run `dart run tool/bundle.dart` (it also formats the output).
 - Tests drive den from outside through `test/support/harness.dart` (temp data and work dirs, the scripted `echo` provider via `DEN_ECHO_SCRIPT`). Assert on client protocol messages, CLI output and the event log.
 
 ## Commands
