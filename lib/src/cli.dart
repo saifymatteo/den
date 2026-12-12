@@ -1,0 +1,134 @@
+import 'dart:io';
+
+import 'package:args/args.dart';
+import 'package:nocterm/nocterm.dart' show runApp, shutdownApp;
+
+import 'core/core.dart';
+import 'core/event_log.dart';
+import 'tui/tui.dart';
+
+final _parser = ArgParser()
+  ..addOption('print', abbr: 'p', help: 'Run one prompt headless and print the final answer.')
+  ..addOption('provider', help: 'Provider extension to use.', defaultsTo: Platform.environment['DEN_PROVIDER'])
+  ..addOption('model', help: 'Model for the provider.', defaultsTo: Platform.environment['DEN_MODEL'])
+  ..addOption('cwd', help: 'Working directory of the session.')
+  ..addOption('data-dir', help: 'Where den keeps sessions. Default: ~/.den')
+  ..addOption('resume', abbr: 'r', help: 'Continue the session with this id or log file.')
+  ..addFlag('continue', abbr: 'c', negatable: false, help: 'Continue the latest session of the working directory.')
+  ..addFlag('meter', negatable: false, help: 'With -p: print the final meter to stderr.')
+  ..addMultiOption('extension', abbr: 'e', help: 'Load an extra extension from this directory.')
+  ..addFlag('help', abbr: 'h', negatable: false);
+
+/// Runs den with [args]. Returns the exit code.
+Future<int> runCli(List<String> args, {Map<String, String>? env, StringSink? out, StringSink? err}) async {
+  out ??= stdout;
+  err ??= stderr;
+  final ArgResults opts;
+  try {
+    opts = _parser.parse(args);
+  } on FormatException catch (e) {
+    err.writeln('den: ${e.message}\n${_parser.usage}');
+    return 64;
+  }
+  if (opts.flag('help')) {
+    out.writeln('Usage: den [-p "<prompt>"] --provider <name>\n${_parser.usage}');
+    return 0;
+  }
+  final prompt = opts.option('print');
+
+  final dataDir = opts.option('data-dir') ?? _defaultDataDir(env ?? Platform.environment);
+  final cwd = opts.option('cwd') ?? Directory.current.path;
+  var resume = opts.option('resume');
+  if (opts.flag('continue')) {
+    if (resume != null) {
+      err.writeln('den: use --resume or --continue, not both');
+      return 64;
+    }
+    resume = EventLog.latest(dataDir, cwd);
+    if (resume == null) {
+      err.writeln('den: no session to continue in $cwd');
+      return 1;
+    }
+  }
+
+  final Core core;
+  try {
+    core = await Core.start(
+      CoreOptions(
+        dataDir: dataDir,
+        cwd: cwd,
+        provider: opts.option('provider'),
+        resume: resume,
+        model: opts.option('model'),
+        extensionDirs: opts.multiOption('extension'),
+        env: env,
+      ),
+    );
+  } on StateError catch (e) {
+    err.writeln('den: ${e.message}');
+    return 1;
+  } catch (e) {
+    err.writeln('den: $e');
+    return 1;
+  }
+  if (prompt == null) return _tui(core);
+  return _headless(core, prompt, out, err, showMeter: opts.flag('meter'));
+}
+
+/// Terminal client: runs [DenTui] until the user quits, then closes [core].
+Future<int> _tui(Core core) async {
+  Future<void>? closing;
+  Future<void> close() => closing ??= core.close();
+  // shutdownApp exits the process, so the core closes before it.
+  await runApp(
+    DenTui(messages: core.messages, send: core.send, info: core.info, onQuit: () => close().whenComplete(shutdownApp)),
+    enableHotReload: false,
+  );
+  await close();
+  return 0;
+}
+
+/// Headless client: sends one prompt, prints errors to [err] and the final
+/// answer to [out]. With [showMeter], prints the last meter to [err].
+Future<int> _headless(Core core, String prompt, StringSink out, StringSink err, {bool showMeter = false}) async {
+  for (final warning in core.log.warnings) {
+    err.writeln('den: warning: $warning');
+  }
+  var failed = false;
+  String? answer;
+  Map<String, Object?>? meter;
+  final statuses = <String, String>{};
+  final done = core.messages.firstWhere((m) {
+    switch (m['type']) {
+      case 'status':
+        final id = m['id'] as String;
+        final text = m['text'] as String?;
+        if (text == null) {
+          statuses.remove(id);
+        } else if (statuses[id] != text) {
+          statuses[id] = text;
+          err.writeln('den: $id: $text');
+        }
+      case 'meter':
+        meter = m;
+      case 'error':
+        failed = true;
+        err.writeln('den: ${m['message']}');
+      case 'turn_end':
+        answer = m['text'] as String?;
+        return true;
+    }
+    return false;
+  });
+  core.send({'type': 'prompt', 'text': prompt});
+  await done;
+  await core.close();
+  if (answer != null) out.writeln(answer);
+  if (showMeter && meter != null) err.writeln('meter: ${meter!['used']} / ${meter!['limit']} tokens');
+  return failed || answer == null ? 1 : 0;
+}
+
+String _defaultDataDir(Map<String, String> env) {
+  final home = env['HOME'] ?? env['USERPROFILE'] ?? '.';
+  return '$home${Platform.pathSeparator}.den';
+}

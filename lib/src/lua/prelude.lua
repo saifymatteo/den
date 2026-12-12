@@ -1,0 +1,313 @@
+-- den prelude: runs first in every extension state, before the extension.
+-- Host functions yield a JSON request from the task coroutine; the core
+-- serves it and resumes the coroutine with a JSON reply.
+
+local raw_load = load
+-- Text chunks only: binary chunks can break the sandbox.
+load = function(chunk, name, _, env) return raw_load(chunk, name, "t", env) end
+
+---------------------------------------------------------------- JSON
+local json = {}
+
+local escapes = { ['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f",
+  ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
+
+local function encode_string(s)
+  return '"' .. s:gsub('[%c"\\]', function(c)
+    return escapes[c] or string.format("\\u%04x", c:byte())
+  end) .. '"'
+end
+
+local function is_array(t)
+  local n = #t
+  if n == 0 then return false end
+  local count = 0
+  for _ in pairs(t) do count = count + 1 end
+  return count == n
+end
+
+local encode_value
+encode_value = function(v, out)
+  local kind = type(v)
+  if v == nil or v == json.null then
+    out[#out + 1] = "null"
+  elseif kind == "boolean" then
+    out[#out + 1] = tostring(v)
+  elseif kind == "number" then
+    if v ~= v or v == math.huge or v == -math.huge then error("json: cannot encode " .. tostring(v)) end
+    out[#out + 1] = math.type(v) == "integer" and string.format("%d", v) or string.format("%.17g", v)
+  elseif kind == "string" then
+    out[#out + 1] = encode_string(v)
+  elseif kind == "table" then
+    if is_array(v) then
+      out[#out + 1] = "["
+      for i = 1, #v do
+        if i > 1 then out[#out + 1] = "," end
+        encode_value(v[i], out)
+      end
+      out[#out + 1] = "]"
+    else
+      out[#out + 1] = "{"
+      local first = true
+      for k, item in pairs(v) do
+        if type(k) ~= "string" then error("json: object keys must be strings") end
+        if not first then out[#out + 1] = "," end
+        first = false
+        out[#out + 1] = encode_string(k)
+        out[#out + 1] = ":"
+        encode_value(item, out)
+      end
+      out[#out + 1] = "}"
+    end
+  else
+    error("json: cannot encode a " .. kind)
+  end
+end
+
+--- Encodes a Lua value. An empty table becomes `{}`.
+function json.encode(v)
+  local out = {}
+  encode_value(v, out)
+  return table.concat(out)
+end
+
+--- Stands for JSON null where nil cannot (inside arrays).
+json.null = setmetatable({}, { __tostring = function() return "null" end })
+
+local decode_value
+
+local function skip(s, i) return s:find("[^ \t\r\n]", i) or #s + 1 end
+
+local function decode_error(s, i, what) error(string.format("json: %s at position %d", what, i), 0) end
+
+local function decode_string(s, i)
+  local parts, j = {}, i + 1
+  while true do
+    local k = s:find('["\\]', j)
+    if not k then decode_error(s, i, "unterminated string") end
+    parts[#parts + 1] = s:sub(j, k - 1)
+    if s:sub(k, k) == '"' then return table.concat(parts), k + 1 end
+    local c = s:sub(k + 1, k + 1)
+    local simple = { b = "\b", f = "\f", n = "\n", r = "\r", t = "\t", ['"'] = '"', ["\\"] = "\\", ["/"] = "/" }
+    if simple[c] then
+      parts[#parts + 1] = simple[c]
+      j = k + 2
+    elseif c == "u" then
+      local code = tonumber(s:sub(k + 2, k + 5), 16)
+      if not code then decode_error(s, k, "bad unicode escape") end
+      j = k + 6
+      if code >= 0xD800 and code <= 0xDBFF and s:sub(j, j + 1) == "\\u" then
+        local low = tonumber(s:sub(j + 2, j + 5), 16)
+        if low and low >= 0xDC00 and low <= 0xDFFF then
+          code = 0x10000 + (code - 0xD800) * 0x400 + (low - 0xDC00)
+          j = j + 6
+        end
+      end
+      parts[#parts + 1] = utf8.char(code)
+    else
+      decode_error(s, k, "bad escape")
+    end
+  end
+end
+
+decode_value = function(s, i)
+  i = skip(s, i)
+  local c = s:sub(i, i)
+  if c == "{" then
+    local obj = {}
+    i = skip(s, i + 1)
+    if s:sub(i, i) == "}" then return obj, i + 1 end
+    while true do
+      if s:sub(i, i) ~= '"' then decode_error(s, i, "expected a key") end
+      local key
+      key, i = decode_string(s, i)
+      i = skip(s, i)
+      if s:sub(i, i) ~= ":" then decode_error(s, i, "expected ':'") end
+      obj[key], i = decode_value(s, i + 1)
+      i = skip(s, i)
+      local sep = s:sub(i, i)
+      if sep == "}" then return obj, i + 1 end
+      if sep ~= "," then decode_error(s, i, "expected ',' or '}'") end
+      i = skip(s, i + 1)
+    end
+  elseif c == "[" then
+    local arr, n = {}, 0
+    i = skip(s, i + 1)
+    if s:sub(i, i) == "]" then return arr, i + 1 end
+    while true do
+      n = n + 1
+      arr[n], i = decode_value(s, i)
+      i = skip(s, i)
+      local sep = s:sub(i, i)
+      if sep == "]" then return arr, i + 1 end
+      if sep ~= "," then decode_error(s, i, "expected ',' or ']'") end
+      i = i + 1
+    end
+  elseif c == '"' then
+    return decode_string(s, i)
+  elseif s:sub(i, i + 3) == "true" then
+    return true, i + 4
+  elseif s:sub(i, i + 4) == "false" then
+    return false, i + 5
+  elseif s:sub(i, i + 3) == "null" then
+    return nil, i + 4
+  end
+  local num = s:match("^-?%d+%.?%d*[eE]?[-+]?%d*", i)
+  if not num or num == "" then decode_error(s, i, "unexpected character") end
+  return math.tointeger(tonumber(num)) or tonumber(num), i + #num
+end
+
+--- Decodes a JSON text. JSON null becomes nil.
+function json.decode(s)
+  local value, i = decode_value(s, 1)
+  if skip(s, i) <= #s then decode_error(s, i, "trailing data") end
+  return value
+end
+
+---------------------------------------------------------------- host bridge
+local handlers, handler_count = {}, 0
+
+local function handler(fn)
+  if type(fn) ~= "function" then error("expected a function", 3) end
+  handler_count = handler_count + 1
+  handlers[handler_count] = fn
+  return handler_count
+end
+
+-- Sends one request to the core and returns its value; raises its error.
+local function host(op, args)
+  local reply = json.decode(coroutine.yield(json.encode({ op = op, args = args or {} })))
+  if reply.error then error(reply.error, 3) end
+  return reply.value
+end
+
+den = { json = json, fs = {}, proc = {} }
+
+--- Registers a tool: {name, description, parameters (JSON schema), run = function(input, call)}.
+--- `run` returns a string, or {content = string, is_error = bool}.
+--- `call.id` is the tool call id; `call.output(text)` streams partial output to clients.
+function den.tool(spec)
+  local tool_run = spec.run
+  if type(tool_run) ~= "function" then error("den.tool: run must be a function", 2) end
+  local function run(input, id)
+    return tool_run(input, { id = id, output = function(text) host("tool.output", { id = id, text = text }) end })
+  end
+  host("register", { kind = "tool", name = spec.name, description = spec.description,
+    parameters = spec.parameters, handler = handler(run) })
+end
+
+--- Registers a provider: {name, context_window, stream = function(request, emit)}.
+--- request = {system, messages, tools, purpose, model}; purpose is "turn", or "compact" for a summary
+--- request; model is the `--model` choice or nil.
+--- `emit` sends one event: {type = "text"|"thinking"|"tool_call"|"usage"|"stop", ...}. A usage event
+--- may carry `context_window`, the window of the model in use; it replaces the registered one.
+function den.provider(spec)
+  local stream = spec.stream
+  local function run(request)
+    return stream(request, function(event) host("emit", event) end)
+  end
+  host("register", { kind = "provider", name = spec.name, context_window = spec.context_window,
+    handler = handler(run) })
+end
+
+--- Registers an event handler for session_start, before_turn, tool_call, tool_result, compact or stop.
+--- A compact handler gets {summary, messages, from, to}; a string it returns replaces the summary.
+--- A tool_call handler gets {id, name, input}; returning {block = "reason"} stops the call: the tool does
+--- not run and the model gets an error result with the reason.
+--- A tool_result handler gets {id, name, content, is_error}; returning a table {content, is_error}
+--- replaces the result (the log and the model see the new one).
+function den.on(event, fn)
+  host("register", { kind = "event", event = event, handler = handler(fn) })
+end
+
+--- Registers a command the user runs as `/name args`. `fn(args)` gets the
+--- text after the name; a string it returns goes to the client.
+function den.command(name, fn)
+  host("register", { kind = "command", name = name, handler = handler(fn) })
+end
+
+den.ui = {}
+
+--- Shows a status item in the client status line. A later call with the same
+--- id replaces the item; text nil removes it. Needs no capability.
+function den.ui.status(id, text) host("ui.status", { id = id, text = text }) end
+
+--- Reads a whole file as text. Needs the `fs` capability.
+function den.fs.read(path) return host("fs.read", { path = path }) end
+
+--- Writes text to a file: creates parent directories, replaces an existing file. Needs `fs`.
+function den.fs.write(path, content) return host("fs.write", { path = path, content = content }) end
+
+---------------------------------------------------------------- den.proc
+-- Needs the `proc` capability. A cancel from the client kills the processes
+-- of the running turn.
+local Proc = {}
+Proc.__index = Proc
+
+--- Next output event; waits for one. {stream = "stdout"|"stderr", data = text},
+--- or at the end {exit = code, killed = bool, timed_out = bool}, repeated on later reads.
+function Proc:read() return host("proc.read", { id = self.id }) end
+--- Writes text to stdin. stdin stays open until close_stdin.
+function Proc:write(data) return host("proc.write", { id = self.id, data = data }) end
+function Proc:close_stdin() return host("proc.close_stdin", { id = self.id }) end
+--- Kills the process and its children; returns when it exited.
+function Proc:kill() return host("proc.kill", { id = self.id }) end
+--- Waits for the exit and returns {exit, killed, timed_out}. Unread output is kept for read.
+function Proc:wait() return host("proc.wait", { id = self.id }) end
+--- Reads to the end; returns stdout, stderr and the exit event.
+function Proc:collect()
+  local out, err = {}, {}
+  while true do
+    local event = self:read()
+    if event.exit ~= nil then return table.concat(out), table.concat(err), event end
+    local into = event.stream == "stdout" and out or err
+    into[#into + 1] = event.data
+  end
+end
+
+--- Starts a process without a shell: {cmd, args = {...}, cwd, env = {NAME = value or den.json.null},
+--- timeout = ms, lines = bool}. With `lines`, each event is one line without its line end.
+--- Returns a process: p.id, p.pid, p:read(), p:write(text), p:close_stdin(), p:kill(), p:wait(), p:collect().
+function den.proc.spawn(spec)
+  return setmetatable(host("proc.spawn", spec), Proc)
+end
+
+--- Full path of an executable on PATH, or nil.
+function den.proc.which(cmd) return host("proc.which", { cmd = cmd }) end
+
+--- The operating system: "linux", "macos", "windows", ...
+function den.platform() return host("platform") end
+
+--- The absolute working directory of the session.
+function den.cwd() return host("cwd") end
+
+--- Today's local date as YYYY-MM-DD.
+function den.date() return host("date") end
+
+--- Waits `ms` milliseconds; other tasks run meanwhile. Needs no capability.
+function den.sleep(ms) host("sleep", { ms = ms }) end
+
+--- Reads an environment variable, or nil. Needs the `env` capability.
+function den.env(name) return host("env", { name = name }) end
+
+--- Sends an HTTP request: {method = "GET", url, headers = {}, body, timeout = ms}.
+--- A table body is sent as JSON. Returns {status, body}; any status is a result.
+--- Raises on a network failure or the timeout (default 30000). Needs `http`.
+function den.http(request) return host("http", request) end
+
+-- Entry point of every task the core starts: load the extension, or call a handler.
+function __den_entry(input)
+  local msg = json.decode(input)
+  local ok, value = pcall(function()
+    if msg.op == "load" then
+      local chunk, err = raw_load(msg.source, "@" .. msg.name, "t")
+      if not chunk then error(err, 0) end
+      return chunk()
+    end
+    local fn = handlers[msg.handler]
+    if not fn then error("unknown handler " .. tostring(msg.handler), 0) end
+    return fn(table.unpack(msg.args or {}))
+  end)
+  if ok then return json.encode({ value = value }) end
+  return json.encode({ error = tostring(value) })
+end

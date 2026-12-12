@@ -2,7 +2,7 @@
 
 `den` is a minimal agent harness: a room where an agent works. The core supplies the room. Extensions supply everything the agent uses in it.
 
-Status: design only. No code exists yet. Milestone 0 (the Lua spike) is the next step.
+Status: milestone 1 passed on 2026-12-12: den ran a real task in `/mnt/dev/Settings` (unit tests for `scripts/health.sh`, commit 19c2fc4) through the TUI, the `claude-code` provider and Hindsight. Open follow-ups: #21 (Hindsight like the pi client), #24 (review findings), #25 (models skip `edit`).
 
 ## Why den exists
 
@@ -59,7 +59,9 @@ Both transports use the same extension API.
 | `den.ui.message(...)` | `registerMessageRenderer` | 5 |
 | `den.key(...)` | `registerShortcut` | 9 |
 
-- Events: `session_start`, `before_turn`, `tool_call`, `tool_result`, `compact`.
+- Events: `session_start`, `before_turn`, `tool_call`, `tool_result`, `compact`, `stop` (the agent stops; for example retain to memory).
+  - A `tool_call` handler that returns `{block = "reason"}` blocks the call: the tool does not run and the model gets an error result with the reason. The first block wins.
+  - A `tool_result` handler that returns a table `{content, is_error}` replaces the result; later handlers see the replacement.
 - Host functions: `den.proc` (start a process, stream its output), `den.fs`, `den.http`.
 - Each extension declares the capabilities it needs. The core grants nothing else.
 - Custom TUI overlays are out of version 1.
@@ -67,6 +69,7 @@ Both transports use the same extension API.
 ### Bundled extensions
 
 - `bash`, `read`, `edit`, `write`: Lua scripts on top of the host functions. If `edit` is hard to write in Lua, the API is wrong.
+- `context`: adds the working directory, platform, date and the project's `AGENTS.md` (or `CLAUDE.md`) to the system prompt before each turn.
 
 ## Sessions
 

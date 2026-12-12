@@ -1,0 +1,486 @@
+import 'dart:async';
+import 'dart:io';
+
+import '../lua/host.dart';
+import 'confine.dart';
+import 'event_log.dart';
+import 'extensions.dart';
+import 'history.dart';
+import 'http.dart';
+import 'meter.dart';
+import 'proc.dart';
+
+const systemPrompt =
+    '''You are an agent working in a project directory. Use the tools to inspect and change it. Decide the workflow yourself. Be brief.''';
+
+/// The request that ends the messages of a summary call.
+const compactPrompt =
+    '''Summarize the conversation above for yourself, so that you can continue the work from the summary alone. Keep the task, decisions, changed files, open steps and facts you will need. Be brief.''';
+
+/// Share of the context window at which the core compacts before it asks the provider.
+const compactThreshold = 0.8;
+
+class CoreOptions {
+  final String dataDir;
+  final String cwd;
+
+  /// Name of the provider to use. Must be registered by an extension.
+  final String? provider;
+
+  /// Directories of extra extensions, loaded after the bundled ones.
+  final List<String> extensionDirs;
+
+  /// Environment visible to extensions through `den.env`.
+  final Map<String, String> env;
+
+  /// Session id or log path to continue. Null starts a new session.
+  final String? resume;
+
+  /// Model name for the provider, sent as `model` in each request. Null: the provider's default.
+  final String? model;
+
+  CoreOptions({
+    required this.dataDir,
+    required this.cwd,
+    this.provider,
+    this.resume,
+    this.model,
+    this.extensionDirs = const [],
+    Map<String, String>? env,
+  }) : env = env ?? Platform.environment;
+}
+
+/// The core: runs the agent loop and talks to clients through the client
+/// protocol. Clients send messages with [send] and read [messages].
+///
+/// Client to core: `{type: prompt, text}`, `{type: command, name, args}`
+/// (`/compact` is a core command; extensions add others with `den.command`),
+/// `{type: cancel}` (stops the running turn and kills its processes).
+/// Core to client: `session` {id, log, provider, status, meter, warnings},
+/// `status` {id, text} (text null removes the item), `text_delta` {text},
+/// `thinking_delta` {text},
+/// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
+/// a running tool), `tool_result` {id, content, is_error},
+/// `meter` {used, limit} after each provider reply, `turn_end` {text},
+/// `compact` {from, to, summary} after a compaction, `command_end` {name, text},
+/// `error` {message}.
+class Core {
+  final CoreOptions options;
+  final EventLog log;
+  final Registry registry;
+  final Provider provider;
+  final _out = StreamController<Map<String, Object?>>.broadcast();
+  final Processes _procs;
+  Future<void> _queue = Future.value();
+  var _cancelled = false;
+  final _stops = <Future<void>>[];
+
+  /// Status items by id, as set with `den.ui.status`.
+  final _status = <String, String>{};
+
+  /// Collects the events of the provider call that is running.
+  void Function(Map<String, Object?> event)? _emit;
+
+  Core._(this.options, this.log, this.registry, this.provider, this._procs);
+
+  /// Loads the bundled and extra extensions, selects the provider and opens a
+  /// session, or continues [CoreOptions.resume]. Throws [StateError] when the
+  /// provider or the session is missing.
+  static Future<Core> start(CoreOptions options) async {
+    final registry = Registry();
+    late Core core;
+    final procs = Processes();
+    // `platform` and `proc.*` also serve extensions while they load, before the core exists.
+    Future<Object?> host(LuaExtension ext, String op, Map<String, Object?> args) async => switch (op) {
+      'platform' => Platform.operatingSystem,
+      'cwd' => Directory(options.cwd).absolute.path,
+      'date' => DateTime.now().toIso8601String().substring(0, 10),
+      _ when op.startsWith('proc.') => procs.serve(ext, op, args, options.cwd),
+      _ => core._serveHost(ext, op, args, registry),
+    };
+
+    final sources = [...ExtensionSource.bundled(), ...options.extensionDirs.map(ExtensionSource.fromDir)];
+    final manifests = <LuaExtension, Manifest>{};
+    try {
+      for (final src in sources) {
+        final ext = await LuaExtension.load(src.manifest.name, src.source, (e, op, args) {
+          if (op == 'register') return Future.sync(() => registry.register(e, args));
+          final manifest = manifests[e] ?? src.manifest;
+          if (!_granted(manifest, op)) return _denied(e, op);
+          return host(e, op, _confined(manifest, op, args, options.cwd));
+        });
+        manifests[ext] = src.manifest;
+        registry.track(ext);
+      }
+      final name = options.provider;
+      if (name == null) throw StateError('no provider selected; use --provider <name>');
+      final provider = registry.providers[name];
+      if (provider == null) {
+        throw StateError('unknown provider "$name"; known: ${registry.providers.keys.join(', ')}');
+      }
+      final resume = options.resume;
+      final log = resume == null ? EventLog.create(options.dataDir) : EventLog.open(options.dataDir, resume);
+      core = Core._(options, log, registry, provider, procs);
+    } catch (_) {
+      await procs.kill();
+      registry.close();
+      rethrow;
+    }
+    core.log.append(EntryType.sessionStart, {
+      'cwd': options.cwd,
+      'provider': core.provider.name,
+      if (options.resume != null) 'resumed': true,
+    });
+    await core._fire('session_start', {
+      'session_id': core.log.sessionId,
+      'cwd': options.cwd,
+      'resumed': options.resume != null,
+      // The derived history of a resumed session; empty for a new one.
+      'history': options.resume != null ? deriveHistory(core.log.entries) : <Object?>[],
+    });
+    return core;
+  }
+
+  /// Core-to-client messages. Subscribe before sending a prompt.
+  Stream<Map<String, Object?>> get messages => _out.stream;
+
+  /// Sends a client message to the core. Prompts run one after another.
+  void send(Map<String, Object?> message) {
+    switch (message['type']) {
+      case 'prompt':
+        _queue = _queue.then((_) => _turn(message['text'] as String));
+      case 'command':
+        _queue = _queue.then((_) => _command(message['name'] as String, message['args'] as String? ?? ''));
+      case 'cancel':
+        final running = _procs.turn;
+        if (running == null) return;
+        _cancelled = true;
+        _procs.kill(running);
+      default:
+        _error('unknown client message ${message['type']}');
+    }
+  }
+
+  /// Info a client shows at start.
+  Map<String, Object?> get info => {
+    'type': 'session',
+    'id': log.sessionId,
+    'log': log.file.path,
+    'provider': provider.name,
+    'status': Map.of(_status),
+    'meter': meter(log.entries, provider.contextWindow),
+    'warnings': log.warnings,
+  };
+
+  Future<void> close() async {
+    await _queue;
+    await Future.wait(List.of(_stops));
+    await _procs.kill();
+    log.close();
+    registry.close();
+    await _out.close();
+  }
+
+  Future<void> _turn(String prompt) async {
+    _cancelled = false;
+    _procs.turn = {};
+    try {
+      log.append(EntryType.user, {'text': prompt});
+      final context = await _fire('before_turn', {'prompt': prompt});
+      var text = '';
+      while (true) {
+        await _autoCompact();
+        final reply = await _ask(
+          [systemPrompt, ...context.whereType<String>()].join('\n\n'),
+          deriveHistory(log.entries),
+        );
+        text = reply.text;
+        log.append(EntryType.assistant, {'text': reply.text, 'stop_reason': reply.stopReason, 'usage': reply.usage});
+        _out.add({'type': 'meter', ...meter(log.entries, provider.contextWindow)});
+        if (reply.toolCalls.isEmpty || _cancelled) break;
+        for (final call in reply.toolCalls) {
+          if (_cancelled) break;
+          await _runTool(call);
+        }
+        if (_cancelled) break;
+      }
+      if (_cancelled) _error('cancelled');
+      _out.add({'type': 'turn_end', 'text': text});
+      // Slow `stop` work (memory retain) must not hold the prompt back.
+      final stop = _fire('stop', {'text': text}).then<void>((_) {}, onError: (Object e) => _error('$e'));
+      _stops.add(stop);
+      stop.whenComplete(() => _stops.remove(stop));
+    } catch (e) {
+      _error('$e');
+      _out.add({'type': 'turn_end', 'text': null});
+    } finally {
+      _procs.turn = null;
+    }
+  }
+
+  Future<void> _command(String name, String args) async {
+    String? text;
+    try {
+      if (name == 'compact') {
+        if (!await _compact()) _error('/compact: nothing to compact');
+      } else {
+        final handler = registry.commands[name];
+        if (handler == null) {
+          _error('unknown command /$name');
+        } else {
+          final result = await handler.call([args]);
+          if (result is String) text = result;
+        }
+      }
+    } catch (e) {
+      _error('/$name: $e');
+    }
+    _out.add({'type': 'command_end', 'name': name, 'text': text});
+  }
+
+  /// Compacts when the meter reaches [compactThreshold] of the context window.
+  /// A failed compaction is reported; the turn goes on.
+  Future<void> _autoCompact() async {
+    final m = meter(log.entries, provider.contextWindow);
+    if (m['used']! < compactThreshold * m['limit']!) return;
+    try {
+      await _compact();
+    } catch (e) {
+      _error('compaction failed: $e');
+    }
+  }
+
+  /// Replaces everything before the last user prompt with a summary from the
+  /// provider, changed by the `compact` hook. Appends one `compact` entry.
+  /// Returns false when there is nothing before the last prompt.
+  Future<bool> _compact() async {
+    final path = compactedPath(log.entries);
+    final kept = path.lastIndexWhere((e) => e['type'] == EntryType.user);
+    final range = path.sublist(0, kept < 0 ? path.length : kept);
+    final messages = messagesOf(range);
+    if (messages.isEmpty) return false;
+    final request = [
+      ...messages,
+      {
+        'role': 'user',
+        'content': [
+          {'type': 'text', 'text': compactPrompt},
+        ],
+      },
+    ];
+    var summary = (await _ask(systemPrompt, request, purpose: 'compact')).text;
+    final (from, to) = (range.first['id'], range.last['id']);
+    final changed = await _fire('compact', {'summary': summary, 'messages': messages, 'from': from, 'to': to});
+    summary = changed.whereType<String>().lastOrNull ?? summary;
+    final data = {'from': from, 'to': to, 'summary': summary};
+    log.append(EntryType.compact, data);
+    _out.add({'type': 'compact', ...data});
+    _out.add({'type': 'meter', ...meter(log.entries, provider.contextWindow)});
+    return true;
+  }
+
+  /// Asks the provider. A turn ([purpose] `turn`) sends the tools and streams
+  /// text deltas to the client; a summary request ([purpose] `compact`) does neither.
+  Future<_Reply> _ask(String system, List<Message> messages, {String purpose = 'turn'}) async {
+    final stream = purpose == 'turn';
+    final reply = _Reply();
+    _emit = (event) {
+      switch (event['type']) {
+        case 'text':
+          final delta = event['text'] as String? ?? '';
+          reply.text += delta;
+          if (stream) _out.add({'type': 'text_delta', 'text': delta});
+        case 'thinking':
+          if (stream) _out.add({'type': 'thinking_delta', 'text': event['text'] as String? ?? ''});
+        case 'tool_call':
+          reply.toolCalls.add({
+            'id': event['id'] ?? 'call_${reply.toolCalls.length + 1}',
+            'name': event['name'],
+            'input': event['input'] ?? <String, Object?>{},
+          });
+        case 'usage':
+          // A provider that learns the context window from the model reports it here.
+          final window = event['context_window'];
+          if (window is num && window > 0) provider.contextWindow = window.toInt();
+          reply.usage = {...event}
+            ..remove('type')
+            ..remove('context_window');
+        case 'stop':
+          reply.stopReason = event['reason'] as String?;
+        default:
+          throw HostError('emit: unknown event type ${event['type']}');
+      }
+    };
+    try {
+      await provider.stream.call([
+        {
+          'system': system,
+          'messages': messages,
+          'tools': stream ? [for (final t in registry.tools.values) t.schema] : const <Object?>[],
+          'purpose': purpose,
+          'model': ?options.model,
+        },
+      ]);
+    } on LuaError catch (e) {
+      throw LuaError('provider ${provider.name}: $e');
+    } finally {
+      _emit = null;
+    }
+    return reply;
+  }
+
+  Future<void> _runTool(Map<String, Object?> call) async {
+    log.append(EntryType.toolCall, call);
+    _out.add({'type': 'tool_call', ...call});
+    // A tool_call handler returning {block = reason} stops the call; the first block wins.
+    String? blocked;
+    for (final answer in await _fire('tool_call', call)) {
+      if (blocked == null && answer is Map && answer['block'] != null && answer['block'] != false) {
+        blocked = '${answer['block']}';
+      }
+    }
+    final tool = registry.tools[call['name']];
+    Map<String, Object?> result;
+    if (blocked != null) {
+      result = {'content': 'blocked: $blocked', 'is_error': true};
+    } else if (tool == null) {
+      result = {'content': 'unknown tool "${call['name']}"', 'is_error': true};
+    } else {
+      try {
+        result = _toolResult(await tool.run.call([call['input'], call['id']]));
+      } on LuaError catch (e) {
+        result = {'content': e.message, 'is_error': true};
+      }
+    }
+    result = {'id': call['id'], ...result};
+    // A tool_result handler returning a table replaces the result; later handlers see the change.
+    for (final handler in registry.handlers['tool_result'] ?? const <Handler>[]) {
+      try {
+        final answer = await handler.call([
+          {...result, 'name': call['name']},
+        ]);
+        if (answer is Map) result = {'id': call['id'], ..._toolResult(answer)};
+      } on LuaError catch (e) {
+        _error('${handler.extension.name}: tool_result handler failed: $e');
+      }
+    }
+    log.append(EntryType.toolResult, result);
+    _out.add({'type': 'tool_result', ...result});
+  }
+
+  Map<String, Object?> _toolResult(Object? value) => switch (value) {
+    String text => {'content': text, 'is_error': false},
+    Map map => {'content': '${map['content'] ?? ''}', 'is_error': map['is_error'] == true},
+    _ => {'content': '${value ?? ''}', 'is_error': false},
+  };
+
+  /// Runs the handlers of [event] in load order and returns their results.
+  /// A failing handler becomes an error message; the others still run.
+  Future<List<Object?>> _fire(String event, Map<String, Object?> payload) async {
+    final results = <Object?>[];
+    for (final handler in registry.handlers[event] ?? const <Handler>[]) {
+      try {
+        results.add(await handler.call([payload]));
+      } on LuaError catch (e) {
+        _error('${handler.extension.name}: $event handler failed: $e');
+      }
+    }
+    return results;
+  }
+
+  void _error(String message) {
+    log.append(EntryType.error, {'message': message});
+    _out.add({'type': 'error', 'message': message});
+  }
+
+  Future<Object?> _serveHost(LuaExtension ext, String op, Map<String, Object?> args, Registry registry) async {
+    switch (op) {
+      case 'emit':
+        final emit = _emit;
+        if (emit == null) throw HostError('emit: no provider call is running');
+        emit(args);
+        return null;
+      case 'fs.read':
+        final path = args['path'];
+        if (path is! String) throw HostError('den.fs.read: path must be a string');
+        final file = File(_resolve(path));
+        try {
+          return await file.readAsString();
+        } on FileSystemException catch (e) {
+          throw HostError('den.fs.read: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
+        }
+      case 'fs.write':
+        final path = args['path'];
+        final content = args['content'];
+        if (path is! String) throw HostError('den.fs.write: path must be a string');
+        if (content is! String) throw HostError('den.fs.write: content must be a string');
+        final file = File(_resolve(path));
+        try {
+          await file.parent.create(recursive: true);
+          await file.writeAsString(content, flush: true);
+          return null;
+        } on FileSystemException catch (e) {
+          throw HostError('den.fs.write: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
+        }
+      case 'env':
+        return options.env[args['name']];
+      case 'http':
+        return httpRequest(args);
+      case 'sleep':
+        final ms = args['ms'];
+        if (ms is! num) throw HostError('den.sleep: ms must be a number');
+        await Future<void>.delayed(Duration(milliseconds: ms.toInt()));
+        return null;
+      case 'tool.output':
+        _out.add({'type': 'tool_output', 'id': args['id'], 'text': '${args['text'] ?? ''}'});
+        return null;
+      case 'ui.status':
+        final (id, text) = (args['id'], args['text']);
+        if (id is! String) throw HostError('den.ui.status: id must be a string');
+        if (text is! String?) throw HostError('den.ui.status: text must be a string or nil');
+        text == null ? _status.remove(id) : _status[id] = text;
+        _out.add({'type': 'status', 'id': id, 'text': text});
+        return null;
+      default:
+        throw HostError('unknown host function $op');
+    }
+  }
+
+  String _resolve(String path) => File(path).isAbsolute ? path : '${options.cwd}${Platform.pathSeparator}$path';
+}
+
+class _Reply {
+  String text = '';
+  final toolCalls = <Map<String, Object?>>[];
+  Map<String, Object?>? usage;
+  String? stopReason;
+}
+
+/// Host functions each capability grants. `register`, `emit`, `ui.status`,
+/// `platform`, `cwd`, `date`, `sleep` and `tool.output` need none.
+const _capabilityOf = {'fs.read': 'fs', 'fs.write': 'fs', 'env': 'env', 'http': 'http'};
+
+/// `fs:cwd` grants the `fs` host functions, limited to the working directory.
+const _fsCwd = 'fs:cwd';
+
+/// Host functions with a prefix, such as `proc.spawn`, need the prefix as capability.
+String? _capability(String op) => op.startsWith('proc.') ? 'proc' : _capabilityOf[op];
+
+bool _granted(Manifest manifest, String op) {
+  final needed = _capability(op);
+  if (needed == 'fs' && manifest.capabilities.contains(_fsCwd)) return true;
+  return needed == null || manifest.capabilities.contains(needed);
+}
+
+/// Replaces `args.path` with its real path inside [cwd] when [manifest] has
+/// only `fs:cwd`. Throws [HostError] for a path outside [cwd].
+Map<String, Object?> _confined(Manifest manifest, String op, Map<String, Object?> args, String cwd) {
+  final path = args['path'];
+  if (_capabilityOf[op] != 'fs' || manifest.capabilities.contains('fs') || path is! String) return args;
+  final real = confine(path, cwd);
+  if (real == null) throw HostError('den.$op: $path is outside the working directory');
+  return {...args, 'path': real};
+}
+
+Future<Object?> _denied(LuaExtension ext, String op) =>
+    Future.error(HostError('${ext.name}: $op needs the "${_capability(op)}" capability'));

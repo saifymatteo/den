@@ -1,0 +1,34 @@
+name: ci
+on:
+  push:
+    branches: [m1]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS runs via tool/mac-test.sh while the repo is private (macOS runners never start).
+        # Re-add `macos-latest` here when the repo is public.
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: 3.13.7
+      - run: dart pub get
+      - run: dart format --output=none --set-exit-if-changed .
+      - run: dart analyze --fatal-infos
+      - run: dart test
+      - run: dart build cli -t bin/den.dart
+      - name: Smoke test the built binary
+        run: |
+          bin=$(find build/cli -path '*/bundle/bin/den*' -type f | head -1)
+          echo '[{"text":"Hello from echo."}]' > "$RUNNER_TEMP/script.json"
+          out=$(DEN_ECHO_SCRIPT="$RUNNER_TEMP/script.json" "$bin" --data-dir "$RUNNER_TEMP/den" --provider echo -p hi)
+          test "$(echo "$out" | tr -d '\r')" = "Hello from echo."
