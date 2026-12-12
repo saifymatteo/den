@@ -45,9 +45,20 @@ class Harness {
     return (code, out.toString(), err.toString());
   }
 
-  Future<Core> core({List<String> extensions = const []}) async {
+  /// Starts a core with the echo provider. [env] adds to [Harness.env].
+  Future<Core> core({
+    List<String> extensions = const [],
+    String provider = 'echo',
+    Map<String, String> env = const {},
+  }) async {
     final core = await Core.start(
-      CoreOptions(dataDir: dataDir, cwd: workDir, provider: 'echo', extensionDirs: extensions, env: env),
+      CoreOptions(
+        dataDir: dataDir,
+        cwd: workDir,
+        provider: provider,
+        extensionDirs: extensions,
+        env: {...this.env, ...env},
+      ),
     );
     addTearDown(core.close);
     return core;
