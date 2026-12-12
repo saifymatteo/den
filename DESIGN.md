@@ -67,6 +67,7 @@ Both transports use the same extension API.
 ### Bundled extensions
 
 - `bash`, `read`, `edit`, `write`: Lua scripts on top of the host functions. If `edit` is hard to write in Lua, the API is wrong.
+- `context`: adds the working directory, platform, date and the project's `AGENTS.md` (or `CLAUDE.md`) to the system prompt before each turn.
 
 ## Sessions
 

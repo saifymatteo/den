@@ -92,6 +92,8 @@ class Core {
     // `platform` and `proc.*` also serve extensions while they load, before the core exists.
     Future<Object?> host(LuaExtension ext, String op, Map<String, Object?> args) async => switch (op) {
       'platform' => Platform.operatingSystem,
+      'cwd' => Directory(options.cwd).absolute.path,
+      'date' => DateTime.now().toIso8601String().substring(0, 10),
       _ when op.startsWith('proc.') => procs.serve(ext, op, args, options.cwd),
       _ => core._serveHost(ext, op, args, registry),
     };
@@ -427,7 +429,7 @@ class _Reply {
 }
 
 /// Host functions each capability grants. `register`, `emit`, `ui.status`,
-/// `platform`, `sleep` and `tool.output` need none.
+/// `platform`, `cwd`, `date`, `sleep` and `tool.output` need none.
 const _capabilityOf = {'fs.read': 'fs', 'fs.write': 'fs', 'env': 'env', 'http': 'http'};
 
 /// `fs:cwd` grants the `fs` host functions, limited to the working directory.
