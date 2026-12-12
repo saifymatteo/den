@@ -24,7 +24,7 @@ void main() {
       ..script([
         {'text': 'Done.'},
       ]);
-    h.vars.addAll(hindsightHome(h, selfHosted(server)));
+    h.vars.addAll(hindsightHome(h, selfHosted(server, {'autoInject': 'recall'})));
 
     final (code, out, err) = await h.cli(['--provider', 'echo', '-p', 'hi']);
 
