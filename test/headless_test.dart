@@ -31,6 +31,7 @@ void main() {
     expect(code, 0);
     expect(out, 'Done.\n');
     expect(err, contains('den: hindsight: recall failed: HTTP 404'));
+    expect(err, isNot(contains('hindsight: hindsight:')));
   });
 
   test('a read tool call logs tool_call and tool_result with the file content', () async {
