@@ -548,16 +548,274 @@ den.on("stop", function(event)
 end)
 
 ---------------------------------------------------------------- tools
-local function trim_text(text) return trim(text or "") end
+local DESC_SEARCH_PAGES = [===[Search this project's Hindsight pages for content relevant to a query — hybrid full-text + semantic search, server-side. Call this when the user's question may be answered by the project's accumulated knowledge (architecture, conventions, decisions, initiatives) rather than by reading code. Returns ranked pages, each with its opening text (not the passage that matched, and not filtered by relevance); read a full page with hindsight_read_page. Crediting is mandatory, not a judgement call: if anything these results contribute reaches your reply — quoted, paraphrased, or merely confirming what you were going to say — open that part with "> 🧠 **From Hindsight memory (<page>)** — <the specific facts you drew on>". Rewriting a snippet in your own words does not make it yours. The one exception: a page whose snippet is "No content yet." has nothing in it to credit. If none of them bear on the turn, ignore them silently — an unhelpful search needs no mention. These are past records: check a claim that something was fixed or works against the code before relying on it.]===]
+local DESC_LIST_PAGES = [===[List this project's Hindsight pages — curated, continuously-updated summaries of the project's durable knowledge (architecture, components, conventions, key decisions, and in-flight initiatives). Returns each page's id, title, and a one-line description of what it covers. Call this at the start of any non-trivial task, and again periodically in long sessions, to see what the project already knows before you read code or ask the user. The list changes as work is captured, so re-check it occasionally.]===]
+local DESC_READ_PAGE = [===[Read the full content of one page by its id (from hindsight_list_pages). Call this whenever a listed page is relevant to what you're about to do — e.g. read Conventions before writing new code, Component map before changing a subsystem, or an initiative's page before continuing that feature. A page may contain [[page:<id>]] links to related pages; follow one by calling this tool again with that id. Prefer reading a page over re-deriving the same understanding from source.]===]
+local DESC_REFLECT = [===[Deep memory reasoning: an agentic synthesis over this project's FULL memory (git decisions, past sessions, ingested knowledge) that answers WHY questions — the past decision and exact rule/values that explain a behavior, bug, or convention. Slower than hindsight_search_pages (several seconds): reach for it when pages are too shallow and you need the root cause or the decided literals. When the answer informs your reply, credit it visibly with a blockquote header: "> 🧠 **From Hindsight memory** — <summary>".]===]
+local DESC_CAPTURE_INITIATIVE = [===[Record a new feature or initiative as a tracked page, so future sessions know it exists and can build on it — and keep that page tracking the plan as it moves.
+
+WHEN TO CALL:
+- Starting one: right after the user approves a plan or finishes brainstorming a new feature/capability and you are about to start implementing — BEFORE you write any code. Leave page_id empty.
+- Plan changed: call it AGAIN — mid-implementation is fine and expected — whenever the goal, scope, or rationale of an initiative you already captured materially changes (an approach is dropped, scope grows or shrinks, the why is rewritten). Pass page_id = that initiative's page id so the change lands on the existing page. Never mint a second page for the same initiative.
+
+WHEN TO SKIP: bug fixes, small tweaks, refactors, chores, and trivial course-corrections that leave the goal intact are not initiatives — skip them.
+
+- title: short, specific name (e.g. 'Newsletter refinement chat'). On a recapture, reuse the initiative's existing title: a capture without page_id whose title matches an existing initiative page is recorded as an update to that page.
+- summary: 2-3 sentences on what you're building and why — the CURRENT intent, not the originally approved plan (on a recapture, say what changed and why).
+- page_id: leave empty for a new initiative. Set it to an existing initiative's page id — from hindsight_list_pages, or the id this tool returned earlier — to record a plan change or an enhancement to it.
+
+Returns the page id and action: "created" (a new page) or "updated" (an existing one). The page is generated for you — you never format one yourself.]===]
+local DESC_INGEST_DOCUMENT = [===[Save an external document or a block of durable notes/findings into this project's memory so it informs future recall and pages. Use for design notes, research, or reference material you want remembered — not for the conversation you're already in (that's captured automatically at session end). This is ALSO the correction mechanism: when you verify that a retrieved memory is wrong or outdated, ingest a document titled 'Correction: <topic>' stating what memory claimed, what is actually true, and the evidence — the newer fact supersedes the stale one in future retrieval.]===]
+
+local function scope_rule(project) return [===[ Scope this page to ]===] .. project .. [===[ ITSELF: the bank also holds facts about external tools, libraries and services that ]===] .. project .. [===[ merely uses, configures, deploys or discusses, and those belong to somebody else's codebase. Include something only when its subject is ]===] .. project .. [===['s own code, configuration or process; when it is about a dependency, leave it out however well-evidenced it looks — including any commit SHA or identifier that belongs to that dependency's repository rather than this one.]===] end
+local function initiative_query(title) return [===[Summarize the "]===] .. title .. [===[" initiative as it stands now: what is being built or changed and why, and its current state — drawn from the project's memory. Where the plan changed, describe only the latest plan; mention an earlier plan only as history, saying what replaced it.]===] end
+
+
+local CREDIT = CREDIT_REMINDER
+
+local function trim_slug(text)
+  local slug = text:lower():gsub("[^a-z0-9]+", "-")
+  slug = slug:gsub("^%-+", ""):gsub("%-+$", "")
+  return slug
+end
+
+local function sha256_hex(text)
+  local ok, proc = pcall(den.proc.spawn, { cmd = "sha256sum" })
+  if not ok then return nil end
+  proc:write(text)
+  proc:close_stdin()
+  local out = proc:collect()
+  return out:match("^(%x+)")
+end
+
+local function ingest_id(title)
+  local slug = trim_slug(title)
+  if title:find("[\128-\255]") or slug == "" then
+    return (slug ~= "" and slug or "doc") .. "--" .. (sha256_hex(title) or "")
+  end
+  return slug
+end
+
+local function not_configured()
+  return { content = '{"error": "Hindsight is not configured (~/.hindsight/coding-agent.json)."}', is_error = true }
+end
+
+--- JSON with two-space indent and sorted keys, like JSON.stringify(value, null, 2).
+local function pretty(value, indent)
+  indent = indent or ""
+  if value == nil or value == den.json.null then return "null" end
+  if type(value) ~= "table" then return den.json.encode(value) end
+  local inner = indent .. "  "
+  local parts = {}
+  if #value > 0 then
+    for _, v in ipairs(value) do parts[#parts + 1] = inner .. pretty(v, inner) end
+    return "[\n" .. table.concat(parts, ",\n") .. "\n" .. indent .. "]"
+  end
+  local keys = {}
+  for k in pairs(value) do keys[#keys + 1] = k end
+  table.sort(keys)
+  for _, k in ipairs(keys) do parts[#parts + 1] = inner .. den.json.encode(k) .. ": " .. pretty(value[k], inner) end
+  if #parts == 0 then return "[]" end
+  return "{\n" .. table.concat(parts, ",\n") .. "\n" .. indent .. "}"
+end
+
+--- Wraps a tool body: it returns a JSON value (or a string), or nil and a reason.
+--- A failure is `{"error": msg}` with is_error.
+local function guarded(fn)
+  return function(input)
+    if not config then return not_configured() end
+    local ok, value, err = pcall(fn, input)
+    if not ok then value, err = nil, tostring(value) end
+    if value == nil then
+      status("tool failed: " .. tostring(err))
+      return { content = pretty({ error = tostring(err) }), is_error = true }
+    end
+    if type(value) == "string" then return value end
+    return pretty(value)
+  end
+end
+
+local function find_folder(tree, name)
+  for _, n in ipairs(tree and tree.roots or {}) do
+    if n.kind == "folder" and (n.name or ""):lower() == name:lower() then return n end
+  end
+end
+
+local function find_page(nodes, title)
+  local want = trim(title):lower()
+  for _, n in ipairs(nodes or {}) do
+    if n.kind == "page" and n.id and trim(n.name or ""):lower() == want then return n.id end
+    local hit = find_page(n.children, title)
+    if hit then return hit end
+  end
+end
+
+local function retain_document(content, context, doc_id, tags, metadata)
+  local item = {
+    content = content,
+    context = context,
+    document_id = doc_id,
+    tags = tags,
+    strategy = "document",
+    observation_scopes = "shared",
+    metadata = metadata,
+  }
+  local _, err = post("/memories", { items = { item }, async = true }, config.retainTimeoutMs or RETAIN_TIMEOUT)
+  return err
+end
+
+local function slug60(s)
+  local slug = trim_slug(s):sub(1, 60):gsub("%-+$", "")
+  return slug ~= "" and slug or "initiative"
+end
+
+local function capture_initiative(input)
+  local title, summary = input.title, input.summary
+  if type(title) ~= "string" or type(summary) ~= "string" then return nil, "title and summary are required" end
+  local page_id = input.page_id
+  if page_id == nil or page_id == "" then page_id = input.relates_to_page_id end
+  if page_id == "" then page_id = nil end
+  local folder
+  if not page_id then
+    folder = find_folder(get("/pages/tree?detail=basic", TOOL_TIMEOUT), "Initiatives")
+    page_id = folder and find_page(folder.children, title)
+  end
+  local update = page_id ~= nil
+  if not page_id then
+    local folder_id = folder and folder.id
+    if not folder_id then
+      local made = post("/pages/folders", { name = "Initiatives" }, TOOL_TIMEOUT)
+      folder_id = made and made.id
+    end
+    local made, err = post("/pages", {
+      name = title,
+      source_query = initiative_query(title) .. scope_rule(git_project(den.cwd())),
+      parent_id = folder_id,
+      tags = { "knowledge:feature-work" },
+      max_tokens = 4096,
+      trigger = { fact_types = { "world", "experience", "observation" }, tags_match = "all", refresh_cron = "H * * * *" },
+    }, TOOL_TIMEOUT)
+    if not made then return nil, err end
+    page_id = made.page_id or made.id or ("initiative-" .. slug60(title))
+  end
+  local content
+  if update then
+    content = "Update to an existing initiative: " .. title
+      .. ". This is newer than the opening plan and replaces it where they differ: " .. summary
+  else
+    content = "New initiative: " .. title
+      .. ". Its opening plan, as first approved (a later update replaces it where they differ): " .. summary
+  end
+  local marker = "initiative-marker-" .. slug60(page_id) .. (update and "-update" or "")
+  local err = retain_document(content, "initiative marker for [[page:" .. page_id .. "]]", marker,
+    { "knowledge:feature-work", "harness:den" }, { relatedPageId = page_id, harness = "den" })
+  if err then return nil, err end
+  if not update then return { page_id = page_id, action = "created" } end
+  local result = { page_id = page_id, action = "updated" }
+  if input.page_id == nil or input.page_id == "" then
+    result.note = 'An initiative page titled "' .. title .. '" already existed, so this was recorded as an update to it. Pass page_id="'
+      .. page_id .. '" on later captures of this initiative.'
+  end
+  return result
+end
+
 function register_tools()
   den.tool({
-    name = "reflect",
-    description = "Ask the Hindsight memory of this project a deep question.",
-    parameters = { type = "object", properties = { query = { type = "string" } }, required = { "query" } },
-    run = function(input)
-      local reply, err = post("/reflect", { query = input.query, budget = config.reflectBudget or "high" }, REFLECT_TIMEOUT)
-      if not reply then return { content = "reflect failed: " .. err, is_error = true } end
-      return trim_text(reply.text)
-    end,
+    name = "hindsight_search_pages",
+    description = DESC_SEARCH_PAGES,
+    parameters = {
+      type = "object",
+      properties = { query = { type = "string", description = "what to look for" } },
+      required = { "query" },
+    },
+    run = guarded(function(input)
+      local suffix = "/pages/search?q=" .. encode(input.query or "") .. "&limit=" .. (config.pageSearchLimit or PAGE_SEARCH_LIMIT)
+      local reply, err = get(suffix, TOOL_TIMEOUT)
+      if not reply then return nil, err end
+      local pages = {}
+      for _, hit in ipairs(reply.results or {}) do
+        local page = { page = hit.name, page_id = hit.id, snippet = hit.snippet or "" }
+        if hit.source_query and hit.source_query ~= "" then page.description = hit.source_query end
+        pages[#pages + 1] = page
+      end
+      return { pages = pages, crediting = CREDIT }
+    end),
+  })
+  den.tool({
+    name = "hindsight_list_pages",
+    description = DESC_LIST_PAGES,
+    parameters = { type = "object", properties = {} },
+    run = guarded(function()
+      local tree, err = get("/pages/tree?detail=basic", TOOL_TIMEOUT)
+      if not tree then return nil, err end
+      return { items = tree_pages(tree) }
+    end),
+  })
+  den.tool({
+    name = "hindsight_read_page",
+    description = DESC_READ_PAGE,
+    parameters = { type = "object", properties = { page_id = { type = "string" } }, required = { "page_id" } },
+    run = guarded(function(input)
+      local page, err, code = get("/pages/" .. encode(input.page_id or ""), TOOL_TIMEOUT)
+      if not page then
+        if code == 404 then return nil, "page not found: " .. tostring(input.page_id) end
+        return nil, err
+      end
+      local body = page.body
+      if type(body) ~= "string" or trim(body) == "" then body = page.markdown end
+      local shaped = { id = page.id, name = page.name, body = body }
+      if page.description and page.description ~= "" then shaped.description = page.description end
+      if type(page.tags) == "table" and #page.tags > 0 then shaped.tags = page.tags end
+      if page.timestamp then shaped.last_updated_at = page.timestamp end
+      return shaped
+    end),
+  })
+  den.tool({
+    name = "hindsight_reflect",
+    description = DESC_REFLECT,
+    parameters = {
+      type = "object",
+      properties = { query = { type = "string", description = "the question to reason over memory about" } },
+      required = { "query" },
+    },
+    run = guarded(function(input)
+      local body = { query = input.query, budget = config.reflectBudget or "high" }
+      for k, v in pairs(tag_filter()) do body[k] = v end
+      local timeout = config.reflectToolTimeoutMs or math.max(REFLECT_TIMEOUT, config.reflectTimeoutMs or 0)
+      local reply, err = post("/reflect", body, timeout)
+      if not reply then return nil, err end
+      return trim(reply.text or "")
+    end),
+  })
+  if not write_tools() then return end
+  den.tool({
+    name = "hindsight_capture_initiative",
+    description = DESC_CAPTURE_INITIATIVE,
+    parameters = {
+      type = "object",
+      properties = {
+        title = { type = "string" },
+        summary = { type = "string" },
+        page_id = { type = "string" },
+        relates_to_page_id = { type = "string", description = "Deprecated: use page_id." },
+      },
+      required = { "title", "summary" },
+    },
+    run = guarded(capture_initiative),
+  })
+  den.tool({
+    name = "hindsight_ingest_document",
+    description = DESC_INGEST_DOCUMENT,
+    parameters = {
+      type = "object",
+      properties = { title = { type = "string" }, content = { type = "string" } },
+      required = { "title", "content" },
+    },
+    run = guarded(function(input)
+      local id = ingest_id(input.title or "")
+      local err = retain_document(input.content, "ingested document", id, { "source:upload", "harness:den" }, { harness = "den" })
+      if err then return nil, err end
+      return { ok = true, doc_id = id }
+    end),
   })
 end
