@@ -35,11 +35,15 @@ class CoreOptions {
   /// Session id or log path to continue. Null starts a new session.
   final String? resume;
 
+  /// Model name for the provider, sent as `model` in each request. Null: the provider's default.
+  final String? model;
+
   CoreOptions({
     required this.dataDir,
     required this.cwd,
     this.provider,
     this.resume,
+    this.model,
     this.extensionDirs = const [],
     Map<String, String>? env,
   }) : env = env ?? Platform.environment;
@@ -53,6 +57,7 @@ class CoreOptions {
 /// `{type: cancel}` (stops the running turn and kills its processes).
 /// Core to client: `session` {id, log, provider, status, warnings},
 /// `status` {id, text} (text null removes the item), `text_delta` {text},
+/// `thinking_delta` {text},
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
 /// a running tool), `tool_result` {id, content, is_error},
 /// `meter` {used, limit} after each provider reply, `turn_end` {text},
@@ -270,6 +275,8 @@ class Core {
           final delta = event['text'] as String? ?? '';
           reply.text += delta;
           if (stream) _out.add({'type': 'text_delta', 'text': delta});
+        case 'thinking':
+          if (stream) _out.add({'type': 'thinking_delta', 'text': event['text'] as String? ?? ''});
         case 'tool_call':
           reply.toolCalls.add({
             'id': event['id'] ?? 'call_${reply.toolCalls.length + 1}',
@@ -277,7 +284,12 @@ class Core {
             'input': event['input'] ?? <String, Object?>{},
           });
         case 'usage':
-          reply.usage = {...event}..remove('type');
+          // A provider that learns the context window from the model reports it here.
+          final window = event['context_window'];
+          if (window is num && window > 0) provider.contextWindow = window.toInt();
+          reply.usage = {...event}
+            ..remove('type')
+            ..remove('context_window');
         case 'stop':
           reply.stopReason = event['reason'] as String?;
         default:
@@ -291,6 +303,7 @@ class Core {
           'messages': messages,
           'tools': stream ? [for (final t in registry.tools.values) t.schema] : const <Object?>[],
           'purpose': purpose,
+          'model': ?options.model,
         },
       ]);
     } on LuaError catch (e) {
