@@ -6,6 +6,7 @@ import 'confine.dart';
 import 'event_log.dart';
 import 'extensions.dart';
 import 'history.dart';
+import 'http.dart';
 import 'meter.dart';
 import 'proc.dart';
 
@@ -55,7 +56,7 @@ class CoreOptions {
 /// Client to core: `{type: prompt, text}`, `{type: command, name, args}`
 /// (`/compact` is a core command; extensions add others with `den.command`),
 /// `{type: cancel}` (stops the running turn and kills its processes).
-/// Core to client: `session` {id, log, provider, status, warnings},
+/// Core to client: `session` {id, log, provider, status, meter, warnings},
 /// `status` {id, text} (text null removes the item), `text_delta` {text},
 /// `thinking_delta` {text},
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
@@ -158,6 +159,7 @@ class Core {
     'log': log.file.path,
     'provider': provider.name,
     'status': Map.of(_status),
+    'meter': meter(log.entries, provider.contextWindow),
     'warnings': log.warnings,
   };
 
@@ -392,6 +394,13 @@ class Core {
         }
       case 'env':
         return options.env[args['name']];
+      case 'http':
+        return httpRequest(args);
+      case 'sleep':
+        final ms = args['ms'];
+        if (ms is! num) throw HostError('den.sleep: ms must be a number');
+        await Future<void>.delayed(Duration(milliseconds: ms.toInt()));
+        return null;
       case 'tool.output':
         _out.add({'type': 'tool_output', 'id': args['id'], 'text': '${args['text'] ?? ''}'});
         return null;
@@ -418,8 +427,8 @@ class _Reply {
 }
 
 /// Host functions each capability grants. `register`, `emit`, `ui.status`,
-/// `platform` and `tool.output` need none.
-const _capabilityOf = {'fs.read': 'fs', 'fs.write': 'fs', 'env': 'env'};
+/// `platform`, `sleep` and `tool.output` need none.
+const _capabilityOf = {'fs.read': 'fs', 'fs.write': 'fs', 'env': 'env', 'http': 'http'};
 
 /// `fs:cwd` grants the `fs` host functions, limited to the working directory.
 const _fsCwd = 'fs:cwd';

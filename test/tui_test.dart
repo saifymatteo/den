@@ -1,0 +1,128 @@
+import 'package:den/den.dart';
+import 'package:nocterm/nocterm_test.dart';
+import 'package:test/test.dart';
+
+import 'support/harness.dart';
+
+/// Starts the TUI on [core], types [text] and presses Enter, then waits for
+/// the end of the turn and renders it.
+Future<void> submit(NoctermTester tester, Core core, String text) async {
+  final done = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+  await tester.enterText(text);
+  await tester.sendEnter();
+  await done;
+  await tester.pump();
+}
+
+Future<void> pumpTui(NoctermTester tester, Core core) =>
+    tester.pumpComponent(DenTui(messages: core.messages, send: core.send, info: core.info));
+
+void main() {
+  test('the status line shows the meter before the first turn', () async {
+    final core = await Harness.create().core();
+
+    await testNocterm('meter', (tester) async {
+      await pumpTui(tester, core);
+
+      expect(tester.terminalState, containsText('0 / 200000 tokens'));
+    });
+  });
+  test('partial output of a running tool shows inside its block', () async {
+    final h = Harness.create()
+      ..script([
+        {
+          'tool_calls': [
+            {
+              'id': 'c1',
+              'name': 'bash',
+              'input': {'command': r'echo $((40+2)); sleep 1'},
+            },
+          ],
+        },
+        {'text': 'Done.'},
+      ]);
+    final core = await h.core();
+
+    await testNocterm('tool output', (tester) async {
+      await pumpTui(tester, core);
+      final output = core.messages.firstWhere((m) => m['type'] == 'tool_output');
+      final done = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+      await tester.enterText('run it');
+      await tester.sendEnter();
+      await output;
+      await tester.pump();
+
+      expect(tester.terminalState, containsText('running…'));
+      expect(tester.terminalState, containsText('  42'));
+      await done;
+    });
+  });
+  test('a /command sends a command and shows its result', () async {
+    final h = Harness.create();
+    final ext = h.extension('hello', 'den.command("hello", function(args) return "hello " .. args end)');
+    final core = await h.core(extensions: [ext]);
+
+    await testNocterm('command', (tester) async {
+      await pumpTui(tester, core);
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      await tester.enterText('/hello world');
+      await tester.sendEnter();
+      await done;
+      await tester.pump();
+
+      expect(tester.terminalState, containsText('hello world'));
+      expect(tester.terminalState.findText('hello world'), hasLength(2));
+    });
+  });
+  test('a prompt streams the reply into the transcript', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Hello from echo.'},
+      ]);
+    final core = await h.core();
+
+    await testNocterm('prompt', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'hi there');
+
+      expect(tester.terminalState, containsText('hi there'));
+      expect(tester.terminalState, containsText('Hello from echo.'));
+    });
+  });
+  test('a tool call and its result show as one block; a long result is cut until ctrl+o', () async {
+    final h = Harness.create()
+      ..file('long.txt', [for (var i = 1; i <= 10; i++) 'row $i'].join('\n'))
+      ..script([
+        {
+          'text': 'Reading.',
+          'tool_calls': [
+            {
+              'id': 'c1',
+              'name': 'read',
+              'input': {'path': 'long.txt'},
+            },
+          ],
+        },
+        {'text': 'Done.'},
+      ]);
+    final core = await h.core();
+
+    await testNocterm('tool block', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'read it');
+
+      final screen = tester.terminalState.getText();
+      expect(screen, contains('read {"path":"long.txt"}'));
+      expect(screen, contains('row 1'));
+      expect(screen, isNot(contains('row 10')));
+      expect(screen, contains('more lines'));
+      // The result sits right under its call.
+      final call = tester.terminalState.findText('read {"path"').single;
+      expect(tester.terminalState.findText('row 1').first.y, call.y + 1);
+
+      await tester.sendKeyEvent(KeyboardEvent(logicalKey: LogicalKey.keyO, modifiers: const ModifierKeys(ctrl: true)));
+      expect(tester.terminalState, containsText('row 10'));
+      expect(tester.terminalState, containsText('Done.'));
+    });
+  });
+}
