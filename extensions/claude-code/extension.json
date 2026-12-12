@@ -1,1 +1,1 @@
-{"name": "claude-code", "capabilities": ["env", "fs", "proc"]}
+{"name": "claude-code", "capabilities": ["env", "fs", "proc", "http", "http.serve"]}

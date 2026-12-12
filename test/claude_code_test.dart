@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import 'support/fake_upstream.dart';
 import 'support/harness.dart';
 
 const _fixtures = 'test/fixtures/claude-code';
@@ -12,13 +13,15 @@ late String _fakeExe;
 
 /// A copy of the fake `claude` in [h] that replays [fixtures], one per call.
 /// Returns the file where the fake records each call.
-File _fakeClaude(Harness h, List<String> fixtures, {bool overage = false}) {
+File _fakeClaude(Harness h, List<String> fixtures, {bool overage = false, int requests = 0}) {
   final exe = '${h.root.path}/claude${Platform.isWindows ? '.exe' : ''}';
   File(_fakeExe).copySync(exe);
   File('$exe.json').writeAsStringSync(
     jsonEncode({
       'fixtures': [for (final f in fixtures) File('$_fixtures/$f').absolute.path],
       'overage': overage,
+      'body': File('$_fixtures/request.json').absolute.path,
+      'requests': requests,
     }),
   );
   h.vars['DEN_CLAUDE_BIN'] = exe;
@@ -149,5 +152,236 @@ void main() {
     expect(code, 1);
     expect(err, contains('ANTHROPIC_BASE_URL is set'));
     expect(calls.existsSync(), isFalse);
+  });
+
+  group('relay', () {
+    const secret = 'sk-ant-fake-secret-value';
+    const keySecret = 'fake-api-key-value';
+    String fx(String f) => '$_fixtures/$f';
+
+    Future<(Harness, FakeUpstream, File)> setup(
+      List<UpstreamReply> replies,
+      List<String> fixtures, {
+      int requests = 1,
+      bool overage = false,
+    }) async {
+      final h = Harness.create();
+      final up = await FakeUpstream.start(replies);
+      final calls = _fakeClaude(h, fixtures, requests: requests, overage: overage);
+      h.vars['DEN_CLAUDE_UPSTREAM'] = up.url;
+      return (h, up, calls);
+    }
+
+    test('a plain reply, a tool call and its follow-up give the same den events through the relay', () async {
+      final (h, up, calls) = await setup(
+        [UpstreamReply(fixture: fx('tool_call.jsonl')), UpstreamReply(fixture: fx('tool_result.jsonl'))],
+        ['tool_call.jsonl', 'tool_result.jsonl'],
+      );
+      h.file('notes.txt', 'The secret word is PAPAYA.');
+
+      final (code, out, err) = await h.cli(['--provider', 'claude-code', '-p', 'Use the read tool on notes.txt.']);
+
+      expect(code, 0, reason: err);
+      expect(out, contains('PAPAYA'));
+      expect(up.received, hasLength(2));
+      final call = _calls(calls).first;
+      expect((call['env'] as Map)['ANTHROPIC_BASE_URL'], startsWith('http://127.0.0.1:'));
+      expect((call['relay'] as List).single['status'], 200);
+      final results = h.entries.where((e) => e['type'] == 'tool_result');
+      expect((results.single['data'] as Map)['content'], 'The secret word is PAPAYA.');
+      final usage = h.entries.where((e) => e['type'] == 'assistant').map((e) => (e['data'] as Map)['usage']);
+      expect(usage.first, containsPair('output', greaterThan(0)));
+    });
+
+    test('a plain reply keeps its usage numbers and a thinking reply streams', () async {
+      final (h, _, _) = await setup([UpstreamReply(fixture: fx('plain.jsonl'))], ['plain.jsonl']);
+      final (code, out, err) = await h.cli(['--provider', 'claude-code', '--meter', '-p', 'Say hi in two words.']);
+      expect(code, 0, reason: err);
+      expect(out, 'Hello there!\n');
+      expect(err, 'meter: 965 / 1000000 tokens\n');
+      final usage = h.entries.singleWhere((e) => e['type'] == 'assistant')['data'] as Map;
+      expect(usage['usage'], {'input': 2, 'output': 7, 'cache_read': 956, 'cache_write': 0});
+    });
+
+    test('the forwarded body equals the body Claude Code sent, and headers are cleaned', () async {
+      final (h, up, _) = await setup([UpstreamReply(fixture: fx('plain.jsonl'))], ['plain.jsonl']);
+      final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+      expect(code, 0, reason: err);
+      final sent = File('$_fixtures/request.json').readAsBytesSync();
+      final got = up.received.single;
+      expect(got.body, sent);
+      expect(got.path, '/v1/messages');
+      expect(got.headers['accept-encoding'], 'identity');
+      expect(got.headers['authorization'], 'Bearer $secret');
+      expect(got.headers['x-api-key'], keySecret);
+      expect(got.headers['anthropic-version'], '2023-06-01');
+    });
+
+    test('a second request in the turn gets 400 and does not reach the upstream', () async {
+      final (h, up, calls) = await setup([UpstreamReply(fixture: fx('plain.jsonl'))], ['plain.jsonl'], requests: 2);
+      final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+      expect(code, 0, reason: err);
+      expect(up.received, hasLength(1));
+      final relay = _calls(calls).single['relay'] as List;
+      expect([for (final r in relay) r['status']], [200, 400]);
+    });
+
+    test('upstream 529, a cut stream and a refused connection each have their own error', () async {
+      final (h1, _, _) = await setup(
+        [
+          const UpstreamReply(
+            status: 529,
+            body: '{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}',
+          ),
+        ],
+        ['plain.jsonl'],
+      );
+      final (c1, _, e1) = await h1.cli(['--provider', 'claude-code', '-p', 'hi']);
+      expect(c1, 1);
+      expect(e1, contains('upstream server error'));
+      expect(e1, contains('529'));
+      expect(e1, contains('Overloaded'));
+
+      final (h2, _, _) = await setup([UpstreamReply(fixture: fx('plain.jsonl'), cut: true)], ['plain.jsonl']);
+      final (c2, _, e2) = await h2.cli(['--provider', 'claude-code', '-p', 'hi']);
+      expect(c2, 1);
+      expect(e2, contains('stream ended before message_stop'));
+
+      final (h3, _, _) = await setup([], ['plain.jsonl']);
+      h3.vars['DEN_CLAUDE_UPSTREAM'] = await FakeUpstream.refused();
+      final (c3, _, e3) = await h3.cli(['--provider', 'claude-code', '-p', 'hi']);
+      expect(c3, 1);
+      expect(e3, contains('connection lost before a response'));
+
+      for (final e in [e1, e2, e3]) {
+        expect(e, isNot(contains(secret)));
+        expect(e, isNot(contains(keySecret)));
+      }
+    });
+
+    test('an error event inside a 200 stream is an error', () async {
+      final h = Harness.create();
+      final up = await FakeUpstream.start([
+        const UpstreamReply(
+          body:
+              'event: message_start\ndata: {"type":"message_start","message":{"role":"assistant","content":[],"usage":{"input_tokens":1,"output_tokens":1}}}\n\n'
+              'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n',
+        ),
+      ]);
+      _fakeClaude(h, ['plain.jsonl'], requests: 1);
+      h.vars['DEN_CLAUDE_UPSTREAM'] = up.url;
+      final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+      expect(code, 1);
+      expect(err, contains('overloaded_error: Overloaded'));
+    });
+
+    test('no auth header value reaches the event log, stderr or output', () async {
+      final (h, _, _) = await setup(
+        [
+          const UpstreamReply(
+            status: 401,
+            body: '{"type":"error","error":{"type":"authentication_error","message":"bad key"}}',
+          ),
+        ],
+        ['plain.jsonl'],
+      );
+      final (code, out, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+      expect(code, 1);
+      final all = '$out$err${h.logFile.readAsStringSync()}';
+      expect(all, isNot(contains(secret)));
+      expect(all, isNot(contains(keySecret)));
+      expect(all, isNot(contains('2023-06-01')));
+      final (h2, _, _) = await setup([UpstreamReply(fixture: fx('plain.jsonl'))], ['plain.jsonl']);
+      final (c2, o2, e2) = await h2.cli(['--provider', 'claude-code', '-p', 'hi']);
+      expect(c2, 0);
+      final all2 = '$o2$e2${h2.logFile.readAsStringSync()}';
+      expect(all2, isNot(contains(secret)));
+      expect(all2, isNot(contains(keySecret)));
+    });
+
+    test('billing: a foundry key is refused, a switch set to 0 is accepted', () async {
+      final (h, _, calls) = await setup([UpstreamReply(fixture: fx('plain.jsonl'))], ['plain.jsonl']);
+      h.vars['ANTHROPIC_FOUNDRY_API_KEY'] = 'x';
+      final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+      expect(code, 1);
+      expect(err, contains('ANTHROPIC_FOUNDRY_API_KEY is set'));
+      expect(calls.existsSync(), isFalse);
+
+      h.vars.remove('ANTHROPIC_FOUNDRY_API_KEY');
+      h.vars['CLAUDE_CODE_USE_BEDROCK'] = '0';
+      final (c2, _, e2) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+      expect(c2, 0, reason: e2);
+      h.vars['CLAUDE_CODE_USE_VERTEX'] = 'true';
+      final (c3, _, e3) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+      expect(c3, 1);
+      expect(e3, contains('CLAUDE_CODE_USE_VERTEX is set'));
+    });
+
+    test('billing: overage stops unless DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS=1', () async {
+      final (h, _, _) = await setup([UpstreamReply(fixture: fx('plain.jsonl'))], ['plain.jsonl'], overage: true);
+      final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+      expect(code, 1);
+      expect(err, contains('overage'));
+
+      final (h2, _, _) = await setup([UpstreamReply(fixture: fx('plain.jsonl'))], ['plain.jsonl'], overage: true);
+      h2.vars['DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS'] = '1';
+      final (c2, out, e2) = await h2.cli(['--provider', 'claude-code', '-p', 'hi']);
+      expect(c2, 0, reason: e2);
+      expect(out, 'Hello there!\n');
+    });
+
+    test('billing: a usage credits rejection becomes a billing error', () async {
+      final (h, _, _) = await setup(
+        [
+          const UpstreamReply(
+            status: 400,
+            body:
+                '{"type":"error","error":{"type":"invalid_request_error","message":"Third-party apps now draw from your extra usage."}}',
+          ),
+        ],
+        ['plain.jsonl'],
+      );
+      final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+      expect(code, 1);
+      expect(err, contains('Claude Code billing'));
+      expect(err, contains('DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS'));
+    });
+
+    test('env flags are set and an inherited extra body is removed', () async {
+      final (h, _, calls) = await setup([UpstreamReply(fixture: fx('plain.jsonl'))], ['plain.jsonl']);
+      h.vars['CLAUDE_CODE_EXTRA_BODY'] = '{"a":1}';
+      final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+      expect(code, 0, reason: err);
+      final env = _calls(calls).single['env'] as Map;
+      expect(env, containsPair('DISABLE_AUTOUPDATER', '1'));
+      expect(env, containsPair('DISABLE_FEEDBACK_COMMAND', '1'));
+      expect(env, containsPair('CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL', '1'));
+      expect(env, containsPair('CLAUDE_CODE_DISABLE_FILE_MENTIONS', '1'));
+      expect(env, containsPair('DISABLE_COMPACT', '1'));
+      expect(env, containsPair('CLAUDE_CODE_TOTAL_TOKENS_REMINDER', 'off'));
+      expect(env, containsPair('DISABLE_ERROR_REPORTING', '1'));
+      expect(env, containsPair('CLAUDE_CODE_ENTRYPOINT', 'den'));
+      expect(env.containsKey('CLAUDE_CODE_EXTRA_BODY'), isFalse);
+    });
+
+    test('DEN_CLAUDE_UPSTREAM must be https or loopback http without user or query', () async {
+      for (final bad in ['http://example.com', 'https://u:p@example.com', 'https://example.com/?a=1', 'ftp://x']) {
+        final h = Harness.create();
+        final calls = _fakeClaude(h, ['plain.jsonl']);
+        h.vars['DEN_CLAUDE_UPSTREAM'] = bad;
+        final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+        expect(code, 1, reason: bad);
+        expect(err, contains('DEN_CLAUDE_UPSTREAM'), reason: bad);
+        expect(calls.existsSync(), isFalse);
+      }
+    });
+
+    test('THIRD_PARTY.md and the copyright line exist', () {
+      expect(File('THIRD_PARTY.md').readAsStringSync(), contains('Copyright (c) 2026 Armin Ronacher'));
+      expect(
+        File('extensions/claude-code/init.lua').readAsLinesSync().first,
+        '-- Ported from earendil-works/pi-claude-code. Copyright (c) 2026 Armin Ronacher. MIT licence: see THIRD_PARTY.md.',
+      );
+    });
   });
 }
