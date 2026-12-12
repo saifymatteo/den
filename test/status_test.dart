@@ -33,4 +33,21 @@ void main() {
     ]);
     expect(core.info['status'], {'memory': '3 memories'});
   });
+
+  test('turn_end arrives while a slow stop handler is still running', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Hi.'},
+      ]);
+    final ext = h.extension('slow', '''
+      den.on("stop", function() den.sleep(1500); den.ui.status("slow", "done") end)
+    ''');
+    final core = await h.core(extensions: [ext]);
+    final watch = Stopwatch()..start();
+
+    final seen = await prompt(core, 'hello');
+
+    expect(watch.elapsedMilliseconds, lessThan(1000));
+    expect(seen.where((m) => m['type'] == 'status'), isEmpty);
+  });
 }

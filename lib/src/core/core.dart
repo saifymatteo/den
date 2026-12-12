@@ -73,6 +73,7 @@ class Core {
   final Processes _procs;
   Future<void> _queue = Future.value();
   var _cancelled = false;
+  final _stops = <Future<void>>[];
 
   /// Status items by id, as set with `den.ui.status`.
   final _status = <String, String>{};
@@ -167,6 +168,7 @@ class Core {
 
   Future<void> close() async {
     await _queue;
+    await Future.wait(List.of(_stops));
     await _procs.kill();
     log.close();
     registry.close();
@@ -197,8 +199,11 @@ class Core {
         if (_cancelled) break;
       }
       if (_cancelled) _error('cancelled');
-      await _fire('stop', {'text': text});
       _out.add({'type': 'turn_end', 'text': text});
+      // Slow `stop` work (memory retain) must not hold the prompt back.
+      final stop = _fire('stop', {'text': text}).then<void>((_) {}, onError: (Object e) => _error('$e'));
+      _stops.add(stop);
+      stop.whenComplete(() => _stops.remove(stop));
     } catch (e) {
       _error('$e');
       _out.add({'type': 'turn_end', 'text': null});

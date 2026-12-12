@@ -89,6 +89,10 @@ void main() {
     final core = await h.core(env: hindsightHome(h, selfHosted(server)));
 
     await prompt(core, 'how are tests written?');
+    // Retain runs after turn_end.
+    while (!server.received.any((r) => r.path == '$_bankPath/memories')) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
 
     final retain = server.received.singleWhere((r) => r.path == '$_bankPath/memories');
     final body = jsonDecode(retain.body) as Map;
