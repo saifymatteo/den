@@ -26,6 +26,10 @@ local function is_array(t)
   return count == n
 end
 
+-- Decoded values carry a hidden metatable: arrays share `array_mt` (so an
+-- empty array stays an array), objects get `{ order = {keys...} }`.
+local array_mt = {}
+
 local encode_value
 encode_value = function(v, out)
   local kind = type(v)
@@ -39,7 +43,8 @@ encode_value = function(v, out)
   elseif kind == "string" then
     out[#out + 1] = encode_string(v)
   elseif kind == "table" then
-    if is_array(v) then
+    local mt = getmetatable(v)
+    if mt == array_mt or (mt == nil and is_array(v)) then
       out[#out + 1] = "["
       for i = 1, #v do
         if i > 1 then out[#out + 1] = "," end
@@ -49,14 +54,33 @@ encode_value = function(v, out)
     else
       out[#out + 1] = "{"
       local first = true
-      for k, item in pairs(v) do
-        if type(k) ~= "string" then error("json: object keys must be strings") end
+      local function put(k, item)
         if not first then out[#out + 1] = "," end
         first = false
         out[#out + 1] = encode_string(k)
         out[#out + 1] = ":"
         encode_value(item, out)
       end
+      local order = mt and mt.order
+      local seen = {}
+      if order then
+        for _, k in ipairs(order) do
+          local item = rawget(v, k)
+          if item == nil and mt.nulls[k] then item = json.null end
+          if item ~= nil then
+            seen[k] = true
+            put(k, item)
+          end
+        end
+      end
+      -- Keys without a recorded place (built in Lua) follow, sorted: stable bytes.
+      local extra = {}
+      for k in pairs(v) do
+        if type(k) ~= "string" then error("json: object keys must be strings") end
+        if not seen[k] then extra[#extra + 1] = k end
+      end
+      table.sort(extra)
+      for _, k in ipairs(extra) do put(k, v[k]) end
       out[#out + 1] = "}"
     end
   else
@@ -114,7 +138,10 @@ decode_value = function(s, i)
   i = skip(s, i)
   local c = s:sub(i, i)
   if c == "{" then
-    local obj = {}
+    -- A null member reads as nil (as before) and is recorded in `nulls`, so
+    -- encode writes it back in place until Lua sets a value.
+    local obj, order, nulls, n = {}, {}, {}, 0
+    setmetatable(obj, { order = order, nulls = nulls })
     i = skip(s, i + 1)
     if s:sub(i, i) == "}" then return obj, i + 1 end
     while true do
@@ -123,7 +150,17 @@ decode_value = function(s, i)
       key, i = decode_string(s, i)
       i = skip(s, i)
       if s:sub(i, i) ~= ":" then decode_error(s, i, "expected ':'") end
-      obj[key], i = decode_value(s, i + 1)
+      if obj[key] == nil and not nulls[key] then
+        n = n + 1
+        order[n] = key
+      end
+      local value
+      value, i = decode_value(s, i + 1)
+      if value == json.null then
+        obj[key], nulls[key] = nil, true
+      else
+        obj[key], nulls[key] = value, nil
+      end
       i = skip(s, i)
       local sep = s:sub(i, i)
       if sep == "}" then return obj, i + 1 end
@@ -131,7 +168,7 @@ decode_value = function(s, i)
       i = skip(s, i + 1)
     end
   elseif c == "[" then
-    local arr, n = {}, 0
+    local arr, n = setmetatable({}, array_mt), 0
     i = skip(s, i + 1)
     if s:sub(i, i) == "]" then return arr, i + 1 end
     while true do
@@ -150,14 +187,16 @@ decode_value = function(s, i)
   elseif s:sub(i, i + 4) == "false" then
     return false, i + 5
   elseif s:sub(i, i + 3) == "null" then
-    return nil, i + 4
+    return json.null, i + 4
   end
   local num = s:match("^-?%d+%.?%d*[eE]?[-+]?%d*", i)
   if not num or num == "" then decode_error(s, i, "unexpected character") end
   return math.tointeger(tonumber(num)) or tonumber(num), i + #num
 end
 
---- Decodes a JSON text. JSON null becomes nil.
+--- Decodes a JSON text. A null object member reads as nil; a null array item is
+--- den.json.null. Objects and arrays
+--- remember key order and emptiness for a byte-exact encode.
 function json.decode(s)
   local value, i = decode_value(s, 1)
   if skip(s, i) <= #s then decode_error(s, i, "trailing data") end
@@ -178,6 +217,7 @@ end
 local function host(op, args)
   local reply = json.decode(coroutine.yield(json.encode({ op = op, args = args or {} })))
   if reply.error then error(reply.error, 3) end
+  if reply.value == json.null then return nil end
   return reply.value
 end
 
@@ -306,7 +346,11 @@ function __den_entry(input)
     end
     local fn = handlers[msg.handler]
     if not fn then error("unknown handler " .. tostring(msg.handler), 0) end
-    return fn(table.unpack(msg.args or {}))
+    local args = msg.args or {}
+    for i = 1, #args do
+      if args[i] == json.null then args[i] = nil end
+    end
+    return fn(table.unpack(args, 1, #args))
   end)
   if ok then return json.encode({ value = value }) end
   return json.encode({ error = tostring(value) })
