@@ -34,7 +34,7 @@ Future<Map<String, Object?>> httpRequest(Map<String, Object?> args) async {
     headers.forEach((name, value) => request.headers.set('$name', '$value'));
     if (body != null) {
       if (body is! String) request.headers.contentType ??= ContentType.json;
-      request.write(body is String ? body : jsonEncode(body));
+      request.add(utf8.encode(body is String ? body : jsonEncode(body)));
     }
     final response = await request.close();
     return {'status': response.statusCode, 'body': await utf8.decodeStream(response)};
@@ -143,7 +143,7 @@ class HttpStreams {
       headers.forEach((name, value) => request.headers.set('$name', '$value'));
       if (body != null) {
         if (body is! String) request.headers.contentType ??= ContentType.json;
-        request.write(body is String ? body : jsonEncode(body));
+        request.add(utf8.encode(body is String ? body : jsonEncode(body)));
       }
       final response = await request.close();
       open.start(response);

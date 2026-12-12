@@ -1,8 +1,14 @@
 // A fake `claude` for tests. It replays recorded stdout from
 // test/fixtures/claude-code/ and checks the stdin protocol of ADR 0002.
 //
-// Config `<exe>.json`: {"fixtures": [path, ...], "overage": bool}; call N plays
-// fixture N. Each call appends {args, env, stdin} to `<exe>.calls.jsonl`.
+// Config `<exe>.json`: {"fixtures": [path, ...], "overage": bool, "body": path,
+// "requests": n}; call N plays fixture N. Each call appends {args, env, stdin,
+// relay} to `<exe>.calls.jsonl`.
+//
+// Like the real CLI, before its model reply it POSTs the recorded request body
+// (`body`, `requests` times, default 0) to `$ANTHROPIC_BASE_URL/v1/messages`
+// with fake auth headers, and notes each {status, body} in `relay`. It does so
+// only when the fixture has a model reply and ANTHROPIC_BASE_URL is set.
 //
 // It waits for the client where the real CLI would: for `initialize` before it
 // answers it, for the answer to each `control_request`, for a `shouldQuery:
@@ -22,13 +28,17 @@ Future<void> main(List<String> args) async {
   final input = StreamIterator(stdin.transform(utf8.decoder).transform(const LineSplitter()));
   final received = <Map>[];
   var zeroTurns = 0;
+  final relayed = <Map>[];
 
   void record() {
     final env = {
       for (final e in Platform.environment.entries)
         if (RegExp(r'^(ANTHROPIC_|CLAUDE_CODE_|DISABLE_|ENABLE_TOOL_SEARCH)').hasMatch(e.key)) e.key: e.value,
     };
-    calls.writeAsStringSync('${jsonEncode({'args': args, 'env': env, 'stdin': received})}\n', mode: FileMode.append);
+    calls.writeAsStringSync(
+      '${jsonEncode({'args': args, 'env': env, 'stdin': received, 'relay': relayed})}\n',
+      mode: FileMode.append,
+    );
   }
 
   /// Reads stdin until [ready] holds. Exits with code 2 when stdin ends first.
@@ -41,6 +51,31 @@ Future<void> main(List<String> args) async {
       }
       received.add(jsonDecode(input.current) as Map);
     }
+  }
+
+  Future<void> relay() async {
+    final base = Platform.environment['ANTHROPIC_BASE_URL'];
+    final body = config['body'];
+    if (base == null || body is! String || relayed.isNotEmpty) return;
+    final bytes = File(body).readAsBytesSync();
+    final client = HttpClient();
+    for (var i = 0; i < ((config['requests'] as int?) ?? 0); i++) {
+      try {
+        final request = await client.postUrl(Uri.parse('$base/v1/messages'));
+        request.headers
+          ..set('content-type', 'application/json')
+          ..set('authorization', 'Bearer sk-ant-fake-secret-value')
+          ..set('x-api-key', 'fake-api-key-value')
+          ..set('anthropic-version', '2023-06-01')
+          ..set('accept-encoding', 'gzip');
+        request.add(bytes);
+        final response = await request.close();
+        relayed.add({'status': response.statusCode, 'body': await utf8.decodeStream(response)});
+      } on Object catch (e) {
+        relayed.add({'status': null, 'error': e.runtimeType.toString()});
+      }
+    }
+    client.close(force: true);
   }
 
   bool isUser(Map l) => l['type'] == 'user';
@@ -72,6 +107,7 @@ Future<void> main(List<String> args) async {
         );
       case 'stream_event' || 'assistant':
         await waitFor('the last user line', () => received.any((l) => isUser(l) && l['shouldQuery'] == null));
+        await relay();
       case 'rate_limit_event' when config['overage'] == true:
         (line['rate_limit_info'] as Map)['isUsingOverage'] = true;
       case 'result':

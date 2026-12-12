@@ -1,3 +1,4 @@
+-- Ported from earendil-works/pi-claude-code. Copyright (c) 2026 Armin Ronacher. MIT licence: see THIRD_PARTY.md.
 -- Provider `claude-code`: uses the Claude subscription through `claude -p`,
 -- with Claude Code acting only as the model (ADR 0002). den keeps the history
 -- and runs the tools. Each request starts one `claude` process:
@@ -7,23 +8,44 @@
 --    last user line starts the one real model call.
 -- 3. A tool call is refused by `--permission-mode dontAsk`; den maps the
 --    `tool_use` block to a den tool call and drops the denial.
+-- 4. Claude Code reaches the API through a loopback relay (ADR 0003, ported
+--    from pi-claude-code src/turn-relay.ts): one `POST /v1/messages` per turn
+--    is forwarded unchanged to the upstream, streamed back, and parsed into
+--    den events. Auth headers pass through in memory and are never logged.
 -- Settings: `den --model <name>` picks the model; DEN_CLAUDE_BIN names the
--- `claude` executable (default: `claude` on PATH).
+-- `claude` executable (default: `claude` on PATH); DEN_CLAUDE_UPSTREAM the
+-- upstream (https, or http on loopback; default https://api.anthropic.com);
+-- DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS=1 allows overage billing.
 
 local json = den.json
 local prefix = "mcp__den__"
 
 -- Variables that switch Claude Code away from the subscription billing.
-local billing_switches = { "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK",
-  "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY" }
+-- The first group refuses any value; the second are flags ("0/false/no/off" = off).
+local billing_values = { "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_FOUNDRY_API_KEY" }
+local billing_flags = { "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY" }
+
+local function flag_on(value)
+  local v = value and value:gsub("^%s+", ""):gsub("%s+$", ""):lower()
+  return v ~= nil and v ~= "" and v ~= "0" and v ~= "false" and v ~= "no" and v ~= "off"
+end
 
 local child_env = {
   ANTHROPIC_API_KEY = json.null,
+  CLAUDE_CODE_EXTRA_BODY = json.null,
+  CLAUDE_CODE_ENTRYPOINT = "den",
   CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1",
   CLAUDE_CODE_DISABLE_CLAUDE_MDS = "1",
   DISABLE_AUTO_COMPACT = "1",
+  DISABLE_COMPACT = "1",
   CLAUDE_CODE_MAX_RETRIES = "0",
   DISABLE_TELEMETRY = "1",
+  DISABLE_ERROR_REPORTING = "1",
+  DISABLE_AUTOUPDATER = "1",
+  DISABLE_FEEDBACK_COMMAND = "1",
+  CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL = "1",
+  CLAUDE_CODE_DISABLE_FILE_MENTIONS = "1",
+  CLAUDE_CODE_TOTAL_TOKENS_REMINDER = "off",
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1",
   ENABLE_TOOL_SEARCH = "false",
 }
@@ -93,15 +115,182 @@ local function mcp_reply(message, tools)
 end
 
 local function check_billing()
-  for _, name in ipairs(billing_switches) do
+  for _, name in ipairs(billing_values) do
     local value = den.env(name)
     if value and value ~= "" then
       error("claude-code: " .. name .. " is set; it changes the billing away from the Claude subscription. Unset it.", 0)
     end
   end
+  for _, name in ipairs(billing_flags) do
+    if flag_on(den.env(name)) then
+      error("claude-code: " .. name .. " is set; it changes the billing away from the Claude subscription. Unset it.", 0)
+    end
+  end
 end
 
-local function start(model, system)
+-- The upstream: https, or http on loopback; no user, password, query or fragment.
+local function upstream_url()
+  local url = den.env("DEN_CLAUDE_UPSTREAM")
+  if not url or url == "" then url = "https://api.anthropic.com" end
+  local scheme, authority, rest = url:match("^(%a[%w+.-]*)://([^/?#]*)(.*)$")
+  local host = authority and authority:match("^%[([^%]]*)%]") or (authority and authority:match("^([^:]*)"))
+  local loopback = host == "127.0.0.1" or host == "::1" or host == "localhost"
+  if not scheme or authority == "" or authority:find("@", 1, true) or rest:find("[?#]")
+    or not (scheme == "https" or (scheme == "http" and loopback)) then
+    error("claude-code: DEN_CLAUDE_UPSTREAM must be https, or http on loopback, without user, password, query or fragment", 0)
+  end
+  return scheme .. "://" .. authority .. rest:gsub("/+$", "")
+end
+
+-- Anthropic reroutes some requests to usage credits with these messages.
+local function usage_credits_rejection(message)
+  local m = message:lower()
+  return m:find("third-party apps now draw from your extra usage", 1, true) or m:find("out of extra usage", 1, true)
+    or m:find("draw from your usage credits", 1, true) or m:find("draws from your usage credits", 1, true)
+end
+
+local function billing_rejection(message)
+  return "Claude Code billing: Anthropic did not accept this request on your Claude plan limits and wants to charge "
+    .. "it to usage credits. Den will not retry it. To allow usage credits, set DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS=1. "
+    .. "Original error: " .. message
+end
+
+-- Collects the message of an Anthropic SSE stream (turn-relay.ts AnthropicCapture).
+local function new_capture(on_event)
+  local c = { complete = false, blocks = {}, args = {}, pending = "" }
+  local function apply(e)
+    if e.type == "message_start" then
+      c.message = { usage = e.message and e.message.usage or {}, stop_reason = e.message and e.message.stop_reason }
+    elseif e.type == "content_block_start" then
+      local b = {}
+      for k, v in pairs(e.content_block) do b[k] = v end
+      c.blocks[e.index + 1] = b
+    elseif e.type == "content_block_delta" then
+      local b, d = c.blocks[e.index + 1], e.delta
+      if not b then return end
+      if d.type == "text_delta" and b.type == "text" then b.text = (b.text or "") .. d.text
+      elseif d.type == "thinking_delta" and b.type == "thinking" then b.thinking = (b.thinking or "") .. d.thinking
+      elseif d.type == "signature_delta" and b.type == "thinking" then b.signature = (b.signature or "") .. d.signature
+      elseif d.type == "input_json_delta" and b.type == "tool_use" then
+        c.args[e.index + 1] = (c.args[e.index + 1] or "") .. d.partial_json
+      end
+    elseif e.type == "content_block_stop" then
+      local b, raw = c.blocks[e.index + 1], c.args[e.index + 1]
+      if b and b.type == "tool_use" and raw then
+        b.input = raw:find("%S") and json.decode(raw) or {}
+        c.args[e.index + 1] = nil
+      end
+    elseif e.type == "message_delta" and c.message then
+      if e.delta and e.delta.stop_reason then c.message.stop_reason = e.delta.stop_reason end
+      for k, v in pairs(e.usage or {}) do c.message.usage[k] = v end
+    elseif e.type == "message_stop" then
+      c.complete = c.message ~= nil and c.message.stop_reason ~= nil and next(c.args) == nil
+    elseif e.type == "error" then
+      local err = e.error or {}
+      local parts = {}
+      if err.type then parts[#parts + 1] = err.type end
+      if err.message then parts[#parts + 1] = err.message end
+      c.error = #parts > 0 and table.concat(parts, ": ") or "unknown stream error"
+    end
+  end
+  function c:feed(chunk)
+    self.pending = self.pending .. chunk:gsub("\r", "")
+    while true do
+      local i, j = self.pending:find("\n\n", 1, true)
+      if not i then return end
+      local frame = self.pending:sub(1, i - 1)
+      self.pending = self.pending:sub(j + 1)
+      local data = {}
+      for line in (frame .. "\n"):gmatch("([^\n]*)\n") do
+        if line:sub(1, 5) == "data:" then data[#data + 1] = line:sub(6):gsub("^%s+", "") end
+      end
+      local text = table.concat(data, "\n")
+      if text ~= "" and text ~= "[DONE]" then
+        local event = json.decode(text)
+        apply(event)
+        if on_event then on_event(event) end
+      end
+    end
+  end
+  function c:content()
+    local list = {}
+    for i = 1, #self.blocks do list[#list + 1] = self.blocks[i] end
+    return list
+  end
+  return c
+end
+
+local stripped_request = { host = true, connection = true, ["content-length"] = true, ["transfer-encoding"] = true,
+  ["proxy-authorization"] = true, ["proxy-connection"] = true, ["accept-encoding"] = true }
+local stripped_response = { connection = true, ["transfer-encoding"] = true, server = true, date = true,
+  ["content-length"] = true }
+
+-- Starts the loopback relay for one turn (turn-relay.ts TurnRelay). It forwards
+-- one POST /v1/messages unchanged and streams the reply back.
+local function start_relay(upstream, on_event)
+  local relay = { used = false, denied = 0, active = 0, capture = new_capture(on_event), error_body = "" }
+  local function handle(req)
+    if req.method ~= "POST" or req.path ~= "/v1/messages" then
+      req:respond({ status = 404 })
+      return
+    end
+    if relay.used then
+      relay.denied = relay.denied + 1
+      req:respond({ status = 400, headers = { ["content-type"] = "application/json" } })
+      req:write(json.encode({ type = "error",
+        error = { type = "invalid_request_error", message = "DEN_CLAUDE_CODE_TURN_RELAY_CONSUMED" } }))
+      return
+    end
+    relay.used = true
+    relay.active = relay.active + 1
+    local res
+    local ok, err = pcall(function()
+      local headers = {}
+      for name, value in pairs(req.headers) do
+        if not stripped_request[name] then headers[name] = value end
+      end
+      headers["accept-encoding"] = "identity"
+      local url = upstream .. "/v1/messages" .. (req.query ~= "" and "?" .. req.query or "")
+      res = den.http.open({ method = "POST", url = url, headers = headers, body = req.body, timeout = 180000 })
+      relay.status = res.status
+      local out = {}
+      for name, value in pairs(res.headers) do
+        if not stripped_response[name] then out[name] = value end
+      end
+      req:respond({ status = res.status, headers = out })
+      while true do
+        local chunk = res:read()
+        if chunk == nil then break end
+        if res.status == 200 then
+          relay.capture:feed(chunk)
+        elseif #relay.error_body < 65536 then
+          relay.error_body = (relay.error_body .. chunk):sub(1, 65536)
+        end
+        req:write(chunk)
+      end
+    end)
+    if res then pcall(res.close, res) end
+    if not ok then
+      relay.failure = tostring(err):sub(1, 500)
+      relay.upstream_failed = relay.status == nil
+      if relay.status == nil then pcall(req.respond, req, { status = 502 }) end
+    end
+    relay.active = relay.active - 1
+  end
+  relay.server = den.http.serve({ handler = handle })
+  function relay:error_text()
+    if self.capture.error then return self.capture.error end
+    local ok, payload = pcall(json.decode, self.error_body)
+    local message = ok and type(payload) == "table" and type(payload.error) == "table" and payload.error.message
+    return type(message) == "string" and message or ""
+  end
+  function relay:close()
+    pcall(self.server.close, self.server)
+  end
+  return relay
+end
+
+local function start(model, system, base_url)
   local bin = den.env("DEN_CLAUDE_BIN") or "claude"
   local path = den.proc.which(bin)
   if not path then
@@ -115,19 +304,31 @@ local function start(model, system)
     table.insert(args, 2, "--model")
     table.insert(args, 3, model)
   end
-  return den.proc.spawn({ cmd = path, args = args, env = child_env, lines = true })
+  local env = {}
+  for k, v in pairs(child_env) do env[k] = v end
+  env.ANTHROPIC_BASE_URL = base_url
+  return den.proc.spawn({ cmd = path, args = args, env = env, lines = true })
 end
 
-den.provider({
-  name = "claude-code",
-  context_window = 200000,
-  stream = function(request, emit)
+local function stream_turn(request, emit, cleanup)
     check_billing()
-    local proc = start(request.model, request.system)
+    local upstream = upstream_url()
+    local stop, tool_calls = nil, 0
+    local relay_usage
+    local relay = start_relay(upstream, function(e)
+      if e.type == "content_block_delta" and e.delta.type == "text_delta" then
+        emit({ type = "text", text = e.delta.text })
+      elseif e.type == "content_block_delta" and e.delta.type == "thinking_delta" then
+        emit({ type = "thinking", text = e.delta.thinking })
+      end
+    end)
+    cleanup[#cleanup + 1] = function() relay:close() end
+    local proc = start(request.model, request.system, relay.server.url)
+    cleanup[#cleanup + 1] = function() proc:kill() end
     local stderr = {}
     local function send(value) proc:write(json.encode(value) .. "\n") end
     local function fail(message)
-      proc:kill()
+      pcall(proc.kill, proc)
       error("claude-code: " .. message, 0)
     end
 
@@ -189,9 +390,13 @@ den.provider({
     end
     send(lines[last_user])
 
-    local stop, tool_calls = nil, 0
+    local rate_limit
     local result = pump(function(line)
-      if line.type == "stream_event" then
+      if relay.used then
+        -- The relay reads the reply from the upstream stream; stdout only
+        -- tells about rate limits.
+        if line.type == "rate_limit_event" then rate_limit = line.rate_limit_info end
+      elseif line.type == "stream_event" then
         local e = line.event
         if e.type == "content_block_delta" and e.delta.type == "text_delta" then
           emit({ type = "text", text = e.delta.text })
@@ -214,23 +419,76 @@ den.provider({
             emit({ type = "tool_call", id = block.id, name = name, input = block.input })
           end
         end
-      elseif line.type == "rate_limit_event" and line.rate_limit_info and line.rate_limit_info.isUsingOverage then
-        fail("the request uses overage billing; den stops. Wait for the limit to reset.")
+      elseif line.type == "rate_limit_event" then
+        rate_limit = line.rate_limit_info
       end
     end)
     proc:close_stdin()
     proc:wait()
+    -- Let the relay task finish its last read.
+    for _ = 1, 500 do
+      if relay.active == 0 then break end
+      den.sleep(10)
+    end
+
+    if relay.used then
+      local cap = relay.capture
+      if relay.status ~= 200 or not cap.complete or not cap.message then
+        local detail = "status " .. tostring(relay.status or "unknown") .. ", capture "
+          .. (cap.complete and "complete" or "incomplete")
+        if relay.failure then detail = detail .. ", relay failure " .. relay.failure end
+        if relay.denied > 0 then detail = detail .. ", native retries denied " .. relay.denied end
+        local said = relay:error_text()
+        if said ~= "" then
+          said = said:sub(1, 500)
+          if usage_credits_rejection(said) then error(billing_rejection(said), 0) end
+          detail = detail .. ", upstream said: " .. said
+        end
+        if relay.status == 200 and not cap.complete and said == "" then
+          error("claude-code: upstream stream ended before message_stop (" .. detail .. ")", 0)
+        elseif relay.status == nil and relay.upstream_failed then
+          error("claude-code: upstream connection lost before a response (" .. detail .. ")", 0)
+        elseif relay.status ~= nil and relay.status >= 500 then
+          error("claude-code: upstream server error (" .. detail .. ")", 0)
+        end
+        error("claude-code: incomplete upstream response (" .. detail .. ")", 0)
+      end
+      for _, block in ipairs(cap:content()) do
+        if block.type == "tool_use" then
+          tool_calls = tool_calls + 1
+          local name = block.name:sub(1, #prefix) == prefix and block.name:sub(#prefix + 1) or block.name
+          emit({ type = "tool_call", id = block.id, name = name, input = block.input })
+        end
+      end
+      stop = cap.message.stop_reason
+      relay_usage = cap.message.usage
+    end
+
+    if rate_limit and rate_limit.isUsingOverage and not flag_on(den.env("DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS")) then
+      error("claude-code: the request uses overage billing (usage credits); den stops. Wait for the limit to reset, "
+        .. "or set DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS=1 to allow it.", 0)
+    end
 
     -- error_max_turns after a tool call is the normal stop: dontAsk refused the call.
-    if result.is_error and not (result.subtype == "error_max_turns" and tool_calls > 0) then
+    if result.is_error and relay.denied == 0 and not (result.subtype == "error_max_turns" and tool_calls > 0) then
       error("claude-code: " .. tostring(result.result or result.subtype), 0)
     end
-    local usage = result.usage or {}
+    local usage = relay_usage or result.usage or {}
     local window
     for _, model_usage in pairs(result.modelUsage or {}) do window = model_usage.contextWindow or window end
     emit({ type = "usage", input = usage.input_tokens or 0, output = usage.output_tokens or 0,
       cache_read = usage.cache_read_input_tokens or 0, cache_write = usage.cache_creation_input_tokens or 0,
       context_window = window })
     emit({ type = "stop", reason = stop or (tool_calls > 0 and "tool_use" or "end_turn") })
+end
+
+den.provider({
+  name = "claude-code",
+  context_window = 200000,
+  stream = function(request, emit)
+    local cleanup = {}
+    local ok, err = pcall(stream_turn, request, emit, cleanup)
+    for _, fn in ipairs(cleanup) do pcall(fn) end
+    if not ok then error(err, 0) end
   end,
 })
