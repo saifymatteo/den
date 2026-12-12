@@ -1,0 +1,164 @@
+# Architecture
+
+This file is a map of the code as it is today. It does not describe plans. For the reasons behind the design, read [DESIGN.md](DESIGN.md). For single decisions, read the ADRs in [docs/adr/](docs/adr/).
+
+## Overview
+
+```
+ bin/den.dart ─► lib/src/cli.dart
+                   │  TUI client (lib/src/tui/tui.dart)  or  headless client (-p)
+                   ▼
+           client protocol: Core.send(map) / Core.messages (stream of maps)
+                   │
+                   ▼
+ ┌──────────────── core (lib/src/core/) ─────────────────────────────┐
+ │ agent loop · event log · derived history · meter · compaction     │
+ │ registry (tools, providers, hooks, commands)                      │
+ │ capability gate ─► host functions: fs, env, proc, http, http.serve│
+ └───────────────────────────────┬───────────────────────────────────┘
+                                 │ JSON strings over FFI
+                                 ▼
+ Lua host (lib/src/lua/host.dart + native/den_shim.c)
+   one Lua state per extension · prelude.lua runs first in each state
+                                 │
+                                 ▼
+ bundled extensions (extensions/<name>/)
+   bash         tool: runs a shell command, streams output
+   read         tool: reads lines of a text file
+   edit         tool: exact text replacement
+   write        tool: creates or replaces a file
+   context      before_turn: cwd, platform, date, AGENTS.md or CLAUDE.md
+   echo         provider: plays a scripted reply list (tests, smoke runs)
+   claude-code  provider: `claude -p` through a loopback relay
+   hindsight    memory: autoInject, retain on stop, hindsight_* tools
+```
+
+Extra extensions load after the bundled ones from each `--extension <dir>`.
+
+## Files
+
+| Path | Role |
+|---|---|
+| [bin/den.dart](bin/den.dart) | Entry point. Calls `runCli`. |
+| [lib/src/cli.dart](lib/src/cli.dart) | Parses flags. Starts the core, then the TUI or the headless client. |
+| [lib/src/tui/tui.dart](lib/src/tui/tui.dart) | Terminal client (Nocterm). Knows the core only through the client protocol. |
+| [lib/src/core/core.dart](lib/src/core/core.dart) | Agent loop, client protocol, host functions, capability gate. |
+| [lib/src/core/extensions.dart](lib/src/core/extensions.dart) | Manifests, extension sources, registry, event names. |
+| [lib/src/core/event_log.dart](lib/src/core/event_log.dart) | Append-only JSONL event log. |
+| [lib/src/core/history.dart](lib/src/core/history.dart) | Derived history and compacted path. Pure functions. |
+| [lib/src/core/meter.dart](lib/src/core/meter.dart) | Token meter. Pure function. |
+| [lib/src/core/proc.dart](lib/src/core/proc.dart) | `den.proc`: processes, streamed output, tree kill. |
+| [lib/src/core/http.dart](lib/src/core/http.dart) | `den.http`, `den.http.open`, `den.http.serve`. |
+| [lib/src/core/confine.dart](lib/src/core/confine.dart) | Path check for the `fs:cwd` capability. |
+| [lib/src/lua/ffi.dart](lib/src/lua/ffi.dart) | FFI bindings to the shim and a few Lua stack calls. |
+| [lib/src/lua/host.dart](lib/src/lua/host.dart) | One Lua state per extension; runs tasks as coroutines. |
+| [lib/src/lua/prelude.lua](lib/src/lua/prelude.lua) | The `den` API and `den.json`. |
+| [native/den_shim.c](native/den_shim.c) | Sandbox in C: memory cap, instruction budget, safe libraries. |
+
+## Life of one turn
+
+[`Core._turn`](lib/src/core/core.dart) runs these steps. Prompts queue: one turn runs at a time.
+
+1. The client sends `{type: prompt, text}`.
+2. The core appends a `user` entry to the event log.
+3. The core fires `before_turn`. Each string a handler returns joins the system prompt.
+4. The core checks the meter. At 80 % of the context window it compacts first (see step 11).
+5. The core derives the history from the event log and calls the provider's `stream` handler. The request holds `system`, `messages`, `tools`, `purpose` and `model`.
+6. The provider emits `text`, `thinking`, `tool_call`, `usage` and `stop` events. The core sends deltas to the client.
+7. The core appends an `assistant` entry with text, stop reason and usage. It sends a `meter` message.
+8. For each tool call, the core:
+   1. appends a `tool_call` entry and fires `tool_call`. A `{block = reason}` answer stops the call; the first block wins.
+   2. runs the tool, or makes an error result for a blocked or unknown tool.
+   3. fires `tool_result`. A table answer replaces the result; later handlers see the new one.
+   4. appends a `tool_result` entry and sends it to the client.
+9. If the reply had tool calls, the loop goes back to step 4.
+10. The core sends `turn_end`. Then it fires `stop` in the background, so slow work (memory retain) does not hold the next prompt.
+11. Compaction ([`_compact`](lib/src/core/core.dart)): the provider summarizes everything before the last user prompt (`purpose: compact`, no tools). The `compact` hook can replace the summary. The core appends one `compact` entry `{from, to, summary}`. `/compact` runs the same code.
+
+A `cancel` message kills the processes and closes the HTTP streams that the running turn started. Handler errors become `error` messages; the other handlers still run.
+
+## Dart and Lua
+
+- Data crosses the boundary only as JSON strings ([ADR 0001](docs/adr/0001-lua-extensions-gated-by-spike.md)).
+- Each call into Lua is a task: a new coroutine that runs `__den_entry` in [prelude.lua](lib/src/lua/prelude.lua).
+- A host function yields `{op, args}` as JSON. [host.dart](lib/src/lua/host.dart) serves it, then resumes the coroutine with `{value}` or `{error}`.
+- Lua never calls into Dart. Every shim call that can allocate runs inside `lua_pcall`, so a Lua error never unwinds through a Dart frame.
+- The shim gives each state a 64 MB allocator cap and an instruction budget of 200 million per resume. The budget hook re-arms itself, so `pcall` cannot swallow it.
+- Safe libraries only: base, coroutine, table, string, math, utf8. `dofile` and `loadfile` are removed. `load` accepts text chunks only.
+- An extension error, a memory error or a budget error fails only that call. The other extensions keep working.
+
+## Capabilities
+
+Each extension declares capabilities in `extension.json`. The gate in [core.dart](lib/src/core/core.dart) (`_granted`) refuses any host function the manifest does not grant.
+
+| Capability | Host functions |
+|---|---|
+| `fs` | `den.fs.read`, `den.fs.write` (any path) |
+| `fs:cwd` | `den.fs.read`, `den.fs.write`, only inside the working directory (symlinks resolved) |
+| `env` | `den.env` |
+| `proc` | `den.proc.spawn`, `den.proc.which`, process methods |
+| `http` | `den.http`, `den.http.open` and its response methods |
+| `http.serve` | `den.http.serve` and its request methods |
+| none | `den.tool`, `den.provider`, `den.on`, `den.command`, `den.ui.status`, `den.platform`, `den.cwd`, `den.date`, `den.sleep`, tool output, provider `emit` |
+
+Bundled grants: `bash` proc; `read`, `edit`, `write` fs; `context` fs:cwd; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `hindsight` env, fs, http, proc.
+
+## Event log and sessions
+
+- One session is one file: `<data-dir>/sessions/<UTC start time>-<random id>.jsonl`. The default data dir is `~/.den`.
+- Each line is one entry: `{id, parent, type, ts, data}`. `ts` is UTC ISO 8601.
+- Entry types: `session_start`, `user`, `assistant`, `tool_call`, `tool_result`, `compact`, `error`.
+- The core appends and flushes each entry. It never rewrites the file.
+- `--resume <id|path>` opens a session; `--continue` opens the newest session of the working directory. A cut line is skipped with a warning.
+- [history.dart](lib/src/core/history.dart) derives the model history: the path from the root to the last entry, with each `compact` entry in place of its range. Compactions nest.
+- [meter.dart](lib/src/core/meter.dart) takes the usage of the last reply and adds about one token per 4 characters for later entries.
+
+## The claude-code provider
+
+[extensions/claude-code/init.lua](extensions/claude-code/init.lua) uses the Claude subscription through `claude -p`. Claude Code acts only as the model ([ADR 0002](docs/adr/0002-claude-p-as-pure-model.md), [ADR 0003](docs/adr/0003-claude-code-relay.md)).
+
+1. The provider refuses to start when a variable that changes billing is set.
+2. It starts a loopback relay with `den.http.serve`: `http://127.0.0.1:<port>/<random 256-bit path>`.
+3. It starts `claude -p` with `ANTHROPIC_BASE_URL` set to the relay. Each provider call starts a new process.
+4. It writes the history to stdin as zero-turn lines. The last user line starts the one real request.
+5. The relay accepts one `POST /v1/messages` per call. A second request gets HTTP 400.
+6. The relay places cache breakpoints, sends the body upstream with `den.http.open`, and streams the reply back.
+7. The relay parses the SSE stream into den events. A `tool_use` becomes a den tool call.
+
+The core answers 404 for any path outside the prefix and for any request with an `Origin` header. Auth headers pass through in memory only. The tests use [test/support/fake_claude.dart](test/support/fake_claude.dart) and [test/support/fake_upstream.dart](test/support/fake_upstream.dart).
+
+## The hindsight extension
+
+[extensions/hindsight/init.lua](extensions/hindsight/init.lua) gives memory over the Hindsight HTTP API. It reads `~/.hindsight/coding-agent.json` (or `$HINDSIGHT_CONFIG`). Without a config it does nothing.
+
+- `session_start`: in daemon mode it starts the daemon with `uvx` when `/health` fails.
+- `before_turn`: autoInject (`pages`, `recall`, `reflect` or `none`) once per session, plus the page roster on a cadence. The text stays the same bytes across turns, so the prompt cache holds.
+- `stop`: retains the whole session as one document (`document_id` = session id).
+- Tools: `hindsight_search_pages`, `hindsight_list_pages`, `hindsight_read_page`, `hindsight_reflect`, and the write tools `hindsight_capture_initiative` and `hindsight_ingest_document`.
+- A failure shows in the status item `hindsight`. Memory never blocks a turn.
+
+## Build and bundling
+
+- [hook/build.dart](hook/build.dart) compiles `vendor/lua-5.4.9/src` and [native/den_shim.c](native/den_shim.c) into one library, `den_lua`. `dart test`, `dart run` and `dart build cli` run the hook. No system Lua is used.
+- [tool/bundle.dart](tool/bundle.dart) embeds `prelude.lua` and every `extensions/<name>/` into [lib/src/bundled.g.dart](lib/src/bundled.g.dart). The binary is self-contained. Run `dart format lib/src/bundled.g.dart` after it.
+- `test/bundle_test.dart` fails when `bundled.g.dart` is out of date.
+
+## Invariants
+
+A change must keep all of these true.
+
+- The core has no provider, no tool and no provider-specific code.
+- Data crosses Dart and Lua only as JSON strings.
+- Lua errors never cross Dart frames; Lua never calls into Dart.
+- Each extension has its own Lua state; one failing extension does not stop the others.
+- The memory cap and the instruction budget apply to every resume.
+- A host function runs only when the manifest grants its capability.
+- `fs:cwd` paths resolve inside the working directory, symlinks included.
+- The event log is append-only; compaction appends, it never deletes.
+- `deriveHistory` and `meter` are pure: same entries in, same result out.
+- Clients know the core only through the client protocol.
+- `den.http.serve` binds only to 127.0.0.1 and uses a random path prefix.
+- Tokens and auth headers never reach the event log, a status item, an error or a file.
+- A cancel kills every process the turn started, with its children.
+- `lib/src/bundled.g.dart` matches `prelude.lua` and `extensions/`.
+- Linux, macOS and Windows all work.
