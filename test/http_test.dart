@@ -80,7 +80,8 @@ void main() {
     expect(seen.last, {'type': 'turn_end', 'text': 'Done.'});
     final results = toolResults(h).map((r) => r['content']).toList();
     expect(results[0], allOf(startsWith('error: '), contains('timed out after 100 ms')));
-    expect(results[1], contains('den.http: GET http://127.0.0.1:1/x: '));
+    // Windows retries a closed port until the timeout instead of refusing it at once.
+    expect(results[1], allOf(startsWith('error: '), contains('den.http: GET http://127.0.0.1:1/x')));
     expect(results[2], contains('needs the "http" capability'));
   });
 }
