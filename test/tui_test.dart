@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:den/den.dart';
 import 'package:nocterm/nocterm_test.dart';
 import 'package:test/test.dart';
@@ -123,6 +125,29 @@ void main() {
       await tester.sendKeyEvent(KeyboardEvent(logicalKey: LogicalKey.keyO, modifiers: const ModifierKeys(ctrl: true)));
       expect(tester.terminalState, containsText('row 10'));
       expect(tester.terminalState, containsText('Done.'));
+    });
+  });
+  test('thinking text shows dimmed in its own block, cut until ctrl+o', () async {
+    final core = await Harness.create().core();
+    final messages = StreamController<Map<String, Object?>>.broadcast();
+
+    await testNocterm('thinking', (tester) async {
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: core.send, info: core.info));
+      for (var i = 1; i <= 10; i++) {
+        messages.add({'type': 'thinking_delta', 'text': 'idea $i${i < 10 ? '\n' : ''}'});
+      }
+      messages.add({'type': 'text_delta', 'text': 'Answer.'});
+      await Future<void>.delayed(Duration.zero);
+      await tester.pump();
+
+      expect(tester.terminalState, containsText('thinking'));
+      expect(tester.terminalState, containsText('idea 1'));
+      expect(tester.terminalState, isNot(containsText('idea 10')));
+      expect(tester.terminalState, containsText('more lines'));
+      expect(tester.terminalState, containsText('Answer.'));
+
+      await tester.sendKeyEvent(KeyboardEvent(logicalKey: LogicalKey.keyO, modifiers: const ModifierKeys(ctrl: true)));
+      expect(tester.terminalState, containsText('idea 10'));
     });
   });
 }

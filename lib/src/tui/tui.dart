@@ -38,6 +38,10 @@ class _Reply extends _Block {
   final text = StringBuffer();
 }
 
+class _Thinking extends _Block {
+  final text = StringBuffer();
+}
+
 class _Tool extends _Block {
   _Tool(this.name, this.input);
   final String name;
@@ -86,6 +90,9 @@ class _DenTuiState extends State<DenTui> {
       case 'text_delta':
         if (_blocks.lastOrNull is! _Reply) _blocks.add(_Reply());
         (_blocks.last as _Reply).text.write(m['text']);
+      case 'thinking_delta':
+        if (_blocks.lastOrNull is! _Thinking) _blocks.add(_Thinking());
+        (_blocks.last as _Thinking).text.write(m['text']);
       case 'tool_call':
         final tool = _Tool('${m['name']}', m['input']);
         _tools[m['id']] = tool;
@@ -199,7 +206,23 @@ class _DenTuiState extends State<DenTui> {
     _Note(:final text, :final color) => Text(text, style: TextStyle(color: color)),
     _Reply(:final text) => Text('$text'),
     _Tool() => _renderTool(block),
+    _Thinking() => _renderThinking(block),
   };
+
+  Component _renderThinking(_Thinking thinking) {
+    final lines = '${thinking.text}'.trimRight().split('\n');
+    final cut = !_expanded && lines.length > shortResultLines;
+    final shown = cut ? lines.take(shortResultLines) : lines;
+    final style = TextStyle(color: Colors.grey, fontStyle: FontStyle.italic);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('✻ thinking', style: style),
+        for (final line in shown) Text('  $line', style: style),
+        if (cut) Text('  … ${lines.length - shortResultLines} more lines (ctrl+o to expand)', style: style),
+      ],
+    );
+  }
 
   Component _renderTool(_Tool tool) {
     final input = jsonEncode(tool.input);
