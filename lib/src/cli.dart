@@ -107,7 +107,7 @@ Future<int> _headless(Core core, String prompt, StringSink out, StringSink err, 
           statuses.remove(id);
         } else if (statuses[id] != text) {
           statuses[id] = text;
-          err.writeln('den: $text');
+          err.writeln('den: $id: $text');
         }
       case 'meter':
         meter = m;

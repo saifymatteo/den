@@ -21,7 +21,7 @@ local REFLECT_TIMEOUT = 330000
 local ACTION_TARGET_CAP = 100
 local TARGET_KEYS = { "file_path", "path", "notebook_path", "command", "pattern", "query", "url", "name", "id" }
 
-local function status(text) den.ui.status("hindsight", text and ("hindsight: " .. text) or nil) end
+local function status(text) den.ui.status("hindsight", text) end
 
 local function try_read(path)
   local ok, text = pcall(den.fs.read, path)
