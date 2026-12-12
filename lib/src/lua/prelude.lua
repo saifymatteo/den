@@ -197,8 +197,10 @@ function den.tool(spec)
 end
 
 --- Registers a provider: {name, context_window, stream = function(request, emit)}.
---- request = {system, messages, tools, purpose}; purpose is "turn", or "compact" for a summary request.
---- `emit` sends one event: {type = "text"|"tool_call"|"usage"|"stop", ...}.
+--- request = {system, messages, tools, purpose, model}; purpose is "turn", or "compact" for a summary
+--- request; model is the `--model` choice or nil.
+--- `emit` sends one event: {type = "text"|"thinking"|"tool_call"|"usage"|"stop", ...}. A usage event
+--- may carry `context_window`, the window of the model in use; it replaces the registered one.
 function den.provider(spec)
   local stream = spec.stream
   local function run(request)

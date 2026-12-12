@@ -10,6 +10,7 @@ import 'tui/tui.dart';
 final _parser = ArgParser()
   ..addOption('print', abbr: 'p', help: 'Run one prompt headless and print the final answer.')
   ..addOption('provider', help: 'Provider extension to use.', defaultsTo: Platform.environment['DEN_PROVIDER'])
+  ..addOption('model', help: 'Model for the provider.', defaultsTo: Platform.environment['DEN_MODEL'])
   ..addOption('cwd', help: 'Working directory of the session.')
   ..addOption('data-dir', help: 'Where den keeps sessions. Default: ~/.den')
   ..addOption('resume', abbr: 'r', help: 'Continue the session with this id or log file.')
@@ -58,6 +59,7 @@ Future<int> runCli(List<String> args, {Map<String, String>? env, StringSink? out
         cwd: cwd,
         provider: opts.option('provider'),
         resume: resume,
+        model: opts.option('model'),
         extensionDirs: opts.multiOption('extension'),
         env: env,
       ),

@@ -57,7 +57,9 @@ class Tool {
 
 class Provider {
   final String name;
-  final int contextWindow;
+
+  /// Set at registration; a `usage` event with `context_window` replaces it.
+  int contextWindow;
   final Handler stream;
   Provider(this.name, this.contextWindow, this.stream);
 }
