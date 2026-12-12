@@ -13,14 +13,20 @@ late String _fakeExe;
 
 /// A copy of the fake `claude` in [h] that replays [fixtures], one per call.
 /// Returns the file where the fake records each call.
-File _fakeClaude(Harness h, List<String> fixtures, {bool overage = false, int requests = 0}) {
+File _fakeClaude(
+  Harness h,
+  List<String> fixtures, {
+  bool overage = false,
+  int requests = 0,
+  String body = 'request.json',
+}) {
   final exe = '${h.root.path}/claude${Platform.isWindows ? '.exe' : ''}';
   File(_fakeExe).copySync(exe);
   File('$exe.json').writeAsStringSync(
     jsonEncode({
       'fixtures': [for (final f in fixtures) File('$_fixtures/$f').absolute.path],
       'overage': overage,
-      'body': File('$_fixtures/request.json').absolute.path,
+      'body': File(body.contains('/') ? body : '$_fixtures/$body').absolute.path,
       'requests': requests,
     }),
   );
@@ -106,9 +112,7 @@ void main() {
     final tools = mcp.map((r) => (r as Map)['response']['mcp_response']['result']?['tools']).whereType<List>();
     expect(tools.single.map((t) => t['name']), containsAll(['read', 'bash']));
     final history = second.where((l) => (l as Map)['type'] == 'user' || l['type'] == 'assistant').toList();
-    // The previous user line carries the prompt cache marker (#26); the rest matches the recording.
-    final marked = ((history.first as Map)['message']['content'] as List).last as Map;
-    expect(marked.remove('cache_control'), {'type': 'ephemeral', 'ttl': '1h'});
+    // The relay owns the breakpoints (#31): no stdin line carries one.
     expect(history, _stdinFixture('tool_result.stdin.jsonl'));
   });
 
@@ -164,10 +168,11 @@ void main() {
       List<String> fixtures, {
       int requests = 1,
       bool overage = false,
+      String body = 'request.json',
     }) async {
       final h = Harness.create();
       final up = await FakeUpstream.start(replies);
-      final calls = _fakeClaude(h, fixtures, requests: requests, overage: overage);
+      final calls = _fakeClaude(h, fixtures, requests: requests, overage: overage, body: body);
       h.vars['DEN_CLAUDE_UPSTREAM'] = up.url;
       return (h, up, calls);
     }
@@ -203,18 +208,114 @@ void main() {
       expect(usage['usage'], {'input': 2, 'output': 7, 'cache_read': 956, 'cache_write': 0});
     });
 
-    test('the forwarded body equals the body Claude Code sent, and headers are cleaned', () async {
-      final (h, up, _) = await setup([UpstreamReply(fixture: fx('plain.jsonl'))], ['plain.jsonl']);
-      final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
-      expect(code, 0, reason: err);
-      final sent = File('$_fixtures/request.json').readAsBytesSync();
-      final got = up.received.single;
-      expect(got.body, sent);
-      expect(got.path, '/v1/messages');
-      expect(got.headers['accept-encoding'], 'identity');
-      expect(got.headers['authorization'], 'Bearer $secret');
-      expect(got.headers['x-api-key'], keySecret);
-      expect(got.headers['anthropic-version'], '2023-06-01');
+    test(
+      'the forwarded body is the body Claude Code sent plus the final breakpoint, and headers are cleaned',
+      () async {
+        final (h, up, _) = await setup([UpstreamReply(fixture: fx('plain.jsonl'))], ['plain.jsonl']);
+        final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+        expect(code, 0, reason: err);
+        final got = up.received.single;
+        expect(
+          utf8.decode(got.body),
+          '{"model":"claude-haiku-5-5","max_tokens":64,"messages":[{"role":"user","content":[{"type":"text",'
+          '"text":"Say hi é é","cache_control":{"type":"ephemeral","ttl":"1h"}}]}],"stream":true,'
+          '"metadata":{"b":1,"a":[]}}',
+        );
+        expect(got.path, '/v1/messages');
+        expect(got.headers['accept-encoding'], 'identity');
+        expect(got.headers['authorization'], 'Bearer $secret');
+        expect(got.headers['x-api-key'], keySecret);
+        expect(got.headers['anthropic-version'], '2023-06-01');
+      },
+    );
+
+    group('cache breakpoints', () {
+      Future<void> expectRewrite(String name) async {
+        final (h, up, calls) = await setup(
+          [UpstreamReply(fixture: fx('plain.jsonl'))],
+          ['plain.jsonl'],
+          body: 'relay_$name.request.json',
+        );
+        final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+        expect(code, 0, reason: err);
+        final got = utf8.decode(up.received.single.body);
+        expect(got, File('$_fixtures/relay_$name.expected.json').readAsStringSync());
+        expect('"cache_control"'.allMatches(got).length, lessThanOrEqualTo(4));
+        expect(File(calls.path).readAsStringSync(), isNot(contains('cache_control')));
+      }
+
+      test('a plain turn marks the system block and the final message (string content becomes a block)', () {
+        return expectRewrite('plain');
+      });
+
+      test('a tool round marks only the final message', () => expectRewrite('tool'));
+
+      test('a replay with 3+ user messages marks the previous user message and the final one', () {
+        return expectRewrite('replay');
+      });
+
+      test('two runs forward identical bytes', () async {
+        final bodies = <String>[];
+        for (var i = 0; i < 2; i++) {
+          final (h, up, _) = await setup(
+            [UpstreamReply(fixture: fx('plain.jsonl'))],
+            ['plain.jsonl'],
+            body: 'relay_replay.request.json',
+          );
+          await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+          bodies.add(utf8.decode(up.received.single.body));
+        }
+        expect(bodies[0], bodies[1]);
+      });
+
+      test('a 4 MB body is rewritten within the Lua budget', () async {
+        final big = Directory.systemTemp.createTempSync('den_big_');
+        addTearDown(() => big.deleteSync(recursive: true));
+        final text = 'x' * 20000;
+        final messages = [
+          for (var i = 0; i < 100; i++) ...[
+            {
+              'role': 'user',
+              'content': [
+                {'type': 'text', 'text': '$i $text'},
+              ],
+            },
+            {
+              'role': 'assistant',
+              'content': [
+                {'type': 'text', 'text': text},
+              ],
+            },
+          ],
+          {'role': 'user', 'content': 'last'},
+        ];
+        final file = File('${big.path}/big.json')
+          ..writeAsStringSync(
+            jsonEncode({
+              'model': 'm',
+              'system': [
+                {'type': 'text', 'text': 's'},
+              ],
+              'messages': messages,
+            }),
+          );
+        expect(file.lengthSync(), greaterThan(4000000));
+        final (h, up, _) = await setup([UpstreamReply(fixture: fx('plain.jsonl'))], ['plain.jsonl'], body: file.path);
+        final watch = Stopwatch()..start();
+        final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+        print('4 MB relay turn: ${watch.elapsedMilliseconds} ms');
+        expect(code, 0, reason: err);
+        final sent = jsonDecode(utf8.decode(up.received.single.body)) as Map;
+        expect(utf8.decode(up.received.single.body).split('cache_control').length - 1, 3);
+        final last = (sent['messages'] as List).last as Map;
+        expect(last['content'], [
+          {
+            'type': 'text',
+            'text': 'last',
+            'cache_control': {'type': 'ephemeral', 'ttl': '1h'},
+          },
+        ]);
+      });
     });
 
     test('a second request in the turn gets 400 and does not reach the upstream', () async {

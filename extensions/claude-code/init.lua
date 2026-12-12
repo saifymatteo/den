@@ -10,7 +10,7 @@
 --    `tool_use` block to a den tool call and drops the denial.
 -- 4. Claude Code reaches the API through a loopback relay (ADR 0003, ported
 --    from pi-claude-code src/turn-relay.ts): one `POST /v1/messages` per turn
---    is forwarded unchanged to the upstream, streamed back, and parsed into
+--    is forwarded to the upstream with cache breakpoints placed (ADR 0003), streamed back, and parsed into
 --    den events. Auth headers pass through in memory and are never logged.
 -- Settings: `den --model <name>` picks the model; DEN_CLAUDE_BIN names the
 -- `claude` executable (default: `claude` on PATH); DEN_CLAUDE_UPSTREAM the
@@ -225,6 +225,69 @@ local stripped_request = { host = true, connection = true, ["content-length"] = 
 local stripped_response = { connection = true, ["transfer-encoding"] = true, server = true, date = true,
   ["content-length"] = true }
 
+-- Decoded, so the keys keep the order Claude Code writes: type, then ttl.
+local function breakpoint() return json.decode('{"type":"ephemeral","ttl":"1h"}') end
+
+-- Removes every cache_control below a value (claude-cli.ts withoutCacheControl).
+local function without_cache_control(value)
+  if type(value) ~= "table" or value == json.null then return end
+  value.cache_control = nil
+  for _, child in pairs(value) do without_cache_control(child) end
+end
+
+-- One 1h breakpoint on the last block of a message; string content becomes one
+-- text block (claude-cli.ts setCacheBreakpoint).
+local function set_cache_breakpoint(message)
+  local content = message.content
+  if type(content) == "string" then
+    local block = json.decode('{"type":"text","text":""}')
+    block.text = content
+    block.cache_control = breakpoint()
+    message.content = { block }
+  elseif type(content) == "table" and #content > 0 then
+    for _, block in ipairs(content) do
+      if type(block) == "table" then block.cache_control = nil end
+    end
+    if type(content[#content]) == "table" then content[#content].cache_control = breakpoint() end
+  end
+end
+
+-- claude-cli.ts setReplayCacheBreakpoints: with 3 or more user messages, the
+-- native system messages lose their markers and the previous queried user
+-- message gets one; the final message always gets one.
+local function set_message_breakpoints(messages)
+  local users = {}
+  for i, message in ipairs(messages) do
+    if message.role == "user" then users[#users + 1] = i end
+  end
+  if #users >= 3 then
+    for _, message in ipairs(messages) do
+      if message.role == "system" then without_cache_control(message.content) end
+    end
+    set_cache_breakpoint(messages[users[#users - 1]])
+  end
+  if #messages > 0 then set_cache_breakpoint(messages[#messages]) end
+end
+
+-- claude-cli.ts normalizeLeadingSystemCache: one breakpoint, on the last system block.
+local function normalize_system_cache(system)
+  if type(system) ~= "table" or #system == 0 then return end
+  for _, block in ipairs(system) do
+    if type(block) == "table" then block.cache_control = nil end
+  end
+  if type(system[#system]) == "table" then system[#system].cache_control = breakpoint() end
+end
+
+-- Places the cache breakpoints in a request body. A body that is not a
+-- Messages request goes through unchanged.
+local function rewrite_request(body)
+  local ok, payload = pcall(json.decode, body)
+  if not ok or type(payload) ~= "table" or type(payload.messages) ~= "table" then return body end
+  normalize_system_cache(payload.system)
+  set_message_breakpoints(payload.messages)
+  return json.encode(payload)
+end
+
 -- Starts the loopback relay for one turn (turn-relay.ts TurnRelay). It forwards
 -- one POST /v1/messages unchanged and streams the reply back.
 local function start_relay(upstream, on_event)
@@ -251,7 +314,7 @@ local function start_relay(upstream, on_event)
       end
       headers["accept-encoding"] = "identity"
       local url = upstream .. "/v1/messages" .. (req.query ~= "" and "?" .. req.query or "")
-      res = den.http.open({ method = "POST", url = url, headers = headers, body = req.body, timeout = 180000 })
+      res = den.http.open({ method = "POST", url = url, headers = headers, body = rewrite_request(req.body), timeout = 180000 })
       relay.status = res.status
       local out = {}
       for name, value in pairs(res.headers) do
@@ -372,16 +435,6 @@ local function stream_turn(request, emit, cleanup)
       if line.type == "user" then last_user = i end
     end
     if last_user == 0 then fail("the history has no user message") end
-    -- Claude Code marks only the newest message for the prompt cache, so a
-    -- replayed history is never a cached prefix. Mark the previous user line
-    -- too (#26). The ttl must match Claude Code's own 1h marker.
-    for i = last_user - 1, 1, -1 do
-      if lines[i].type == "user" then
-        local content = lines[i].message.content
-        content[#content].cache_control = { type = "ephemeral", ttl = "1h" }
-        break
-      end
-    end
     for i = 1, last_user - 1 do
       local line = lines[i]
       if line.type == "user" then line.shouldQuery = false end
