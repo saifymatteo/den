@@ -2,7 +2,7 @@
 
 `den` is a minimal agent harness: a room where an agent works. The core supplies the room. Extensions supply everything the agent uses in it.
 
-Status: milestone 0 passed. Milestone 1 is in progress.
+Status: milestone 1 passed on 2026-12-12: den ran a real task in `/mnt/dev/Settings` (unit tests for `scripts/health.sh`, commit 19c2fc4) through the TUI, the `claude-code` provider and Hindsight. Open follow-ups: #21 (Hindsight like the pi client), #24 (review findings), #25 (models skip `edit`).
 
 ## Why den exists
 
