@@ -274,6 +274,12 @@ function den.proc.which(cmd) return host("proc.which", { cmd = cmd }) end
 --- The operating system: "linux", "macos", "windows", ...
 function den.platform() return host("platform") end
 
+--- The absolute working directory of the session.
+function den.cwd() return host("cwd") end
+
+--- Today's local date as YYYY-MM-DD.
+function den.date() return host("date") end
+
 --- Waits `ms` milliseconds; other tasks run meanwhile. Needs no capability.
 function den.sleep(ms) host("sleep", { ms = ms }) end
 
