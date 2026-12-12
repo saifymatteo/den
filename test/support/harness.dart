@@ -35,7 +35,10 @@ class Harness {
     return dir.path;
   }
 
-  Map<String, String> get env => {'DEN_ECHO_SCRIPT': scriptPath};
+  /// Extra variables for den.env, on top of DEN_ECHO_SCRIPT.
+  final vars = <String, String>{};
+
+  Map<String, String> get env => {'DEN_ECHO_SCRIPT': scriptPath, ...vars};
 
   /// Runs the CLI in process and returns (exit code, stdout, stderr).
   Future<(int, String, String)> cli(List<String> args) async {
