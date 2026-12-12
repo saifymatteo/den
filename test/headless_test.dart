@@ -1,5 +1,7 @@
 import 'package:test/test.dart';
 
+import 'hindsight_test.dart' show hindsightHome, selfHosted;
+import 'support/fake_http.dart';
 import 'support/harness.dart';
 
 void main() {
@@ -14,6 +16,21 @@ void main() {
     expect(err, isEmpty);
     expect(code, 0);
     expect(out, 'Hello from echo.\n');
+  });
+
+  test('den -p prints status items to stderr when they change', () async {
+    final server = await FakeHttp.start();
+    final h = Harness.create()
+      ..script([
+        {'text': 'Done.'},
+      ]);
+    h.vars.addAll(hindsightHome(h, selfHosted(server)));
+
+    final (code, out, err) = await h.cli(['--provider', 'echo', '-p', 'hi']);
+
+    expect(code, 0);
+    expect(out, 'Done.\n');
+    expect(err, contains('den: hindsight: recall failed: HTTP 404'));
   });
 
   test('a read tool call logs tool_call and tool_result with the file content', () async {
