@@ -131,7 +131,13 @@ class Core {
       'provider': core.provider.name,
       if (options.resume != null) 'resumed': true,
     });
-    await core._fire('session_start', {'session_id': core.log.sessionId, 'cwd': options.cwd});
+    await core._fire('session_start', {
+      'session_id': core.log.sessionId,
+      'cwd': options.cwd,
+      'resumed': options.resume != null,
+      // The derived history of a resumed session; empty for a new one.
+      'history': options.resume != null ? deriveHistory(core.log.entries) : <Object?>[],
+    });
     return core;
   }
 

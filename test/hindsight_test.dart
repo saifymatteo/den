@@ -102,6 +102,34 @@ void main() {
     expect(item['content'], allOf(contains('how are tests written?'), contains('Use fake servers.')));
   });
 
+  test('a resumed session retains the whole document, earlier turns included', () async {
+    final server = await FakeHttp.start({
+      '$_bankPath/memories': answer({'operation_id': 'op1'}),
+    });
+    final h = Harness.create()
+      ..script([
+        {'text': 'First answer.'},
+        {'text': 'Second answer.'},
+      ]);
+    final env = hindsightHome(h, selfHosted(server));
+    final first = await h.core(env: env);
+    await prompt(first, 'first question');
+    final id = first.info['id'] as String;
+    server.received.clear();
+
+    final core = await h.core(env: env, resume: id);
+    await prompt(core, 'second question');
+    bool isSecond(r) => r.path == '$_bankPath/memories' && r.body.contains('second question');
+    while (!server.received.any(isSecond)) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+
+    final retain = server.received.firstWhere(isSecond);
+    final item = ((jsonDecode(retain.body) as Map)['items'] as List).single as Map;
+    expect(item['document_id'], id);
+    expect(item['content'], allOf(contains('first question'), contains('First answer.'), contains('second question')));
+  });
+
   test('the reflect tool returns the server text as the tool result', () async {
     final server = await FakeHttp.start({
       '$_bankPath/reflect': answer({'text': 'Because ADR 0001 says so.'}),

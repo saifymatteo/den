@@ -53,12 +53,14 @@ class Harness {
     List<String> extensions = const [],
     String provider = 'echo',
     Map<String, String> env = const {},
+    String? resume,
   }) async {
     final core = await Core.start(
       CoreOptions(
         dataDir: dataDir,
         cwd: workDir,
         provider: provider,
+        resume: resume,
         extensionDirs: extensions,
         env: {...this.env, ...env},
       ),
