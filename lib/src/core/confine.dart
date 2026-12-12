@@ -28,4 +28,7 @@ String? confine(String path, String root) {
   return inside ? [real, ...tail].join(sep) : null;
 }
 
-final _leadingSeparators = RegExp(Platform.isWindows ? r'^[/\]+' : '^/+');
+/// Leading path separators: `/` and `\` on Windows, `/` elsewhere.
+RegExp leadingSeparators({required bool windows}) => RegExp(windows ? r'^[/\\]+' : '^/+');
+
+final _leadingSeparators = leadingSeparators(windows: Platform.isWindows);
