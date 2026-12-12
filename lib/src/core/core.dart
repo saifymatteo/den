@@ -71,6 +71,7 @@ class Core {
   final Provider provider;
   final _out = StreamController<Map<String, Object?>>.broadcast();
   final Processes _procs;
+  final HttpStreams _http;
   Future<void> _queue = Future.value();
   var _cancelled = false;
   final _stops = <Future<void>>[];
@@ -81,7 +82,7 @@ class Core {
   /// Collects the events of the provider call that is running.
   void Function(Map<String, Object?> event)? _emit;
 
-  Core._(this.options, this.log, this.registry, this.provider, this._procs);
+  Core._(this.options, this.log, this.registry, this.provider, this._procs, this._http);
 
   /// Loads the bundled and extra extensions, selects the provider and opens a
   /// session, or continues [CoreOptions.resume]. Throws [StateError] when the
@@ -90,12 +91,14 @@ class Core {
     final registry = Registry();
     late Core core;
     final procs = Processes();
+    final streams = HttpStreams();
     // `platform` and `proc.*` also serve extensions while they load, before the core exists.
     Future<Object?> host(LuaExtension ext, String op, Map<String, Object?> args) async => switch (op) {
       'platform' => Platform.operatingSystem,
       'cwd' => Directory(options.cwd).absolute.path,
       'date' => DateTime.now().toIso8601String().substring(0, 10),
       _ when op.startsWith('proc.') => procs.serve(ext, op, args, options.cwd),
+      _ when op.startsWith('http.') => streams.serve(ext, op, args),
       _ => core._serveHost(ext, op, args, registry),
     };
 
@@ -120,9 +123,10 @@ class Core {
       }
       final resume = options.resume;
       final log = resume == null ? EventLog.create(options.dataDir) : EventLog.open(options.dataDir, resume);
-      core = Core._(options, log, registry, provider, procs);
+      core = Core._(options, log, registry, provider, procs, streams);
     } catch (_) {
       await procs.kill();
+      await streams.closeAll();
       registry.close();
       rethrow;
     }
@@ -156,6 +160,7 @@ class Core {
         if (running == null) return;
         _cancelled = true;
         _procs.kill(running);
+        _http.cancel();
       default:
         _error('unknown client message ${message['type']}');
     }
@@ -176,6 +181,7 @@ class Core {
     await _queue;
     await Future.wait(List.of(_stops));
     await _procs.kill();
+    await _http.closeAll();
     log.close();
     registry.close();
     await _out.close();
@@ -184,6 +190,7 @@ class Core {
   Future<void> _turn(String prompt) async {
     _cancelled = false;
     _procs.turn = {};
+    _http.turn = {};
     try {
       log.append(EntryType.user, {'text': prompt});
       final context = await _fire('before_turn', {'prompt': prompt});
@@ -215,6 +222,7 @@ class Core {
       _out.add({'type': 'turn_end', 'text': null});
     } finally {
       _procs.turn = null;
+      _http.turn = null;
     }
   }
 
@@ -464,7 +472,12 @@ const _capabilityOf = {'fs.read': 'fs', 'fs.write': 'fs', 'env': 'env', 'http': 
 const _fsCwd = 'fs:cwd';
 
 /// Host functions with a prefix, such as `proc.spawn`, need the prefix as capability.
-String? _capability(String op) => op.startsWith('proc.') ? 'proc' : _capabilityOf[op];
+String? _capability(String op) => switch (op) {
+  _ when op.startsWith('proc.') => 'proc',
+  'http.open' || 'http.read' || 'http.close' => 'http',
+  _ when op.startsWith('http.') => 'http.serve',
+  _ => _capabilityOf[op],
+};
 
 bool _granted(Manifest manifest, String op) {
   final needed = _capability(op);

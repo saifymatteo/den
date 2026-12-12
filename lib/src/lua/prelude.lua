@@ -333,7 +333,48 @@ function den.env(name) return host("env", { name = name }) end
 --- Sends an HTTP request: {method = "GET", url, headers = {}, body, timeout = ms}.
 --- A table body is sent as JSON. Returns {status, body}; any status is a result.
 --- Raises on a network failure or the timeout (default 30000). Needs `http`.
-function den.http(request) return host("http", request) end
+den.http = setmetatable({}, { __call = function(_, request) return host("http", request) end })
+
+local Response = {}
+Response.__index = Response
+--- Next body chunk as a string (UTF-8, never split inside a character); nil at the end.
+--- Raises on a network error, the timeout or a cancel.
+function Response:read() return host("http.read", { id = self.id }) end
+--- Aborts the request and closes the socket. Safe to call twice.
+function Response:close() host("http.close", { id = self.id }) end
+
+--- Opens a streaming request: {method = "GET", url, headers = {}, body, timeout = ms (whole request)}.
+--- Returns after the response headers: {status, headers = {name = value, lower case}, read, close}.
+--- Raises on a network failure or the timeout (default 30000). A cancel closes it. Needs `http`.
+function den.http.open(request)
+  return setmetatable(host("http.open", request), Response)
+end
+
+local Request = {}
+Request.__index = Request
+--- Sends the status line and headers: {status = 200, headers = {}}.
+function Request:respond(head) host("http.respond", { id = self.id, status = head and head.status, headers = head and head.headers }) end
+--- Sends one body chunk and waits for the socket to drain. Raises when the client disconnected.
+function Request:write(text) host("http.write", { id = self.id, text = text }) end
+--- Ends the response.
+function Request:finish() host("http.finish", { id = self.id }) end
+
+--- Starts a loopback server on 127.0.0.1, a free port and a random 256-bit path prefix:
+--- `den.http.serve({handler = function(req) ... end})` returns {url, close}. `url` is
+--- "http://127.0.0.1:<port>/<prefix>" without a trailing slash. Each request under the prefix runs
+--- `handler(req)` as a new task; req has method, path (after the prefix), query (raw, no "?"), headers
+--- (lower case), body, and the methods respond({status, headers}), write(text), finish().
+--- Other paths and any request with an Origin header get 404 and never reach Lua. If the handler
+--- returns without finish the core ends the response; an error or return before respond gives 500.
+--- `server:close()` stops listening and drops open connections; the core closes it at its end.
+--- A cancel closes the connections of the running turn. Needs `http.serve`.
+function den.http.serve(spec)
+  if type(spec) ~= "table" then error("den.http.serve: expected a table", 2) end
+  local id = handler(function(req) return spec.handler(setmetatable(req, Request)) end)
+  local server = host("http.serve", { handler = id })
+  server.close = function(self) host("http.server_close", { id = self.id }) end
+  return server
+end
 
 -- Entry point of every task the core starts: load the extension, or call a handler.
 function __den_entry(input)
