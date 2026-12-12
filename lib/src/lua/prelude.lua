@@ -275,6 +275,11 @@ function den.platform() return host("platform") end
 --- Reads an environment variable, or nil. Needs the `env` capability.
 function den.env(name) return host("env", { name = name }) end
 
+--- Sends an HTTP request: {method = "GET", url, headers = {}, body, timeout = ms}.
+--- A table body is sent as JSON. Returns {status, body}; any status is a result.
+--- Raises on a network failure or the timeout (default 30000). Needs `http`.
+function den.http(request) return host("http", request) end
+
 -- Entry point of every task the core starts: load the extension, or call a handler.
 function __den_entry(input)
   local msg = json.decode(input)
