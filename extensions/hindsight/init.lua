@@ -155,3 +155,60 @@ den.on("before_turn", function(event)
     .. table.concat(lines, "\n")
 end)
 
+---------------------------------------------------------------- retain
+-- The session transcript: prompts, tool actions and answers. Each stop
+-- retains all of it under the same document_id, so the server replaces the
+-- earlier version of the document.
+local transcript = {}
+
+local function action_target(input)
+  if type(input) ~= "table" then return "" end
+  for _, key in ipairs(TARGET_KEYS) do
+    local value = input[key]
+    if type(value) == "string" and value ~= "" then return " " .. value:sub(1, ACTION_TARGET_CAP) end
+  end
+  return ""
+end
+
+den.on("before_turn", function(event)
+  transcript[#transcript + 1] = "User: " .. event.prompt
+end)
+
+den.on("tool_call", function(call)
+  transcript[#transcript + 1] = "Tool: " .. call.name .. action_target(call.input)
+end)
+
+den.on("stop", function(event)
+  if not config then return end
+  if event.text and event.text ~= "" then transcript[#transcript + 1] = "Assistant: " .. event.text end
+  local item = {
+    content = table.concat(transcript, "\n\n"),
+    context = "den coding session",
+    document_id = session.id,
+    tags = { "harness:den" },
+  }
+  local reply, err = post("/memories", { items = { item }, async = true }, config.retainTimeoutMs or RETAIN_TIMEOUT)
+  if not reply then status("retain failed: " .. err) end
+end)
+
+---------------------------------------------------------------- reflect
+den.tool({
+  name = "reflect",
+  description = "Ask the Hindsight memory of this project a deep question: past decisions, their reasons and exact values. "
+    .. "Slow (up to minutes). The answer is a past record: check it against the code.",
+  parameters = {
+    type = "object",
+    properties = { query = { type = "string", description = "The question" } },
+    required = { "query" },
+  },
+  run = function(input)
+    if not config then return { content = "Hindsight is not configured (~/.hindsight/coding-agent.json).", is_error = true } end
+    local body = { query = input.query, budget = config.reflectBudget or "high" }
+    local reply, err = post("/reflect", body, config.reflectToolTimeoutMs or REFLECT_TIMEOUT)
+    if not reply then
+      status("reflect failed: " .. err)
+      return { content = "reflect failed: " .. err, is_error = true }
+    end
+    return ((reply.text or ""):match("^%s*(.-)%s*$"))
+  end,
+})

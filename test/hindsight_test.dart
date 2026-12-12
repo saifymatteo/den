@@ -60,6 +60,53 @@ void main() {
     expect(seen.where((m) => m['type'] == 'error'), isEmpty);
   });
 
+  test('stop retains the session as one async document with the session id', () async {
+    final server = await FakeHttp.start({
+      '$_bankPath/memories': answer({'operation_id': 'op1'}),
+    });
+    final h = Harness.create()
+      ..script([
+        {'text': 'Use fake servers.'},
+      ]);
+    final core = await h.core(env: hindsightHome(h, selfHosted(server)));
+
+    await prompt(core, 'how are tests written?');
+
+    final retain = server.received.singleWhere((r) => r.path == '$_bankPath/memories');
+    final body = jsonDecode(retain.body) as Map;
+    expect(body['async'], true);
+    final item = (body['items'] as List).single as Map;
+    expect(item['document_id'], core.info['id']);
+    expect(item['content'], allOf(contains('how are tests written?'), contains('Use fake servers.')));
+  });
+
+  test('the reflect tool returns the server text as the tool result', () async {
+    final server = await FakeHttp.start({
+      '$_bankPath/reflect': answer({'text': 'Because ADR 0001 says so.'}),
+    });
+    final h = Harness.create()
+      ..script([
+        {
+          'tool_calls': [
+            {
+              'id': 'r1',
+              'name': 'reflect',
+              'input': {'query': 'why JSON strings?'},
+            },
+          ],
+        },
+        {'text': 'Done.'},
+      ]);
+    final core = await h.core(env: hindsightHome(h, selfHosted(server)));
+
+    await prompt(core, 'why?');
+
+    final result = h.entries.singleWhere((e) => e['type'] == 'tool_result')['data'] as Map;
+    expect(result['content'], 'Because ADR 0001 says so.');
+    final reflect = server.received.singleWhere((r) => r.path == '$_bankPath/reflect');
+    expect(jsonDecode(reflect.body), containsPair('query', 'why JSON strings?'));
+  });
+
   test('with the server down the turn continues and a status item shows the failure', () async {
     final server = await FakeHttp.start();
     final config = selfHosted(server, {'apiUrl': 'http://127.0.0.1:1'});
