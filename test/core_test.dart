@@ -18,6 +18,7 @@ Future<List<Map<String, Object?>>> prompt(Core core, String text) async {
 }
 
 void main() {
+  pcallLoop();
   test('every entry has id, parent, type and ts, and the log is only appended to', () async {
     final h = Harness.create()
       ..script([
@@ -129,4 +130,31 @@ void main() {
     expect(results[1]['content'], contains('instruction budget exceeded'));
     expect(results[2]['content'], contains('missing.txt'));
   });
+}
+
+void pcallLoop() {
+  test('a pcall loop cannot swallow the instruction budget', () async {
+    final h = Harness.create();
+    h.script([
+      {
+        'tool_calls': [
+          {'id': 'p1', 'name': 'pspin', 'input': <String, Object?>{}},
+        ],
+      },
+      {'text': 'Stopped.'},
+    ]);
+    final ext = h.extension('pspin', '''
+      den.tool({ name = "pspin", description = "pcall loop", run = function()
+        while true do pcall(function() while true do end end) end
+      end })
+    ''');
+    final core = await h.core(extensions: [ext]);
+    final done = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+    core.send({'type': 'prompt', 'text': 'go'});
+    await done;
+
+    final result = h.entries.singleWhere((e) => e['type'] == 'tool_result')['data'] as Map;
+    expect(result['is_error'], true);
+    expect(result['content'], contains('instruction budget exceeded'));
+  }, timeout: Timeout(Duration(seconds: 30)));
 }
