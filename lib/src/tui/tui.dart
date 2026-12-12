@@ -42,6 +42,9 @@ class _Tool extends _Block {
   _Tool(this.name, this.input);
   final String name;
   final Object? input;
+
+  /// Partial output while the tool runs; the result replaces it.
+  final output = StringBuffer();
   String? result;
   bool isError = false;
 }
@@ -87,6 +90,8 @@ class _DenTuiState extends State<DenTui> {
         final tool = _Tool('${m['name']}', m['input']);
         _tools[m['id']] = tool;
         _blocks.add(tool);
+      case 'tool_output':
+        _tools[m['id']]?.output.write(m['text']);
       case 'tool_result':
         final tool = _tools.remove(m['id']);
         if (tool == null) return;
@@ -100,9 +105,12 @@ class _DenTuiState extends State<DenTui> {
         text == null ? _status.remove(id) : _status[id] = text;
       case 'error':
         _blocks.add(_Note('error: ${m['message']}', Colors.red));
+      case 'command_end':
+        final text = m['text'];
+        if (text != null) _blocks.add(_Note('$text', Colors.white));
       case 'turn_end':
+        // A cancelled turn already reported `error: cancelled`.
         _busy = false;
-        if (m['cancelled'] == true) _blocks.add(_Note('cancelled', Colors.yellow));
     }
   }
 
@@ -196,7 +204,8 @@ class _DenTuiState extends State<DenTui> {
   Component _renderTool(_Tool tool) {
     final input = jsonEncode(tool.input);
     final result = tool.result;
-    final lines = result?.split('\n') ?? const <String>[];
+    final body = result ?? '${tool.output}'.trimRight();
+    final lines = body.isEmpty ? const <String>[] : body.split('\n');
     final cut = !_expanded && lines.length > shortResultLines;
     final shown = cut ? lines.take(shortResultLines) : lines;
     return Column(

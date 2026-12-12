@@ -52,7 +52,7 @@ class CoreOptions {
 /// Client to core: `{type: prompt, text}`, `{type: command, name, args}`
 /// (`/compact` is a core command; extensions add others with `den.command`),
 /// `{type: cancel}` (stops the running turn and kills its processes).
-/// Core to client: `session` {id, log, provider, status, warnings},
+/// Core to client: `session` {id, log, provider, status, meter, warnings},
 /// `status` {id, text} (text null removes the item), `text_delta` {text},
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
 /// a running tool), `tool_result` {id, content, is_error},
@@ -154,6 +154,7 @@ class Core {
     'log': log.file.path,
     'provider': provider.name,
     'status': Map.of(_status),
+    'meter': meter(log.entries, provider.contextWindow),
     'warnings': log.warnings,
   };
 
