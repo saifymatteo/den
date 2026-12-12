@@ -1,9 +1,11 @@
 import 'dart:io';
 
 import 'package:args/args.dart';
+import 'package:nocterm/nocterm.dart' show runApp, shutdownApp;
 
 import 'core/core.dart';
 import 'core/event_log.dart';
+import 'tui/tui.dart';
 
 final _parser = ArgParser()
   ..addOption('print', abbr: 'p', help: 'Run one prompt headless and print the final answer.')
@@ -28,14 +30,10 @@ Future<int> runCli(List<String> args, {Map<String, String>? env, StringSink? out
     return 64;
   }
   if (opts.flag('help')) {
-    out.writeln('Usage: den -p "<prompt>" --provider <name>\n${_parser.usage}');
+    out.writeln('Usage: den [-p "<prompt>"] --provider <name>\n${_parser.usage}');
     return 0;
   }
   final prompt = opts.option('print');
-  if (prompt == null) {
-    err.writeln('den: the TUI does not exist yet; use -p "<prompt>"');
-    return 64;
-  }
 
   final dataDir = opts.option('data-dir') ?? _defaultDataDir(env ?? Platform.environment);
   final cwd = opts.option('cwd') ?? Directory.current.path;
@@ -71,7 +69,21 @@ Future<int> runCli(List<String> args, {Map<String, String>? env, StringSink? out
     err.writeln('den: $e');
     return 1;
   }
+  if (prompt == null) return _tui(core);
   return _headless(core, prompt, out, err, showMeter: opts.flag('meter'));
+}
+
+/// Terminal client: runs [DenTui] until the user quits, then closes [core].
+Future<int> _tui(Core core) async {
+  Future<void>? closing;
+  Future<void> close() => closing ??= core.close();
+  // shutdownApp exits the process, so the core closes before it.
+  await runApp(
+    DenTui(messages: core.messages, send: core.send, info: core.info, onQuit: () => close().whenComplete(shutdownApp)),
+    enableHotReload: false,
+  );
+  await close();
+  return 0;
 }
 
 /// Headless client: sends one prompt, prints errors to [err] and the final
