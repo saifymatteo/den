@@ -4,10 +4,15 @@
 -- - before_turn: recall memories for the prompt and add them to the system prompt.
 -- - stop: retain the session as one document (document_id = session id).
 -- - tool `reflect`: a deep question to the bank.
+-- - session_start in daemon mode: start the local daemon when /health fails.
 -- Memory never blocks a turn: a failure shows in the status item "hindsight".
 
 local DAEMON_PORT = 9077
 local CLOUD_URL = "https://api.hindsight.vectorize.io"
+local DEFAULT_PROFILE = "coding-agent"
+local HEALTH_TIMEOUT = 2000
+local READY_TIMEOUT = 30000
+local READY_POLL = 500
 local DEFAULT_TEMPLATE = "coding-agent::{gitProject}"
 local RECALL_TIMEOUT = 5000
 local RETAIN_TIMEOUT = 15000
@@ -121,9 +126,40 @@ local function post(suffix, body, timeout)
   return reply or {}
 end
 
+---------------------------------------------------------------- daemon
+local function healthy(timeout)
+  local ok, res = pcall(den.http, { url = api_url() .. "/health", timeout = timeout or HEALTH_TIMEOUT })
+  return ok and res.status >= 200 and res.status < 300
+end
+
+--- Starts the daemon with `uvx hindsight-embed@<version> daemon --profile <profile> start`,
+--- then polls /health for at most READY_TIMEOUT. Returns nil, or a short reason.
+local function start_daemon()
+  local args = { "hindsight-embed@" .. (config.embedVersion or "latest"), "daemon", "--profile",
+    config.daemonProfile or DEFAULT_PROFILE, "start" }
+  local ok, proc = pcall(den.proc.spawn, { cmd = "uvx", args = args, env = { PATH = den.env("PATH") }, timeout = READY_TIMEOUT })
+  if not ok then return "cannot run uvx (install uv: https://docs.astral.sh/uv/)" end
+  local _, err, exit = proc:collect()
+  if exit.exit ~= 0 then return "daemon start failed: " .. err:sub(1, 200) end
+  -- Each poll takes at most 2 * READY_POLL, so the wait stays within READY_TIMEOUT.
+  for _ = 1, READY_TIMEOUT // (2 * READY_POLL) do
+    if healthy(READY_POLL) then return nil end
+    den.sleep(READY_POLL)
+  end
+  return "daemon not ready after " .. READY_TIMEOUT // 1000 .. " s"
+end
+
 den.on("session_start", function(event)
   config = read_config()
   if not config then return end
+  if config.serverMode == "daemon" and not healthy() then
+    local err = start_daemon()
+    if err then
+      status(err)
+      config = nil
+      return
+    end
+  end
   session.id = event.session_id
   session.bank = bank_id(event.cwd)
 end)

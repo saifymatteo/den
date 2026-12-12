@@ -383,6 +383,11 @@ class Core {
         return options.env[args['name']];
       case 'http':
         return httpRequest(args);
+      case 'sleep':
+        final ms = args['ms'];
+        if (ms is! num) throw HostError('den.sleep: ms must be a number');
+        await Future<void>.delayed(Duration(milliseconds: ms.toInt()));
+        return null;
       case 'tool.output':
         _out.add({'type': 'tool_output', 'id': args['id'], 'text': '${args['text'] ?? ''}'});
         return null;
@@ -409,7 +414,7 @@ class _Reply {
 }
 
 /// Host functions each capability grants. `register`, `emit`, `ui.status`,
-/// `platform` and `tool.output` need none.
+/// `platform`, `sleep` and `tool.output` need none.
 const _capabilityOf = {'fs.read': 'fs', 'fs.write': 'fs', 'env': 'env', 'http': 'http'};
 
 /// `fs:cwd` grants the `fs` host functions, limited to the working directory.

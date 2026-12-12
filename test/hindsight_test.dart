@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -134,5 +135,68 @@ void main() {
 
     expect(seen.where((m) => m['type'] == 'status' || m['type'] == 'error'), isEmpty);
     expect(core.info['status'], isEmpty);
+  });
+
+  group('daemon', daemonTests, skip: Platform.isWindows ? 'the fake uvx is a shell script' : null);
+}
+
+/// Daemon mode on the port of [server], with a fake `uvx` on PATH that logs
+/// its arguments to `uvx.log` (no `uvx` with [withUvx] false).
+Map<String, String> daemonHome(Harness h, FakeHttp server, {bool withUvx = true}) {
+  final bin = Directory('${h.root.path}/bin')..createSync();
+  if (withUvx) {
+    final uvx = File('${bin.path}/uvx')..writeAsStringSync('#!/bin/sh\necho "\$@" >> "${h.root.path}/uvx.log"\n');
+    Process.runSync('chmod', ['+x', uvx.path]);
+  }
+  final port = Uri.parse(server.url).port;
+  return {
+    ...hindsightHome(h, {'serverMode': 'daemon', 'apiPort': port}),
+    'PATH': bin.path,
+  };
+}
+
+void daemonTests() {
+  test('daemon mode with a healthy daemon: no start', () async {
+    final server = await FakeHttp.start({
+      '/health': answer({'status': 'healthy'}),
+    });
+    final h = Harness.create();
+
+    await h.core(env: daemonHome(h, server));
+
+    expect(server.received.map((r) => r.path), contains('/health'));
+    expect(File('${h.root.path}/uvx.log').existsSync(), isFalse);
+  });
+
+  test('daemon mode with no daemon: uvx starts it once, then den waits for health', () async {
+    final server = await FakeHttp.start({'/health': answer('down', status: 503)});
+    final h = Harness.create();
+    final log = File('${h.root.path}/uvx.log');
+    // The fake daemon is up once the fake uvx ran.
+    final watch = Timer.periodic(const Duration(milliseconds: 50), (_) {
+      if (log.existsSync()) server.routes['/health'] = answer({'status': 'healthy'});
+    });
+    addTearDown(watch.cancel);
+
+    final core = await h.core(env: daemonHome(h, server));
+
+    expect(log.readAsLinesSync(), ['hindsight-embed@latest daemon --profile coding-agent start']);
+    expect(server.received.last.path, '/health');
+    expect(core.info['status'], isEmpty);
+  });
+
+  test('daemon mode without uvx: a status item says so and the session continues without memory', () async {
+    final server = await FakeHttp.start({'/health': answer('down', status: 503)});
+    final h = Harness.create()
+      ..script([
+        {'text': 'Still here.'},
+      ]);
+    final core = await h.core(env: daemonHome(h, server, withUvx: false));
+
+    final seen = await prompt(core, 'hello');
+
+    expect(seen.last, containsPair('text', 'Still here.'));
+    expect((core.info['status'] as Map)['hindsight'], contains('uvx'));
+    expect(server.received.map((r) => r.path), ['/health']);
   });
 }
