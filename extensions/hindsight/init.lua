@@ -207,6 +207,22 @@ local function action_target(input)
   return ""
 end
 
+-- A resumed session retains under the same document_id, so the transcript
+-- starts from the earlier turns or the server would drop them.
+den.on("session_start", function(event)
+  if not event.resumed then return end
+  for _, message in ipairs(event.history or {}) do
+    for _, block in ipairs(message.content or {}) do
+      if block.type == "text" then
+        local who = message.role == "assistant" and "Assistant: " or "User: "
+        transcript[#transcript + 1] = who .. block.text
+      elseif block.type == "tool_call" then
+        transcript[#transcript + 1] = "Tool: " .. block.name .. action_target(block.input)
+      end
+    end
+  end
+end)
+
 den.on("before_turn", function(event)
   transcript[#transcript + 1] = "User: " .. event.prompt
 end)

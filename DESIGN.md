@@ -60,6 +60,8 @@ Both transports use the same extension API.
 | `den.key(...)` | `registerShortcut` | 9 |
 
 - Events: `session_start`, `before_turn`, `tool_call`, `tool_result`, `compact`, `stop` (the agent stops; for example retain to memory).
+  - A `tool_call` handler that returns `{block = "reason"}` blocks the call: the tool does not run and the model gets an error result with the reason. The first block wins.
+  - A `tool_result` handler that returns a table `{content, is_error}` replaces the result; later handlers see the replacement.
 - Host functions: `den.proc` (start a process, stream its output), `den.fs`, `den.http`.
 - Each extension declares the capabilities it needs. The core grants nothing else.
 - Custom TUI overlays are out of version 1.

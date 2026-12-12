@@ -131,7 +131,13 @@ class Core {
       'provider': core.provider.name,
       if (options.resume != null) 'resumed': true,
     });
-    await core._fire('session_start', {'session_id': core.log.sessionId, 'cwd': options.cwd});
+    await core._fire('session_start', {
+      'session_id': core.log.sessionId,
+      'cwd': options.cwd,
+      'resumed': options.resume != null,
+      // The derived history of a resumed session; empty for a new one.
+      'history': options.resume != null ? deriveHistory(core.log.entries) : <Object?>[],
+    });
     return core;
   }
 
@@ -326,11 +332,18 @@ class Core {
   Future<void> _runTool(Map<String, Object?> call) async {
     log.append(EntryType.toolCall, call);
     _out.add({'type': 'tool_call', ...call});
-    // Blocking a call (tool_call) and changing a result (tool_result) come later (#2, story 37).
-    await _fire('tool_call', call);
+    // A tool_call handler returning {block = reason} stops the call; the first block wins.
+    String? blocked;
+    for (final answer in await _fire('tool_call', call)) {
+      if (blocked == null && answer is Map && answer['block'] != null && answer['block'] != false) {
+        blocked = '${answer['block']}';
+      }
+    }
     final tool = registry.tools[call['name']];
     Map<String, Object?> result;
-    if (tool == null) {
+    if (blocked != null) {
+      result = {'content': 'blocked: $blocked', 'is_error': true};
+    } else if (tool == null) {
       result = {'content': 'unknown tool "${call['name']}"', 'is_error': true};
     } else {
       try {
@@ -340,7 +353,17 @@ class Core {
       }
     }
     result = {'id': call['id'], ...result};
-    await _fire('tool_result', {...result, 'name': call['name']});
+    // A tool_result handler returning a table replaces the result; later handlers see the change.
+    for (final handler in registry.handlers['tool_result'] ?? const <Handler>[]) {
+      try {
+        final answer = await handler.call([
+          {...result, 'name': call['name']},
+        ]);
+        if (answer is Map) result = {'id': call['id'], ..._toolResult(answer)};
+      } on LuaError catch (e) {
+        _error('${handler.extension.name}: tool_result handler failed: $e');
+      }
+    }
     log.append(EntryType.toolResult, result);
     _out.add({'type': 'tool_result', ...result});
   }

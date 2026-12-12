@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:den/den.dart';
 import 'package:test/test.dart';
@@ -128,5 +129,54 @@ void main() {
     expect(results[0]['content'], contains('attempt to index a nil value'));
     expect(results[1]['content'], contains('instruction budget exceeded'));
     expect(results[2]['content'], contains('missing.txt'));
+  });
+
+  const probe = r'''
+    den.tool({ name = "probe", description = "p", parameters = { type = "object", properties = {} },
+      run = function() den.fs.write("ran.txt", "yes"); return "real" end })
+  ''';
+  const probeCall = {
+    'tool_calls': [
+      {'id': 'p1', 'name': 'probe', 'input': {}},
+    ],
+  };
+
+  test('a tool_call hook returning {block} stops the call and the model gets the reason', () async {
+    final h = Harness.create()
+      ..script([
+        probeCall,
+        {'text': 'ok'},
+      ]);
+    final guard = h.extension('guard', '''
+      den.on("tool_call", function(call) return { block = "not today" } end)
+    ''');
+    final tool = h.extension('probe', probe, capabilities: ['fs']);
+    final core = await h.core(extensions: [guard, tool]);
+
+    await prompt(core, 'go');
+
+    final result = h.entries.singleWhere((e) => e['type'] == 'tool_result')['data'] as Map;
+    expect(result['is_error'], true);
+    expect(result['content'], contains('not today'));
+    expect(File('${h.workDir}/ran.txt').existsSync(), false);
+  });
+
+  test('a tool_result hook returning a table replaces the result', () async {
+    final h = Harness.create()
+      ..script([
+        probeCall,
+        {'text': 'ok'},
+      ]);
+    final fix = h.extension('fix', '''
+      den.on("tool_result", function(r) return { content = "changed " .. r.content } end)
+    ''');
+    final tool = h.extension('probe', probe, capabilities: ['fs']);
+    final core = await h.core(extensions: [fix, tool]);
+
+    final seen = await prompt(core, 'go');
+
+    final result = h.entries.singleWhere((e) => e['type'] == 'tool_result')['data'] as Map;
+    expect(result['content'], 'changed real');
+    expect(seen.firstWhere((m) => m['type'] == 'tool_result')['content'], 'changed real');
   });
 }
