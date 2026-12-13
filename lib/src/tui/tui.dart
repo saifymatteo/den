@@ -89,12 +89,13 @@ class _DenTuiState extends State<DenTui> {
   }
 
   /// Starts the transcript of the session in [info] (a `session` message):
-  /// clears the old one, then shows the header and the warnings. The footer
-  /// reads [info] too.
+  /// clears the old one and its tool groups (closed again), then shows the
+  /// header and the warnings. The footer reads [info] too.
   void _showSession(Map<String, Object?> info) {
     _session = info;
     _blocks.clear();
     _tools.clear();
+    _expanded = false;
     _status
       ..clear()
       ..addAll(((info['status'] as Map?) ?? {}).cast<String, String>());

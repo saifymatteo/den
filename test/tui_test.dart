@@ -427,4 +427,34 @@ void main() {
       expect(screen, isNot(contains('old prompt')));
     });
   });
+  test('/new drops the old tool groups and closes the new ones', () async {
+    final h = Harness.create()
+      ..file('a.txt', 'alpha')
+      ..script([
+        {
+          'tool_calls': [readCall('c1', 'a.txt'), readCall('c2', 'a.txt')],
+        },
+        {'text': 'Done.'},
+      ]);
+    final core = await h.core();
+
+    await testNocterm('new groups', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'old prompt');
+      await ctrlO(tester);
+      expect(tester.terminalState, containsText('alpha'));
+
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      await tester.enterText('/new');
+      await tester.sendEnter();
+      await done;
+      await tester.pump();
+      // The echo script starts again in the new session.
+      await submit(tester, core, 'new prompt');
+
+      expect(tester.terminalState.findText('Ran 2 tools'), hasLength(1));
+      expect(tester.terminalState, isNot(containsText('alpha')));
+      expect(tester.terminalState, isNot(containsText('old prompt')));
+    });
+  });
 }
