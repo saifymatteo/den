@@ -5,6 +5,7 @@ import 'package:nocterm/nocterm.dart' show runApp, shutdownApp;
 
 import 'core/core.dart';
 import 'core/event_log.dart';
+import 'core/extensions.dart' show coreCommands;
 import 'tui/tui.dart';
 
 final _parser = ArgParser()
@@ -117,13 +118,25 @@ Future<int> _headless(Core core, String prompt, StringSink out, StringSink err, 
       case 'turn_end':
         answer = m['text'] as String?;
         return true;
+      case 'command_end':
+        answer = (m['text'] as String?) ?? '';
+        return true;
     }
     return false;
   });
-  core.send({'type': 'prompt', 'text': prompt});
+  var isCommand = false;
+  final space = prompt.indexOf(' ');
+  final name = prompt.startsWith('/') ? prompt.substring(1, space < 0 ? null : space) : null;
+  if (name != null && (coreCommands.contains(name) || core.registry.commands.containsKey(name))) {
+    final args = space < 0 ? '' : prompt.substring(space + 1).trim();
+    isCommand = true;
+    core.send({'type': 'command', 'name': name, 'args': args});
+  } else {
+    core.send({'type': 'prompt', 'text': prompt});
+  }
   await done;
   await core.close();
-  if (answer != null) out.writeln(answer);
+  if (answer != null && (answer!.isNotEmpty || !isCommand)) out.writeln(answer);
   if (showMeter && meter != null) err.writeln('meter: ${meter!['used']} / ${meter!['limit']} tokens');
   return failed || answer == null ? 1 : 0;
 }
