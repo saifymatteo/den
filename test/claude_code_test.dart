@@ -146,6 +146,21 @@ void main() {
     expect(usage['usage'], {'input': 2, 'output': 7, 'cache_read': 956, 'cache_write': 0});
   });
 
+  test('a .cmd shim of claude launches through cmd.exe with its arguments intact', () async {
+    final h = Harness.create();
+    final calls = _fakeClaude(h, ['plain.jsonl']);
+    final shim = '${h.root.path}/claude-shim.cmd';
+    File(shim).writeAsStringSync('@"%~dp0claude.exe" %*\r\n');
+    h.vars['DEN_CLAUDE_BIN'] = shim;
+
+    final (code, out, err) = await h.cli(['--provider', 'claude-code', '--model', 'haiku', '-p', 'Say hi.']);
+
+    expect(code, 0, reason: err);
+    expect(out, 'Hello there!\n');
+    final args = _calls(calls).single['args'] as List;
+    expect(args.sublist(0, 3), ['-p', '--model', 'haiku']);
+  }, skip: Platform.isWindows ? null : 'Windows only (cmd.exe)');
+
   test('a tool round trip: den runs the refused tool call and replays the history with zero turns', () async {
     final h = Harness.create()..file('notes.txt', 'The secret word is PAPAYA.');
     final calls = _fakeClaude(h, ['tool_call.jsonl', 'tool_result.jsonl']);
@@ -1225,6 +1240,25 @@ void main() {
       );
       final text = await command(h, 'claude-code-models');
       expect(text.split('\n'), ['default  Default (recommended)  1000000 tokens', 'haiku  Haiku  200000 tokens']);
+    });
+
+    test('/claude-code-models gives a [1m] model value a 1,000,000 token window', () async {
+      final h = Harness.create();
+      _fakeClaude(
+        h,
+        ['plain.jsonl'],
+        extra: {
+          'models': [
+            {'value': 'claude-fable-5-2[1m]', 'displayName': 'Fable 1M', 'description': 'Fable'},
+            {'value': 'claude-fable-5-2', 'displayName': 'Fable', 'description': 'Fable'},
+          ],
+        },
+      );
+      final text = await command(h, 'claude-code-models');
+      expect(text.split('\n'), [
+        'claude-fable-5-2[1m]  Fable 1M  1000000 tokens',
+        'claude-fable-5-2  Fable  200000 tokens',
+      ]);
     });
 
     test('DEN_CLAUDE_CONFIG_DIR becomes CLAUDE_CONFIG_DIR for the child', () async {
