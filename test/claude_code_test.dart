@@ -940,7 +940,7 @@ void main() {
           requests: 1,
           bodies: [chat(h, 'u0', 'u'), chat(h, 'u1', 'uau')],
         );
-        final core = await start(h, extensions: [ext], model: 'haiku');
+        final core = await start(h, extensions: [ext], model: 'claude-haiku-4-5');
 
         await ask(core, 'one');
         await ask(core, 'two');
