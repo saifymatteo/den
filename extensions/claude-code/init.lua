@@ -154,6 +154,30 @@ local function extra_body(model, native_tools)
   return body
 end
 
+-- Native tool changes (transcript.ts NATIVE_TOOL_CHANGES_BETA, model-catalog.ts
+-- supportsNativeToolChanges). pi reads the support from pi-ai's model data; den keeps
+-- a table of the models that accept the beta (those with supportsMidConvoToolChanges).
+local native_beta = "mid-conversation-tool-changes-2026-07-01"
+-- Aliases as the installed Claude Code resolves them (checked with `claude -p --model <alias>`, 2026-12-13).
+local model_aliases = { sonnet = "claude-sonnet-5-5", haiku = "claude-haiku-5-5",
+  ["claude-haiku-4-5"] = "claude-haiku-4-5-20251001", opus = "claude-opus-5-5", fable = "claude-fable-5-1" }
+local native_tool_change_models = { ["claude-fable-5"] = true, ["claude-fable-5-1"] = true, ["claude-haiku-5-5"] = true,
+  ["claude-opus-4-8"] = true, ["claude-opus-5"] = true, ["claude-opus-5-5"] = true, ["claude-sonnet-5-5"] = true }
+
+local function supports_native_tool_changes(model)
+  -- Without --model the model is unknown: stay on today's behaviour.
+  if not model then return false end
+  local id = model:gsub("%[1m%]$", "")
+  if id == "default" then id = "claude-opus-5-5" end
+  return native_tool_change_models[model_aliases[id] or id] == true
+end
+
+-- transcript.ts DEFERRED_TOOL_PLACEHOLDER. Decoded, so the keys keep their order.
+local function deferred_placeholder()
+  return json.decode('{"name":"__den_deferred_placeholder__","description":"Reserved placeholder. Never available. '
+    .. 'Never call this.","input_schema":{"type":"object","properties":{},"required":[]},"defer_loading":true}')
+end
+
 local function native_tool_id(id)
   return (tostring(id):gsub("[^%w_%-]", "_"):sub(1, 64))
 end
@@ -639,7 +663,115 @@ local function restore_assistant_content(messages, lines, natives)
   end
 end
 
-local function rewrite_request(body, lines, natives)
+-- Tool and system prompt changes (transcript.ts prepareNativeTranscript). den has
+-- no system messages in its history, so the extension tracks the prompt and the
+-- tool list of each call for each session. A change first seen in a call that
+-- holds N assistant messages sits before assistant N: it is the system message
+-- that comes after assistant N-1. The result is a plan, or nil when this call
+-- falls back to the current prompt and tools (no support for the beta, no tools
+-- in the first call, a redefined tool). A fallback stays for the session.
+local tracks = {}
+
+local function reference_block(kind, name)
+  local block = json.decode('{"type":"tool_addition","tool":{"type":"tool_reference","name":""}}')
+  block.type, block.tool.name = kind, prefix .. name
+  return block
+end
+
+local function native_plan(session, request, prepared, native_tools, assistants)
+  if request.purpose == "compact" then return nil end
+  if not supports_native_tool_changes(request.model) then
+    tracks[session] = nil
+    return nil
+  end
+  local t = tracks[session]
+  if t and assistants < t.assistants then t = nil end -- the history shrank: a branch or a compaction
+  local system = request.system or ""
+  if not t then
+    t = { fallback = #prepared == 0, initial_system = system, system = system, initial = prepared, initial_set = {},
+      declared = {}, defs = {}, native = {}, current = {}, deltas = {} }
+    for i, tool in ipairs(prepared) do
+      t.initial_set[tool.name], t.current[tool.name] = true, true
+      t.declared[i], t.defs[tool.name], t.native[tool.name] = tool.name, canonical_json(tool), native_tools[i]
+    end
+    t.names = {}
+    for i, tool in ipairs(prepared) do t.names[i] = tool.name end
+    tracks[session] = t
+  elseif not t.fallback then
+    local blocks, now, names = {}, {}, {}
+    if system ~= t.system then
+      blocks[1] = text_block("The system prompt changed. The new system prompt:\n\n" .. system)
+    end
+    for i, tool in ipairs(prepared) do
+      now[tool.name], names[i] = true, tool.name
+      local def = canonical_json(tool)
+      if t.defs[tool.name] == nil then
+        t.declared[#t.declared + 1], t.defs[tool.name], t.native[tool.name] = tool.name, def, native_tools[i]
+      elseif t.defs[tool.name] ~= def then
+        t.fallback = true
+      end
+    end
+    if not t.fallback then
+      for _, name in ipairs(t.names) do
+        if not now[name] then blocks[#blocks + 1] = reference_block("tool_removal", name) end
+      end
+      for _, name in ipairs(names) do
+        if not t.current[name] then blocks[#blocks + 1] = reference_block("tool_addition", name) end
+      end
+      if #blocks > 0 then t.deltas[#t.deltas + 1] = { before = assistants, blocks = blocks } end
+      t.system, t.current, t.names = system, now, names
+    end
+  end
+  t.assistants = assistants
+  if t.fallback then return nil end
+
+  local tools = {}
+  for _, tool in ipairs(t.initial) do tools[#tools + 1] = clone(t.native[tool.name]) end
+  tools[#tools].cache_control = breakpoint()
+  tools[#tools + 1] = deferred_placeholder()
+  for _, name in ipairs(t.declared) do
+    if not t.initial_set[name] then
+      local tool = clone(t.native[name])
+      tool.defer_loading = true
+      tools[#tools + 1] = tool
+    end
+  end
+  local injections = {}
+  for i, delta in ipairs(t.deltas) do
+    injections[i] = { before = delta.before < assistants and delta.before or nil, blocks = delta.blocks }
+  end
+  return { system = t.initial_system, tools = t.initial, native_tools = tools, injections = injections }
+end
+
+-- claude-cli.ts injectNativeSystemMessages: each injection becomes a system
+-- message before its assistant message; the others go to the tail.
+local function inject_system_messages(messages, injections)
+  local before, trailing = {}, {}
+  for _, injection in ipairs(injections) do
+    local message = json.decode('{"role":"system","content":[]}')
+    message.content = clone(injection.blocks)
+    if injection.before == nil then
+      trailing[#trailing + 1] = message
+    else
+      before[injection.before] = before[injection.before] or {}
+      table.insert(before[injection.before], message)
+    end
+  end
+  local output, ordinal = {}, 0
+  for _, message in ipairs(messages) do
+    if type(message) == "table" and message.role == "assistant" then
+      for _, injected in ipairs(before[ordinal] or {}) do output[#output + 1] = injected end
+      before[ordinal] = nil
+      ordinal = ordinal + 1
+    end
+    output[#output + 1] = message
+  end
+  if next(before) ~= nil then error("Claude Code request lost an assistant boundary needed by system history", 0) end
+  for _, message in ipairs(trailing) do output[#output + 1] = message end
+  return output
+end
+
+local function rewrite_request(body, lines, natives, plan)
   local ok, payload = pcall(json.decode, body)
   if not ok or type(payload) ~= "table" or type(payload.messages) ~= "table" then return body end
   local messages = payload.messages
@@ -652,6 +784,11 @@ local function rewrite_request(body, lines, natives)
   restore_user_content(messages, lines)
   restore_assistant_content(messages, lines, natives)
   if recorded then restore_system_messages(messages, recorded) end
+  if plan then
+    messages = inject_system_messages(messages, plan.injections)
+    payload.messages = messages
+    payload.tools = clone(plan.native_tools)
+  end
   normalize_system_cache(payload.system)
   set_message_breakpoints(messages)
   return json.encode(payload)
@@ -678,7 +815,7 @@ local function start_relay(upstream)
     relay.active = relay.active + 1
     local res
     local ok, err = pcall(function()
-      local rewrote, rewritten = pcall(rewrite_request, req.body, relay.lines, relay.natives)
+      local rewrote, rewritten = pcall(rewrite_request, req.body, relay.lines, relay.natives, relay.plan)
       if not rewrote then
         relay.rewrite_error = tostring(rewritten)
         req:respond({ status = 502 })
@@ -689,6 +826,16 @@ local function start_relay(upstream)
         if not stripped_request[name] then headers[name] = value end
       end
       headers["accept-encoding"] = "identity"
+      if relay.plan then
+        -- turn-relay.ts: the beta joins Claude Code's own list, once.
+        local seen, merged = {}, {}
+        for item in (headers["anthropic-beta"] or ""):gmatch("[^,]+") do
+          local beta = item:gsub("^%s+", ""):gsub("%s+$", "")
+          if beta ~= "" and not seen[beta] then seen[beta], merged[#merged + 1] = true, beta end
+        end
+        if not seen[native_beta] then merged[#merged + 1] = native_beta end
+        headers["anthropic-beta"] = table.concat(merged, ",")
+      end
       local url = upstream .. "/v1/messages" .. (req.query ~= "" and "?" .. req.query or "")
       res = den.http.open({ method = "POST", url = url, headers = headers, body = rewritten, timeout = 180000 })
       relay.status = res.status
@@ -724,11 +871,11 @@ local function start_relay(upstream)
     return type(message) == "string" and message or ""
   end
   -- Arms the relay for one turn (turn-relay.ts beginTurn).
-  function relay:begin_turn(on_event, lines, natives)
+  function relay:begin_turn(on_event, lines, natives, plan)
     self.used, self.denied, self.error_body = false, 0, ""
     self.status, self.failure, self.rewrite_error, self.upstream_failed = nil, nil, nil, nil
     self.capture = new_capture(on_event)
-    self.lines, self.natives = lines, natives
+    self.lines, self.natives, self.plan = lines, natives, plan
   end
   function relay:close()
     pcall(self.server.close, self.server)
@@ -875,7 +1022,7 @@ local function acquire(session, request, upstream, fingerprint, hashes, last_use
 end
 
 -- Runs one request on a worker. Returns { tool_calls, text } for the commit.
-local function run_turn(w, request, lines, natives, last_user, continuation, emit)
+local function run_turn(w, request, lines, natives, last_user, continuation, emit, plan)
   local relay = w.relay
   local stop, tool_calls, reply_text, streamed_thinking = nil, 0, "", ""
   local relay_usage, native
@@ -893,7 +1040,7 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
     elseif e.type == "content_block_delta" and e.delta.type == "thinking_delta" then
       out({ type = "thinking", text = e.delta.thinking })
     end
-  end, lines, natives)
+  end, lines, natives, plan)
   local proc, stderr = w.proc, w.stderr
   local function send(value) proc:write(json.encode(value) .. "\n") end
   local function fail(message)
@@ -1074,9 +1221,21 @@ local function stream_turn(request, emit)
   check_billing()
   local upstream = upstream_url()
   local prepared, native_tools = prepare_tools(request.tools)
-  request.tools = prepared
-  request.extra_body = extra_body(request.model, native_tools)
   local lines, natives = history_lines(request.messages, session_id, request.model)
+  local assistants = 0
+  for _, line in ipairs(lines) do
+    if line.type == "assistant" then assistants = assistants + 1 end
+  end
+  -- With a plan the launch holds only the first prompt and tools, so the
+  -- fingerprint (and the worker) survive later changes.
+  local plan = native_plan(session_id, request, prepared, native_tools, assistants)
+  if plan then
+    request.system, request.tools = plan.system, plan.tools
+    request.extra_body = extra_body(request.model, plan.native_tools)
+  else
+    request.tools = prepared
+    request.extra_body = extra_body(request.model, native_tools)
+  end
   local last_user = 0
   for i, line in ipairs(lines) do
     if line.type == "user" then last_user = i end
@@ -1088,7 +1247,7 @@ local function stream_turn(request, emit)
 
   for attempt = 1, 2 do
     local w, continuation, retained = acquire(session, request, upstream, fingerprint, hashes, last_user)
-    local ok, result = pcall(run_turn, w, request, lines, natives, last_user, continuation, emit)
+    local ok, result = pcall(run_turn, w, request, lines, natives, last_user, continuation, emit, plan)
     if ok then
       -- A reply with a tool_use is never a stable tip: Claude Code holds its
       -- inert result, den will append the real one.
