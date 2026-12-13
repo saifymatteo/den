@@ -57,9 +57,9 @@ class CoreOptions {
 /// (`/compact` and `/new` are core commands; extensions add others with `den.command`),
 /// `{type: cancel}` (stops the running turn and kills its processes).
 /// Core to client: `session` {id, log, provider, model, cwd, branch, status,
-/// meter, warnings} (model and branch can be null; also after `/new`),
-/// `status` {id, text} (text null removes the item), `text_delta` {text},
-/// `thinking_delta` {text},
+/// status_positions, meter, warnings} (model and branch can be null; also after
+/// `/new`), `status` {id, text, position} (text null removes the item and has
+/// no position), `text_delta` {text}, `thinking_delta` {text},
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
 /// a running tool), `tool_result` {id, content, is_error},
 /// `meter` {used, limit} after each provider reply, `turn_end` {text},
@@ -82,6 +82,9 @@ class Core {
 
   /// Status items by id, as set with `den.ui.status`.
   final _status = <String, String>{};
+
+  /// Position of each status item: `left`, `right` or `bar`.
+  final _statusPositions = <String, String>{};
 
   /// Collects the events of the provider call that is running.
   void Function(Map<String, Object?> event)? _emit;
@@ -193,6 +196,7 @@ class Core {
     'cwd': Directory(options.cwd).absolute.path,
     'branch': gitBranch(options.cwd),
     'status': Map.of(_status),
+    'status_positions': Map.of(_statusPositions),
     'meter': meter(log.entries, provider.contextWindow),
     'warnings': log.warnings,
   };
@@ -468,8 +472,18 @@ class Core {
         final (id, text) = (args['id'], args['text']);
         if (id is! String) throw HostError('den.ui.status: id must be a string');
         if (text is! String?) throw HostError('den.ui.status: text must be a string or nil');
-        text == null ? _status.remove(id) : _status[id] = text;
-        _out.add({'type': 'status', 'id': id, 'text': text});
+        final position = args['position'] ?? 'left';
+        if (position is! String || !statusPositions.contains(position)) {
+          throw HostError('den.ui.status: position must be left, right or bar');
+        }
+        if (text == null) {
+          _status.remove(id);
+          _statusPositions.remove(id);
+        } else {
+          _status[id] = text;
+          _statusPositions[id] = position;
+        }
+        _out.add({'type': 'status', 'id': id, 'text': text, if (text != null) 'position': position});
         return null;
       default:
         throw HostError('unknown host function $op');
@@ -485,6 +499,9 @@ class _Reply {
   Map<String, Object?>? usage;
   String? stopReason;
 }
+
+/// Places of a status item: the left or right of the footer, or the bar above the input.
+const statusPositions = {'left', 'right', 'bar'};
 
 /// Host functions each capability grants. `register`, `emit`, `ui.status`,
 /// `platform`, `cwd`, `date`, `now`, `sleep` and `tool.output` need none.

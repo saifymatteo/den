@@ -26,12 +26,50 @@ void main() {
     final seen = await prompt(core, 'hello');
 
     expect(seen.where((m) => m['type'] == 'status'), [
-      {'type': 'status', 'id': 'memory', 'text': 'recalling'},
-      {'type': 'status', 'id': 'memory', 'text': '3 memories'},
-      {'type': 'status', 'id': 'bank', 'text': 'den'},
+      {'type': 'status', 'id': 'memory', 'text': 'recalling', 'position': 'left'},
+      {'type': 'status', 'id': 'memory', 'text': '3 memories', 'position': 'left'},
+      {'type': 'status', 'id': 'bank', 'text': 'den', 'position': 'left'},
       {'type': 'status', 'id': 'bank', 'text': null},
     ]);
     expect(core.info['status'], {'memory': '3 memories'});
+  });
+
+  test('den.ui.status takes a position: left (default), right or bar', () async {
+    final h = Harness.create();
+    final ext = h.extension('look', '''
+      den.on("session_start", function()
+        den.ui.status("plain", "a")
+        den.ui.status("usage", "b", { position = "right" })
+        den.ui.status("ready", "c", { position = "bar" })
+      end)
+    ''');
+    final core = await h.core(extensions: [ext]);
+
+    expect(core.info['status'], {'plain': 'a', 'usage': 'b', 'ready': 'c'});
+    expect(core.info['status_positions'], {'plain': 'left', 'usage': 'right', 'ready': 'bar'});
+  });
+
+  test('a status message carries its position; an unknown position is an error', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Hi.'},
+      ]);
+    final ext = h.extension('look', '''
+      den.on("before_turn", function()
+        den.ui.status("usage", "b", { position = "right" })
+        den.ui.status("plain", "a")
+        den.ui.status("odd", "x", { position = "top" })
+      end)
+    ''');
+    final core = await h.core(extensions: [ext]);
+
+    final seen = await prompt(core, 'hello');
+
+    expect(seen.where((m) => m['type'] == 'status'), [
+      {'type': 'status', 'id': 'usage', 'text': 'b', 'position': 'right'},
+      {'type': 'status', 'id': 'plain', 'text': 'a', 'position': 'left'},
+    ]);
+    expect(seen, contains(containsPair('message', contains('position must be left, right or bar'))));
   });
 
   test('turn_end arrives while a slow stop handler is still running', () async {
