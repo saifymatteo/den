@@ -111,6 +111,7 @@ Bundled grants: `bash` proc; `read`, `edit`, `write` fs; `context` fs:cwd; `echo
 - The core appends and flushes each entry. It never rewrites the file.
 - `--resume <id|path>` opens a session; `--continue` opens the newest session of the working directory. A cut line is skipped with a warning.
 - [history.dart](lib/src/core/history.dart) derives the model history: the path from the root to the last entry, with each `compact` entry in place of its range. Compactions nest.
+- The `session` client message (`Core.info`) gives a client the `cwd`, the git `branch` (null outside git) and the `model`. The core reads the branch from `.git/HEAD`, also through the `gitdir:` file of a worktree, so it needs no git binary. The TUI footer shows them.
 - [meter.dart](lib/src/core/meter.dart) takes the usage of the last reply and adds about one token per 4 characters for later entries.
 
 ## The claude-code provider

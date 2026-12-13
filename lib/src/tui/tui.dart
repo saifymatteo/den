@@ -202,6 +202,7 @@ class _DenTuiState extends State<DenTui> {
             itemBuilder: (context, i) => _render(_blocks[i]),
           ),
         ),
+        const Divider(),
         Row(
           children: [
             Text(_busy ? '… ' : '> ', style: TextStyle(color: Colors.green)),
@@ -216,23 +217,42 @@ class _DenTuiState extends State<DenTui> {
             ),
           ],
         ),
-        Text(_statusLine(), style: TextStyle(color: Colors.grey)),
+        const Divider(),
+        ..._footer(),
       ],
     );
   }
 
-  String _statusLine() {
+  /// Line 1: `cwd (branch) • session name`. Line 2: the meter and status
+  /// items on the left, `(provider) model • level` on the right.
+  List<Component> _footer() {
+    final info = component.info;
+    final (branch, name) = (info['branch'], info['name']);
+    final place = ['${info['cwd']}${branch == null ? '' : ' ($branch)'}', if (name != null) '$name'].join(' • ');
     final meter = _meter;
-    return [
+    final left = [
       if (meter != null) '${meter['used']} / ${meter['limit']} tokens',
       for (final MapEntry(:key, :value) in _status.entries) '$key: $value',
-      'ctrl+o expand',
     ].join(' · ');
+    final (model, level) = (info['model'], info['level']);
+    final right = ['(${info['provider']})${model == null ? '' : ' $model'}', if (level != null) '$level'].join(' • ');
+    final style = TextStyle(color: Colors.grey);
+    return [
+      Row(
+        children: [Expanded(child: Text(place, style: style, maxLines: 1))],
+      ),
+      Row(
+        children: [
+          Expanded(child: Text(left, style: style, maxLines: 1)),
+          Text(' $right', style: style),
+        ],
+      ),
+    ];
   }
 
   Component _render(_Block block) => switch (block) {
     _Note(:final text, :final color) => Text(text, style: TextStyle(color: color)),
-    _Reply(:final text) => Text('$text'),
+    _Reply(:final text) => MarkdownText('$text'.trimRight()),
     _ToolGroup() => _renderGroup(block),
     _Thinking() => _renderThinking(block),
   };

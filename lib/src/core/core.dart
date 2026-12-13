@@ -56,7 +56,8 @@ class CoreOptions {
 /// Client to core: `{type: prompt, text}`, `{type: command, name, args}`
 /// (`/compact` is a core command; extensions add others with `den.command`),
 /// `{type: cancel}` (stops the running turn and kills its processes).
-/// Core to client: `session` {id, log, provider, status, meter, warnings},
+/// Core to client: `session` {id, log, provider, model, cwd, branch, status,
+/// meter, warnings} (model and branch can be null),
 /// `status` {id, text} (text null removes the item), `text_delta` {text},
 /// `thinking_delta` {text},
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
@@ -173,6 +174,9 @@ class Core {
     'id': log.sessionId,
     'log': log.file.path,
     'provider': provider.name,
+    'model': options.model,
+    'cwd': Directory(options.cwd).absolute.path,
+    'branch': gitBranch(options.cwd),
     'status': Map.of(_status),
     'meter': meter(log.entries, provider.contextWindow),
     'warnings': log.warnings,
@@ -498,3 +502,28 @@ Map<String, Object?> _confined(Manifest manifest, String op, Map<String, Object?
 
 Future<Object?> _denied(LuaExtension ext, String op) =>
     Future.error(HostError('${ext.name}: $op needs the "${_capability(op)}" capability'));
+
+/// The git branch of the repository around [cwd], or the short commit id of a
+/// detached HEAD. Null outside git. Reads `.git` files, so it needs no git binary.
+String? gitBranch(String cwd) {
+  for (Directory? dir = Directory(cwd).absolute; dir != null; dir = dir.parent.path == dir.path ? null : dir.parent) {
+    final dotGit = '${dir.path}${Platform.pathSeparator}.git';
+    var gitDir = dotGit;
+    if (File(dotGit).existsSync()) {
+      // A worktree or submodule: `.git` is a file with `gitdir: <path>`.
+      final line = File(dotGit).readAsStringSync().trim();
+      if (!line.startsWith('gitdir:')) return null;
+      final path = line.substring('gitdir:'.length).trim();
+      gitDir = File(path).isAbsolute ? path : '${dir.path}${Platform.pathSeparator}$path';
+    } else if (!Directory(dotGit).existsSync()) {
+      continue;
+    }
+    final head = File('$gitDir${Platform.pathSeparator}HEAD');
+    if (!head.existsSync()) return null;
+    final ref = head.readAsStringSync().trim();
+    const prefix = 'ref: refs/heads/';
+    if (ref.startsWith(prefix)) return ref.substring(prefix.length);
+    return ref.length >= 7 ? ref.substring(0, 7) : null;
+  }
+  return null;
+}
