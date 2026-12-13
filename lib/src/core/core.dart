@@ -54,10 +54,11 @@ class CoreOptions {
 /// protocol. Clients send messages with [send] and read [messages].
 ///
 /// Client to core: `{type: prompt, text}`, `{type: command, name, args}`
-/// (`/compact` is a core command; extensions add others with `den.command`),
+/// (`/compact` and `/name` are core commands; extensions add others with `den.command`),
 /// `{type: cancel}` (stops the running turn and kills its processes).
-/// Core to client: `session` {id, log, provider, model, cwd, branch, status,
-/// meter, warnings} (model and branch can be null),
+/// Core to client: `session` {id, log, provider, model, name, cwd, branch,
+/// status, meter, warnings} (model, name and branch can be null),
+/// `name` {name} after `/name`,
 /// `status` {id, text} (text null removes the item), `text_delta` {text},
 /// `thinking_delta` {text},
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
@@ -175,6 +176,7 @@ class Core {
     'log': log.file.path,
     'provider': provider.name,
     'model': options.model,
+    'name': log.name,
     'cwd': Directory(options.cwd).absolute.path,
     'branch': gitBranch(options.cwd),
     'status': Map.of(_status),
@@ -236,6 +238,8 @@ class Core {
     try {
       if (name == 'compact') {
         if (!await _compact()) _error('/compact: nothing to compact');
+      } else if (name == 'name') {
+        _name(args.trim());
       } else {
         final handler = registry.commands[name];
         if (handler == null) {
@@ -249,6 +253,13 @@ class Core {
       _error('/$name: $e');
     }
     _out.add({'type': 'command_end', 'name': name, 'text': text});
+  }
+
+  /// Names the session: appends a `name` entry and tells clients.
+  void _name(String text) {
+    if (text.isEmpty) return _error('/name: give a name, as in /name fix the footer');
+    log.append(EntryType.name, {'name': text});
+    _out.add({'type': 'name', 'name': text});
   }
 
   /// Compacts when the meter reaches [compactThreshold] of the context window.
