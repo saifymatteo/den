@@ -27,9 +27,9 @@ String relayExtension(Harness h, {List<String> capabilities = const ['http', 'ht
       local res = den.http.open({ url = input.upstream })
       req:respond({ status = 200, headers = { ["content-type"] = "text/plain" } })
       if req.path == "/drop" then
-        req:write("first")
-        for _ = 1, 100 do
-          local ok, err = pcall(req.write, req, "more")
+        -- The disconnect can already show in the first write (Windows, #37).
+        for i = 1, 100 do
+          local ok, err = pcall(req.write, req, i == 1 and "first" or "more")
           if not ok then state.write = "raised: " .. tostring(err) break end
           den.sleep(50)
         end
@@ -257,7 +257,7 @@ void main() {
     }
     expect(report, contains('raised'));
     expect(report, startsWith('2 '));
-  }, skip: Platform.isWindows ? 'Windows misses the disconnect: #37' : false);
+  });
 
   test('a cancel during a streaming read closes the sockets and ends the turn', () async {
     final up = await Upstream.start([utf8.encode('one'), utf8.encode('two')]);
