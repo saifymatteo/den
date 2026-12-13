@@ -17,6 +17,9 @@ const systemPrompt =
 const compactPrompt =
     '''Summarize the conversation above for yourself, so that you can continue the work from the summary alone. Keep the task, decisions, changed files, open steps and facts you will need. Be brief.''';
 
+/// Thinking levels, from least to most reasoning. Each provider maps them to its API.
+const thinkingLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
+
 /// Share of the context window at which the core compacts before it asks the provider.
 const compactThreshold = 0.8;
 
@@ -55,9 +58,11 @@ class CoreOptions {
 ///
 /// Client to core: `{type: prompt, text}`, `{type: command, name, args}`
 /// (`/compact` is a core command; extensions add others with `den.command`),
-/// `{type: cancel}` (stops the running turn and kills its processes).
-/// Core to client: `session` {id, log, provider, model, cwd, branch, status,
-/// meter, warnings} (model and branch can be null),
+/// `{type: cancel}` (stops the running turn and kills its processes),
+/// `{type: level, level}` (sets the thinking level from the next provider call).
+/// Core to client: `session` {id, log, provider, model, level, cwd, branch,
+/// status, meter, warnings} (model and branch can be null),
+/// `model` {provider, model, level} after a change of the thinking level,
 /// `status` {id, text} (text null removes the item), `text_delta` {text},
 /// `thinking_delta` {text},
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
@@ -79,6 +84,11 @@ class Core {
 
   /// Status items by id, as set with `den.ui.status`.
   final _status = <String, String>{};
+
+  /// The model and thinking level of the next provider call. A resumed session
+  /// starts on its last `model` entry.
+  String? _model;
+  String _level = 'medium';
 
   /// Collects the events of the provider call that is running.
   void Function(Map<String, Object?> event)? _emit;
@@ -126,6 +136,12 @@ class Core {
       final resume = options.resume;
       final log = resume == null ? EventLog.create(options.dataDir) : EventLog.open(options.dataDir, resume);
       core = Core._(options, log, registry, provider, procs, streams);
+      core._model = options.model;
+      final last = log.entries.lastWhere((e) => e['type'] == EntryType.model, orElse: () => {})['data'];
+      if (last is Map) {
+        if (thinkingLevels.contains(last['level'])) core._level = last['level'] as String;
+        core._model ??= last['model'] as String?;
+      }
     } catch (_) {
       await procs.kill();
       await streams.closeAll();
@@ -157,6 +173,13 @@ class Core {
         _queue = _queue.then((_) => _turn(message['text'] as String));
       case 'command':
         _queue = _queue.then((_) => _command(message['name'] as String, message['args'] as String? ?? ''));
+      case 'level':
+        final level = message['level'];
+        if (!thinkingLevels.contains(level)) return _error('unknown thinking level $level');
+        _level = level as String;
+        final data = {'provider': provider.name, 'model': _model, 'level': _level};
+        log.append(EntryType.model, data);
+        _out.add({'type': 'model', ...data});
       case 'cancel':
         final running = _procs.turn;
         if (running == null) return;
@@ -174,7 +197,8 @@ class Core {
     'id': log.sessionId,
     'log': log.file.path,
     'provider': provider.name,
-    'model': options.model,
+    'model': _model,
+    'level': _level,
     'cwd': Directory(options.cwd).absolute.path,
     'branch': gitBranch(options.cwd),
     'status': Map.of(_status),
@@ -331,7 +355,8 @@ class Core {
           'messages': messages,
           'tools': stream ? [for (final t in registry.tools.values) t.schema] : const <Object?>[],
           'purpose': purpose,
-          'model': ?options.model,
+          'model': ?_model,
+          'level': _level,
         },
       ]);
     } on LuaError catch (e) {
