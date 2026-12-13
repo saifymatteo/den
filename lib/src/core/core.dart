@@ -54,9 +54,10 @@ class CoreOptions {
 /// protocol. Clients send messages with [send] and read [messages].
 ///
 /// Client to core: `{type: prompt, text}`, `{type: command, name, args}`
-/// (`/compact` is a core command; extensions add others with `den.command`),
+/// (`/compact` and `/new` are core commands; extensions add others with `den.command`),
 /// `{type: cancel}` (stops the running turn and kills its processes).
-/// Core to client: `session` {id, log, provider, status, meter, warnings},
+/// Core to client: `session` {id, log, provider, status, meter, warnings}
+/// (also after `/new`),
 /// `status` {id, text} (text null removes the item), `text_delta` {text},
 /// `thinking_delta` {text},
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
@@ -66,7 +67,10 @@ class CoreOptions {
 /// `error` {message}.
 class Core {
   final CoreOptions options;
-  final EventLog log;
+
+  /// The log of the current session. `/new` replaces it.
+  EventLog get log => _log;
+  EventLog _log;
   final Registry registry;
   final Provider provider;
   final _out = StreamController<Map<String, Object?>>.broadcast();
@@ -82,7 +86,7 @@ class Core {
   /// Collects the events of the provider call that is running.
   void Function(Map<String, Object?> event)? _emit;
 
-  Core._(this.options, this.log, this.registry, this.provider, this._procs, this._http);
+  Core._(this.options, this._log, this.registry, this.provider, this._procs, this._http);
 
   /// Loads the bundled and extra extensions, selects the provider and opens a
   /// session, or continues [CoreOptions.resume]. Throws [StateError] when the
@@ -131,19 +135,31 @@ class Core {
       registry.close();
       rethrow;
     }
-    core.log.append(EntryType.sessionStart, {
-      'cwd': options.cwd,
-      'provider': core.provider.name,
-      if (options.resume != null) 'resumed': true,
-    });
-    await core._fire('session_start', {
-      'session_id': core.log.sessionId,
-      'cwd': options.cwd,
-      'resumed': options.resume != null,
-      // The derived history of a resumed session; empty for a new one.
-      'history': options.resume != null ? deriveHistory(core.log.entries) : <Object?>[],
-    });
+    await core._startSession(resumed: options.resume != null);
     return core;
+  }
+
+  /// Appends the `session_start` entry and fires the `session_start` hooks.
+  Future<void> _startSession({required bool resumed}) async {
+    log.append(EntryType.sessionStart, {'cwd': options.cwd, 'provider': provider.name, if (resumed) 'resumed': true});
+    await _fire('session_start', {
+      'session_id': log.sessionId,
+      'cwd': options.cwd,
+      'resumed': resumed,
+      // The derived history of a resumed session; empty for a new one.
+      'history': resumed ? deriveHistory(log.entries) : <Object?>[],
+    });
+  }
+
+  /// `/new`: closes the current log and starts a new session in the same
+  /// working directory. Sends a new `session` message.
+  Future<void> _newSession() async {
+    // `stop` work of the old session finishes first, so it cannot reach the new log.
+    await Future.wait(List.of(_stops));
+    _log.close();
+    _log = EventLog.create(options.dataDir);
+    await _startSession(resumed: false);
+    _out.add(info);
   }
 
   /// Core-to-client messages. Subscribe before sending a prompt.
@@ -232,6 +248,8 @@ class Core {
     try {
       if (name == 'compact') {
         if (!await _compact()) _error('/compact: nothing to compact');
+      } else if (name == 'new') {
+        await _newSession();
       } else {
         final handler = registry.commands[name];
         if (handler == null) {
