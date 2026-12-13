@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:den/den.dart';
 import 'package:nocterm/nocterm.dart' show FontWeight;
@@ -24,13 +25,60 @@ const reply =
     '## Plan\n\nThis is **bold** and *italic*. See [docs](https://example.com).\n\n- first\n- second\n\n```dart\nprint(42);\n```\n';
 
 void main() {
-  test('the status line shows the meter before the first turn', () async {
-    final core = await Harness.create().core();
+  test('the input sits between two rules, above a 2-line footer', () async {
+    final h = Harness.create();
+    Directory('${h.workDir}/.git').createSync();
+    h.file('.git/HEAD', 'ref: refs/heads/main\n');
+    final core = await h.core();
 
-    await testNocterm('meter', (tester) async {
+    await testNocterm('look', (tester) async {
       await pumpTui(tester, core);
 
-      expect(tester.terminalState, containsText('0 / 200000 tokens'));
+      final lines = tester.terminalState.getText().split('\n');
+      final input = lines.indexWhere((l) => l.contains('prompt, or /command'));
+      expect(lines[input - 1].trim(), matches(RegExp(r'^─+$')));
+      expect(lines[input + 1].trim(), matches(RegExp(r'^─+$')));
+      expect(lines[input + 2], startsWith('${core.info['cwd']} (main)'));
+      expect(lines[input + 3], startsWith('0 / 200000 tokens'));
+      expect(lines[input + 3].trimRight(), endsWith('(echo)'));
+    });
+  });
+  test('the footer shows no branch outside git, and the model when one is set', () async {
+    final h = Harness.create();
+    final core = await Core.start(
+      CoreOptions(dataDir: h.dataDir, cwd: h.workDir, provider: 'echo', model: 'echo-1', env: h.env),
+    );
+    addTearDown(core.close);
+
+    await testNocterm('no git', (tester) async {
+      await pumpTui(tester, core);
+
+      final screen = tester.terminalState.getText();
+      expect(screen, isNot(contains('(main)')));
+      expect(tester.terminalState.findText('${core.info['cwd']}').single, isNotNull);
+      expect(screen, contains('(echo) echo-1'));
+    });
+  });
+  test('a Windows cwd shows as it is in the footer', () async {
+    final core = await Harness.create().core();
+    final info = {...core.info, 'cwd': r'C:\Users\me\den', 'branch': 'main'};
+
+    await testNocterm('windows', (tester) async {
+      await tester.pumpComponent(DenTui(messages: core.messages, send: core.send, info: info));
+
+      expect(tester.terminalState, containsText(r'C:\Users\me\den (main)'));
+    });
+  });
+  test('extension status items show in the footer', () async {
+    final h = Harness.create();
+    final ext = h.extension('memo', 'den.on("session_start", function() den.ui.status("memo", "3 memories") end)');
+    final core = await h.core(extensions: [ext]);
+
+    await testNocterm('status', (tester) async {
+      await pumpTui(tester, core);
+
+      final footer = tester.terminalState.getText().split('\n').last;
+      expect(footer, contains('memo: 3 memories'));
     });
   });
   test('partial output of a running tool shows inside its block', () async {
