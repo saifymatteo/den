@@ -179,6 +179,9 @@ class _DenTuiState extends State<DenTui> {
             Text(_busy ? '… ' : '> ', style: TextStyle(color: Colors.green)),
             Expanded(
               child: TextField(
+                // Nocterm 0.9.0 lays out the placeholder but its setter only
+                // repaints, so a new placeholder needs a new field (#23).
+                key: ValueKey(_busy),
                 controller: _input,
                 focused: true,
                 placeholder: _busy ? 'working · esc to cancel' : 'prompt, or /command',

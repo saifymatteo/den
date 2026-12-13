@@ -127,6 +127,21 @@ void main() {
       expect(tester.terminalState, containsText('Done.'));
     });
   });
+  test('the placeholder shows the idle text after turn_end (#23)', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Hello from echo.'},
+      ]);
+    final core = await h.core();
+
+    await testNocterm('placeholder', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'hi there');
+
+      expect(tester.terminalState, isNot(containsText('working')));
+      expect(tester.terminalState, containsText('prompt, or /command'));
+    });
+  });
   test('thinking text shows dimmed in its own block, cut until ctrl+o', () async {
     final core = await Harness.create().core();
     final messages = StreamController<Map<String, Object?>>.broadcast();
