@@ -945,12 +945,6 @@ local function claude_path() return den.proc.which(den.env("DEN_CLAUDE_BIN") or 
 
 -- Windows launch (src/claude-cli.ts:415-480). den.proc.spawn starts a program
 -- directly, so a .cmd/.bat shim goes through cmd.exe and a .ps1 through PowerShell.
-local cmd_meta = '([%(%)%]%[%%!%^"`<>&|;, %*%?])'
-local function cmd_escape(value) return (value:gsub(cmd_meta, "^%1")) end
-local function cmd_argument(value)
-  local quoted = '"' .. value:gsub('(\\*)"', '%1%1\\"'):gsub("(\\*)$", "%1%1") .. '"'
-  return cmd_escape(quoted)
-end
 
 local b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 local function base64_utf16le(text)
@@ -980,9 +974,12 @@ local function launch(path, args, env)
   if den.platform() ~= "windows" then return path, args end
   local lower = path:lower()
   if lower:match("%.cmd$") or lower:match("%.bat$") then
-    local parts = { cmd_escape(path) }
-    for _, a in ipairs(args) do parts[#parts + 1] = cmd_argument(a) end
-    return den.env("COMSPEC") or "cmd.exe", { "/d", "/s", "/c", '"' .. table.concat(parts, " ") .. '"' }
+    -- Dart quotes each argument itself and has no verbatim mode (pi relies on Node's
+    -- windowsVerbatimArguments), so den passes the parts one by one. `call` keeps the
+    -- line from starting with a quote, which cmd.exe /c would strip.
+    local argv = { "/d", "/c", "call", path }
+    for _, a in ipairs(args) do argv[#argv + 1] = a end
+    return den.env("COMSPEC") or "cmd.exe", argv
   end
   if lower:match("%.ps1$") then
     local function lit(v) return "'" .. v:gsub("'", "''") .. "'" end
