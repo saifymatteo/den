@@ -1112,7 +1112,8 @@ den.command("claude-code-models", function()
   local rows = {}
   for _, m in ipairs(models) do
     -- model-catalog.ts:113: the description names a 1M window, else 200k.
-    local window = m.description:lower():find("%f[%w]1m context%f[%W]") and 1000000 or 200000
+    local big = m.description:lower():find("%f[%w]1m context%f[%W]") or m.value:match("%[1m%]$")
+    local window = big and 1000000 or 200000
     rows[#rows + 1] = m.value .. "  " .. m.displayName .. "  " .. window .. " tokens"
   end
   return table.concat(rows, "\n")
