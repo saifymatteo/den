@@ -69,6 +69,20 @@ void main() {
       expect(tester.terminalState, containsText(r'C:\Users\me\den (main)'));
     });
   });
+  test('a new session message updates the footer', () async {
+    final core = await Harness.create().core();
+    final messages = StreamController<Map<String, Object?>>.broadcast();
+
+    await testNocterm('footer', (tester) async {
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: core.send, info: core.info));
+      messages.add({...core.info, 'cwd': '/new/place', 'branch': 'feature', 'model': 'other-model'});
+      await Future<void>.delayed(Duration.zero);
+      await tester.pump();
+
+      expect(tester.terminalState, containsText('/new/place (feature)'));
+      expect(tester.terminalState, containsText('other-model'));
+    });
+  });
   test('extension status items show in the footer', () async {
     final h = Harness.create();
     final ext = h.extension('memo', 'den.on("session_start", function() den.ui.status("memo", "3 memories") end)');
@@ -274,5 +288,31 @@ void main() {
     final parts = [for (var i = 0; i < reply.length; i += 7) reply.substring(i, (i + 7).clamp(0, reply.length))];
     expect(await render(parts), whole);
     expect(whole, contains('print(42)'));
+  });
+  test('/new clears the transcript and shows the new session header', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Old reply.'},
+      ]);
+    final core = await h.core();
+    final oldId = core.log.sessionId;
+
+    await testNocterm('new session', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'old prompt');
+      final session = core.messages.firstWhere((m) => m['type'] == 'session');
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      await tester.enterText('/new');
+      await tester.sendEnter();
+      final newId = (await session)['id'];
+      await done;
+      await tester.pump();
+
+      final screen = tester.terminalState.getText();
+      expect(screen, contains('session $newId'));
+      expect(screen, isNot(contains('session $oldId')));
+      expect(screen, isNot(contains('Old reply.')));
+      expect(screen, isNot(contains('old prompt')));
+    });
   });
 }

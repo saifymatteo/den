@@ -61,20 +61,32 @@ class _DenTuiState extends State<DenTui> {
   late final StreamSubscription<Map<String, Object?>> _sub;
   final _status = <String, String>{};
   Map<String, Object?>? _meter;
+  late Map<String, Object?> _session;
   bool _busy = false;
   bool _expanded = false;
 
   @override
   void initState() {
     super.initState();
-    final info = component.info;
-    _status.addAll(((info['status'] as Map?) ?? {}).cast<String, String>());
+    _showSession(component.info);
+    _sub = component.messages.listen((m) => setState(() => _receive(m)));
+  }
+
+  /// Starts the transcript of the session in [info] (a `session` message):
+  /// clears the old one, then shows the header and the warnings. The footer
+  /// reads [info] too.
+  void _showSession(Map<String, Object?> info) {
+    _session = info;
+    _blocks.clear();
+    _tools.clear();
+    _status
+      ..clear()
+      ..addAll(((info['status'] as Map?) ?? {}).cast<String, String>());
     _meter = (info['meter'] as Map?)?.cast<String, Object?>();
     _blocks.add(_Note('den · ${info['provider']} · session ${info['id']}', Colors.grey));
     for (final warning in (info['warnings'] as List?) ?? const []) {
       _blocks.add(_Note('warning: $warning', Colors.yellow));
     }
-    _sub = component.messages.listen((m) => setState(() => _receive(m)));
   }
 
   @override
@@ -87,6 +99,8 @@ class _DenTuiState extends State<DenTui> {
 
   void _receive(Map<String, Object?> m) {
     switch (m['type']) {
+      case 'session':
+        _showSession(m);
       case 'text_delta':
         if (_blocks.lastOrNull is! _Reply) _blocks.add(_Reply());
         (_blocks.last as _Reply).text.write(m['text']);
@@ -198,7 +212,7 @@ class _DenTuiState extends State<DenTui> {
   /// Line 1: `cwd (branch) • session name`. Line 2: the meter and status
   /// items on the left, `(provider) model • level` on the right.
   List<Component> _footer() {
-    final info = component.info;
+    final info = _session;
     final (branch, name) = (info['branch'], info['name']);
     final place = ['${info['cwd']}${branch == null ? '' : ' ($branch)'}', if (name != null) '$name'].join(' • ');
     final meter = _meter;
