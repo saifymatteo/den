@@ -185,6 +185,25 @@ void main() {
       expect(quits, 1);
     });
   });
+  test('ctrl+d exits only when the input is empty', () async {
+    final core = await Harness.create().core();
+    var quits = 0;
+
+    await testNocterm('ctrl+d', (tester) async {
+      await tester.pumpComponent(
+        DenTui(messages: core.messages, send: core.send, info: core.info, onQuit: () => quits++),
+      );
+      await tester.enterText('draft');
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyD));
+      expect(quits, 0);
+
+      for (var i = 0; i < 5; i++) {
+        await tester.sendBackspace();
+      }
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyD));
+      expect(quits, 1);
+    });
+  });
   test('the placeholder shows the idle text after turn_end (#23)', () async {
     final h = Harness.create()
       ..script([

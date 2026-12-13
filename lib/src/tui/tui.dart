@@ -11,8 +11,9 @@ const shortResultLines = 4;
 /// `session` message).
 ///
 /// Keys: Enter sends, Shift+Enter or Ctrl+J adds a line, Esc cancels the
-/// turn, Ctrl+C clears the input and a second Ctrl+C in a row quits, Ctrl+O
-/// expands or cuts the tool results, PageUp/PageDown scroll.
+/// turn, Ctrl+C clears the input and a second Ctrl+C in a row quits,
+/// Ctrl+D on an empty input quits, Ctrl+O expands or cuts the tool results,
+/// PageUp/PageDown scroll.
 class DenTui extends StatefulComponent {
   const DenTui({super.key, required this.messages, required this.send, required this.info, this.onQuit});
 
@@ -20,7 +21,8 @@ class DenTui extends StatefulComponent {
   final void Function(Map<String, Object?> message) send;
   final Map<String, Object?> info;
 
-  /// Called on the second Ctrl+C in a row. Default: [shutdownApp].
+  /// Called on the second Ctrl+C in a row, or on Ctrl+D when the input is
+  /// empty. Default: [shutdownApp].
   final void Function()? onQuit;
 
   @override
@@ -148,6 +150,10 @@ class _DenTuiState extends State<DenTui> {
     _ctrlC = event.matches(LogicalKey.keyC, ctrl: true);
     if (_ctrlC) {
       ctrlCBefore ? (component.onQuit ?? shutdownApp)() : _input.clear();
+      return true;
+    }
+    if (event.matches(LogicalKey.keyD, ctrl: true)) {
+      if (_input.text.isEmpty) (component.onQuit ?? shutdownApp)();
       return true;
     }
     if (event.logicalKey == LogicalKey.escape) {
