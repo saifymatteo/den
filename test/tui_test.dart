@@ -40,7 +40,7 @@ void main() {
       expect(lines[input + 1].trim(), matches(RegExp(r'^─+$')));
       expect(lines[input + 2], startsWith('${core.info['cwd']} (main)'));
       expect(lines[input + 3], startsWith('0 / 200000 tokens'));
-      expect(lines[input + 3].trimRight(), endsWith('(echo)'));
+      expect(lines[input + 3].trimRight(), endsWith('(echo) • medium'));
     });
   });
   test('the footer shows no branch outside git, and the model when one is set', () async {
@@ -67,6 +67,31 @@ void main() {
       await tester.pumpComponent(DenTui(messages: core.messages, send: core.send, info: info));
 
       expect(tester.terminalState, containsText(r'C:\Users\me\den (main)'));
+    });
+  });
+  test('Shift+Tab cycles the thinking level and the footer shows it', () async {
+    final h = Harness.create();
+    final core = await h.core();
+
+    await testNocterm('level', (tester) async {
+      await pumpTui(tester, core);
+      String footer() => tester.terminalState.getText().split('\n').last.trimRight();
+      Future<void> shiftTab() async {
+        final told = core.messages.firstWhere((m) => m['type'] == 'model');
+        await tester.sendKeyEvent(
+          KeyboardEvent(logicalKey: LogicalKey.tab, modifiers: const ModifierKeys(shift: true)),
+        );
+        await told;
+        await tester.pump();
+      }
+
+      expect(footer(), endsWith('(echo) • medium'));
+      await shiftTab();
+      expect(footer(), endsWith('(echo) • high'));
+      await shiftTab();
+      await shiftTab();
+      expect(footer(), endsWith('(echo) • off'));
+      expect(core.info['level'], 'off');
     });
   });
   test('extension status items show in the footer', () async {

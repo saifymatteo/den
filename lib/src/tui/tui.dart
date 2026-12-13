@@ -3,6 +3,9 @@ import 'dart:convert';
 
 import 'package:nocterm/nocterm.dart';
 
+/// Thinking levels in Shift+Tab order (as `thinkingLevels` in the core).
+const _levels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
+
 /// Lines of a tool result shown before it is cut.
 const shortResultLines = 4;
 
@@ -11,7 +14,8 @@ const shortResultLines = 4;
 /// `session` message).
 ///
 /// Keys: Enter sends, Esc (or Ctrl+C during a turn) cancels, Ctrl+O expands
-/// or cuts the tool results, PageUp/PageDown scroll, Ctrl+C when idle quits.
+/// or cuts the tool results, Shift+Tab sets the next thinking level,
+/// PageUp/PageDown scroll, Ctrl+C when idle quits.
 class DenTui extends StatefulComponent {
   const DenTui({super.key, required this.messages, required this.send, required this.info, this.onQuit});
 
@@ -64,6 +68,11 @@ class _DenTuiState extends State<DenTui> {
   bool _busy = false;
   bool _expanded = false;
 
+  /// The current model, from [DenTui.info] and each `model` message.
+  late Map<String, Object?> _model = {
+    for (final key in ['provider', 'model', 'level']) key: component.info[key],
+  };
+
   @override
   void initState() {
     super.initState();
@@ -107,6 +116,8 @@ class _DenTuiState extends State<DenTui> {
           ..isError = m['is_error'] == true;
       case 'meter':
         _meter = m;
+      case 'model':
+        _model = {..._model, ...m}..remove('type');
       case 'status':
         final (id, text) = ('${m['id']}', m['text'] as String?);
         text == null ? _status.remove(id) : _status[id] = text;
@@ -146,6 +157,11 @@ class _DenTuiState extends State<DenTui> {
       } else if (event.logicalKey != LogicalKey.escape) {
         (component.onQuit ?? shutdownApp)();
       }
+      return true;
+    }
+    if (event.matches(LogicalKey.tab, shift: true)) {
+      final next = (_levels.indexOf('${_model['level']}') + 1) % _levels.length;
+      component.send({'type': 'level', 'level': _levels[next]});
       return true;
     }
     if (event.matches(LogicalKey.keyO, ctrl: true)) {
@@ -206,8 +222,8 @@ class _DenTuiState extends State<DenTui> {
       if (meter != null) '${meter['used']} / ${meter['limit']} tokens',
       for (final MapEntry(:key, :value) in _status.entries) '$key: $value',
     ].join(' · ');
-    final (model, level) = (info['model'], info['level']);
-    final right = ['(${info['provider']})${model == null ? '' : ' $model'}', if (level != null) '$level'].join(' • ');
+    final (model, level) = (_model['model'], _model['level']);
+    final right = ['(${_model['provider']})${model == null ? '' : ' $model'}', if (level != null) '$level'].join(' • ');
     final style = TextStyle(color: Colors.grey);
     return [
       Row(
