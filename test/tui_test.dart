@@ -16,6 +16,8 @@ Future<void> submit(NoctermTester tester, Core core, String text) async {
   await tester.pump();
 }
 
+KeyboardEvent ctrl(LogicalKey key) => KeyboardEvent(logicalKey: key, modifiers: const ModifierKeys(ctrl: true));
+
 Future<void> pumpTui(NoctermTester tester, Core core) =>
     tester.pumpComponent(DenTui(messages: core.messages, send: core.send, info: core.info));
 
@@ -125,6 +127,40 @@ void main() {
       await tester.sendKeyEvent(KeyboardEvent(logicalKey: LogicalKey.keyO, modifiers: const ModifierKeys(ctrl: true)));
       expect(tester.terminalState, containsText('row 10'));
       expect(tester.terminalState, containsText('Done.'));
+    });
+  });
+  test('ctrl+j and shift+enter add a new line; the input grows and the prompt keeps the lines', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Got it.'},
+      ]);
+    final core = await h.core();
+    final sent = <Map<String, Object?>>[];
+
+    await testNocterm('multi-line', (tester) async {
+      await tester.pumpComponent(
+        DenTui(
+          messages: core.messages,
+          send: (m) {
+            sent.add(m);
+            core.send(m);
+          },
+          info: core.info,
+        ),
+      );
+      await tester.enterText('line one');
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyJ));
+      await tester.enterText('line two');
+      await tester.sendKeyEvent(
+        KeyboardEvent(logicalKey: LogicalKey.enter, modifiers: const ModifierKeys(shift: true)),
+      );
+      await tester.enterText('line three');
+
+      final one = tester.terminalState.findText('line one').single;
+      expect(tester.terminalState.findText('line two').single.y, one.y + 1);
+
+      await submit(tester, core, '');
+      expect(sent.single, {'type': 'prompt', 'text': 'line one\nline two\nline three'});
     });
   });
   test('the placeholder shows the idle text after turn_end (#23)', () async {

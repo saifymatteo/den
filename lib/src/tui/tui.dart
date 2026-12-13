@@ -184,6 +184,8 @@ class _DenTuiState extends State<DenTui> {
                 key: ValueKey(_busy),
                 controller: _input,
                 focused: true,
+                // No line limit: the input grows to show every line.
+                maxLines: null,
                 placeholder: _busy ? 'working · esc to cancel' : 'prompt, or /command',
                 onSubmitted: _submit,
                 onKeyEvent: _onKey,
