@@ -201,7 +201,7 @@ void main() {
     final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
 
     expect(code, 1);
-    expect(err, contains('Install Claude Code'));
+    expect(err, contains('Claude Code is not installed'));
   });
 
   test('a billing switch in the environment stops the provider before it starts claude', () async {
@@ -1122,6 +1122,126 @@ void main() {
         expect(body, isNot(contains('thinking')));
         expect(body, contains('{"role":"assistant","content":[{"type":"text","text":"392"}]}'));
       });
+    });
+  });
+
+  group('setup checks', () {
+    const loggedOut = '{"loggedIn":false,"authMethod":"none"}';
+
+    Future<String> command(Harness h, String name) async {
+      final core = await h.core(provider: 'claude-code');
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end' || m['type'] == 'error');
+      core.send({'type': 'command', 'name': name, 'args': ''});
+      final end = await done;
+      return (end['text'] ?? end['message']) as String;
+    }
+
+    Future<(int, String)> run(Harness h) async {
+      final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+      return (code, err);
+    }
+
+    File authLog(File calls) => File('${calls.path.replaceFirst('.calls.jsonl', '')}.auth');
+
+    test('a logged-in `auth status` lets the turn run, with leading noise tolerated', () async {
+      final h = Harness.create();
+      final calls = _fakeClaude(
+        h,
+        ['plain.jsonl'],
+        extra: {'auth': 'warming up...\n{"loggedIn":true,"subscriptionType":"max"}'},
+      );
+      final (code, err) = await run(h);
+      expect(code, 0, reason: err);
+      expect(authLog(calls).readAsLinesSync(), ['auth status']);
+    });
+
+    test('a logged-out account stops the turn before any process starts', () async {
+      final h = Harness.create();
+      final calls = _fakeClaude(h, ['plain.jsonl'], extra: {'auth': loggedOut, 'authExit': 1});
+      final (code, err) = await run(h);
+      expect(code, isNot(0));
+      expect(err, contains('Claude Code is installed but not logged in. Run `claude auth login`'));
+      expect(calls.existsSync(), isFalse);
+    });
+
+    test('garbage from `auth status` is reported as a failed check, not as a logout', () async {
+      final h = Harness.create();
+      _fakeClaude(h, ['plain.jsonl'], extra: {'auth': 'segfault, core dumped', 'authExit': 139});
+      final (code, err) = await run(h);
+      expect(code, isNot(0));
+      expect(err, contains('Claude Code status check failed (exit 139): unexpected auth status output: segfault'));
+      expect(err, isNot(contains('not logged in')));
+    });
+
+    test('a missing executable says Claude Code is not installed', () async {
+      final h = Harness.create();
+      h.vars['DEN_CLAUDE_BIN'] = '${h.root.path}/no-such-claude';
+      final (code, err) = await run(h);
+      expect(code, isNot(0));
+      expect(err, contains('Claude Code is not installed'));
+    });
+
+    test('two turns within 60 s run `auth status` once', () async {
+      final h = Harness.create();
+      // The warm worker dies on the second turn; the retry spawns a second process.
+      final calls = _fakeClaude(h, ['plain.jsonl', _plainAfterZeroTurns(h, 1)], extra: {'dieOnContinue': true});
+      final core = await h.core(provider: 'claude-code');
+      for (final p in ['one', 'two']) {
+        final done = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+        core.send({'type': 'prompt', 'text': p});
+        await done;
+      }
+      expect(_calls(calls), hasLength(2)); // two processes
+      expect(authLog(calls).readAsLinesSync(), hasLength(1));
+    });
+
+    test('/claude-code-status reports the login and the plan', () async {
+      final h = Harness.create();
+      _fakeClaude(h, ['plain.jsonl']);
+      expect(await command(h, 'claude-code-status'), 'Claude Code is installed and logged in (max)');
+    });
+
+    test('/claude-code-status reports a logout and a missing install', () async {
+      final h = Harness.create();
+      _fakeClaude(h, ['plain.jsonl'], extra: {'auth': loggedOut});
+      expect(await command(h, 'claude-code-status'), contains('not logged in'));
+      final g = Harness.create();
+      g.vars['DEN_CLAUDE_BIN'] = '${g.root.path}/no-such-claude';
+      expect(await command(g, 'claude-code-status'), contains('not installed'));
+    });
+
+    test('/claude-code-models lists the models of a recorded initialize response', () async {
+      final h = Harness.create();
+      _fakeClaude(
+        h,
+        ['plain.jsonl'],
+        extra: {
+          'models': [
+            {'value': 'default', 'displayName': 'Default (recommended)', 'description': 'Opus 4.7 with 1M context'},
+            {'value': 'haiku', 'displayName': 'Haiku', 'description': 'Fastest', 'resolvedModel': 'claude-haiku-4-5'},
+            {'value': 7},
+          ],
+        },
+      );
+      final text = await command(h, 'claude-code-models');
+      expect(text.split('\n'), ['default  Default (recommended)  1000000 tokens', 'haiku  Haiku  200000 tokens']);
+    });
+
+    test('DEN_CLAUDE_CONFIG_DIR becomes CLAUDE_CONFIG_DIR for the child', () async {
+      final h = Harness.create();
+      final calls = _fakeClaude(
+        h,
+        ['plain.jsonl'],
+        extra: {
+          'models': [
+            {'value': 'default', 'displayName': 'D', 'description': ''},
+          ],
+        },
+      );
+      h.vars['DEN_CLAUDE_CONFIG_DIR'] = '${h.root.path}/cfg';
+      await command(h, 'claude-code-models');
+      final probe = jsonDecode(File('${calls.path.replaceFirst('.calls.jsonl', '')}.probe').readAsStringSync()) as Map;
+      expect(probe['env'], '${h.root.path}/cfg');
     });
   });
 }
