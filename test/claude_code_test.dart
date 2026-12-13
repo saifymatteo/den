@@ -159,6 +159,10 @@ void main() {
     expect(out, 'Hello there!\n');
     final args = _calls(calls).single['args'] as List;
     expect(args.sublist(0, 3), ['-p', '--model', 'haiku']);
+    // The empty value and the JSON with quotes are the arguments cmd.exe is most likely to change.
+    expect(args[args.indexOf('--tools') + 1], '');
+    expect(args[args.indexOf('--mcp-config') + 1], '{"mcpServers":{"den":{"type":"sdk","name":"den"}}}');
+    expect(File(args[args.indexOf('--settings') + 1] as String).existsSync(), isTrue);
   }, skip: Platform.isWindows ? null : 'Windows only (cmd.exe)');
 
   test('a tool round trip: den runs the refused tool call and replays the history with zero turns', () async {

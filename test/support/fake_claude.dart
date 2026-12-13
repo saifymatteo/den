@@ -183,6 +183,8 @@ Future<void> main(List<String> args) async {
   while (await input.moveNext()) {
     final line = jsonDecode(input.current) as Map;
     received.add(line);
+    // Record before the reply: den can end its turn, and a test read this file, before play returns.
+    File('$exe.spawn.$pid.json').writeAsStringSync(jsonEncode({'args': args, 'stdin': received, 'plays': playsHere}));
     if (config['dieOnContinue'] == true && isUser(line) && line['shouldQuery'] == null) {
       File('$exe.spawn.$pid.json').writeAsStringSync(jsonEncode({'args': args, 'stdin': received, 'plays': playsHere}));
       stderr.writeln('fake claude: stale worker');
