@@ -204,7 +204,7 @@ class _DenTuiState extends State<DenTui> {
 
   Component _render(_Block block) => switch (block) {
     _Note(:final text, :final color) => Text(text, style: TextStyle(color: color)),
-    _Reply(:final text) => Text('$text'),
+    _Reply(:final text) => MarkdownText('$text'.trimRight()),
     _Tool() => _renderTool(block),
     _Thinking() => _renderThinking(block),
   };

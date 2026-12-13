@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:den/den.dart';
+import 'package:nocterm/nocterm.dart' show FontWeight;
 import 'package:nocterm/nocterm_test.dart';
 import 'package:test/test.dart';
 
@@ -18,6 +19,9 @@ Future<void> submit(NoctermTester tester, Core core, String text) async {
 
 Future<void> pumpTui(NoctermTester tester, Core core) =>
     tester.pumpComponent(DenTui(messages: core.messages, send: core.send, info: core.info));
+
+const reply =
+    '## Plan\n\nThis is **bold** and *italic*. See [docs](https://example.com).\n\n- first\n- second\n\n```dart\nprint(42);\n```\n';
 
 void main() {
   test('the status line shows the meter before the first turn', () async {
@@ -149,5 +153,78 @@ void main() {
       await tester.sendKeyEvent(KeyboardEvent(logicalKey: LogicalKey.keyO, modifiers: const ModifierKeys(ctrl: true)));
       expect(tester.terminalState, containsText('idea 10'));
     });
+  });
+  test('a reply renders as markdown; thinking and tool output stay plain', () async {
+    final h = Harness.create()
+      ..file('notes.md', '# raw heading\n- raw item')
+      ..script([
+        {
+          'tool_calls': [
+            {
+              'id': 'c1',
+              'name': 'read',
+              'input': {'path': 'notes.md'},
+            },
+          ],
+        },
+        {'text': reply},
+      ]);
+    final core = await h.core();
+    final messages = StreamController<Map<String, Object?>>.broadcast();
+
+    await testNocterm('markdown', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'read it');
+
+      final screen = tester.terminalState.getText();
+      final heading = tester.terminalState.findText('Plan').single;
+      expect(tester.terminalState.getCellAt(heading.x, heading.y)!.style.fontWeight, FontWeight.bold);
+      // Nocterm keeps the `##` of a heading and styles the line.
+      final rawHeading = tester.terminalState.findText('# raw heading').single;
+      expect(tester.terminalState.getCellAt(rawHeading.x + 2, rawHeading.y)!.style.fontWeight, isNot(FontWeight.bold));
+      final code = tester.terminalState.findText('print(42)').single;
+      expect(tester.terminalState.getCellAt(code.x, code.y)!.style.backgroundColor, isNotNull);
+      expect(screen, contains('• first'));
+      expect(screen, isNot(contains('- first')));
+      expect(screen, contains('print(42)'));
+      expect(screen, isNot(contains('```')));
+      expect(screen, isNot(contains('**')));
+      // The tool output keeps its markdown signs.
+      expect(screen, contains('- raw item'));
+    });
+
+    await testNocterm('plain thinking', (tester) async {
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: core.send, info: core.info));
+      messages.add({'type': 'thinking_delta', 'text': '## not a heading\n- not a list'});
+      await Future<void>.delayed(Duration.zero);
+      await tester.pump();
+
+      expect(tester.terminalState, containsText('## not a heading'));
+      expect(tester.terminalState, containsText('- not a list'));
+    });
+  });
+  test('a reply that streams in parts renders the same as one that arrives whole', () async {
+    final core = await Harness.create().core();
+
+    Future<String> render(List<String> parts) async {
+      final messages = StreamController<Map<String, Object?>>.broadcast();
+      late String screen;
+      await testNocterm('stream', (tester) async {
+        await tester.pumpComponent(DenTui(messages: messages.stream, send: core.send, info: core.info));
+        for (final part in parts) {
+          messages.add({'type': 'text_delta', 'text': part});
+          await Future<void>.delayed(Duration.zero);
+          await tester.pump();
+        }
+        screen = tester.terminalState.getStyledText().join('\n');
+      });
+      return screen;
+    }
+
+    final whole = await render([reply]);
+    // Cut inside the bold markers, the list and the code fence.
+    final parts = [for (var i = 0; i < reply.length; i += 7) reply.substring(i, (i + 7).clamp(0, reply.length))];
+    expect(await render(parts), whole);
+    expect(whole, contains('print(42)'));
   });
 }
