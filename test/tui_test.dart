@@ -163,6 +163,28 @@ void main() {
       expect(sent.single, {'type': 'prompt', 'text': 'line one\nline two\nline three'});
     });
   });
+  test('ctrl+c clears the input; a second ctrl+c in a row exits', () async {
+    final core = await Harness.create().core();
+    var quits = 0;
+
+    await testNocterm('ctrl+c', (tester) async {
+      await tester.pumpComponent(
+        DenTui(messages: core.messages, send: core.send, info: core.info, onQuit: () => quits++),
+      );
+      await tester.enterText('draft');
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyC));
+
+      expect(tester.terminalState, isNot(containsText('draft')));
+      expect(quits, 0);
+
+      await tester.enterText('x');
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyC));
+      expect(quits, 0, reason: 'a key between the two ctrl+c starts again');
+
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyC));
+      expect(quits, 1);
+    });
+  });
   test('the placeholder shows the idle text after turn_end (#23)', () async {
     final h = Harness.create()
       ..script([

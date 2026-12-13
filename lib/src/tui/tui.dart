@@ -10,8 +10,9 @@ const shortResultLines = 4;
 /// it reads [messages], writes with [send], and starts from [info] (the
 /// `session` message).
 ///
-/// Keys: Enter sends, Esc (or Ctrl+C during a turn) cancels, Ctrl+O expands
-/// or cuts the tool results, PageUp/PageDown scroll, Ctrl+C when idle quits.
+/// Keys: Enter sends, Shift+Enter or Ctrl+J adds a line, Esc cancels the
+/// turn, Ctrl+C clears the input and a second Ctrl+C in a row quits, Ctrl+O
+/// expands or cuts the tool results, PageUp/PageDown scroll.
 class DenTui extends StatefulComponent {
   const DenTui({super.key, required this.messages, required this.send, required this.info, this.onQuit});
 
@@ -19,7 +20,7 @@ class DenTui extends StatefulComponent {
   final void Function(Map<String, Object?> message) send;
   final Map<String, Object?> info;
 
-  /// Called on Ctrl+C when no turn runs. Default: [shutdownApp].
+  /// Called on the second Ctrl+C in a row. Default: [shutdownApp].
   final void Function()? onQuit;
 
   @override
@@ -63,6 +64,9 @@ class _DenTuiState extends State<DenTui> {
   Map<String, Object?>? _meter;
   bool _busy = false;
   bool _expanded = false;
+
+  /// The last key was Ctrl+C: a second one in a row exits.
+  bool _ctrlC = false;
 
   @override
   void initState() {
@@ -140,12 +144,14 @@ class _DenTuiState extends State<DenTui> {
   }
 
   bool _onKey(KeyboardEvent event) {
-    if (event.logicalKey == LogicalKey.escape || event.matches(LogicalKey.keyC, ctrl: true)) {
-      if (_busy) {
-        component.send({'type': 'cancel'});
-      } else if (event.logicalKey != LogicalKey.escape) {
-        (component.onQuit ?? shutdownApp)();
-      }
+    final ctrlCBefore = _ctrlC;
+    _ctrlC = event.matches(LogicalKey.keyC, ctrl: true);
+    if (_ctrlC) {
+      ctrlCBefore ? (component.onQuit ?? shutdownApp)() : _input.clear();
+      return true;
+    }
+    if (event.logicalKey == LogicalKey.escape) {
+      if (_busy) component.send({'type': 'cancel'});
       return true;
     }
     if (event.matches(LogicalKey.keyO, ctrl: true)) {
