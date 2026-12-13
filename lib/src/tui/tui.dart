@@ -78,6 +78,7 @@ class _DenTuiState extends State<DenTui> {
   final _status = <String, String>{};
   Map<String, Object?>? _meter;
   late Map<String, Object?> _session;
+  String? _name;
   bool _busy = false;
   bool _expanded = false;
 
@@ -100,6 +101,7 @@ class _DenTuiState extends State<DenTui> {
       ..clear()
       ..addAll(((info['status'] as Map?) ?? {}).cast<String, String>());
     _meter = (info['meter'] as Map?)?.cast<String, Object?>();
+    _name = info['name'] as String?;
     _blocks.add(_Note('den · ${info['provider']} · session ${info['id']}', Colors.grey));
     for (final warning in (info['warnings'] as List?) ?? const []) {
       _blocks.add(_Note('warning: $warning', Colors.yellow));
@@ -139,6 +141,8 @@ class _DenTuiState extends State<DenTui> {
           ..isError = m['is_error'] == true;
       case 'meter':
         _meter = m;
+      case 'name':
+        _name = m['name'] as String?;
       case 'status':
         final (id, text) = ('${m['id']}', m['text'] as String?);
         text == null ? _status.remove(id) : _status[id] = text;
@@ -242,8 +246,8 @@ class _DenTuiState extends State<DenTui> {
   /// items on the left, `(provider) model • level` on the right.
   List<Component> _footer() {
     final info = _session;
-    final (branch, name) = (info['branch'], info['name']);
-    final place = ['${info['cwd']}${branch == null ? '' : ' ($branch)'}', if (name != null) '$name'].join(' • ');
+    final (branch, name) = (info['branch'], _name);
+    final place = ['${info['cwd']}${branch == null ? '' : ' ($branch)'}', ?name].join(' • ');
     final meter = _meter;
     final left = [
       if (meter != null) '${meter['used']} / ${meter['limit']} tokens',

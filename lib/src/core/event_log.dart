@@ -5,8 +5,9 @@ import 'dart:math';
 /// One line of the event log.
 typedef Entry = Map<String, Object?>;
 
-/// Entry types of milestone 1.
+/// Entry types. A `name` entry `{name}` names the session; the latest wins.
 abstract final class EntryType {
+  static const name = 'name';
   static const sessionStart = 'session_start';
   static const user = 'user';
   static const assistant = 'assistant';
@@ -78,6 +79,12 @@ class EventLog {
   }
 
   List<Entry> get entries => List.unmodifiable(_entries);
+
+  /// The session name: the data of the latest `name` entry, or null.
+  String? get name {
+    final entry = _entries.lastWhere((e) => e['type'] == EntryType.name, orElse: () => const {'data': {}});
+    return (entry['data'] as Map)['name'] as String?;
+  }
 
   String? get leaf => _entries.isEmpty ? null : _entries.last['id'] as String;
 

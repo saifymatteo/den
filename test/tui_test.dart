@@ -117,6 +117,34 @@ void main() {
       expect(tester.terminalState, containsText('other-model'));
     });
   });
+  test('/name shows the session name in the footer', () async {
+    final core = await Harness.create().core();
+
+    await testNocterm('name', (tester) async {
+      await pumpTui(tester, core);
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      await tester.enterText('/name fix the footer');
+      await tester.sendEnter();
+      await done;
+      await tester.pump();
+
+      expect(tester.terminalState, containsText('${core.info['cwd']} • fix the footer'));
+    });
+  });
+  test('a resumed named session shows its name in the footer', () async {
+    final h = Harness.create();
+    final first = await h.core();
+    final done = first.messages.firstWhere((m) => m['type'] == 'command_end');
+    first.send({'type': 'command', 'name': 'name', 'args': 'old work'});
+    await done;
+    final core = await h.core(resume: first.log.sessionId);
+
+    await testNocterm('resume name', (tester) async {
+      await pumpTui(tester, core);
+
+      expect(tester.terminalState, containsText('• old work'));
+    });
+  });
   test('extension status items show in the footer', () async {
     final h = Harness.create();
     final ext = h.extension('memo', 'den.on("session_start", function() den.ui.status("memo", "3 memories") end)');
@@ -425,6 +453,27 @@ void main() {
       expect(screen, isNot(contains('session $oldId')));
       expect(screen, isNot(contains('Old reply.')));
       expect(screen, isNot(contains('old prompt')));
+    });
+  });
+  test('/new clears the session name in the footer', () async {
+    final core = await Harness.create().core();
+
+    await testNocterm('new name', (tester) async {
+      await pumpTui(tester, core);
+      final named = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      await tester.enterText('/name old work');
+      await tester.sendEnter();
+      await named;
+      await tester.pump();
+      expect(tester.terminalState, containsText('• old work'));
+
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      await tester.enterText('/new');
+      await tester.sendEnter();
+      await done;
+      await tester.pump();
+
+      expect(tester.terminalState, isNot(containsText('old work')));
     });
   });
   test('/new drops the old tool groups and closes the new ones', () async {
