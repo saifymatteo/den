@@ -38,7 +38,9 @@ class Harness {
   /// Extra variables for den.env, on top of DEN_ECHO_SCRIPT.
   final vars = <String, String>{};
 
-  Map<String, String> get env => {'DEN_ECHO_SCRIPT': scriptPath, ...vars};
+  /// TMPDIR keeps extension temp files inside the test root; on Windows the
+  /// harness env has no TEMP, and the `/tmp` fallback does not exist.
+  Map<String, String> get env => {'DEN_ECHO_SCRIPT': scriptPath, 'TMPDIR': root.path, ...vars};
 
   /// Runs the CLI in process and returns (exit code, stdout, stderr).
   Future<(int, String, String)> cli(List<String> args) async {
