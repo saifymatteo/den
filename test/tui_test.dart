@@ -19,7 +19,41 @@ Future<void> submit(NoctermTester tester, Core core, String text) async {
 Future<void> pumpTui(NoctermTester tester, Core core) =>
     tester.pumpComponent(DenTui(messages: core.messages, send: core.send, info: core.info));
 
+/// A call to the `read` tool of [path], with id [id].
+Map<String, Object?> readCall(String id, String path) => {
+  'id': id,
+  'name': 'read',
+  'input': {'path': path},
+};
+
+Future<void> ctrlO(NoctermTester tester) =>
+    tester.sendKeyEvent(KeyboardEvent(logicalKey: LogicalKey.keyO, modifiers: const ModifierKeys(ctrl: true)));
+
 void main() {
+  test('consecutive tool calls show as one closed group line', () async {
+    final h = Harness.create()
+      ..file('a.txt', 'alpha')
+      ..script([
+        {
+          'tool_calls': [readCall('c1', 'a.txt'), readCall('c2', 'a.txt')],
+        },
+        {
+          'tool_calls': [readCall('c3', 'a.txt')],
+        },
+        {'text': 'Done.'},
+      ]);
+    final core = await h.core();
+
+    await testNocterm('group', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'read them');
+
+      expect(tester.terminalState, containsText('Ran 3 tools'));
+      expect(tester.terminalState, isNot(containsText('read {"path"')));
+      expect(tester.terminalState, isNot(containsText('alpha')));
+      expect(tester.terminalState, containsText('Done.'));
+    });
+  });
   test('the status line shows the meter before the first turn', () async {
     final core = await Harness.create().core();
 
@@ -91,39 +125,116 @@ void main() {
       expect(tester.terminalState, containsText('Hello from echo.'));
     });
   });
-  test('a tool call and its result show as one block; a long result is cut until ctrl+o', () async {
+  test('a failed call shows its line and first error line in a closed group', () async {
     final h = Harness.create()
-      ..file('long.txt', [for (var i = 1; i <= 10; i++) 'row $i'].join('\n'))
+      ..file('a.txt', 'alpha')
       ..script([
         {
-          'text': 'Reading.',
           'tool_calls': [
-            {
-              'id': 'c1',
-              'name': 'read',
-              'input': {'path': 'long.txt'},
-            },
+            readCall('c1', 'a.txt'),
+            {'id': 'c2', 'name': 'nope', 'input': <String, Object?>{}},
           ],
         },
         {'text': 'Done.'},
       ]);
     final core = await h.core();
 
-    await testNocterm('tool block', (tester) async {
+    await testNocterm('failed call', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'read them');
+
+      expect(tester.terminalState, containsText('Ran 2 tools'));
+      final call = tester.terminalState.findText('nope {}').single;
+      expect(tester.terminalState.findText('unknown tool "nope"').single.y, call.y + 1);
+      expect(tester.terminalState, isNot(containsText('read {"path"')));
+    });
+  });
+  test('a click on the group line opens its calls; a click on a call line opens its output', () async {
+    final h = Harness.create()
+      ..file('a.txt', 'alpha')
+      ..script([
+        {
+          'tool_calls': [readCall('c1', 'a.txt'), readCall('c2', 'a.txt')],
+        },
+        {'text': 'Done.'},
+      ]);
+    final core = await h.core();
+
+    await testNocterm('click', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'read them');
+
+      final group = tester.terminalState.findText('Ran 2 tools').single;
+      await tester.tap(group.x, group.y);
+      expect(tester.terminalState.findText('read {"path":"a.txt"}'), hasLength(2));
+      expect(tester.terminalState, isNot(containsText('alpha')));
+
+      final call = tester.terminalState.findText('read {"path"').first;
+      await tester.tap(call.x, call.y);
+      expect(tester.terminalState.findText('alpha'), hasLength(1));
+      await tester.tap(call.x, call.y);
+      expect(tester.terminalState, isNot(containsText('alpha')));
+
+      await tester.tap(group.x, group.y);
+      expect(tester.terminalState, isNot(containsText('read {"path"')));
+    });
+  });
+  test('text between tool calls starts a new group', () async {
+    final h = Harness.create()
+      ..file('a.txt', 'alpha')
+      ..script([
+        {
+          'tool_calls': [readCall('c1', 'a.txt'), readCall('c2', 'a.txt')],
+        },
+        {
+          'text': 'Now the third.',
+          'tool_calls': [readCall('c3', 'a.txt')],
+        },
+        {'text': 'Done.'},
+      ]);
+    final core = await h.core();
+
+    await testNocterm('two groups', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'read them');
+
+      final first = tester.terminalState.findText('Ran 2 tools').single;
+      final text = tester.terminalState.findText('Now the third.').single;
+      final second = tester.terminalState.findText('Ran 1 tool').single;
+      expect(first.y, lessThan(text.y));
+      expect(text.y, lessThan(second.y));
+    });
+  });
+  test('ctrl+o opens every group and the full output of every call; again closes them', () async {
+    final h = Harness.create()
+      ..file('long.txt', [for (var i = 1; i <= 5; i++) 'row $i'].join('\n'))
+      ..script([
+        {
+          'tool_calls': [readCall('c1', 'long.txt')],
+        },
+        {
+          'text': 'Reading.',
+          'tool_calls': [readCall('c2', 'long.txt')],
+        },
+        {'text': 'Done.'},
+      ]);
+    final core = await h.core();
+
+    await testNocterm('ctrl+o', (tester) async {
       await pumpTui(tester, core);
       await submit(tester, core, 'read it');
+      expect(tester.terminalState, isNot(containsText('row 1')));
 
-      final screen = tester.terminalState.getText();
-      expect(screen, contains('read {"path":"long.txt"}'));
-      expect(screen, contains('row 1'));
-      expect(screen, isNot(contains('row 10')));
-      expect(screen, contains('more lines'));
-      // The result sits right under its call.
-      final call = tester.terminalState.findText('read {"path"').single;
+      await ctrlO(tester);
+      expect(tester.terminalState.findText('read {"path":"long.txt"}'), hasLength(2));
+      expect(tester.terminalState.findText('row 5'), hasLength(2));
+      // The output sits right under its call.
+      final call = tester.terminalState.findText('read {"path"').first;
       expect(tester.terminalState.findText('row 1').first.y, call.y + 1);
 
-      await tester.sendKeyEvent(KeyboardEvent(logicalKey: LogicalKey.keyO, modifiers: const ModifierKeys(ctrl: true)));
-      expect(tester.terminalState, containsText('row 10'));
+      await ctrlO(tester);
+      expect(tester.terminalState, isNot(containsText('read {"path"')));
+      expect(tester.terminalState, isNot(containsText('row 1')));
       expect(tester.terminalState, containsText('Done.'));
     });
   });

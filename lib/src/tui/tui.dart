@@ -3,15 +3,18 @@ import 'dart:convert';
 
 import 'package:nocterm/nocterm.dart';
 
-/// Lines of a tool result shown before it is cut.
+/// Lines of thinking text, or of the output of a running tool, shown before
+/// they are cut.
 const shortResultLines = 4;
 
 /// The terminal client. It knows the core only through the client protocol:
 /// it reads [messages], writes with [send], and starts from [info] (the
 /// `session` message).
 ///
-/// Keys: Enter sends, Esc (or Ctrl+C during a turn) cancels, Ctrl+O expands
-/// or cuts the tool results, PageUp/PageDown scroll, Ctrl+C when idle quits.
+/// Keys: Enter sends, Esc (or Ctrl+C during a turn) cancels, Ctrl+O opens or
+/// closes thinking text and all tool groups and calls, PageUp/PageDown scroll,
+/// Ctrl+C when idle quits. A click on a group line or a call line opens or
+/// closes it.
 class DenTui extends StatefulComponent {
   const DenTui({super.key, required this.messages, required this.send, required this.info, this.onQuit});
 
@@ -42,7 +45,7 @@ class _Thinking extends _Block {
   final text = StringBuffer();
 }
 
-class _Tool extends _Block {
+class _Tool {
   _Tool(this.name, this.input);
   final String name;
   final Object? input;
@@ -51,6 +54,19 @@ class _Tool extends _Block {
   final output = StringBuffer();
   String? result;
   bool isError = false;
+
+  /// Whether the full output shows. A click on the call line flips it.
+  bool open = false;
+}
+
+/// Tool calls in a row, with no text between them: one line that opens into
+/// one line per call.
+class _ToolGroup extends _Block {
+  _ToolGroup({required this.open});
+  final tools = <_Tool>[];
+
+  /// Whether the call lines show. A click on the group line flips it.
+  bool open;
 }
 
 class _DenTuiState extends State<DenTui> {
@@ -94,9 +110,10 @@ class _DenTuiState extends State<DenTui> {
         if (_blocks.lastOrNull is! _Thinking) _blocks.add(_Thinking());
         (_blocks.last as _Thinking).text.write(m['text']);
       case 'tool_call':
-        final tool = _Tool('${m['name']}', m['input']);
+        final tool = _Tool('${m['name']}', m['input'])..open = _expanded;
         _tools[m['id']] = tool;
-        _blocks.add(tool);
+        if (_blocks.lastOrNull is! _ToolGroup) _blocks.add(_ToolGroup(open: _expanded));
+        (_blocks.last as _ToolGroup).tools.add(tool);
       case 'tool_output':
         _tools[m['id']]?.output.write(m['text']);
       case 'tool_result':
@@ -149,7 +166,7 @@ class _DenTuiState extends State<DenTui> {
       return true;
     }
     if (event.matches(LogicalKey.keyO, ctrl: true)) {
-      setState(() => _expanded = !_expanded);
+      setState(_toggleAll);
       return true;
     }
     if (event.logicalKey == LogicalKey.pageUp) {
@@ -161,6 +178,17 @@ class _DenTuiState extends State<DenTui> {
       return true;
     }
     return false;
+  }
+
+  /// Ctrl+O: opens or closes thinking text and every tool group and call.
+  void _toggleAll() {
+    _expanded = !_expanded;
+    for (final group in _blocks.whereType<_ToolGroup>()) {
+      group.open = _expanded;
+      for (final tool in group.tools) {
+        tool.open = _expanded;
+      }
+    }
   }
 
   @override
@@ -205,7 +233,7 @@ class _DenTuiState extends State<DenTui> {
   Component _render(_Block block) => switch (block) {
     _Note(:final text, :final color) => Text(text, style: TextStyle(color: color)),
     _Reply(:final text) => Text('$text'),
-    _Tool() => _renderTool(block),
+    _ToolGroup() => _renderGroup(block),
     _Thinking() => _renderThinking(block),
   };
 
@@ -224,28 +252,51 @@ class _DenTuiState extends State<DenTui> {
     );
   }
 
+  Component _renderGroup(_ToolGroup group) {
+    final count = group.tools.length;
+    // A closed group still shows the calls that run or failed.
+    final shown = group.open ? group.tools : group.tools.where((t) => t.result == null || t.isError);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        GestureDetector(
+          onTap: () => setState(() => group.open = !group.open),
+          child: Text(
+            '${group.open ? '▾' : '▸'} Ran $count ${count == 1 ? 'tool' : 'tools'}',
+            style: TextStyle(color: Colors.magenta),
+          ),
+        ),
+        for (final tool in shown) _renderTool(tool),
+      ],
+    );
+  }
+
+  /// A call line; under it the output: all of it when the call is open, the
+  /// first lines while it runs, the first error line when it failed.
   Component _renderTool(_Tool tool) {
     final input = jsonEncode(tool.input);
     final result = tool.result;
     final body = result ?? '${tool.output}'.trimRight();
     final lines = body.isEmpty ? const <String>[] : body.split('\n');
-    final cut = !_expanded && lines.length > shortResultLines;
-    final shown = cut ? lines.take(shortResultLines) : lines;
+    final limit = tool.open ? lines.length : (result == null ? shortResultLines : (tool.isError ? 1 : 0));
+    final cut = lines.length > limit;
+    final shown = cut ? lines.take(limit) : lines;
+    final color = tool.isError ? Colors.red : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          '● ${tool.name} $input',
-          style: TextStyle(color: Colors.magenta),
-          maxLines: _expanded ? null : 1,
-        ),
-        if (result == null) Text('  running…', style: TextStyle(color: Colors.grey)),
-        for (final line in shown) Text('  $line', style: TextStyle(color: tool.isError ? Colors.red : null)),
-        if (cut)
-          Text(
-            '  … ${lines.length - shortResultLines} more lines (ctrl+o to expand)',
-            style: TextStyle(color: Colors.grey),
+        GestureDetector(
+          onTap: () => setState(() => tool.open = !tool.open),
+          child: Text(
+            '  ● ${tool.name} $input',
+            style: TextStyle(color: color ?? Colors.magenta),
+            maxLines: tool.open ? null : 1,
           ),
+        ),
+        if (result == null) Text('    running…', style: TextStyle(color: Colors.grey)),
+        for (final line in shown) Text('    $line', style: TextStyle(color: color)),
+        if (cut && limit > 0)
+          Text('    … ${lines.length - limit} more lines (click to open)', style: TextStyle(color: Colors.grey)),
       ],
     );
   }
