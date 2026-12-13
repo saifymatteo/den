@@ -203,4 +203,28 @@ void main() {
       expect(tester.terminalState, containsText('- not a list'));
     });
   });
+  test('a reply that streams in parts renders the same as one that arrives whole', () async {
+    final core = await Harness.create().core();
+
+    Future<String> render(List<String> parts) async {
+      final messages = StreamController<Map<String, Object?>>.broadcast();
+      late String screen;
+      await testNocterm('stream', (tester) async {
+        await tester.pumpComponent(DenTui(messages: messages.stream, send: core.send, info: core.info));
+        for (final part in parts) {
+          messages.add({'type': 'text_delta', 'text': part});
+          await Future<void>.delayed(Duration.zero);
+          await tester.pump();
+        }
+        screen = tester.terminalState.getStyledText().join('\n');
+      });
+      return screen;
+    }
+
+    final whole = await render([reply]);
+    // Cut inside the bold markers, the list and the code fence.
+    final parts = [for (var i = 0; i < reply.length; i += 7) reply.substring(i, (i + 7).clamp(0, reply.length))];
+    expect(await render(parts), whole);
+    expect(whole, contains('print(42)'));
+  });
 }
