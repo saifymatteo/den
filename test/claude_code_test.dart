@@ -33,7 +33,8 @@ File _fakeClaude(
       'body': File(body.contains('/') ? body : '$_fixtures/$body').absolute.path,
       'requests': requests,
       ...extra,
-      if (bodies != null) 'bodies': [for (final b in bodies) File('$_fixtures/$b').absolute.path],
+      if (bodies != null)
+        'bodies': [for (final b in bodies) File(File(b).isAbsolute ? b : '$_fixtures/$b').absolute.path],
     }),
   );
   h.vars['DEN_CLAUDE_BIN'] = exe;
@@ -631,12 +632,18 @@ void main() {
 
   group('process reuse', () {
     var closed = <Core>{};
-    Future<Core> start(Harness h, {List<String> extensions = const [], Map<String, String> env = const {}}) async {
+    Future<Core> start(
+      Harness h, {
+      List<String> extensions = const [],
+      Map<String, String> env = const {},
+      String? model,
+    }) async {
       final core = await Core.start(
         CoreOptions(
           dataDir: h.dataDir,
           cwd: h.workDir,
           provider: 'claude-code',
+          model: model,
           extensionDirs: extensions,
           env: {...h.env, ...env},
         ),
@@ -785,6 +792,190 @@ void main() {
       final all = pids(calls);
       expect(all, hasLength(2));
       expect(lines(calls, all.last), hasLength(2));
+    });
+
+    group('native tool and system prompt changes', () {
+      const beta = 'mid-conversation-tool-changes-2026-07-01';
+
+      /// A request body as Claude Code sends it: [shape] is one letter for each message, `u` or `a`.
+      String chat(Harness h, String name, String shape) {
+        const prompts = ['one', 'two', 'three'];
+        var users = 0;
+        final messages = [
+          for (final c in shape.split(''))
+            c == 'u'
+                ? {
+                    'role': 'user',
+                    'content': [
+                      {'type': 'text', 'text': prompts[users++]},
+                    ],
+                  }
+                : {
+                    'role': 'assistant',
+                    'content': [
+                      {'type': 'text', 'text': 'Hi'},
+                    ],
+                  },
+        ];
+        final path = '${h.root.path}/$name.json';
+        File(path).writeAsStringSync(jsonEncode({'model': 'claude-opus-5-5', 'max_tokens': 64, 'messages': messages}));
+        return path;
+      }
+
+      /// Starts the fake upstream and claude for [shapes], one request body each.
+      Future<(Harness, FakeUpstream, File)> rig(List<String> shapes) async {
+        final h = Harness.create();
+        final up = await FakeUpstream.start([for (final _ in shapes) UpstreamReply(fixture: '$_fixtures/plain.jsonl')]);
+        h.vars['DEN_CLAUDE_UPSTREAM'] = up.url;
+        final calls = _fakeClaude(
+          h,
+          [for (final _ in shapes) 'plain.jsonl'],
+          requests: 1,
+          bodies: [for (final (i, s) in shapes.indexed) chat(h, 'body$i', s)],
+        );
+        return (h, up, calls);
+      }
+
+      Map<String, Object?> sent(FakeUpstream up, int i) =>
+          jsonDecode(utf8.decode(up.received[i].body)) as Map<String, Object?>;
+
+      List<Map<String, Object?>> messagesOf(Map<String, Object?> body) => [
+        for (final m in body['messages'] as List) (m as Map).cast<String, Object?>(),
+      ];
+
+      List<String> roles(Map<String, Object?> body) => [for (final m in messagesOf(body)) m['role'] as String];
+
+      List<String> betas(FakeUpstream up, int i) => up.received[i].headers['anthropic-beta']!.split(',');
+
+      /// The blocks of the system message at [index], as `type:name` (text blocks as `text`).
+      List<String> blocks(Map<String, Object?> body, int index) => [
+        for (final b in messagesOf(body)[index]['content'] as List)
+          (b as Map)['type'] == 'text' ? 'text' : '${b['type']}:${(b['tool'] as Map)['name']}',
+      ];
+
+      test('a system prompt change becomes a system message before its assistant message; the worker stays', () async {
+        final (h, up, calls) = await rig(['u', 'uau', 'uauau']);
+        final ext = h.extension('ctx', '''
+          local n = 0
+          den.on("before_turn", function() n = n + 1; return "context " .. n end)
+        ''');
+        final core = await start(h, extensions: [ext], model: 'opus');
+
+        for (final p in ['one', 'two', 'three']) {
+          await ask(core, p);
+        }
+
+        expect(up.received, hasLength(3));
+        expect(roles(sent(up, 0)), ['user']);
+        expect(roles(sent(up, 1)), ['user', 'assistant', 'user', 'system']);
+        expect(roles(sent(up, 2)), ['user', 'assistant', 'user', 'system', 'assistant', 'user', 'system']);
+        final third = messagesOf(sent(up, 2));
+        expect(jsonEncode(third[3]['content']), contains('context 2'));
+        expect(jsonEncode(third[3]['content']), isNot(contains('context 3')));
+        expect(jsonEncode(third[6]['content']), contains('context 3'));
+        for (var i = 0; i < 3; i++) {
+          expect(betas(up, i).where((b) => b == beta), hasLength(1), reason: 'call $i');
+          expect(betas(up, i), containsAll(['claude-code-20250219', 'oauth-2025-04-20']));
+        }
+        final all = pids(calls);
+        expect(all, hasLength(1));
+        expect(lines(calls, all.single), hasLength(3));
+        expect(lines(calls, all.single).every((u) => u['shouldQuery'] == null), isTrue);
+      });
+
+      test('an added tool is deferred with a tool_addition block; a removed tool gets a tool_removal block', () async {
+        final (h, up, _) = await rig(['u', 'uau', 'uauau']);
+        final ext = h.extension('late', '''
+          local n = 0
+          den.on("before_turn", function()
+            n = n + 1
+            if n == 2 then
+              den.tool({ name = "extra", description = "late tool", parameters = { type = "object" },
+                run = function() return "ok" end })
+            end
+          end)
+        ''');
+        final core = await start(h, extensions: [ext], model: 'opus');
+
+        await ask(core, 'one');
+        await ask(core, 'two');
+        core.registry.tools.remove('write');
+        await ask(core, 'three');
+
+        final third = sent(up, 2);
+        expect(roles(third), ['user', 'assistant', 'user', 'system', 'assistant', 'user', 'system']);
+        expect(blocks(third, 3), ['tool_addition:mcp__den__extra']);
+        expect(blocks(third, 6), ['tool_removal:mcp__den__write']);
+        final tools = [for (final t in third['tools'] as List) (t as Map).cast<String, Object?>()];
+        final names = [for (final t in tools) t['name']];
+        final placeholder = names.indexOf('__den_deferred_placeholder__');
+        expect(placeholder, greaterThan(0));
+        expect(names.sublist(placeholder + 1), ['mcp__den__extra']);
+        expect(names.sublist(0, placeholder), contains('mcp__den__write'));
+        expect(tools[placeholder - 1]['cache_control'], {'type': 'ephemeral', 'ttl': '1h'});
+        expect(tools.sublist(0, placeholder).any((t) => t.containsKey('defer_loading')), isFalse);
+        expect(tools[placeholder]['defer_loading'], true);
+        expect(tools.last['defer_loading'], true);
+        // The second call saw the addition only.
+        expect(roles(sent(up, 1)), ['user', 'assistant', 'user', 'system']);
+        expect(blocks(sent(up, 1), 3), ['tool_addition:mcp__den__extra']);
+      });
+
+      test('on a model without the beta there are no injected messages and no beta header', () async {
+        final (h, up, _) = await rig(['u', 'uau']);
+        final ext = h.extension('ctx', '''
+          local n = 0
+          den.on("before_turn", function()
+            n = n + 1
+            if n == 2 then
+              den.tool({ name = "extra", description = "late tool", parameters = { type = "object" },
+                run = function() return "ok" end })
+            end
+            return "context " .. n
+          end)
+        ''');
+        _fakeClaude(
+          h,
+          ['plain.jsonl', _plainAfterZeroTurns(h, 1)],
+          requests: 1,
+          bodies: [chat(h, 'u0', 'u'), chat(h, 'u1', 'uau')],
+        );
+        final core = await start(h, extensions: [ext], model: 'haiku');
+
+        await ask(core, 'one');
+        await ask(core, 'two');
+
+        for (var i = 0; i < 2; i++) {
+          expect(roles(sent(up, i)), isNot(contains('system')));
+          expect(betas(up, i), isNot(contains(beta)));
+          expect(jsonEncode(sent(up, i)), isNot(contains('defer_loading')));
+        }
+      });
+
+      test('a lost assistant boundary fails the turn and sends nothing', () async {
+        final (h, up, _) = await rig(['u', 'uau', 'uuu']);
+        final ext = h.extension('ctx', '''
+          local n = 0
+          den.on("before_turn", function() n = n + 1; return "context " .. n end)
+        ''');
+        final core = await start(h, extensions: [ext], model: 'opus');
+        await ask(core, 'one');
+        await ask(core, 'two');
+
+        final seen = <Map<String, Object?>>[];
+        final done = core.messages.firstWhere((m) {
+          seen.add(m);
+          return m['type'] == 'turn_end';
+        });
+        core.send({'type': 'prompt', 'text': 'three'});
+        await done;
+
+        expect(
+          seen.where((m) => m['type'] == 'error').map((m) => m['message']),
+          contains(contains('lost an assistant boundary')),
+        );
+        expect(up.received, hasLength(2));
+      });
     });
   });
 

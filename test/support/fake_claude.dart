@@ -84,6 +84,7 @@ Future<void> main(List<String> args) async {
           ..set('authorization', 'Bearer sk-ant-fake-secret-value')
           ..set('x-api-key', 'fake-api-key-value')
           ..set('anthropic-version', '2023-06-01')
+          ..set('anthropic-beta', 'claude-code-20250219,oauth-2025-04-20')
           ..set('accept-encoding', 'gzip');
         request.add(bytes);
         final response = await request.close();
