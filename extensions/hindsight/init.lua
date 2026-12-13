@@ -3,7 +3,7 @@
 -- the Hindsight coding-agent client, so den uses the same server, token and bank.
 -- - before_turn: autoInject (pages, recall, reflect, none) once per session, plus the page
 --   roster on a cadence. The returned text is byte-stable across turns (see `inject_text`).
--- - stop: retain the session as one document (document_id = session id).
+-- - stop: retain the session as one JSONL document (document_id = conversation:<session id>).
 -- - tools hindsight_search_pages, hindsight_list_pages, hindsight_read_page, hindsight_reflect,
 --   and (unless writeTools is false) hindsight_capture_initiative, hindsight_ingest_document.
 -- - session_start in daemon mode: start the local daemon when /health fails.
@@ -441,10 +441,36 @@ local function compose()
   return table.concat(parts, "\n\n")
 end
 
+-- Compaction drops the session state: the next prompt is turn 1 again (new preamble and search).
+den.on("compact", function()
+  if not config then return end
+  session.turns, session.attempts = 0, 0
+  session.answer, session.injected_at = nil, nil
+  session.pages, session.pages_at = nil, nil
+  session.preamble, session.memory, session.refresh = nil, nil, nil
+  session.deferred = nil
+end)
+
+local DEFER_TIMEOUT = 5000
+
+--- True when the bank holds no document at all (GET /documents?limit=1). Fail-open: an error is false.
+local function bank_is_empty()
+  local reply = get("/documents?limit=1", DEFER_TIMEOUT)
+  if not reply then return false end
+  local total = reply.total
+  if total == nil and type(reply.items) == "table" then total = #reply.items end
+  return (total or 0) == 0
+end
+
 den.on("before_turn", function(event)
   if not config then return nil end
   local prompt = event.prompt
   session.turns = session.turns + 1
+  if session.turns == 1 and session.deferred == nil then
+    session.deferred = auto_inject_mode() ~= "none" and bank_is_empty()
+  elseif session.deferred and session.turns > 1 then
+    session.deferred = false
+  end
   local turns = session.turns
   local cadence = config.pageRefreshEveryTurns or REFRESH_EVERY_TURNS
   local mode = auto_inject_mode()
@@ -459,7 +485,7 @@ den.on("before_turn", function(event)
     session.answer, session.attempts = nil, 0
   end
   local ran = false
-  if mode ~= "none" and session.answer == nil then
+  if mode ~= "none" and session.answer == nil and not session.deferred then
     ran = true
     session.attempts = session.attempts + 1
     local got
@@ -496,10 +522,13 @@ den.on("before_turn", function(event)
 end)
 
 ---------------------------------------------------------------- retain
--- The session transcript: prompts, tool actions and answers. Each stop
--- retains all of it under the same document_id, so the server replaces the
--- earlier version of the document.
+-- The session transcript as turns {role, content}: user prompts, tool actions
+-- and assistant answers. Each stop retains all of it as the JSONL conversation
+-- document `conversation:<sid>`, so the server replaces the earlier version.
 local transcript = {}
+local started_at
+
+local DEFAULT_RETAIN_CONTEXT = [===[conversation between the user and you (the coding agent): user turns are the user's words and decisions, assistant turns are yours. When an assistant turn says something is fixed, passes or works, record it as the agent's claim ("the agent reported X fixed"), not as an established fact.]===]
 
 local function action_target(input)
   if type(input) ~= "table" then return "" end
@@ -510,40 +539,91 @@ local function action_target(input)
   return ""
 end
 
--- A resumed session retains under the same document_id, so the transcript
--- starts from the earlier turns or the server would drop them.
+--- ISO 8601 UTC time of `ms` milliseconds since the epoch.
+local function iso(ms)
+  local secs = ms // 1000
+  local days, rem = secs // 86400, secs % 86400
+  local z = days + 719468
+  local era = z // 146097
+  local doe = z - era * 146097
+  local yoe = (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365
+  local doy = doe - (365 * yoe + yoe // 4 - yoe // 100)
+  local mp = (5 * doy + 2) // 153
+  local day = doy - (153 * mp + 2) // 5 + 1
+  local month = mp < 10 and mp + 3 or mp - 9
+  local year = yoe + era * 400 + (month <= 2 and 1 or 0)
+  return string.format("%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", year, month, day, rem // 3600, rem % 3600 // 60, rem % 60, ms % 1000)
+end
+
+local function add_turn(role, content) transcript[#transcript + 1] = { role = role, content = content } end
+
 den.on("session_start", function(event)
+  transcript = {}
+  started_at = iso(den.now())
   if not event.resumed then return end
+  -- A resumed session retains under the same document_id, so the transcript
+  -- starts from the earlier turns or the server would drop them.
   for _, message in ipairs(event.history or {}) do
     for _, block in ipairs(message.content or {}) do
       if block.type == "text" then
-        local who = message.role == "assistant" and "Assistant: " or "User: "
-        transcript[#transcript + 1] = who .. block.text
+        add_turn(message.role == "assistant" and "assistant" or "user", block.text)
       elseif block.type == "tool_call" then
-        transcript[#transcript + 1] = "Tool: " .. block.name .. action_target(block.input)
+        add_turn("action", block.name .. action_target(block.input))
       end
     end
   end
 end)
 
-den.on("before_turn", function(event)
-  transcript[#transcript + 1] = "User: " .. event.prompt
-end)
+den.on("before_turn", function(event) add_turn("user", event.prompt) end)
 
-den.on("tool_call", function(call)
-  transcript[#transcript + 1] = "Tool: " .. call.name .. action_target(call.input)
-end)
+den.on("tool_call", function(call) add_turn("action", call.name .. action_target(call.input)) end)
+
+--- The branch checked out in `dir`, read from HEAD (a linked worktree has a `.git` file).
+local function git_branch(dir)
+  local link = try_read(dir .. "/.git")
+  local gitdir = link and link:match("^gitdir:%s*(.-)%s*$")
+  local head = try_read((gitdir or (dir .. "/.git")) .. "/HEAD")
+  return head and head:match("^ref: refs/heads/(.-)%s*$")
+end
+
+local function retain_item()
+  local ref = "conversation:" .. session.id
+  local lines = { den.json.encode({ role = "system", content = "REF-ID: " .. ref, timestamp = started_at }) }
+  for _, turn in ipairs(transcript) do lines[#lines + 1] = den.json.encode(turn) end
+  local tags, seen = {}, {}
+  local function add(tag)
+    if type(tag) == "string" and tag ~= "" and not seen[tag] then
+      seen[tag] = true
+      tags[#tags + 1] = tag
+    end
+  end
+  for _, tag in ipairs(type(config.retainTags) == "table" and config.retainTags or {}) do add(tag) end
+  add("source:chat")
+  add("harness:den")
+  local metadata = {}
+  local branch = git_branch(den.cwd())
+  if branch then metadata.branch = branch end
+  if type(config.retainMetadata) == "table" then
+    for k, v in pairs(config.retainMetadata) do metadata[k] = v end
+  end
+  metadata.source, metadata.session_id, metadata.ref_id, metadata.harness = "chat", session.id, ref, "den"
+  local context = type(config.retainContext) == "string" and trim(config.retainContext) or ""
+  return {
+    content = table.concat(lines, "\n"),
+    context = context ~= "" and context or DEFAULT_RETAIN_CONTEXT,
+    document_id = ref,
+    tags = tags,
+    strategy = "conversation",
+    observation_scopes = "shared",
+    timestamp = started_at,
+    metadata = metadata,
+  }
+end
 
 den.on("stop", function(event)
-  if not config then return end
-  if event.text and event.text ~= "" then transcript[#transcript + 1] = "Assistant: " .. event.text end
-  local item = {
-    content = table.concat(transcript, "\n\n"),
-    context = "den coding session",
-    document_id = session.id,
-    tags = { "harness:den" },
-  }
-  local reply, err = post("/memories", { items = { item }, async = true }, config.retainTimeoutMs or RETAIN_TIMEOUT)
+  if not config or config.retainSessions == false then return end
+  if event.text and event.text ~= "" then add_turn("assistant", event.text) end
+  local reply, err = post("/memories", { items = { retain_item() }, async = true }, config.retainTimeoutMs or RETAIN_TIMEOUT)
   if not reply then status("retain failed: " .. err) end
 end)
 

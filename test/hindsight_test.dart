@@ -10,7 +10,7 @@ import 'support/harness.dart';
 
 /// A provider that answers with the system prompt it received.
 const _systemMirror = r'''
-  den.provider({ name = "system", context_window = 1000, stream = function(request, emit)
+  den.provider({ name = "system", context_window = 1000000, stream = function(request, emit)
     emit({ type = "text", text = request.system })
   end })
 ''';
@@ -85,9 +85,9 @@ void main() {
 
       final seen = await turns(h, env, ['how are tests written?', 'and again', 'third']);
 
-      final paths = server.received.map((r) => Uri.parse(r.path).path).toList();
+      final paths = server.received.map((r) => Uri.parse(r.path).path).where((p) => !p.endsWith('/documents')).toList();
       expect(paths, ['$_bankPath/pages/search', '$_bankPath/pages/tree']);
-      final search = server.received.first;
+      final search = server.received.firstWhere((r) => r.path.contains('/pages/search'));
       expect(search.method, 'GET');
       expect(search.headers['authorization'], 'Bearer secret-token');
       expect(Uri.parse(search.path).queryParameters, {'q': 'how are tests written?', 'limit': '10'});
@@ -114,7 +114,10 @@ void main() {
 
     final seen = await turns(h, env, ['one', 'two', 'three', 'four']);
 
-    final paths = server.received.map((r) => Uri.parse(r.path).path).where((p) => !p.endsWith('/memories')).toList();
+    final paths = server.received
+        .map((r) => Uri.parse(r.path).path)
+        .where((p) => !p.endsWith('/memories') && !p.endsWith('/documents'))
+        .toList();
     expect(paths, ['$_bankPath/pages/search', '$_bankPath/pages/tree', '$_bankPath/pages/tree']);
     expect(seen[1]['text'], seen[0]['text']);
     expect(seen[0]['text'], isNot(contains('<hindsight_page_refresh>')));
@@ -249,7 +252,7 @@ void main() {
     final body = jsonDecode(retain.body) as Map;
     expect(body['async'], true);
     final item = (body['items'] as List).single as Map;
-    expect(item['document_id'], core.info['id']);
+    expect(item['document_id'], 'conversation:${core.info['id']}');
     expect(item['content'], allOf(contains('how are tests written?'), contains('Use fake servers.')));
   });
 
@@ -277,7 +280,7 @@ void main() {
 
     final retain = server.received.firstWhere(isSecond);
     final item = ((jsonDecode(retain.body) as Map)['items'] as List).single as Map;
-    expect(item['document_id'], id);
+    expect(item['document_id'], 'conversation:$id');
     expect(item['content'], allOf(contains('first question'), contains('First answer.'), contains('second question')));
   });
 
@@ -463,6 +466,191 @@ void main() {
       );
       expect(result['content'], contains('unknown tool'));
       expect(server.received.map((r) => r.method), everyElement('GET'));
+    });
+  });
+
+  Future<Map> retainedItem(FakeHttp server, {int nth = 1}) async {
+    while (server.received.where((r) => r.path == '$_bankPath/memories').length < nth) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    final retain = server.received.where((r) => r.path == '$_bankPath/memories').elementAt(nth - 1);
+    return ((jsonDecode(retain.body) as Map)['items'] as List).single as Map;
+  }
+
+  group('retain parity', () {
+    test('the item is a conversation document: JSONL, tags, strategy, scopes, timestamp, metadata', () async {
+      final server = await FakeHttp.start({'$_bankPath/memories': answer({})});
+      final h = Harness.create()
+        ..script([
+          {
+            'tool_calls': [
+              {'id': 'a', 'name': 'hindsight_list_pages', 'input': {}},
+            ],
+          },
+          {'text': 'Use fake servers.'},
+        ]);
+      final core = await h.core(env: hindsightHome(h, selfHosted(server, _quiet)));
+
+      await prompt(core, 'how are tests written?');
+      final item = await retainedItem(server);
+
+      final sid = core.info['id'] as String;
+      expect(item['document_id'], 'conversation:$sid');
+      expect(item['strategy'], 'conversation');
+      expect(item['observation_scopes'], 'shared');
+      expect(item['tags'], ['source:chat', 'harness:den']);
+      expect(item['context'], startsWith('conversation between the user and you (the coding agent)'));
+      expect(item['timestamp'], matches(RegExp(r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$')));
+      expect(item['metadata'], containsPair('source', 'chat'));
+      expect(item['metadata'], containsPair('session_id', sid));
+      expect(item['metadata'], containsPair('ref_id', 'conversation:$sid'));
+      expect(item['metadata'], containsPair('harness', 'den'));
+      final lines = [for (final l in (item['content'] as String).split('\n')) jsonDecode(l) as Map];
+      expect(lines.first, {'role': 'system', 'content': 'REF-ID: conversation:$sid', 'timestamp': item['timestamp']});
+      expect(lines.skip(1).toList(), [
+        {'role': 'user', 'content': 'how are tests written?'},
+        {'role': 'action', 'content': 'hindsight_list_pages'},
+        {'role': 'assistant', 'content': 'Use fake servers.'},
+      ]);
+    });
+
+    test('retainTags, retainContext and retainMetadata are applied; built-ins win', () async {
+      final server = await FakeHttp.start({'$_bankPath/memories': answer({})});
+      final h = Harness.create()
+        ..script([
+          {'text': 'ok'},
+        ]);
+      final config = selfHosted(server, {
+        ...(_quiet),
+        'retainTags': ['team:core', 'source:chat'],
+        'retainContext': 'my context',
+        'retainMetadata': {'area': 'x', 'source': 'mine'},
+      });
+      final core = await h.core(env: hindsightHome(h, config));
+
+      await prompt(core, 'hi');
+      final item = await retainedItem(server);
+
+      expect(item['tags'], ['team:core', 'source:chat', 'harness:den']);
+      expect(item['context'], 'my context');
+      expect(item['metadata'], containsPair('area', 'x'));
+      expect(item['metadata'], containsPair('source', 'chat'));
+    });
+
+    test('retainSessions false turns the session retain off', () async {
+      final server = await FakeHttp.start({'$_bankPath/memories': answer({})});
+      final h = Harness.create()
+        ..script([
+          {'text': 'ok'},
+        ]);
+      final core = await h.core(env: hindsightHome(h, selfHosted(server, {..._quiet, 'retainSessions': false})));
+
+      await prompt(core, 'hi');
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+
+      expect(server.received.where((r) => r.path.endsWith('/memories')), isEmpty);
+    });
+  });
+
+  test('compact resets the session state: the next prompt is turn 1 again', () async {
+    final server = await FakeHttp.start(pagesRoutes());
+    final h = Harness.create();
+    final env = hindsightHome(h, selfHosted(server, {'autoInject': 'pages', 'pageRefreshEveryTurns': 0}));
+    final core = await h.core(extensions: [h.extension('system', _systemMirror)], provider: 'system', env: env);
+    await prompt(core, 'one');
+    await prompt(core, 'two');
+    expect(server.received.where((r) => r.path.contains('/pages/search')), hasLength(1));
+
+    final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+    core.send({'type': 'command', 'name': 'compact', 'args': ''});
+    await done;
+    final seen = await prompt(core, 'three');
+
+    expect(server.received.where((r) => r.path.contains('/pages/search')), hasLength(2));
+    expect(server.received.where((r) => r.path.contains('/pages/tree')), hasLength(2));
+    expect(seen.last['text'], contains('<hindsight_pages>'));
+  });
+
+  group('deferInitialReflect', () {
+    Future<FakeHttp> serverWith(Answer documents) =>
+        FakeHttp.start({...pagesRoutes(), '$_bankPath/documents': documents});
+
+    test('an empty bank skips the inject call on turn 1; turn 2 injects', () async {
+      final server = await serverWith(answer({'items': [], 'total': 0}));
+      final h = Harness.create();
+      final env = hindsightHome(h, selfHosted(server, {'autoInject': 'pages', 'pageRefreshEveryTurns': 0}));
+
+      final seen = await turns(h, env, ['one', 'two']);
+
+      final docs = server.received.where((r) => r.path.contains('/documents'));
+      expect(docs.single.path, '$_bankPath/documents?limit=1');
+      expect(server.received.where((r) => r.path.contains('/pages/search')), hasLength(1));
+      expect(seen.first['text'], isNot(contains('<hindsight_memory>')));
+      expect(seen.first['text'], contains('<hindsight_pages>'));
+      expect(seen[1]['text'], contains('<hindsight_memory>'));
+    });
+
+    test('a bank with documents injects on turn 1', () async {
+      final server = await serverWith(
+        answer({
+          'items': [{}],
+          'total': 3,
+        }),
+      );
+      final h = Harness.create();
+      final env = hindsightHome(h, selfHosted(server, {'autoInject': 'pages', 'pageRefreshEveryTurns': 0}));
+
+      final seen = await turns(h, env, ['one']);
+
+      expect(seen.first['text'], contains('<hindsight_memory>'));
+    });
+
+    test('a failing check is fail-open: turn 1 injects', () async {
+      final server = await serverWith(answer('boom', status: 500));
+      final h = Harness.create();
+      final env = hindsightHome(h, selfHosted(server, {'autoInject': 'pages', 'pageRefreshEveryTurns': 0}));
+
+      final seen = await turns(h, env, ['one']);
+
+      expect(seen.first['text'], contains('<hindsight_memory>'));
+    });
+  });
+
+  group('config keys', () {
+    test('recallTags and recallTagsMatch go on recall and reflect', () async {
+      final server = await FakeHttp.start({
+        '$_bankPath/memories/recall': answer({'results': []}),
+        '$_bankPath/reflect': answer({'text': 'x'}),
+        '$_bankPath/pages/tree': answer({'roots': []}),
+      });
+      final h = Harness.create();
+      final tags = {
+        'recallTags': ['a', 'b'],
+        'recallTagsMatch': 'all',
+      };
+      await turns(h, hindsightHome(h, selfHosted(server, {'autoInject': 'recall', ...tags})), ['q']);
+      final h2 = Harness.create();
+      await turns(h2, hindsightHome(h2, selfHosted(server, {'autoInject': 'reflect', ...tags})), ['q']);
+
+      for (final suffix in ['/memories/recall', '/reflect']) {
+        final body = jsonDecode(server.received.firstWhere((r) => r.path.endsWith(suffix)).body) as Map;
+        expect(body, containsPair('tags', ['a', 'b']));
+        expect(body, containsPair('tags_match', 'all'));
+      }
+    });
+
+    test('reflectTimeoutMs cuts the automatic reflect, which falls back to the pages search', () async {
+      final server = await FakeHttp.start({
+        ...pagesRoutes(),
+        '$_bankPath/reflect': answer({'text': 'LATE-ANSWER'}, delay: const Duration(milliseconds: 1500)),
+      });
+      final h = Harness.create();
+      final env = hindsightHome(h, selfHosted(server, {'reflectTimeoutMs': 300}));
+
+      final seen = await turns(h, env, ['why?']);
+
+      expect(seen.single['text'], contains("Hindsight's synthesis was unavailable"));
+      expect(seen.single['text'], isNot(contains('LATE-ANSWER')));
     });
   });
 
