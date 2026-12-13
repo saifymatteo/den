@@ -18,6 +18,11 @@
 //
 // Config `dieOnContinue`: a further real user line makes the process exit with code 3, with no output.
 //
+// `claude auth status`: prints config `auth` (default a logged-in JSON) and exits with `authExit` (default 0);
+// each run appends a line to `<exe>.auth`.
+// Model probe (no `--system-prompt-file` in the args): answers the `initialize` control request with config
+// `models` as a success `control_response`, then exits when stdin ends.
+//
 // Warm process: after its model reply the process keeps reading stdin. Each
 // further real user line (no `shouldQuery`) plays the model reply of the next
 // fixture (from its first `stream_event` or `assistant` line). Fixture N is the
@@ -31,6 +36,31 @@ import 'dart:io';
 Future<void> main(List<String> args) async {
   final exe = Platform.resolvedExecutable;
   final config = jsonDecode(File('$exe.json').readAsStringSync()) as Map;
+  if (args.isNotEmpty && args.first == 'auth') {
+    File('$exe.auth').writeAsStringSync('${args.join(' ')}\n', mode: FileMode.append);
+    stdout.write(config['auth'] ?? '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}');
+    await stdout.flush();
+    exit((config['authExit'] as int?) ?? 0);
+  }
+  if (!args.contains('--system-prompt-file')) {
+    File('$exe.probe').writeAsStringSync(jsonEncode({'args': args, 'env': Platform.environment['CLAUDE_CONFIG_DIR']}));
+    await for (final raw in stdin.transform(utf8.decoder).transform(const LineSplitter())) {
+      final line = jsonDecode(raw) as Map;
+      if (line['type'] == 'control_request') {
+        stdout.writeln(
+          jsonEncode({
+            'type': 'control_response',
+            'response': {
+              'subtype': 'success',
+              'request_id': line['request_id'],
+              'response': {'models': config['models']},
+            },
+          }),
+        );
+      }
+    }
+    exit(0);
+  }
   final calls = File('$exe.calls.jsonl');
   final playsFile = File('$exe.plays');
   var n = playsFile.existsSync() ? int.parse(playsFile.readAsStringSync()) : 0;

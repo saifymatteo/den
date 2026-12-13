@@ -19,7 +19,11 @@
 -- Settings: `den --model <name>` picks the model; DEN_CLAUDE_BIN names the
 -- `claude` executable (default: `claude` on PATH); DEN_CLAUDE_UPSTREAM the
 -- upstream (https, or http on loopback; default https://api.anthropic.com);
--- DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS=1 allows overage billing.
+-- DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS=1 allows overage billing;
+-- DEN_CLAUDE_CONFIG_DIR sets CLAUDE_CONFIG_DIR for the child.
+-- Setup checks (ADR 0003, ported from src/claude-cli.ts, src/index.ts): `claude auth
+-- status` runs before the first spawn (a good result is cached for 60 s);
+-- /claude-code-status and /claude-code-models.
 
 local json = den.json
 local prefix = "mcp__den__"
@@ -923,6 +927,197 @@ local function new_uuid()
     0x8000 | r(0x3fff), r(0xffffff), r(0xffffff))
 end
 
+---------------------------------------------------------------- setup checks
+local INSTALL_HINT = "Claude Code is not installed. Install it with `npm install -g @anthropic-ai/claude-code` "
+  .. "or set DEN_CLAUDE_BIN to the executable."
+local LOGIN_HINT = "Claude Code is installed but not logged in. Run `claude auth login` and try again."
+
+-- The environment of every `claude` child (src/claude-cli.ts:147-165).
+local function child_environment()
+  local env = {}
+  for k, v in pairs(child_env) do env[k] = v end
+  local dir = den.env("DEN_CLAUDE_CONFIG_DIR")
+  if dir and dir ~= "" then env.CLAUDE_CONFIG_DIR = dir end
+  return env
+end
+
+local function claude_path() return den.proc.which(den.env("DEN_CLAUDE_BIN") or "claude") end
+
+-- Windows launch (src/claude-cli.ts:415-480). den.proc.spawn starts a program
+-- directly, so a .cmd/.bat shim goes through cmd.exe and a .ps1 through PowerShell.
+local cmd_meta = '([%(%)%]%[%%!%^"`<>&|;, %*%?])'
+local function cmd_escape(value) return (value:gsub(cmd_meta, "^%1")) end
+local function cmd_argument(value)
+  local quoted = '"' .. value:gsub('(\\*)"', '%1%1\\"'):gsub("(\\*)$", "%1%1") .. '"'
+  return cmd_escape(quoted)
+end
+
+local b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local function base64_utf16le(text)
+  local bytes = {}
+  for _, code in utf8.codes(text) do
+    local units = { code }
+    if code > 0xFFFF then
+      code = code - 0x10000
+      units = { 0xD800 + (code >> 10), 0xDC00 + (code & 0x3FF) }
+    end
+    for _, u in ipairs(units) do
+      bytes[#bytes + 1] = u & 0xFF
+      bytes[#bytes + 1] = u >> 8
+    end
+  end
+  local out = {}
+  for i = 1, #bytes, 3 do
+    local a, b, c = bytes[i], bytes[i + 1], bytes[i + 2]
+    local n = (a << 16) | ((b or 0) << 8) | (c or 0)
+    local function at(shift) local k = (n >> shift) & 63; return b64:sub(k + 1, k + 1) end
+    out[#out + 1] = at(18) .. at(12) .. (b and at(6) or "=") .. (c and at(0) or "=")
+  end
+  return table.concat(out)
+end
+
+local function launch(path, args, env)
+  if den.platform() ~= "windows" then return path, args end
+  local lower = path:lower()
+  if lower:match("%.cmd$") or lower:match("%.bat$") then
+    local parts = { cmd_escape(path) }
+    for _, a in ipairs(args) do parts[#parts + 1] = cmd_argument(a) end
+    return den.env("COMSPEC") or "cmd.exe", { "/d", "/s", "/c", '"' .. table.concat(parts, " ") .. '"' }
+  end
+  if lower:match("%.ps1$") then
+    local function lit(v) return "'" .. v:gsub("'", "''") .. "'" end
+    local call = { "& " .. lit(path) }
+    for _, a in ipairs(args) do call[#call + 1] = lit(a) end
+    local script = table.concat({ table.concat(call, " "), "$ok = $?", "if ($LASTEXITCODE) { exit $LASTEXITCODE }",
+      "if (-not $ok) { exit 1 }" }, "; ")
+    local shell = den.env("DEN_CLAUDE_POWERSHELL")
+    if not shell or shell == "" then shell = den.proc.which("pwsh") or den.proc.which("powershell") or "powershell.exe" end
+    return shell, { "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand",
+      base64_utf16le(script) }
+  end
+  return path, args
+end
+
+local function tail(text, limit)
+  text = text:gsub("^%s+", ""):gsub("%s+$", "")
+  if #text > limit then return "..." .. text:sub(-limit) end
+  return text
+end
+
+-- Parses the `claude auth status` payload, tolerating leading noise (claude-cli.ts:201-218).
+local function status_payload(stdout)
+  local text = stdout:gsub("^%s+", ""):gsub("%s+$", "")
+  if text == "" then return nil end
+  local candidates = { text }
+  local brace = text:find("{", 1, true)
+  if brace and brace > 1 then candidates[2] = text:sub(brace) end
+  for _, candidate in ipairs(candidates) do
+    local ok, value = pcall(json.decode, candidate)
+    if ok and type(value) == "table" and value ~= json.null then return value end
+  end
+end
+
+-- Runs `claude auth status`. Returns {logged_in, plan, message}; message is set when not ready.
+local function auth_status(path, env)
+  local cmd, argv = launch(path, { "auth", "status" }, env)
+  local ok, proc = pcall(den.proc.spawn, { cmd = cmd, args = argv, env = env, timeout = 30000 })
+  if not ok then return { message = "Claude Code status check failed: " .. tostring(proc) } end
+  local stdout, stderr, event = proc:collect()
+  local payload = status_payload(stdout)
+  if not payload then
+    -- A launch or CLI failure must not pass for a logout.
+    local output = tail(stdout, 500)
+    if output == "" then output = tail(stderr, 500) end
+    if output == "" then output = "(no output)" end
+    return { message = "Claude Code status check failed (exit " .. tostring(event.exit)
+      .. "): unexpected auth status output: " .. output }
+  end
+  if payload.loggedIn ~= true then return { message = LOGIN_HINT } end
+  local plan = type(payload.subscriptionType) == "string" and payload.subscriptionType or nil
+  return { logged_in = true, plan = plan }
+end
+
+-- A good check is kept for 60 s (claude-cli.ts:271-304).
+local ready_cache = {}
+local function ready_check(path, env)
+  local key = table.concat({ path, den.env("PATH") or "", den.env("HOME") or den.env("USERPROFILE") or "",
+    env.CLAUDE_CONFIG_DIR or "" }, "\0")
+  local hit = ready_cache[key]
+  if hit and hit > den.now() then return end
+  local status = auth_status(path, env)
+  if not status.logged_in then
+    ready_cache[key] = nil
+    error("claude-code: " .. status.message, 0)
+  end
+  ready_cache[key] = den.now() + 60000
+end
+
+den.command("claude-code-status", function()
+  local path = claude_path()
+  if not path then return INSTALL_HINT end
+  local status = auth_status(path, child_environment())
+  if not status.logged_in then return status.message end
+  return "Claude Code is installed and logged in" .. (status.plan and (" (" .. status.plan .. ")") or "")
+end)
+
+-- Asks Claude Code for the selectable models: a control `initialize` on a probe process (claude-cli.ts:317-413).
+local function discover_models(path, env)
+  local args = { "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model",
+    "default", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
+    "--permission-mode", "dontAsk", "--permission-prompts", "none", "--no-session-persistence",
+    "--mcp-config", '{"mcpServers":{}}' }
+  local cmd, argv = launch(path, args, env)
+  local proc = den.proc.spawn({ cmd = cmd, args = argv, env = env, lines = true, timeout = 20000 })
+  local id = "den-models-" .. den.now()
+  proc:write(json.encode({ type = "control_request", request_id = id, request = { subtype = "initialize" } }) .. "\n")
+  proc:write(json.encode({ type = "user", message = { role = "user", content = { { type = "text",
+    text = "model-catalog-probe" } } }, shouldQuery = false }) .. "\n")
+  proc:close_stdin()
+  local models, stderr = nil, {}
+  while true do
+    local event = proc:read()
+    if event.exit ~= nil then
+      if event.timed_out then error("Claude Code model discovery timed out", 0) end
+      if event.exit ~= 0 then
+        error("Claude Code model discovery failed" .. (#stderr > 0 and ": " .. tail(table.concat(stderr, "\n"), 500) or ""), 0)
+      end
+      break
+    end
+    if event.stream == "stderr" then
+      stderr[#stderr + 1] = event.data
+    else
+      local ok, line = pcall(json.decode, event.data)
+      local r = ok and type(line) == "table" and line.type == "control_response" and line.response
+      if type(r) == "table" and r.request_id == id and r.subtype == "success" and type(r.response) == "table"
+        and type(r.response.models) == "table" then
+        models = {}
+        for _, m in ipairs(r.response.models) do
+          if type(m) == "table" and type(m.value) == "string" and type(m.displayName) == "string"
+            and type(m.description) == "string" then
+            models[#models + 1] = m
+          end
+        end
+      end
+    end
+  end
+  if not models or #models == 0 then error("Claude Code returned no selectable models", 0) end
+  return models
+end
+
+den.command("claude-code-models", function()
+  local path = claude_path()
+  if not path then return INSTALL_HINT end
+  local ok, models = pcall(discover_models, path, child_environment())
+  if not ok then return tostring(models) end
+  local rows = {}
+  for _, m in ipairs(models) do
+    -- model-catalog.ts:113: the description names a 1M window, else 200k.
+    local window = m.description:lower():find("%f[%w]1m context%f[%W]") and 1000000 or 200000
+    rows[#rows + 1] = m.value .. "  " .. m.displayName .. "  " .. window .. " tokens"
+  end
+  return table.concat(rows, "\n")
+end)
+
 local workers = {} -- session id -> idle or busy worker
 
 -- Closes a worker. A graceful close ends stdin and waits for the exit, as claude does at the end of its input.
@@ -946,11 +1141,10 @@ local function expire_workers()
 end
 
 local function spawn_worker(request, upstream, fingerprint)
-  local bin = den.env("DEN_CLAUDE_BIN") or "claude"
-  local path = den.proc.which(bin)
-  if not path then
-    error("claude-code: `" .. bin .. "` not found. Install Claude Code: https://docs.claude.com/en/docs/claude-code", 0)
-  end
+  local env = child_environment()
+  local path = claude_path()
+  if not path then error("claude-code: " .. INSTALL_HINT, 0) end
+  ready_check(path, env)
   local relay = start_relay(upstream)
   local args = { "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
     "--include-partial-messages", "--tools", "", "--system-prompt-file", system_prompt_file(request.system),
@@ -962,10 +1156,9 @@ local function spawn_worker(request, upstream, fingerprint)
     table.insert(args, 2, "--model")
     table.insert(args, 3, request.model)
   end
-  local env = {}
-  for k, v in pairs(child_env) do env[k] = v end
   env.ANTHROPIC_BASE_URL = relay.server.url
-  local ok, proc = pcall(den.proc.spawn, { cmd = path, args = args, env = env, lines = true })
+  local cmd, argv = launch(path, args, env)
+  local ok, proc = pcall(den.proc.spawn, { cmd = cmd, args = argv, env = env, lines = true })
   if not ok then
     relay:close()
     error(proc, 0)
@@ -977,8 +1170,7 @@ end
 -- Hash of everything that must match for a launch to be reusable.
 local function launch_fingerprint(request, upstream)
   local bin = den.env("DEN_CLAUDE_BIN") or "claude"
-  local env = {}
-  for k, v in pairs(child_env) do env[k] = v end
+  local env = child_environment()
   return digest(digest_seed, canonical_json({ bin = bin, cwd = den.cwd(), env = env, model = request.model or json.null,
     system = request.system or "", tools = request.tools or {}, extra_body = den.env("CLAUDE_CODE_EXTRA_BODY") or "",
     upstream = upstream }))
