@@ -35,14 +35,14 @@ Linux and macOS are first class. Windows is supported.
 
 - The core runs headless. The TUI talks to it through the client protocol over an in-memory stream.
 - `den` starts the core and the TUI in one process.
-- `den serve` exposes the same protocol on a socket for other clients.
+- `den serve` (planned, later milestone) exposes the same protocol on a socket for other clients.
 
 ## Extensions
 
 A compiled Dart binary cannot load Dart code at runtime ([dart-lang/sdk#50406](https://github.com/dart-lang/sdk/issues/50406)). Extensions therefore use one of two transports:
 
 1. **Lua, in-process.** Real Lua 5.4 through FFI. This is the default way to write an extension. Milestone 0 must prove it first (see [ADR 0001](docs/adr/0001-lua-extensions-gated-by-spike.md)).
-2. **Process, JSON-RPC over stdio.** For code in other languages. Same pattern as LSP and MCP.
+2. **Process, JSON-RPC over stdio (planned, later milestone).** For code in other languages. Same pattern as LSP and MCP.
 
 Both transports use the same extension API.
 
@@ -53,11 +53,11 @@ Both transports use the same extension API.
 | `den.tool(...)` | `registerTool` | 13 |
 | `den.command(...)` | `registerCommand` | 21 |
 | `den.on(event, fn)` | `pi.on` | 115 |
-| `den.emit` / `den.on("ext:<name>")` | `pi.events` | 26 |
+| `den.emit` / `den.on("ext:<name>")` (planned) | `pi.events` | 26 |
 | `den.provider(...)` | `registerProvider` | 3 |
 | `den.ui.status(...)` | status items | new |
-| `den.ui.message(...)` | `registerMessageRenderer` | 5 |
-| `den.key(...)` | `registerShortcut` | 9 |
+| `den.ui.message(...)` (planned) | `registerMessageRenderer` | 5 |
+| `den.key(...)` (planned) | `registerShortcut` | 9 |
 
 - Events: `session_start`, `before_turn`, `tool_call`, `tool_result`, `compact`, `stop` (the agent stops; for example retain to memory).
   - A `tool_call` handler that returns `{block = "reason"}` blocks the call: the tool does not run and the model gets an error result with the reason. The first block wins.

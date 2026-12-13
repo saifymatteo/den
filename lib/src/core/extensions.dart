@@ -9,7 +9,8 @@ class Manifest {
   final String name;
 
   /// Host function groups the extension may use: `fs`, `fs:cwd` (fs limited
-  /// to the working directory), `env`.
+  /// to the working directory), `env`, `proc`, `http` (`den.http`,
+  /// `den.http.open`) and `http.serve` (`den.http.serve`).
   final Set<String> capabilities;
 
   Manifest(this.name, this.capabilities);
