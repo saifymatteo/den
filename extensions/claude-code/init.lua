@@ -13,6 +13,9 @@
 --    is rewritten (den's own user content, stable native system messages, cache
 --    breakpoints), forwarded to the upstream, streamed back, and parsed into
 --    den events. Auth headers pass through in memory and are never logged.
+-- 5. Tool schemas are normalised before they reach Claude Code (transcript.ts
+--    normalizeInputSchema), and the model's own signed thinking is replayed
+--    while den's assistant message still matches it (transcript.ts carrier).
 -- Settings: `den --model <name>` picks the model; DEN_CLAUDE_BIN names the
 -- `claude` executable (default: `claude` on PATH); DEN_CLAUDE_UPSTREAM the
 -- upstream (https, or http on loopback; default https://api.anthropic.com);
@@ -53,34 +56,222 @@ local child_env = {
 
 -- One system prompt file for each den process, rewritten for each request.
 -- den.env serves only after loading, so the path is set on first use.
-local prompt_file
+local prompt_file, settings_file
+local function temp_path(name)
+  return (den.env("TMPDIR") or den.env("TEMP") or den.env("TMP") or "/tmp")
+    .. (den.platform() == "windows" and "\\" or "/") .. name
+end
 local function system_prompt_file(text)
-  prompt_file = prompt_file or (den.env("TMPDIR") or den.env("TEMP") or den.env("TMP") or "/tmp")
-    .. (den.platform() == "windows" and "\\" or "/")
-    .. string.format("den-claude-%08x.txt", math.random(0, 0x7fffffff))
+  prompt_file = prompt_file or temp_path(string.format("den-claude-%08x.txt", math.random(0, 0x7fffffff)))
   den.fs.write(prompt_file, text)
   return prompt_file
 end
+local function write_settings(text)
+  settings_file = settings_file or temp_path(string.format("den-claude-%08x.json", math.random(0, 0x7fffffff)))
+  den.fs.write(settings_file, text)
+  return settings_file
+end
+
+-- Tool schemas (transcript.ts withoutNullVariant, normalizeInputSchema, prepareTools).
+local function clone(value)
+  if type(value) ~= "table" or value == json.null then return value end
+  local copy = {}
+  for k, v in pairs(value) do copy[k] = clone(v) end
+  return setmetatable(copy, getmetatable(value))
+end
+
+local function without_null_variant(schema)
+  if type(schema) ~= "table" or schema == json.null then return schema end
+  local out = {}
+  for k, v in pairs(schema) do out[k] = without_null_variant(v) end
+  setmetatable(out, getmetatable(schema))
+  if #schema > 0 then return out end
+  if type(out.type) == "table" and #out.type > 0 then
+    local remaining = {}
+    for _, t in ipairs(out.type) do
+      if t ~= "null" then remaining[#remaining + 1] = t end
+    end
+    if #remaining ~= #out.type then out.type = #remaining == 1 and remaining[1] or remaining end
+  end
+  if type(out.anyOf) == "table" and #out.anyOf > 0 then
+    local non_null = {}
+    for _, branch in ipairs(out.anyOf) do
+      if not (type(branch) == "table" and branch.type == "null") then non_null[#non_null + 1] = branch end
+    end
+    if #non_null == 1 and #non_null ~= #out.anyOf then
+      local replacement = non_null[1]
+      out.anyOf = nil
+      if type(replacement) == "table" then
+        for k, v in pairs(replacement) do out[k] = v end
+      end
+    end
+  end
+  return out
+end
+
+local function normalize_schema(schema)
+  local out = without_null_variant(type(schema) == "table" and schema or {})
+  for _, key in ipairs({ "oneOf", "allOf", "anyOf" }) do out[key] = nil end
+  if not out.type then out.type = "object" end
+  if out.type == "object" and type(out.properties) ~= "table" then out.properties = {} end
+  return out
+end
+
+-- Normalised copies of den's tools, and the same as native tools for the extra
+-- body. Refuses names that are not unique ASCII identifiers.
+local function prepare_tools(tools)
+  local seen, prepared, native = {}, {}, {}
+  for _, tool in ipairs(tools or {}) do
+    if type(tool.name) ~= "string" or not tool.name:match("^[A-Za-z0-9_%-]+$") or #tool.name > 50 or seen[tool.name] then
+      error("claude-code: Claude Code tool names must be unique ASCII identifiers of at most 50 characters"
+        .. " (" .. tostring(tool.name):sub(1, 60) .. ")", 0)
+    end
+    seen[tool.name] = true
+    local schema = normalize_schema(tool.parameters)
+    prepared[#prepared + 1] = { name = tool.name, description = tool.description, parameters = schema }
+    native[#native + 1] = { name = prefix .. tool.name, description = tool.description, input_schema = schema }
+  end
+  return prepared, native
+end
+
+-- Thinking support by model (model-catalog.ts supportsAdaptiveThinking,
+-- supportsDisabledThinking): Haiku has no adaptive thinking and accepts
+-- `disabled`; any other model is assumed adaptive and rejects `disabled`.
+local function supports_adaptive(model)
+  return not (model or ""):lower():find("haiku", 1, true)
+end
+
+-- transcript.ts buildExtraBody. den has no thinking level, so this is pi's no-reasoning branch.
+local function extra_body(model, native_tools)
+  local body = { tools = native_tools }
+  if supports_adaptive(model) then
+    body.thinking = { type = "adaptive" }
+    body.output_config = { effort = "low" }
+  else
+    body.thinking = { type = "disabled" }
+    body.context_management = json.decode('{"edits":[]}')
+  end
+  return body
+end
+
+local function native_tool_id(id)
+  return (tostring(id):gsub("[^%w_%-]", "_"):sub(1, 64))
+end
+
+local function canonical_json(value)
+  if value == json.null then return "null" end
+  if type(value) ~= "table" then return json.encode(value) end
+  if #value > 0 or next(value) == nil then
+    local parts = {}
+    for i, item in ipairs(value) do parts[i] = canonical_json(item) end
+    return "[" .. table.concat(parts, ",") .. "]"
+  end
+  local keys = {}
+  for k in pairs(value) do keys[#keys + 1] = tostring(k) end
+  table.sort(keys)
+  local parts = {}
+  for i, k in ipairs(keys) do parts[i] = json.encode(k) .. ":" .. canonical_json(value[k]) end
+  return "{" .. table.concat(parts, ",") .. "}"
+end
+
+-- Signed thinking (transcript.ts assistantProjection, replayCarrier, assistantContent).
+-- The relay's captured message is the native assistant content. It is kept as a
+-- carrier with a projection: the joined text and the tool calls, as den sees
+-- them. den's own message replays the native content only while its
+-- projection is the same; otherwise it replays den's content, without thinking.
+-- Carriers live in the extension's memory for each session, in a list for each
+-- projection; a resumed session has none, so its thinking is not replayed.
+local carriers = {}
+
+local function projection_key(blocks, tool_name)
+  local text, calls = {}, {}
+  for _, b in ipairs(blocks) do
+    if b.type == "text" then
+      text[#text + 1] = b.text or ""
+    elseif b.type == "tool_call" or b.type == "tool_use" then
+      calls[#calls + 1] = { id = b.id, name = tool_name(b.name), input = b.input or {} }
+    end
+  end
+  return canonical_json({ text = (table.concat(text):gsub("^%s+", ""):gsub("%s+$", "")), tool_calls = calls })
+end
+
+local function strip_prefix(name)
+  return name:sub(1, #prefix) == prefix and name:sub(#prefix + 1) or name
+end
+
+local function den_projection(content) return projection_key(content, function(n) return n end) end
+local function native_projection(content) return projection_key(content, strip_prefix) end
+
+-- The captured blocks as the wire carries them (transcript.ts nativeContent shapes).
+-- Blocks come from decoded templates, so their keys keep the order of the API.
+local function native_content(blocks)
+  local out = {}
+  for _, b in ipairs(blocks) do
+    local block
+    if b.type == "text" then
+      block = json.decode('{"type":"text","text":""}')
+      block.text = b.text or ""
+    elseif b.type == "thinking" then
+      block = json.decode('{"type":"thinking","thinking":"","signature":""}')
+      block.thinking, block.signature = b.thinking or "", b.signature or ""
+    elseif b.type == "redacted_thinking" then
+      block = json.decode('{"type":"redacted_thinking","data":""}')
+      block.data = b.data or ""
+    elseif b.type == "tool_use" then
+      block = json.decode('{"type":"tool_use","id":"","name":"","input":{}}')
+      block.id, block.name, block.input = b.id, b.name, b.input or {}
+    end
+    if block then out[#out + 1] = block end
+  end
+  return out
+end
+
+local function record_carrier(session, model, content)
+  local list = carriers[session]
+  if not list then
+    list = {}
+    carriers[session] = list
+  end
+  local key = native_projection(content)
+  list[key] = list[key] or {}
+  table.insert(list[key], { model = model or json.null, content = content })
+end
 
 -- den messages to stdin lines: adjacent user and tool messages merge into one
--- user line; tool names get the MCP prefix.
-local function history_lines(messages)
-  local lines = {}
+-- user line; tool names get the MCP prefix. The second result maps an assistant
+-- line to the native content of its carrier, where one matches.
+local function history_lines(messages, session, model)
+  local lines, natives = {}, {}
+  local pools, taken = carriers[session] or {}, {}
   for _, message in ipairs(messages) do
     local content = {}
+    local native
+    if message.role == "assistant" and #message.content > 0 then
+      local key = den_projection(message.content)
+      local pool = pools[key]
+      local at = (taken[key] or 0) + 1
+      if pool and pool[at] and pool[at].model == (model or json.null) then
+        taken[key] = at
+        native = pool[at].content
+      end
+    end
     for _, block in ipairs(message.content) do
       if block.type == "text" then
         content[#content + 1] = { type = "text", text = block.text }
       elseif block.type == "tool_call" then
-        content[#content + 1] = { type = "tool_use", id = block.id, name = prefix .. block.name, input = block.input or {} }
+        content[#content + 1] = { type = "tool_use", id = native_tool_id(block.id), name = prefix .. block.name, input = block.input or {} }
       elseif block.type == "tool_result" then
-        content[#content + 1] = { type = "tool_result", tool_use_id = block.id, content = block.content,
+        content[#content + 1] = { type = "tool_result", tool_use_id = native_tool_id(block.id), content = block.content,
           is_error = block.is_error or nil }
       end
     end
     local role = message.role == "assistant" and "assistant" or "user"
     local last = lines[#lines]
-    if #content == 0 then
+    if native then
+      local line = { type = role, message = { role = role, content = clone(native) } }
+      natives[line] = native
+      lines[#lines + 1] = line
+    elseif #content == 0 then
       -- An empty reply has nothing to replay.
     elseif last and role == "user" and last.type == "user" then
       for _, block in ipairs(content) do table.insert(last.message.content, block) end
@@ -88,7 +279,7 @@ local function history_lines(messages)
       lines[#lines + 1] = { type = role, message = { role = role, content = content } }
     end
   end
-  return lines
+  return lines, natives
 end
 
 -- The JSON-RPC reply of the inert MCP server to one message from Claude Code.
@@ -426,7 +617,29 @@ den.on("session_start", function(event) session_id = event.session_id or "" end)
 -- rewriteInitialRequest), the stable native system messages, and the cache
 -- breakpoints. A body that is not a Messages request goes through unchanged;
 -- a request that no longer lines up with den's history raises.
-local function rewrite_request(body, lines)
+-- Puts the native content of each carrier back into the assistant messages,
+-- matched by position (like the user messages). Claude Code may drop a signed
+-- thinking block from a stdin line; the request must still hold it.
+local function restore_assistant_content(messages, lines, natives)
+  local canonical, native = {}, {}
+  for _, line in ipairs(lines) do
+    if line.type == "assistant" then canonical[#canonical + 1] = line end
+  end
+  for _, message in ipairs(messages) do
+    if type(message) == "table" and message.role == "assistant" then native[#native + 1] = message end
+  end
+  if #native ~= #canonical then return end
+  for i, line in ipairs(canonical) do
+    if natives[line] then
+      local content = clone(natives[line])
+      local last = type(native[i].content) == "table" and native[i].content[#native[i].content]
+      if is_block(last) and last.cache_control and #content > 0 then content[#content].cache_control = last.cache_control end
+      native[i].content = content
+    end
+  end
+end
+
+local function rewrite_request(body, lines, natives)
   local ok, payload = pcall(json.decode, body)
   if not ok or type(payload) ~= "table" or type(payload.messages) ~= "table" then return body end
   local messages = payload.messages
@@ -437,6 +650,7 @@ local function rewrite_request(body, lines)
   local recorded = snapshots[session_id]
   if not recorded then snapshots[session_id] = derive_system_messages(messages) end
   restore_user_content(messages, lines)
+  restore_assistant_content(messages, lines, natives)
   if recorded then restore_system_messages(messages, recorded) end
   normalize_system_cache(payload.system)
   set_message_breakpoints(messages)
@@ -464,7 +678,7 @@ local function start_relay(upstream)
     relay.active = relay.active + 1
     local res
     local ok, err = pcall(function()
-      local rewrote, rewritten = pcall(rewrite_request, req.body, relay.lines)
+      local rewrote, rewritten = pcall(rewrite_request, req.body, relay.lines, relay.natives)
       if not rewrote then
         relay.rewrite_error = tostring(rewritten)
         req:respond({ status = 502 })
@@ -510,11 +724,11 @@ local function start_relay(upstream)
     return type(message) == "string" and message or ""
   end
   -- Arms the relay for one turn (turn-relay.ts beginTurn).
-  function relay:begin_turn(on_event, lines)
+  function relay:begin_turn(on_event, lines, natives)
     self.used, self.denied, self.error_body = false, 0, ""
     self.status, self.failure, self.rewrite_error, self.upstream_failed = nil, nil, nil, nil
     self.capture = new_capture(on_event)
-    self.lines = lines
+    self.lines, self.natives = lines, natives
   end
   function relay:close()
     pcall(self.server.close, self.server)
@@ -529,22 +743,6 @@ end
 local max_workers = 2
 local function max_age_ms()
   return tonumber(den.env("DEN_CLAUDE_CODE_MAX_AGE_MS")) or 5 * 60 * 1000
-end
-
-local function canonical_json(value)
-  if value == json.null then return "null" end
-  if type(value) ~= "table" then return json.encode(value) end
-  if #value > 0 or next(value) == nil then
-    local parts = {}
-    for i, item in ipairs(value) do parts[i] = canonical_json(item) end
-    return "[" .. table.concat(parts, ",") .. "]"
-  end
-  local keys = {}
-  for k in pairs(value) do keys[#keys + 1] = tostring(k) end
-  table.sort(keys)
-  local parts = {}
-  for i, k in ipairs(keys) do parts[i] = json.encode(k) .. ":" .. canonical_json(value[k]) end
-  return "{" .. table.concat(parts, ",") .. "}"
 end
 
 -- FNV-1a style, 64 bits, eight bytes at a time. A cache key in memory, not a security tool.
@@ -611,6 +809,7 @@ local function spawn_worker(request, upstream, fingerprint)
     "--include-partial-messages", "--tools", "", "--system-prompt-file", system_prompt_file(request.system),
     "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands", "--max-turns", "1",
     "--permission-mode", "dontAsk", "--no-session-persistence",
+    "--settings", write_settings(json.encode({ env = { CLAUDE_CODE_EXTRA_BODY = json.encode(request.extra_body) } })),
     "--mcp-config", '{"mcpServers":{"den":{"type":"sdk","name":"den"}}}' }
   if request.model then
     table.insert(args, 2, "--model")
@@ -676,15 +875,16 @@ local function acquire(session, request, upstream, fingerprint, hashes, last_use
 end
 
 -- Runs one request on a worker. Returns { tool_calls, text } for the commit.
-local function run_turn(w, request, lines, last_user, continuation, emit)
+local function run_turn(w, request, lines, natives, last_user, continuation, emit)
   local relay = w.relay
-  local stop, tool_calls, reply_text = nil, 0, ""
-  local relay_usage
+  local stop, tool_calls, reply_text, streamed_thinking = nil, 0, "", ""
+  local relay_usage, native
   w.output = false
   w.stderr = {}
   local function out(e)
     w.output = true
     if e.type == "text" then reply_text = reply_text .. e.text end
+    if e.type == "thinking" then streamed_thinking = streamed_thinking .. e.text end
     emit(e)
   end
   relay:begin_turn(function(e)
@@ -693,7 +893,7 @@ local function run_turn(w, request, lines, last_user, continuation, emit)
     elseif e.type == "content_block_delta" and e.delta.type == "thinking_delta" then
       out({ type = "thinking", text = e.delta.thinking })
     end
-  end, lines)
+  end, lines, natives)
   local proc, stderr = w.proc, w.stderr
   local function send(value) proc:write(json.encode(value) .. "\n") end
   local function fail(message)
@@ -828,6 +1028,15 @@ local function run_turn(w, request, lines, last_user, continuation, emit)
       end
       error("claude-code: incomplete upstream response (" .. detail .. ")", 0)
     end
+    -- The final message must hold what was streamed (stream.ts finish).
+    local final_text, final_thinking = "", ""
+    for _, block in ipairs(cap:content()) do
+      if block.type == "text" then final_text = final_text .. (block.text or "") end
+      if block.type == "thinking" then final_thinking = final_thinking .. (block.thinking or "") end
+    end
+    if final_text ~= reply_text or final_thinking ~= streamed_thinking then
+      error("claude-code: Claude Code final response differs from its incremental stream", 0)
+    end
     for _, block in ipairs(cap:content()) do
       if block.type == "tool_use" then
         tool_calls = tool_calls + 1
@@ -837,6 +1046,8 @@ local function run_turn(w, request, lines, last_user, continuation, emit)
     end
     stop = cap.message.stop_reason
     relay_usage = cap.message.usage
+    native = native_content(cap:content())
+    record_carrier(session_id, request.model, native)
   end
 
   if rate_limit and rate_limit.isUsingOverage and not flag_on(den.env("DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS")) then
@@ -856,13 +1067,16 @@ local function run_turn(w, request, lines, last_user, continuation, emit)
     context_window = window })
   stop = stop or (tool_calls > 0 and "tool_use" or "end_turn")
   emit({ type = "stop", reason = stop })
-  return { tool_calls = tool_calls, stop = stop, text = reply_text }
+  return { tool_calls = tool_calls, stop = stop, text = reply_text, native = native }
 end
 
 local function stream_turn(request, emit)
   check_billing()
   local upstream = upstream_url()
-  local lines = history_lines(request.messages)
+  local prepared, native_tools = prepare_tools(request.tools)
+  request.tools = prepared
+  request.extra_body = extra_body(request.model, native_tools)
+  local lines, natives = history_lines(request.messages, session_id, request.model)
   local last_user = 0
   for i, line in ipairs(lines) do
     if line.type == "user" then last_user = i end
@@ -874,15 +1088,17 @@ local function stream_turn(request, emit)
 
   for attempt = 1, 2 do
     local w, continuation, retained = acquire(session, request, upstream, fingerprint, hashes, last_user)
-    local ok, result = pcall(run_turn, w, request, lines, last_user, continuation, emit)
+    local ok, result = pcall(run_turn, w, request, lines, natives, last_user, continuation, emit)
     if ok then
       -- A reply with a tool_use is never a stable tip: Claude Code holds its
       -- inert result, den will append the real one.
       if retained and result.tool_calls == 0 and result.stop ~= "tool_use" and workers[session] == w then
         local count, h = last_user, hashes[last_user]
-        if result.text ~= "" then
-          h = digest(h, canonical_json({ type = "assistant",
-            message = { role = "assistant", content = { { type = "text", text = result.text } } } }))
+        -- The next request replays the carrier's native content, so hash that.
+        local content = result.native
+        if not content and result.text ~= "" then content = { { type = "text", text = result.text } } end
+        if content and #content > 0 then
+          h = digest(h, canonical_json({ type = "assistant", message = { role = "assistant", content = content } }))
           count = count + 1
         end
         w.seen_count, w.seen_hash, w.last_used, w.busy = count, h, den.now(), false

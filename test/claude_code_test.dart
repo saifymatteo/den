@@ -787,4 +787,150 @@ void main() {
       expect(lines(calls, all.last), hasLength(2));
     });
   });
+
+  group('fidelity', () {
+    String fx(String f) => '$_fixtures/$f';
+
+    Future<(Harness, FakeUpstream, File)> setup(
+      List<UpstreamReply> replies,
+      List<String> fixtures, {
+      List<String>? bodies,
+    }) async {
+      final h = Harness.create();
+      final up = await FakeUpstream.start(replies);
+      final calls = _fakeClaude(h, fixtures, requests: 1, bodies: bodies);
+      h.vars['DEN_CLAUDE_UPSTREAM'] = up.url;
+      return (h, up, calls);
+    }
+
+    const schemaTool = r"""
+      den.tool({ name = "probe", description = "p", run = function() return "ok" end,
+        parameters = { oneOf = { { required = { "a" } }, { required = { "b" } } },
+          properties = { a = { type = { "string", "null" } },
+            b = { anyOf = { { type = "string" }, { type = "null" } }, description = "kept" } } } })
+      den.tool({ name = "bare", description = "b", run = function() return "ok" end, parameters = {} })
+    """;
+
+    test('tool schemas reach tools/list and the extra body normalised', () async {
+      final (h, _, calls) = await setup([UpstreamReply(fixture: fx('plain.jsonl'))], ['plain.jsonl']);
+      final ext = h.extension('probe', schemaTool);
+      final (code, _, err) = await h.cli(['-e', ext, '--provider', 'claude-code', '--model', 'haiku', '-p', 'hi']);
+      expect(code, 0, reason: err);
+      final call = _calls(calls).single;
+      final replies = [
+        for (final l in call['stdin'] as List)
+          if ((l as Map)['type'] == 'control_response' && ((l['response'] as Map)['response'] as Map).isNotEmpty)
+            ((l['response'] as Map)['response'] as Map)['mcp_response'] as Map,
+      ];
+      final list = replies.map((r) => (r['result'] as Map)['tools']).whereType<List>().single;
+      final probe = list.cast<Map>().singleWhere((t) => t['name'] == 'probe')['inputSchema'] as Map;
+      expect(probe.keys, isNot(contains('oneOf')));
+      expect(probe['type'], 'object');
+      expect(probe['properties'], {
+        'a': {'type': 'string'},
+        'b': {'type': 'string', 'description': 'kept'},
+      });
+      final bare = list.cast<Map>().singleWhere((t) => t['name'] == 'bare')['inputSchema'] as Map;
+      expect(bare, {'type': 'object', 'properties': <String, Object?>{}});
+
+      // The settings file carries the extra body: native tools and the no-reasoning thinking branch.
+      final args = (call['args'] as List).cast<String>();
+      final settings = jsonDecode(File(args[args.indexOf('--settings') + 1]).readAsStringSync()) as Map;
+      final body = jsonDecode((settings['env'] as Map)['CLAUDE_CODE_EXTRA_BODY'] as String) as Map;
+      expect([
+        for (final t in body['tools'] as List) (t as Map)['name'],
+      ], containsAllInOrder(['mcp__den__probe', 'mcp__den__bare']));
+      expect(body['thinking'], {'type': 'disabled'});
+      expect(body['context_management'], {'edits': <Object?>[]});
+    });
+
+    test('a tool name that is too long or not ASCII fails before claude starts', () async {
+      for (final name in ['x' * 51, 'caf\u00e9', 'a b']) {
+        final (h, _, calls) = await setup([UpstreamReply(fixture: fx('plain.jsonl'))], ['plain.jsonl']);
+        final ext = h.extension('bad', 'den.tool({ name = "$name", description = "p", run = function() end })');
+        final (code, _, err) = await h.cli(['-e', ext, '--provider', 'claude-code', '-p', 'hi']);
+        expect(code, 1, reason: name);
+        expect(err, contains('unique ASCII identifiers of at most 50 characters'), reason: name);
+        expect(calls.existsSync(), isFalse, reason: name);
+      }
+    });
+
+    test('a final message that differs from the stream fails the turn', () async {
+      // The text deltas arrive in a block that the final message holds as thinking.
+      final h0 = Harness.create();
+      final odd = '${h0.root.path}/odd.jsonl';
+      File(odd).writeAsStringSync(
+        File(
+          '$_fixtures/plain.jsonl',
+        ).readAsStringSync().replaceFirst('"content_block":{"type":"text"', '"content_block":{"type":"thinking"'),
+      );
+      final (h, _, _) = await setup([UpstreamReply(fixture: odd)], ['plain.jsonl']);
+      final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+      expect(code, 1);
+      expect(err, contains('final response differs'));
+    });
+
+    group('signed thinking', () {
+      late String signature;
+      setUp(() {
+        signature =
+            [
+                  for (final l in File('$_fixtures/thinking.jsonl').readAsLinesSync())
+                    if (l.contains('signature_delta')) ((jsonDecode(l) as Map)['event'] as Map)['delta']['signature'],
+                ].single
+                as String;
+      });
+
+      /// Two prompts on one core; [edit] may change the log between them. Returns the 2nd upstream body.
+      Future<String> twoTurns({void Function(Core core)? edit}) async {
+        final h = Harness.create();
+        final up = await FakeUpstream.start([
+          UpstreamReply(fixture: fx('thinking.jsonl')),
+          UpstreamReply(fixture: fx('plain.jsonl')),
+        ]);
+        // An edit changes den's history, so the second prompt replays on a fresh process.
+        _fakeClaude(
+          h,
+          ['thinking.jsonl', _plainAfterZeroTurns(h, 1)],
+          requests: 1,
+          bodies: ['request.json', edit == null ? 'relay_thinking.request.json' : 'relay_thinking_edited.request.json'],
+        );
+        h.vars['DEN_CLAUDE_UPSTREAM'] = up.url;
+        final core = await Core.start(
+          CoreOptions(dataDir: h.dataDir, cwd: h.workDir, provider: 'claude-code', extensionDirs: [], env: h.env),
+        );
+        addTearDown(core.close);
+        for (final p in ['q1', 'q2']) {
+          final done = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+          core.send({'type': 'prompt', 'text': p});
+          await done;
+          if (p == 'q1') edit?.call(core);
+        }
+        expect(up.received, hasLength(2));
+        return utf8.decode(up.received[1].body);
+      }
+
+      test('the signed thinking block is replayed byte for byte', () async {
+        final body = await twoTurns();
+        expect(
+          body,
+          contains(
+            '{"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"$signature"},'
+            '{"type":"text","text":"391"}]}',
+          ),
+        );
+      });
+
+      test('an edited assistant text replays without thinking', () async {
+        final body = await twoTurns(
+          edit: (core) {
+            final reply = core.log.entries.lastWhere((e) => e['type'] == 'assistant');
+            (reply['data'] as Map)['text'] = '392';
+          },
+        );
+        expect(body, isNot(contains('thinking')));
+        expect(body, contains('{"role":"assistant","content":[{"type":"text","text":"392"}]}'));
+      });
+    });
+  });
 }
