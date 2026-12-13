@@ -15,4 +15,10 @@
 - **Derived history**: the message list the core builds from the event log and sends to the model.
 - **Meter**: the core's count of tokens against the model's context window.
 - **Compaction**: shrinking the derived history by appending a `compact` event. The event log keeps everything.
+- **Model**: the `provider/model` pair a turn uses. `/model` switches it for the next turn; the event log records each switch.
+- **Thinking level**: how much the model reasons before it replies: `off`, `minimal`, `low`, `medium`, `high` or `xhigh`. Each provider maps it to its own API.
+- **Endpoint**: an entry in `~/.den/providers.json`: a named provider reached over HTTP with one API format, such as `openai-completions`.
+- **Decision model**: a model that does not chat. It answers typed questions about JSON data with probabilities. It never shows in `/model`.
+- **Tool group**: tool calls in a row, shown in the TUI as one line that opens into one line per call.
+- **Look**: how the TUI draws the session. The default look is plain; extensions change it through look APIs such as `den.ui.status` and `den.ui.style`.
 - **Relay**: the loopback HTTP server of the `claude-code` provider. Claude Code sends its model request to it; the relay rewrites the request and forwards it upstream (ADR 0003).
