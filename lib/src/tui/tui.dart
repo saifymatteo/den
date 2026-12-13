@@ -67,14 +67,23 @@ class _DenTuiState extends State<DenTui> {
   @override
   void initState() {
     super.initState();
-    final info = component.info;
-    _status.addAll(((info['status'] as Map?) ?? {}).cast<String, String>());
+    _showSession(component.info);
+    _sub = component.messages.listen((m) => setState(() => _receive(m)));
+  }
+
+  /// Starts the transcript of the session in [info] (a `session` message):
+  /// clears the old one, then shows the header and the warnings.
+  void _showSession(Map<String, Object?> info) {
+    _blocks.clear();
+    _tools.clear();
+    _status
+      ..clear()
+      ..addAll(((info['status'] as Map?) ?? {}).cast<String, String>());
     _meter = (info['meter'] as Map?)?.cast<String, Object?>();
     _blocks.add(_Note('den · ${info['provider']} · session ${info['id']}', Colors.grey));
     for (final warning in (info['warnings'] as List?) ?? const []) {
       _blocks.add(_Note('warning: $warning', Colors.yellow));
     }
-    _sub = component.messages.listen((m) => setState(() => _receive(m)));
   }
 
   @override
@@ -87,6 +96,8 @@ class _DenTuiState extends State<DenTui> {
 
   void _receive(Map<String, Object?> m) {
     switch (m['type']) {
+      case 'session':
+        _showSession(m);
       case 'text_delta':
         if (_blocks.lastOrNull is! _Reply) _blocks.add(_Reply());
         (_blocks.last as _Reply).text.write(m['text']);

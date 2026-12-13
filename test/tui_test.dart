@@ -150,4 +150,30 @@ void main() {
       expect(tester.terminalState, containsText('idea 10'));
     });
   });
+  test('/new clears the transcript and shows the new session header', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Old reply.'},
+      ]);
+    final core = await h.core();
+    final oldId = core.log.sessionId;
+
+    await testNocterm('new session', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'old prompt');
+      final session = core.messages.firstWhere((m) => m['type'] == 'session');
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      await tester.enterText('/new');
+      await tester.sendEnter();
+      final newId = (await session)['id'];
+      await done;
+      await tester.pump();
+
+      final screen = tester.terminalState.getText();
+      expect(screen, contains('session $newId'));
+      expect(screen, isNot(contains('session $oldId')));
+      expect(screen, isNot(contains('Old reply.')));
+      expect(screen, isNot(contains('old prompt')));
+    });
+  });
 }
