@@ -42,6 +42,7 @@ Extra extensions load after the bundled ones from each `--extension <dir>`.
 | [bin/den.dart](bin/den.dart) | Entry point. Calls `runCli`. |
 | [lib/src/cli.dart](lib/src/cli.dart) | Parses flags. Starts the core, then the TUI or the headless client. |
 | [lib/src/tui/tui.dart](lib/src/tui/tui.dart) | Terminal client (Nocterm). Knows the core only through the client protocol. |
+| [lib/src/tui/picker.dart](lib/src/tui/picker.dart) | Picker: a filtered list of items `(id, label, detail)` to choose one from. `/resume` uses it. |
 | [lib/src/tui/backend.dart](lib/src/tui/backend.dart) | Nocterm stdio backend for the TUI: turns off `icrnl` so Ctrl+J differs from Enter, and restores the saved tty settings on exit. |
 | [lib/src/core/core.dart](lib/src/core/core.dart) | Agent loop, client protocol, host functions, capability gate. |
 | [lib/src/core/extensions.dart](lib/src/core/extensions.dart) | Manifests, extension sources, registry, event names. |
@@ -115,7 +116,7 @@ Bundled grants: `bash` proc; `read`, `edit`, `write` fs; `context` fs:cwd; `echo
 - The core appends and flushes each entry. It never rewrites the file.
 - `/new` closes the log and starts a new session in the same working directory: a new file, a `session_start` entry, the `session_start` hooks, then a new `session` message to the client.
 - `/resume <id>` is a core command: it closes the log, opens session `<id>`, continues on its last `model` entry, appends `session_start` (`resumed: true`) and fires the `session_start` hooks. Its `session` message also holds `transcript`: the entries of the old log, which the TUI replays. An unknown id is an `error`; the session stays.
-- The `sessions` client message asks for the sessions of the working directory. The core answers `sessions` `{sessions: [{id, label, ts}]}`, newest first, without the current session. The label is the session name, else the first prompt; a session with neither is left out.
+- The `sessions` client message asks for the sessions of the working directory. The core answers `sessions` `{sessions: [{id, label, ts}]}`, newest first, without the current session. The label is the session name, else the first prompt; a session with neither is left out. The TUI `/resume` shows them in a [Picker](lib/src/tui/picker.dart).
 - `--resume <id|path>` opens a session; `--continue` opens the newest session of the working directory. A cut line is skipped with a warning.
 - [history.dart](lib/src/core/history.dart) derives the model history: the path from the root to the last entry, with each `compact` entry in place of its range. Compactions nest.
 - The `session` client message (`Core.info`) gives a client the `cwd`, the git `branch` (null outside git), the `model`, the thinking `level` and the session `name` (null until `/name`). The core reads the branch from `.git/HEAD`, also through the `gitdir:` file of a worktree, so it needs no git binary. The TUI footer shows them.

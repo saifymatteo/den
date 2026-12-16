@@ -671,4 +671,94 @@ void main() {
       expect(tester.terminalState, isNot(containsText('old prompt')));
     });
   });
+  group('/resume', () {
+    /// Two old sessions in the work dir: "fix the footer" (thinking, text and
+    /// a tool group) and, newer, one named "named work". Returns the core of
+    /// a third, new session.
+    Future<Core> twoOldSessions(Harness h) async {
+      h
+        ..file('a.txt', 'alpha')
+        ..script([
+          {
+            'thinking': 'Let me look.',
+            'text': 'Reading.',
+            'tool_calls': [readCall('c1', 'a.txt'), readCall('c2', 'a.txt')],
+          },
+          {'text': 'Old answer.'},
+          {'text': 'New answer.'},
+        ]);
+      final first = await h.core();
+      final done = first.messages.firstWhere((m) => m['type'] == 'turn_end');
+      first.send({'type': 'prompt', 'text': 'fix the footer'});
+      await done;
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      final second = await h.core();
+      final named = second.messages.firstWhere((m) => m['type'] == 'command_end');
+      second.send({'type': 'command', 'name': 'name', 'args': 'named work'});
+      await named;
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      return h.core();
+    }
+
+    Future<void> openPicker(NoctermTester tester, Core core) async {
+      final listed = core.messages.firstWhere((m) => m['type'] == 'sessions');
+      await tester.enterText('/resume');
+      await tester.sendEnter();
+      await listed;
+      await tester.pump();
+    }
+
+    test('lists the sessions newest first; typing filters; esc closes', () async {
+      final core = await twoOldSessions(Harness.create());
+
+      await testNocterm('picker', (tester) async {
+        await pumpTui(tester, core);
+        await openPicker(tester, core);
+
+        final screen = tester.terminalState.getText();
+        expect(screen, contains('› named work'));
+        expect(screen.indexOf('named work'), lessThan(screen.indexOf('fix the footer')));
+
+        await tester.enterText('FOOT');
+        expect(tester.terminalState, containsText('› fix the footer'));
+        expect(tester.terminalState, isNot(containsText('named work')));
+
+        await tester.sendEscape();
+        expect(tester.terminalState, isNot(containsText('fix the footer')));
+        expect(tester.terminalState, containsText('prompt, or /command'));
+      });
+    });
+
+    test('enter replays the session: text, thinking and tool groups; the next prompt appends to it', () async {
+      final h = Harness.create();
+      final core = await twoOldSessions(h);
+      final logs = Directory('${h.dataDir}/sessions').listSync().whereType<File>().toList()
+        ..sort((a, b) => a.path.compareTo(b.path));
+      final oldLog = logs.first;
+
+      await testNocterm('replay', (tester) async {
+        await pumpTui(tester, core);
+        await openPicker(tester, core);
+        await tester.sendArrowDown();
+        final session = core.messages.firstWhere((m) => m['type'] == 'session');
+        await tester.sendEnter();
+        await session;
+        await tester.pump();
+
+        final screen = tester.terminalState.getText();
+        expect(screen, contains('> fix the footer'));
+        expect(screen, contains('✻ thinking'));
+        expect(screen, contains('Let me look.'));
+        expect(screen, contains('Reading.'));
+        expect(screen, contains('Ran 2 tools'));
+        expect(screen, contains('Old answer.'));
+        await ctrlO(tester);
+        expect(tester.terminalState, containsText('alpha'));
+
+        await submit(tester, core, 'go on');
+        expect(tester.terminalState, containsText('New answer.'));
+        expect(oldLog.readAsStringSync(), contains('"text":"go on"'));
+      });
+    });
+  });
 }
