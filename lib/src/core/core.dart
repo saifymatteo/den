@@ -57,12 +57,13 @@ class CoreOptions {
 /// protocol. Clients send messages with [send] and read [messages].
 ///
 /// Client to core: `{type: prompt, text}`, `{type: command, name, args}`
-/// (`/compact` is a core command; extensions add others with `den.command`),
-/// `{type: cancel}` (stops the running turn and kills its processes),
+/// (`/compact`, `/new` and `/name` are core commands; extensions add others with
+/// `den.command`), `{type: cancel}` (stops the running turn and kills its processes),
 /// `{type: level, level}` (sets the thinking level from the next provider call).
-/// Core to client: `session` {id, log, provider, model, level, cwd, branch,
-/// status, meter, warnings} (model and branch can be null),
+/// Core to client: `session` {id, log, provider, model, level, name, cwd, branch,
+/// status, meter, warnings} (model, name and branch can be null; also after `/new`),
 /// `model` {provider, model, level} after a change of the thinking level,
+/// `name` {name} after `/name`,
 /// `status` {id, text} (text null removes the item), `text_delta` {text},
 /// `thinking_delta` {text},
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
@@ -72,7 +73,10 @@ class CoreOptions {
 /// `error` {message}.
 class Core {
   final CoreOptions options;
-  final EventLog log;
+
+  /// The log of the current session. `/new` replaces it.
+  EventLog get log => _log;
+  EventLog _log;
   final Registry registry;
   final Provider provider;
   final _out = StreamController<Map<String, Object?>>.broadcast();
@@ -93,7 +97,7 @@ class Core {
   /// Collects the events of the provider call that is running.
   void Function(Map<String, Object?> event)? _emit;
 
-  Core._(this.options, this.log, this.registry, this.provider, this._procs, this._http);
+  Core._(this.options, this._log, this.registry, this.provider, this._procs, this._http);
 
   /// Loads the bundled and extra extensions, selects the provider and opens a
   /// session, or continues [CoreOptions.resume]. Throws [StateError] when the
@@ -148,19 +152,31 @@ class Core {
       registry.close();
       rethrow;
     }
-    core.log.append(EntryType.sessionStart, {
-      'cwd': options.cwd,
-      'provider': core.provider.name,
-      if (options.resume != null) 'resumed': true,
-    });
-    await core._fire('session_start', {
-      'session_id': core.log.sessionId,
-      'cwd': options.cwd,
-      'resumed': options.resume != null,
-      // The derived history of a resumed session; empty for a new one.
-      'history': options.resume != null ? deriveHistory(core.log.entries) : <Object?>[],
-    });
+    await core._startSession(resumed: options.resume != null);
     return core;
+  }
+
+  /// Appends the `session_start` entry and fires the `session_start` hooks.
+  Future<void> _startSession({required bool resumed}) async {
+    log.append(EntryType.sessionStart, {'cwd': options.cwd, 'provider': provider.name, if (resumed) 'resumed': true});
+    await _fire('session_start', {
+      'session_id': log.sessionId,
+      'cwd': options.cwd,
+      'resumed': resumed,
+      // The derived history of a resumed session; empty for a new one.
+      'history': resumed ? deriveHistory(log.entries) : <Object?>[],
+    });
+  }
+
+  /// `/new`: closes the current log and starts a new session in the same
+  /// working directory. Sends a new `session` message.
+  Future<void> _newSession() async {
+    // `stop` work of the old session finishes first, so it cannot reach the new log.
+    await Future.wait(List.of(_stops));
+    _log.close();
+    _log = EventLog.create(options.dataDir);
+    await _startSession(resumed: false);
+    _out.add(info);
   }
 
   /// Core-to-client messages. Subscribe before sending a prompt.
@@ -199,6 +215,7 @@ class Core {
     'provider': provider.name,
     'model': _model,
     'level': _level,
+    'name': log.name,
     'cwd': Directory(options.cwd).absolute.path,
     'branch': gitBranch(options.cwd),
     'status': Map.of(_status),
@@ -260,6 +277,10 @@ class Core {
     try {
       if (name == 'compact') {
         if (!await _compact()) _error('/compact: nothing to compact');
+      } else if (name == 'new') {
+        await _newSession();
+      } else if (name == 'name') {
+        _name(args.trim());
       } else {
         final handler = registry.commands[name];
         if (handler == null) {
@@ -273,6 +294,13 @@ class Core {
       _error('/$name: $e');
     }
     _out.add({'type': 'command_end', 'name': name, 'text': text});
+  }
+
+  /// Names the session: appends a `name` entry and tells clients.
+  void _name(String text) {
+    if (text.isEmpty) return _error('/name: give a name, as in /name fix the footer');
+    log.append(EntryType.name, {'name': text});
+    _out.add({'type': 'name', 'name': text});
   }
 
   /// Compacts when the meter reaches [compactThreshold] of the context window.

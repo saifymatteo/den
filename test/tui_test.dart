@@ -21,10 +21,44 @@ Future<void> submit(NoctermTester tester, Core core, String text) async {
 Future<void> pumpTui(NoctermTester tester, Core core) =>
     tester.pumpComponent(DenTui(messages: core.messages, send: core.send, info: core.info));
 
+/// A call to the `read` tool of [path], with id [id].
+Map<String, Object?> readCall(String id, String path) => {
+  'id': id,
+  'name': 'read',
+  'input': {'path': path},
+};
+
+Future<void> ctrlO(NoctermTester tester) =>
+    tester.sendKeyEvent(KeyboardEvent(logicalKey: LogicalKey.keyO, modifiers: const ModifierKeys(ctrl: true)));
+
 const reply =
     '## Plan\n\nThis is **bold** and *italic*. See [docs](https://example.com).\n\n- first\n- second\n\n```dart\nprint(42);\n```\n';
 
 void main() {
+  test('consecutive tool calls show as one closed group line', () async {
+    final h = Harness.create()
+      ..file('a.txt', 'alpha')
+      ..script([
+        {
+          'tool_calls': [readCall('c1', 'a.txt'), readCall('c2', 'a.txt')],
+        },
+        {
+          'tool_calls': [readCall('c3', 'a.txt')],
+        },
+        {'text': 'Done.'},
+      ]);
+    final core = await h.core();
+
+    await testNocterm('group', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'read them');
+
+      expect(tester.terminalState, containsText('Ran 3 tools'));
+      expect(tester.terminalState, isNot(containsText('read {"path"')));
+      expect(tester.terminalState, isNot(containsText('alpha')));
+      expect(tester.terminalState, containsText('Done.'));
+    });
+  });
   test('the input sits between two rules, above a 2-line footer', () async {
     final h = Harness.create();
     Directory('${h.workDir}/.git').createSync();
@@ -67,6 +101,48 @@ void main() {
       await tester.pumpComponent(DenTui(messages: core.messages, send: core.send, info: info));
 
       expect(tester.terminalState, containsText(r'C:\Users\me\den (main)'));
+    });
+  });
+  test('a new session message updates the footer', () async {
+    final core = await Harness.create().core();
+    final messages = StreamController<Map<String, Object?>>.broadcast();
+
+    await testNocterm('footer', (tester) async {
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: core.send, info: core.info));
+      messages.add({...core.info, 'cwd': '/new/place', 'branch': 'feature', 'model': 'other-model'});
+      await Future<void>.delayed(Duration.zero);
+      await tester.pump();
+
+      expect(tester.terminalState, containsText('/new/place (feature)'));
+      expect(tester.terminalState, containsText('other-model'));
+    });
+  });
+  test('/name shows the session name in the footer', () async {
+    final core = await Harness.create().core();
+
+    await testNocterm('name', (tester) async {
+      await pumpTui(tester, core);
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      await tester.enterText('/name fix the footer');
+      await tester.sendEnter();
+      await done;
+      await tester.pump();
+
+      expect(tester.terminalState, containsText('${core.info['cwd']} • fix the footer'));
+    });
+  });
+  test('a resumed named session shows its name in the footer', () async {
+    final h = Harness.create();
+    final first = await h.core();
+    final done = first.messages.firstWhere((m) => m['type'] == 'command_end');
+    first.send({'type': 'command', 'name': 'name', 'args': 'old work'});
+    await done;
+    final core = await h.core(resume: first.log.sessionId);
+
+    await testNocterm('resume name', (tester) async {
+      await pumpTui(tester, core);
+
+      expect(tester.terminalState, containsText('• old work'));
     });
   });
   test('Shift+Tab cycles the thinking level and the footer shows it', () async {
@@ -168,39 +244,116 @@ void main() {
       expect(tester.terminalState, containsText('Hello from echo.'));
     });
   });
-  test('a tool call and its result show as one block; a long result is cut until ctrl+o', () async {
+  test('a failed call shows its line and first error line in a closed group', () async {
     final h = Harness.create()
-      ..file('long.txt', [for (var i = 1; i <= 10; i++) 'row $i'].join('\n'))
+      ..file('a.txt', 'alpha')
       ..script([
         {
-          'text': 'Reading.',
           'tool_calls': [
-            {
-              'id': 'c1',
-              'name': 'read',
-              'input': {'path': 'long.txt'},
-            },
+            readCall('c1', 'a.txt'),
+            {'id': 'c2', 'name': 'nope', 'input': <String, Object?>{}},
           ],
         },
         {'text': 'Done.'},
       ]);
     final core = await h.core();
 
-    await testNocterm('tool block', (tester) async {
+    await testNocterm('failed call', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'read them');
+
+      expect(tester.terminalState, containsText('Ran 2 tools'));
+      final call = tester.terminalState.findText('nope {}').single;
+      expect(tester.terminalState.findText('unknown tool "nope"').single.y, call.y + 1);
+      expect(tester.terminalState, isNot(containsText('read {"path"')));
+    });
+  });
+  test('a click on the group line opens its calls; a click on a call line opens its output', () async {
+    final h = Harness.create()
+      ..file('a.txt', 'alpha')
+      ..script([
+        {
+          'tool_calls': [readCall('c1', 'a.txt'), readCall('c2', 'a.txt')],
+        },
+        {'text': 'Done.'},
+      ]);
+    final core = await h.core();
+
+    await testNocterm('click', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'read them');
+
+      final group = tester.terminalState.findText('Ran 2 tools').single;
+      await tester.tap(group.x, group.y);
+      expect(tester.terminalState.findText('read {"path":"a.txt"}'), hasLength(2));
+      expect(tester.terminalState, isNot(containsText('alpha')));
+
+      final call = tester.terminalState.findText('read {"path"').first;
+      await tester.tap(call.x, call.y);
+      expect(tester.terminalState.findText('alpha'), hasLength(1));
+      await tester.tap(call.x, call.y);
+      expect(tester.terminalState, isNot(containsText('alpha')));
+
+      await tester.tap(group.x, group.y);
+      expect(tester.terminalState, isNot(containsText('read {"path"')));
+    });
+  });
+  test('text between tool calls starts a new group', () async {
+    final h = Harness.create()
+      ..file('a.txt', 'alpha')
+      ..script([
+        {
+          'tool_calls': [readCall('c1', 'a.txt'), readCall('c2', 'a.txt')],
+        },
+        {
+          'text': 'Now the third.',
+          'tool_calls': [readCall('c3', 'a.txt')],
+        },
+        {'text': 'Done.'},
+      ]);
+    final core = await h.core();
+
+    await testNocterm('two groups', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'read them');
+
+      final first = tester.terminalState.findText('Ran 2 tools').single;
+      final text = tester.terminalState.findText('Now the third.').single;
+      final second = tester.terminalState.findText('Ran 1 tool').single;
+      expect(first.y, lessThan(text.y));
+      expect(text.y, lessThan(second.y));
+    });
+  });
+  test('ctrl+o opens every group and the full output of every call; again closes them', () async {
+    final h = Harness.create()
+      ..file('long.txt', [for (var i = 1; i <= 5; i++) 'row $i'].join('\n'))
+      ..script([
+        {
+          'tool_calls': [readCall('c1', 'long.txt')],
+        },
+        {
+          'text': 'Reading.',
+          'tool_calls': [readCall('c2', 'long.txt')],
+        },
+        {'text': 'Done.'},
+      ]);
+    final core = await h.core();
+
+    await testNocterm('ctrl+o', (tester) async {
       await pumpTui(tester, core);
       await submit(tester, core, 'read it');
+      expect(tester.terminalState, isNot(containsText('row 1')));
 
-      final screen = tester.terminalState.getText();
-      expect(screen, contains('read {"path":"long.txt"}'));
-      expect(screen, contains('row 1'));
-      expect(screen, isNot(contains('row 10')));
-      expect(screen, contains('more lines'));
-      // The result sits right under its call.
-      final call = tester.terminalState.findText('read {"path"').single;
+      await ctrlO(tester);
+      expect(tester.terminalState.findText('read {"path":"long.txt"}'), hasLength(2));
+      expect(tester.terminalState.findText('row 5'), hasLength(2));
+      // The output sits right under its call.
+      final call = tester.terminalState.findText('read {"path"').first;
       expect(tester.terminalState.findText('row 1').first.y, call.y + 1);
 
-      await tester.sendKeyEvent(KeyboardEvent(logicalKey: LogicalKey.keyO, modifiers: const ModifierKeys(ctrl: true)));
-      expect(tester.terminalState, containsText('row 10'));
+      await ctrlO(tester);
+      expect(tester.terminalState, isNot(containsText('read {"path"')));
+      expect(tester.terminalState, isNot(containsText('row 1')));
       expect(tester.terminalState, containsText('Done.'));
     });
   });
@@ -248,6 +401,7 @@ void main() {
     await testNocterm('markdown', (tester) async {
       await pumpTui(tester, core);
       await submit(tester, core, 'read it');
+      await ctrlO(tester);
 
       final screen = tester.terminalState.getText();
       final heading = tester.terminalState.findText('Plan').single;
@@ -299,5 +453,82 @@ void main() {
     final parts = [for (var i = 0; i < reply.length; i += 7) reply.substring(i, (i + 7).clamp(0, reply.length))];
     expect(await render(parts), whole);
     expect(whole, contains('print(42)'));
+  });
+  test('/new clears the transcript and shows the new session header', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Old reply.'},
+      ]);
+    final core = await h.core();
+    final oldId = core.log.sessionId;
+
+    await testNocterm('new session', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'old prompt');
+      final session = core.messages.firstWhere((m) => m['type'] == 'session');
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      await tester.enterText('/new');
+      await tester.sendEnter();
+      final newId = (await session)['id'];
+      await done;
+      await tester.pump();
+
+      final screen = tester.terminalState.getText();
+      expect(screen, contains('session $newId'));
+      expect(screen, isNot(contains('session $oldId')));
+      expect(screen, isNot(contains('Old reply.')));
+      expect(screen, isNot(contains('old prompt')));
+    });
+  });
+  test('/new clears the session name in the footer', () async {
+    final core = await Harness.create().core();
+
+    await testNocterm('new name', (tester) async {
+      await pumpTui(tester, core);
+      final named = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      await tester.enterText('/name old work');
+      await tester.sendEnter();
+      await named;
+      await tester.pump();
+      expect(tester.terminalState, containsText('• old work'));
+
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      await tester.enterText('/new');
+      await tester.sendEnter();
+      await done;
+      await tester.pump();
+
+      expect(tester.terminalState, isNot(containsText('old work')));
+    });
+  });
+  test('/new drops the old tool groups and closes the new ones', () async {
+    final h = Harness.create()
+      ..file('a.txt', 'alpha')
+      ..script([
+        {
+          'tool_calls': [readCall('c1', 'a.txt'), readCall('c2', 'a.txt')],
+        },
+        {'text': 'Done.'},
+      ]);
+    final core = await h.core();
+
+    await testNocterm('new groups', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'old prompt');
+      await ctrlO(tester);
+      expect(tester.terminalState, containsText('alpha'));
+
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      await tester.enterText('/new');
+      await tester.sendEnter();
+      await done;
+      await tester.pump();
+      // The echo script starts again in the new session.
+      await submit(tester, core, 'new prompt');
+
+      expect(tester.terminalState.findText('Ran 2 tools'), hasLength(1));
+      expect(tester.terminalState, isNot(containsText('alpha')));
+      expect(tester.terminalState, isNot(containsText('old prompt')));
+    });
   });
 }
