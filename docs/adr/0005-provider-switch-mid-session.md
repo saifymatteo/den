@@ -1,6 +1,6 @@
 # 0005: Switch the provider in the middle of a session
 
-Status: proposed (2026-12-13, milestone 2 grilling)
+Status: accepted (2026-12-16, #52; proposed 2026-12-13, milestone 2 grilling)
 
 ## Context
 
