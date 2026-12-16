@@ -786,6 +786,57 @@ void main() {
       expect(pids(calls), hasLength(2));
     });
 
+    test('a changed thinking level starts a fresh process', () async {
+      final h = Harness.create();
+      final calls = _fakeClaude(h, ['plain.jsonl', _plainAfterZeroTurns(h, 1)]);
+      final core = await start(h);
+      await ask(core, 'one');
+      core.send({'type': 'level', 'level': 'high'});
+      await ask(core, 'two');
+
+      expect(pids(calls), hasLength(2));
+    });
+
+    test('each thinking level maps to its extra body; medium keeps the no-reasoning body', () async {
+      Map<String, Object?> body(String effort, {bool shown = true}) => {
+        'thinking': {'type': 'adaptive', 'display': ?(shown ? 'summarized' : null)},
+        'output_config': {'effort': effort},
+      };
+      final today = body('low', shown: false);
+      final disabled = {
+        'thinking': {'type': 'disabled'},
+        'context_management': {'edits': <Object?>[]},
+      };
+      final expected = <String?, Map<String, Map<String, Object?>>>{
+        null: {
+          'off': today,
+          'minimal': body('low'),
+          'low': body('low'),
+          'medium': today,
+          'high': body('high'),
+          'xhigh': body('xhigh'),
+        },
+        'haiku': {
+          for (final level in ['off', 'minimal', 'low', 'medium', 'high', 'xhigh']) level: disabled,
+        },
+      };
+      for (final MapEntry(key: model, value: levels) in expected.entries) {
+        for (final MapEntry(key: level, value: want) in levels.entries) {
+          final h = Harness.create();
+          final calls = _fakeClaude(h, ['plain.jsonl']);
+          final core = await start(h, model: model);
+          if (level != 'medium') core.send({'type': 'level', 'level': level});
+          await ask(core, 'hi');
+
+          final spawn = File(calls.path.replaceFirst('.calls.jsonl', '.spawn.${pids(calls).single}.json'));
+          final argv = ((jsonDecode(spawn.readAsStringSync()) as Map)['args'] as List).cast<String>();
+          final settings = jsonDecode(File(argv[argv.indexOf('--settings') + 1]).readAsStringSync()) as Map;
+          final extra = jsonDecode((settings['env'] as Map)['CLAUDE_CODE_EXTRA_BODY'] as String) as Map;
+          expect(extra..remove('tools'), want, reason: '$model $level');
+        }
+      }
+    });
+
     test('a worker older than the limit is replaced', () async {
       final h = Harness.create();
       final calls = _fakeClaude(h, ['plain.jsonl', _plainAfterZeroTurns(h, 1)]);

@@ -145,10 +145,19 @@ local function supports_adaptive(model)
   return not (model or ""):lower():find("haiku", 1, true)
 end
 
--- transcript.ts buildExtraBody. den has no thinking level, so this is pi's no-reasoning branch.
-local function extra_body(model, native_tools)
+-- Thinking level to effort (transcript.ts buildExtraBody). `off` and `medium`
+-- (the default) take pi's no-reasoning branch, the body before levels existed.
+local efforts = { minimal = "low", low = "low", high = "high", xhigh = "xhigh" }
+
+-- transcript.ts buildExtraBody. A model without adaptive thinking (Haiku) keeps
+-- thinking disabled at every level: it accepts no effort.
+local function extra_body(model, native_tools, level)
   local body = { tools = native_tools }
-  if supports_adaptive(model) then
+  local effort = efforts[level]
+  if effort and supports_adaptive(model) then
+    body.thinking = { type = "adaptive", display = "summarized" }
+    body.output_config = { effort = effort }
+  elseif supports_adaptive(model) then
     body.thinking = { type = "adaptive" }
     body.output_config = { effort = "low" }
   else
@@ -1171,6 +1180,8 @@ local function launch_fingerprint(request, upstream)
   local env = child_environment()
   return digest(digest_seed, canonical_json({ bin = bin, cwd = den.cwd(), env = env, model = request.model or json.null,
     system = request.system or "", tools = request.tools or {}, extra_body = den.env("CLAUDE_CODE_EXTRA_BODY") or "",
+    -- The thinking settings live in the launch's --settings file, so a level change needs a new process.
+    thinking = request.extra_body.thinking, output_config = request.extra_body.output_config or json.null,
     upstream = upstream }))
 end
 
@@ -1421,10 +1432,10 @@ local function stream_turn(request, emit)
   local plan = native_plan(session_id, request, prepared, native_tools, assistants)
   if plan then
     request.system, request.tools = plan.system, plan.tools
-    request.extra_body = extra_body(request.model, plan.native_tools)
+    request.extra_body = extra_body(request.model, plan.native_tools, request.level)
   else
     request.tools = prepared
-    request.extra_body = extra_body(request.model, native_tools)
+    request.extra_body = extra_body(request.model, native_tools, request.level)
   end
   local last_user = 0
   for i, line in ipairs(lines) do
