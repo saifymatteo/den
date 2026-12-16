@@ -45,7 +45,7 @@ void main() {
   test('a level change also fires the model event', () async {
     final h = Harness.create();
     final core = await h.core(provider: 'first', extensions: [h.extension('two', _providers)]);
-    final seen = core.messages.firstWhere((m) => m['type'] == 'status');
+    final seen = core.messages.firstWhere((m) => m['type'] == 'status' && m['id'] == 'seen');
 
     core.send({'type': 'level', 'level': 'high'});
 

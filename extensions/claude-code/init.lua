@@ -1222,6 +1222,31 @@ local function acquire(session, request, upstream, fingerprint, hashes, last_use
   return w, false, retain
 end
 
+-- The Claude usage footer item: shown while claude-code is the current provider.
+local usage_text
+local function show_usage(text) den.ui.status("claude-usage", text, { position = "right" }) end
+
+-- "5h 45% · 7d 90%" from the unifiedWindows of a rate_limit_event, or nil.
+local function format_usage(info)
+  local windows = info and info.unifiedWindows
+  if type(windows) ~= "table" then return nil end
+  local parts = {}
+  for _, w in ipairs({ { "five_hour", "5h" }, { "seven_day", "7d" } }) do
+    local u = type(windows[w[1]]) == "table" and windows[w[1]].utilization
+    if type(u) == "number" then parts[#parts + 1] = string.format("%s %d%%", w[2], math.floor(u * 100 + 0.5)) end
+  end
+  return #parts > 0 and table.concat(parts, " · ") or nil
+end
+
+-- Another provider hides the item; a switch back shows the last usage again.
+den.on("model", function(e)
+  if e.provider ~= "claude-code" then
+    show_usage(nil)
+  elseif usage_text then
+    show_usage(usage_text)
+  end
+end)
+
 -- Runs one request on a worker. Returns { tool_calls, text } for the commit.
 local function run_turn(w, request, lines, natives, last_user, continuation, emit, plan)
   local relay = w.relay
@@ -1396,6 +1421,12 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
     relay_usage = cap.message.usage
     native = native_content(cap:content())
     record_carrier(session_id, request.model, native)
+  end
+
+  local usage_now = format_usage(rate_limit)
+  if usage_now then
+    usage_text = usage_now
+    show_usage(usage_now)
   end
 
   if rate_limit and rate_limit.isUsingOverage and not flag_on(den.env("DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS")) then
