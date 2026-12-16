@@ -1110,6 +1110,12 @@ local function discover_models(path, env)
   return models
 end
 
+-- model-catalog.ts:113: the description names a 1M window, else 200k.
+local function model_window(m)
+  local big = m.description:lower():find("%f[%w]1m context%f[%W]") or m.value:match("%[1m%]$")
+  return big and 1000000 or 200000
+end
+
 den.command("claude-code-models", function()
   local path = claude_path()
   if not path then return INSTALL_HINT end
@@ -1117,13 +1123,21 @@ den.command("claude-code-models", function()
   if not ok then return tostring(models) end
   local rows = {}
   for _, m in ipairs(models) do
-    -- model-catalog.ts:113: the description names a 1M window, else 200k.
-    local big = m.description:lower():find("%f[%w]1m context%f[%W]") or m.value:match("%[1m%]$")
-    local window = big and 1000000 or 200000
-    rows[#rows + 1] = m.value .. "  " .. m.displayName .. "  " .. window .. " tokens"
+    rows[#rows + 1] = m.value .. "  " .. m.displayName .. "  " .. model_window(m) .. " tokens"
   end
   return table.concat(rows, "\n")
 end)
+
+-- The model list of the provider (`/model`): the selectable models of Claude Code.
+local function list_models()
+  local path = claude_path()
+  if not path then error(INSTALL_HINT, 0) end
+  local list = {}
+  for _, m in ipairs(discover_models(path, child_environment())) do
+    list[#list + 1] = { id = m.value, name = m.displayName, context_window = model_window(m) }
+  end
+  return list
+end
 
 local workers = {} -- session id -> idle or busy worker
 
@@ -1510,6 +1524,7 @@ end
 den.provider({
   name = "claude-code",
   context_window = 200000,
+  models = list_models,
   stream = function(request, emit)
     stream_turn(request, emit)
   end,

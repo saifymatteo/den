@@ -1336,6 +1336,28 @@ void main() {
       ]);
     });
 
+    test('the provider lists the models of the initialize response, with their windows', () async {
+      final h = Harness.create();
+      _fakeClaude(
+        h,
+        ['plain.jsonl'],
+        extra: {
+          'models': [
+            {'value': 'default', 'displayName': 'Default (recommended)', 'description': 'Opus with 1M context'},
+            {'value': 'haiku', 'displayName': 'Haiku', 'description': 'Fastest'},
+          ],
+        },
+      );
+      final core = await h.core(provider: 'claude-code');
+      final reply = core.messages.firstWhere((m) => m['type'] == 'models');
+      core.send({'type': 'models'});
+      final models = (await reply)['models'] as List;
+      expect(models.where((m) => (m as Map)['provider'] == 'claude-code'), [
+        {'provider': 'claude-code', 'model': 'default', 'name': 'Default (recommended)', 'context_window': 1000000},
+        {'provider': 'claude-code', 'model': 'haiku', 'name': 'Haiku', 'context_window': 200000},
+      ]);
+    });
+
     test('DEN_CLAUDE_CONFIG_DIR becomes CLAUDE_CONFIG_DIR for the child', () async {
       final h = Harness.create();
       final calls = _fakeClaude(

@@ -236,7 +236,9 @@ function den.tool(spec)
     parameters = spec.parameters, handler = handler(run) })
 end
 
---- Registers a provider: {name, context_window, stream = function(request, emit)}.
+--- Registers a provider: {name, context_window, stream = function(request, emit), models = function()}.
+--- `models` (optional) returns the models a user can pick: {{id, name, context_window}, ...}; name and
+--- context_window are optional. A provider without it shows once, with its default model.
 --- request = {system, messages, tools, purpose, model}; purpose is "turn", or "compact" for a summary
 --- request; model is the `--model` choice or nil.
 --- `emit` sends one event: {type = "text"|"thinking"|"tool_call"|"usage"|"stop", ...}. A usage event
@@ -247,7 +249,7 @@ function den.provider(spec)
     return stream(request, function(event) host("emit", event) end)
   end
   host("register", { kind = "provider", name = spec.name, context_window = spec.context_window,
-    handler = handler(run) })
+    handler = handler(run), models = spec.models and handler(spec.models) or nil })
 end
 
 --- Registers an event handler for session_start, before_turn, tool_call, tool_result, compact, stop or model.
