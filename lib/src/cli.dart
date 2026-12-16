@@ -7,6 +7,7 @@ import 'core/core.dart';
 import 'core/event_log.dart';
 import 'core/extensions.dart' show coreCommands;
 import 'tui/backend.dart';
+import 'tui/prompt_history.dart';
 import 'tui/tui.dart';
 
 final _parser = ArgParser()
@@ -73,12 +74,12 @@ Future<int> runCli(List<String> args, {Map<String, String>? env, StringSink? out
     err.writeln('den: $e');
     return 1;
   }
-  if (prompt == null) return _tui(core);
+  if (prompt == null) return _tui(core, PromptHistory.open(dataDir, cwd));
   return _headless(core, prompt, out, err, showMeter: opts.flag('meter'));
 }
 
 /// Terminal client: runs [DenTui] until the user quits, then closes [core].
-Future<int> _tui(Core core) async {
+Future<int> _tui(Core core, PromptHistory history) async {
   Future<void>? closing;
   Future<void> close() => closing ??= core.close();
   // shutdownApp exits the process, so the core closes before it.
@@ -86,7 +87,7 @@ Future<int> _tui(Core core) async {
   // SIGTERM exits at once; Windows has no SIGTERM watch.
   final term = Platform.isWindows ? null : ProcessSignal.sigterm.watch().listen((_) => quit());
   await runApp(
-    DenTui(messages: core.messages, send: core.send, info: core.info, onQuit: quit),
+    DenTui(messages: core.messages, send: core.send, info: core.info, onQuit: quit, history: history),
     enableHotReload: false,
     backend: DenBackend(),
   );

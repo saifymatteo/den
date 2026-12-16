@@ -20,8 +20,12 @@ Future<void> submit(NoctermTester tester, Core core, String text) async {
 
 KeyboardEvent ctrl(LogicalKey key) => KeyboardEvent(logicalKey: key, modifiers: const ModifierKeys(ctrl: true));
 
-Future<void> pumpTui(NoctermTester tester, Core core) =>
-    tester.pumpComponent(DenTui(messages: core.messages, send: core.send, info: core.info));
+Future<void> pumpTui(NoctermTester tester, Core core, {PromptHistory? history}) =>
+    tester.pumpComponent(DenTui(messages: core.messages, send: core.send, info: core.info, history: history));
+
+/// The text of the input line (the line after the last `> ` prompt sign).
+String inputLine(NoctermTester tester) =>
+    tester.terminalState.getText().split('\n').lastWhere((l) => l.startsWith(RegExp('[>…] '))).substring(2).trim();
 
 /// A call to the `read` tool of [path], with id [id].
 Map<String, Object?> readCall(String id, String path) => {
@@ -799,6 +803,101 @@ void main() {
       expect(lines.last, startsWith('0 / 500 tokens'));
       expect(tester.terminalState, containsText('prompt, or /command'));
       expect(core.info['provider'], 'beta');
+    });
+  });
+
+  group('prompt history', () {
+    test('up shows earlier prompts, down goes back to later ones and the draft', () async {
+      final h = Harness.create()
+        ..script([
+          {'text': 'One.'},
+          {'text': 'Two.'},
+        ]);
+      final core = await h.core();
+
+      await testNocterm('history', (tester) async {
+        await pumpTui(tester, core);
+        await submit(tester, core, 'first prompt');
+        await submit(tester, core, 'second prompt');
+        await tester.enterText('draft');
+
+        await tester.sendArrowUp();
+        expect(inputLine(tester), 'second prompt');
+        await tester.sendArrowUp();
+        expect(inputLine(tester), 'first prompt');
+        await tester.sendArrowUp();
+        expect(inputLine(tester), 'first prompt', reason: 'the oldest prompt stays');
+        await tester.sendArrowDown();
+        expect(inputLine(tester), 'second prompt');
+        await tester.sendArrowDown();
+        expect(inputLine(tester), 'draft');
+      });
+    });
+    test('up on a lower line of the input moves the cursor; up on the top line shows the earlier prompt', () async {
+      final h = Harness.create()
+        ..script([
+          {'text': 'One.'},
+        ]);
+      final core = await h.core();
+      final sent = <Map<String, Object?>>[];
+
+      await testNocterm('history lines', (tester) async {
+        await tester.pumpComponent(
+          DenTui(
+            messages: core.messages,
+            send: (m) {
+              sent.add(m);
+              core.send(m);
+            },
+            info: core.info,
+          ),
+        );
+        await submit(tester, core, 'old prompt');
+        await tester.enterText('top');
+        await tester.sendKeyEvent(ctrl(LogicalKey.keyJ));
+        await tester.enterText('middle');
+        await tester.sendKeyEvent(ctrl(LogicalKey.keyJ));
+        await tester.enterText('bottom');
+
+        await tester.sendArrowUp();
+        await tester.sendArrowUp();
+        expect(tester.terminalState, containsText('middle'), reason: 'up moved the cursor, not the history');
+        await tester.enterText('X');
+        await tester.sendArrowDown();
+        await tester.sendArrowDown();
+        expect(tester.terminalState, containsText('bottom'), reason: 'down moved the cursor, not the history');
+        await tester.sendArrowUp();
+        await tester.sendArrowUp();
+        await tester.sendArrowUp();
+        expect(tester.terminalState, containsText('old prompt'));
+        expect(tester.terminalState, isNot(containsText('middle')));
+        await tester.sendArrowDown();
+        await submit(tester, core, '');
+        expect(sent.last, {'type': 'prompt', 'text': 'topX\nmiddle\nbottom'});
+      });
+    });
+    test('the history survives a restart in the same directory and is separate per directory', () async {
+      final h = Harness.create()
+        ..script([
+          {'text': 'One.'},
+        ]);
+      final other = Directory('${h.root.path}/other')..createSync();
+      final core = await h.core();
+
+      await testNocterm('before restart', (tester) async {
+        await pumpTui(tester, core, history: PromptHistory.open(h.dataDir, h.workDir));
+        await submit(tester, core, 'remember me');
+      });
+      await testNocterm('after restart', (tester) async {
+        await pumpTui(tester, await h.core(), history: PromptHistory.open(h.dataDir, h.workDir));
+        await tester.sendArrowUp();
+        expect(inputLine(tester), 'remember me');
+      });
+      await testNocterm('other directory', (tester) async {
+        await pumpTui(tester, await h.core(cwd: other.path), history: PromptHistory.open(h.dataDir, other.path));
+        await tester.sendArrowUp();
+        expect(inputLine(tester), isNot('remember me'));
+      });
     });
   });
 }
