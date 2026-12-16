@@ -218,6 +218,7 @@ end
 -- projection is the same; otherwise it replays den's content, without thinking.
 -- Carriers live in the extension's memory for each session, in a list for each
 -- projection; a resumed session has none, so its thinking is not replayed.
+-- A switch to another provider drops them (ADR 0005).
 local carriers = {}
 
 local function projection_key(blocks, tool_name)
@@ -1255,6 +1256,9 @@ end
 -- Another provider hides the item; a switch back shows the last usage again.
 den.on("model", function(e)
   if e.provider ~= "claude-code" then
+    -- ADR 0005: signed thinking from before a switch is not replayed; the
+    -- tool and prompt tracking starts again too.
+    carriers[session_id], tracks[session_id] = nil, nil
     show_usage(nil)
   elseif usage_text then
     show_usage(usage_text)

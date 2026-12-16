@@ -136,6 +136,8 @@ Bundled grants: `bash` proc; `read`, `edit`, `write` fs; `context` fs:cwd; `echo
 6. The relay places cache breakpoints, sends the body upstream with `den.http.open`, and streams the reply back.
 7. The relay parses the SSE stream into den events. A `tool_use` becomes a den tool call.
 
+A switch to another provider drops the signed thinking and the tool tracking of the session: after a switch back, the provider replays den's neutral history only (ADR 0005). Its `models` list comes from the `initialize` answer of a probe process, as `/claude-code-models` shows it.
+
 The thinking level goes into `CLAUDE_CODE_EXTRA_BODY` (pi's `buildExtraBody`). `off` and `medium` send adaptive thinking with effort `low` (the body from before levels). `minimal` and `low` send effort `low`, `high` and `xhigh` their own effort, all with summarized thinking. Haiku keeps thinking disabled at every level. A level change starts a fresh worker.
 
 The core answers 404 for any path outside the prefix and for any request with an `Origin` header. Auth headers pass through in memory only. The tests use [test/support/fake_claude.dart](test/support/fake_claude.dart) and [test/support/fake_upstream.dart](test/support/fake_upstream.dart).
