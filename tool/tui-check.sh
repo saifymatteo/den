@@ -106,6 +106,23 @@ click 'Ran 2 tools'
 absent 'read {"path"'
 echo "PASS: a click opens and closes a tool group and a call"
 
+# Up shows the previous prompt, also after a restart in the same directory (#43).
+start off '[{"text":"one"},{"text":"two"}]'
+tmux -L "$sock" send-keys -l 'remember me'
+sleep 0.3
+tmux -L "$sock" send-keys Enter
+wait_for 'one'
+tmux -L "$sock" kill-server 2>/dev/null || true
+tmux -L "$sock" -f /dev/null new-session -d -x 100 -y 20 \
+  "DEN_ECHO_SCRIPT='$tmp/script.json' '$den' --provider echo --data-dir '$tmp/data' --cwd '$tmp/work'"
+wait_for 'prompt, or /command'
+tmux -L "$sock" send-keys Up
+wait_for '> remember me'
+tmux -L "$sock" send-keys Down
+sleep 0.3
+absent 'remember me'
+echo "PASS: up shows the prompt of the last run; down goes back to the draft"
+
 # den turns off icrnl while it runs. Each way out must turn it back on.
 tmux -L "$sock" kill-server 2>/dev/null || true
 for quit in 'C-c C-c' C-d TERM; do

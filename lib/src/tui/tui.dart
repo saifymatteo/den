@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:nocterm/nocterm.dart';
 
 import 'picker.dart';
+import 'prompt_history.dart';
 
 /// Thinking levels in Shift+Tab order (as `thinkingLevels` in the core).
 const _levels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
@@ -20,11 +21,13 @@ const shortResultLines = 4;
 /// turn, Ctrl+C clears the input and a second Ctrl+C in a row quits,
 /// Ctrl+D on an empty input quits, Ctrl+O opens or closes thinking text and
 /// all tool groups and calls, Shift+Tab sets the next thinking level,
-/// PageUp/PageDown scroll. A click on a group line or a call line opens or
+/// PageUp/PageDown scroll, Up on the top line of the input shows the
+/// previous prompt of [history] and Down on the bottom line the next one,
+/// then the draft. A click on a group line or a call line opens or
 /// closes it. `/resume` opens a [Picker] of the sessions to continue;
 /// `/model` opens one of the models of every provider.
 class DenTui extends StatefulComponent {
-  const DenTui({super.key, required this.messages, required this.send, required this.info, this.onQuit});
+  const DenTui({super.key, required this.messages, required this.send, required this.info, this.onQuit, this.history});
 
   final Stream<Map<String, Object?>> messages;
   final void Function(Map<String, Object?> message) send;
@@ -33,6 +36,9 @@ class DenTui extends StatefulComponent {
   /// Called on the second Ctrl+C in a row, or on Ctrl+D when the input is
   /// empty. Default: [shutdownApp].
   final void Function()? onQuit;
+
+  /// The prompts of the working directory. Default: a history in memory.
+  final PromptHistory? history;
 
   @override
   State<DenTui> createState() => _DenTuiState();
@@ -101,6 +107,13 @@ class _DenTuiState extends State<DenTui> {
 
   /// The open picker, which takes the keys; null when none shows.
   Picker? _picker;
+
+  late final _history = component.history ?? PromptHistory.memory();
+
+  /// The index in [_history] that the input shows; null while it shows the
+  /// draft, which [_draft] keeps during browsing.
+  int? _shown;
+  String _draft = '';
 
   @override
   void initState() {
@@ -246,6 +259,8 @@ class _DenTuiState extends State<DenTui> {
     final text = line.trim();
     if (text.isEmpty) return;
     _input.clear();
+    _shown = null;
+    _history.add(text);
     setState(() {
       _blocks.add(_Note('> $text', Colors.cyan));
       if (text == '/resume') {
@@ -269,8 +284,11 @@ class _DenTuiState extends State<DenTui> {
     _ctrlC = event.matches(LogicalKey.keyC, ctrl: true);
     if (_ctrlC) {
       ctrlCBefore ? (component.onQuit ?? shutdownApp)() : _input.clear();
+      _shown = null;
       return true;
     }
+    if (event.matches(LogicalKey.arrowUp, shift: false)) return _browse(-1);
+    if (event.matches(LogicalKey.arrowDown, shift: false)) return _browse(1);
     if (event.matches(LogicalKey.keyD, ctrl: true)) {
       if (_input.text.isEmpty) (component.onQuit ?? shutdownApp)();
       return true;
@@ -297,6 +315,23 @@ class _DenTuiState extends State<DenTui> {
       return true;
     }
     return false;
+  }
+
+  /// Up ([step] -1) on the top line of the input shows the previous prompt;
+  /// Down (1) on the bottom line shows the next one, and after the newest the
+  /// draft. On any other line the key moves the cursor: returns false.
+  bool _browse(int step) {
+    final (text, cursor) = (_input.text, _input.selection.extentOffset);
+    final onEdge = step < 0 ? !text.substring(0, cursor).contains('\n') : !text.substring(cursor).contains('\n');
+    final prompts = _history.prompts;
+    if (!onEdge || prompts.isEmpty) return false;
+    final current = _shown ?? prompts.length;
+    final next = (current + step).clamp(0, prompts.length);
+    if (next == current) return true;
+    if (_shown == null) _draft = text;
+    _shown = next == prompts.length ? null : next;
+    setState(() => _input.text = _shown == null ? _draft : prompts[next]);
+    return true;
   }
 
   /// Ctrl+O: opens or closes thinking text and every tool group and call.
