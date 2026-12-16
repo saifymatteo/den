@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Manual check of TUI keys that only a real terminal sends. It drives den in
-# tmux with the echo provider and checks the event log.
+# Manual check of TUI input that only a real terminal sends (Shift+Enter,
+# Ctrl+J, mouse clicks) and of the tty restore on exit. It drives den in tmux
+# with the echo provider and checks the screen and the event log.
 #
 # Usage: bash tool/tui-check.sh [path/to/den]
 # Default binary: build/cli/<os>_<arch>/bundle/bin/den (run `dart build cli -t bin/den.dart`).
@@ -16,12 +17,14 @@ sock=den-tui-check-$$
 trap 'tmux -L "$sock" kill-server 2>/dev/null || true; rm -rf "$tmp"' EXIT
 failed=0
 
-# start <extended-keys>: starts den in a new tmux server, waits for the prompt.
+# start <extended-keys> [echo script]: starts den in a new tmux server, waits
+# for the prompt.
 start() {
   tmux -L "$sock" kill-server 2>/dev/null || true
   rm -rf "$tmp/data" "$tmp/work"
   mkdir -p "$tmp/data" "$tmp/work"
-  echo '[{"text": "ok"}]' >"$tmp/script.json"
+  local script='[{"text": "ok"}]'
+  printf '%s' "${2:-$script}" >"$tmp/script.json"
   tmux -L "$sock" -f /dev/null new-session -d -x 100 -y 20 \
     "DEN_ECHO_SCRIPT='$tmp/script.json' '$den' --provider echo --data-dir '$tmp/data' --cwd '$tmp/work'"
   tmux -L "$sock" set -g extended-keys "$1"
@@ -61,6 +64,47 @@ check() {
 
 check off C-j
 check on S-Enter
+
+screen() { tmux -L "$sock" capture-pane -p; }
+
+# absent <text>: fails when the text is on the screen.
+absent() {
+  if screen | grep -qF -- "$1"; then
+    echo "FAIL: '$1' still on the screen"
+    screen
+    exit 1
+  fi
+}
+
+# click <text>: left click on the first match of the text (SGR mouse, 1-based).
+click() {
+  local row col
+  row=$(screen | grep -nF -- "$1" | head -1 | cut -d: -f1)
+  col=$(screen | sed -n "${row}p" | awk -v t="$1" '{print index($0, t)}')
+  tmux -L "$sock" send-keys -l $'\e[<0;'"$col;$row"'M'$'\e[<0;'"$col;$row"'m'
+  sleep 0.2
+}
+
+# A click opens and closes a tool group and a call (#46).
+start off '[{"tool_calls":[{"id":"c1","name":"read","input":{"path":"a.txt"}},{"id":"c2","name":"nope","input":{}}]},{"text":"Done."}]'
+echo alpha >"$tmp/work/a.txt"
+tmux -L "$sock" send-keys -l go
+sleep 0.3
+tmux -L "$sock" send-keys Enter
+wait_for 'Done.'
+wait_for 'Ran 2 tools'
+wait_for 'unknown tool "nope"' # a failed call shows in a closed group
+absent 'read {"path"'
+click 'Ran 2 tools'
+wait_for 'read {"path":"a.txt"}'
+absent 'alpha'
+click 'read {"path"'
+wait_for 'alpha'
+click 'read {"path"'
+absent 'alpha'
+click 'Ran 2 tools'
+absent 'read {"path"'
+echo "PASS: a click opens and closes a tool group and a call"
 
 # den turns off icrnl while it runs. Each way out must turn it back on.
 tmux -L "$sock" kill-server 2>/dev/null || true
