@@ -250,7 +250,8 @@ function den.provider(spec)
     handler = handler(run) })
 end
 
---- Registers an event handler for session_start, before_turn, tool_call, tool_result, compact or stop.
+--- Registers an event handler for session_start, before_turn, tool_call, tool_result, compact, stop or model.
+--- A model handler gets {provider, model, level} after a change of any of them (model nil: the default).
 --- A compact handler gets {summary, messages, from, to}; a string it returns replaces the summary.
 --- A tool_call handler gets {id, name, input}; returning {block = "reason"} stops the call: the tool does
 --- not run and the model gets an error result with the reason.
