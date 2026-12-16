@@ -145,10 +145,19 @@ local function supports_adaptive(model)
   return not (model or ""):lower():find("haiku", 1, true)
 end
 
--- transcript.ts buildExtraBody. den has no thinking level, so this is pi's no-reasoning branch.
-local function extra_body(model, native_tools)
+-- Thinking level to effort (transcript.ts buildExtraBody). `off` and `medium`
+-- (the default) take pi's no-reasoning branch, the body before levels existed.
+local efforts = { minimal = "low", low = "low", high = "high", xhigh = "xhigh" }
+
+-- transcript.ts buildExtraBody. A model without adaptive thinking (Haiku) keeps
+-- thinking disabled at every level: it accepts no effort.
+local function extra_body(model, native_tools, level)
   local body = { tools = native_tools }
-  if supports_adaptive(model) then
+  local effort = efforts[level]
+  if effort and supports_adaptive(model) then
+    body.thinking = { type = "adaptive", display = "summarized" }
+    body.output_config = { effort = effort }
+  elseif supports_adaptive(model) then
     body.thinking = { type = "adaptive" }
     body.output_config = { effort = "low" }
   else
@@ -1171,6 +1180,8 @@ local function launch_fingerprint(request, upstream)
   local env = child_environment()
   return digest(digest_seed, canonical_json({ bin = bin, cwd = den.cwd(), env = env, model = request.model or json.null,
     system = request.system or "", tools = request.tools or {}, extra_body = den.env("CLAUDE_CODE_EXTRA_BODY") or "",
+    -- The thinking settings live in the launch's --settings file, so a level change needs a new process.
+    thinking = request.extra_body.thinking, output_config = request.extra_body.output_config or json.null,
     upstream = upstream }))
 end
 
@@ -1210,6 +1221,31 @@ local function acquire(session, request, upstream, fingerprint, hashes, last_use
   if retain then workers[session] = w end
   return w, false, retain
 end
+
+-- The Claude usage footer item: shown while claude-code is the current provider.
+local usage_text
+local function show_usage(text) den.ui.status("claude-usage", text, { position = "right" }) end
+
+-- "5h 45% · 7d 90%" from the unifiedWindows of a rate_limit_event, or nil.
+local function format_usage(info)
+  local windows = info and info.unifiedWindows
+  if type(windows) ~= "table" then return nil end
+  local parts = {}
+  for _, w in ipairs({ { "five_hour", "5h" }, { "seven_day", "7d" } }) do
+    local u = type(windows[w[1]]) == "table" and windows[w[1]].utilization
+    if type(u) == "number" then parts[#parts + 1] = string.format("%s %d%%", w[2], math.floor(u * 100 + 0.5)) end
+  end
+  return #parts > 0 and table.concat(parts, " · ") or nil
+end
+
+-- Another provider hides the item; a switch back shows the last usage again.
+den.on("model", function(e)
+  if e.provider ~= "claude-code" then
+    show_usage(nil)
+  elseif usage_text then
+    show_usage(usage_text)
+  end
+end)
 
 -- Runs one request on a worker. Returns { tool_calls, text } for the commit.
 local function run_turn(w, request, lines, natives, last_user, continuation, emit, plan)
@@ -1387,6 +1423,12 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
     record_carrier(session_id, request.model, native)
   end
 
+  local usage_now = format_usage(rate_limit)
+  if usage_now then
+    usage_text = usage_now
+    show_usage(usage_now)
+  end
+
   if rate_limit and rate_limit.isUsingOverage and not flag_on(den.env("DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS")) then
     error("claude-code: the request uses overage billing (usage credits); den stops. Wait for the limit to reset, "
       .. "or set DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS=1 to allow it.", 0)
@@ -1421,10 +1463,10 @@ local function stream_turn(request, emit)
   local plan = native_plan(session_id, request, prepared, native_tools, assistants)
   if plan then
     request.system, request.tools = plan.system, plan.tools
-    request.extra_body = extra_body(request.model, plan.native_tools)
+    request.extra_body = extra_body(request.model, plan.native_tools, request.level)
   else
     request.tools = prepared
-    request.extra_body = extra_body(request.model, native_tools)
+    request.extra_body = extra_body(request.model, native_tools, request.level)
   end
   local last_user = 0
   for i, line in ipairs(lines) do

@@ -3,7 +3,11 @@ import 'dart:convert';
 
 import 'package:nocterm/nocterm.dart';
 
-/// Lines of a tool result shown before it is cut.
+/// Thinking levels in Shift+Tab order (as `thinkingLevels` in the core).
+const _levels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
+
+/// Lines of thinking text, or of the output of a running tool, shown before
+/// they are cut.
 const shortResultLines = 4;
 
 /// The terminal client. It knows the core only through the client protocol:
@@ -12,8 +16,10 @@ const shortResultLines = 4;
 ///
 /// Keys: Enter sends, Shift+Enter or Ctrl+J adds a line, Esc cancels the
 /// turn, Ctrl+C clears the input and a second Ctrl+C in a row quits,
-/// Ctrl+D on an empty input quits, Ctrl+O expands or cuts the tool results,
-/// PageUp/PageDown scroll.
+/// Ctrl+D on an empty input quits, Ctrl+O opens or closes thinking text and
+/// all tool groups and calls, Shift+Tab sets the next thinking level,
+/// PageUp/PageDown scroll. A click on a group line or a call line opens or
+/// closes it.
 class DenTui extends StatefulComponent {
   const DenTui({super.key, required this.messages, required this.send, required this.info, this.onQuit});
 
@@ -45,7 +51,7 @@ class _Thinking extends _Block {
   final text = StringBuffer();
 }
 
-class _Tool extends _Block {
+class _Tool {
   _Tool(this.name, this.input);
   final String name;
   final Object? input;
@@ -54,6 +60,19 @@ class _Tool extends _Block {
   final output = StringBuffer();
   String? result;
   bool isError = false;
+
+  /// Whether the full output shows. A click on the call line flips it.
+  bool open = false;
+}
+
+/// Tool calls in a row, with no text between them: one line that opens into
+/// one line per call.
+class _ToolGroup extends _Block {
+  _ToolGroup({required this.open});
+  final tools = <_Tool>[];
+
+  /// Whether the call lines show. A click on the group line flips it.
+  bool open;
 }
 
 class _DenTuiState extends State<DenTui> {
@@ -62,25 +81,52 @@ class _DenTuiState extends State<DenTui> {
   final _input = TextEditingController();
   final _scroll = AutoScrollController();
   late final StreamSubscription<Map<String, Object?>> _sub;
-  final _status = <String, String>{};
+
+  /// Status items by id: text and position (`left`, `right` or `bar`).
+  final _status = <String, ({String text, String position})>{};
   Map<String, Object?>? _meter;
+  late Map<String, Object?> _session;
+  String? _name;
   bool _busy = false;
   bool _expanded = false;
 
   /// The last key was Ctrl+C: a second one in a row exits.
   bool _ctrlC = false;
 
+  /// The current model, from each `session` and `model` message.
+  late Map<String, Object?> _model;
+
   @override
   void initState() {
     super.initState();
-    final info = component.info;
-    _status.addAll(((info['status'] as Map?) ?? {}).cast<String, String>());
+    _showSession(component.info);
+    _sub = component.messages.listen((m) => setState(() => _receive(m)));
+  }
+
+  /// Starts the transcript of the session in [info] (a `session` message):
+  /// clears the old one and its tool groups (closed again), then shows the
+  /// header and the warnings. The footer reads [info] too.
+  void _showSession(Map<String, Object?> info) {
+    _session = info;
+    _blocks.clear();
+    _tools.clear();
+    _expanded = false;
+    final positions = (info['status_positions'] as Map?) ?? {};
+    _status
+      ..clear()
+      ..addAll({
+        for (final MapEntry(:key, :value) in ((info['status'] as Map?) ?? {}).entries)
+          '$key': (text: '$value', position: '${positions[key] ?? 'left'}'),
+      });
     _meter = (info['meter'] as Map?)?.cast<String, Object?>();
+    _name = info['name'] as String?;
+    _model = {
+      for (final key in ['provider', 'model', 'level']) key: info[key],
+    };
     _blocks.add(_Note('den · ${info['provider']} · session ${info['id']}', Colors.grey));
     for (final warning in (info['warnings'] as List?) ?? const []) {
       _blocks.add(_Note('warning: $warning', Colors.yellow));
     }
-    _sub = component.messages.listen((m) => setState(() => _receive(m)));
   }
 
   @override
@@ -93,6 +139,8 @@ class _DenTuiState extends State<DenTui> {
 
   void _receive(Map<String, Object?> m) {
     switch (m['type']) {
+      case 'session':
+        _showSession(m);
       case 'text_delta':
         if (_blocks.lastOrNull is! _Reply) _blocks.add(_Reply());
         (_blocks.last as _Reply).text.write(m['text']);
@@ -100,9 +148,10 @@ class _DenTuiState extends State<DenTui> {
         if (_blocks.lastOrNull is! _Thinking) _blocks.add(_Thinking());
         (_blocks.last as _Thinking).text.write(m['text']);
       case 'tool_call':
-        final tool = _Tool('${m['name']}', m['input']);
+        final tool = _Tool('${m['name']}', m['input'])..open = _expanded;
         _tools[m['id']] = tool;
-        _blocks.add(tool);
+        if (_blocks.lastOrNull is! _ToolGroup) _blocks.add(_ToolGroup(open: _expanded));
+        (_blocks.last as _ToolGroup).tools.add(tool);
       case 'tool_output':
         _tools[m['id']]?.output.write(m['text']);
       case 'tool_result':
@@ -113,9 +162,13 @@ class _DenTuiState extends State<DenTui> {
           ..isError = m['is_error'] == true;
       case 'meter':
         _meter = m;
+      case 'model':
+        _model = {..._model, ...m}..remove('type');
+      case 'name':
+        _name = m['name'] as String?;
       case 'status':
         final (id, text) = ('${m['id']}', m['text'] as String?);
-        text == null ? _status.remove(id) : _status[id] = text;
+        text == null ? _status.remove(id) : _status[id] = (text: text, position: '${m['position'] ?? 'left'}');
       case 'error':
         _blocks.add(_Note('error: ${m['message']}', Colors.red));
       case 'command_end':
@@ -160,8 +213,13 @@ class _DenTuiState extends State<DenTui> {
       if (_busy) component.send({'type': 'cancel'});
       return true;
     }
+    if (event.matches(LogicalKey.tab, shift: true)) {
+      final next = (_levels.indexOf('${_model['level']}') + 1) % _levels.length;
+      component.send({'type': 'level', 'level': _levels[next]});
+      return true;
+    }
     if (event.matches(LogicalKey.keyO, ctrl: true)) {
-      setState(() => _expanded = !_expanded);
+      setState(_toggleAll);
       return true;
     }
     if (event.logicalKey == LogicalKey.pageUp) {
@@ -175,6 +233,17 @@ class _DenTuiState extends State<DenTui> {
     return false;
   }
 
+  /// Ctrl+O: opens or closes thinking text and every tool group and call.
+  void _toggleAll() {
+    _expanded = !_expanded;
+    for (final group in _blocks.whereType<_ToolGroup>()) {
+      group.open = _expanded;
+      for (final tool in group.tools) {
+        tool.open = _expanded;
+      }
+    }
+  }
+
   @override
   Component build(BuildContext context) {
     return Column(
@@ -186,6 +255,9 @@ class _DenTuiState extends State<DenTui> {
             itemBuilder: (context, i) => _render(_blocks[i]),
           ),
         ),
+        if (_statusAt('bar').isNotEmpty)
+          Text(_statusAt('bar').join(' · '), style: TextStyle(color: Colors.grey), maxLines: 1),
+        const Divider(),
         Row(
           children: [
             Text(_busy ? '… ' : '> ', style: TextStyle(color: Colors.green)),
@@ -205,24 +277,55 @@ class _DenTuiState extends State<DenTui> {
             ),
           ],
         ),
-        Text(_statusLine(), style: TextStyle(color: Colors.grey)),
+        const Divider(),
+        ..._footer(),
       ],
     );
   }
 
-  String _statusLine() {
+  /// Texts of the status items at [position], in the order they were added.
+  List<String> _statusAt(String position) => [
+    for (final item in _status.values)
+      if (item.position == position) item.text,
+  ];
+
+  /// Line 1: `cwd (branch) • session name`. Line 2: the meter and `id: text`
+  /// of the left status items on the left; the right status items and
+  /// `(provider) model • level` on the right.
+  List<Component> _footer() {
+    final info = _session;
+    final (branch, name) = (info['branch'], _name);
+    final place = ['${info['cwd']}${branch == null ? '' : ' ($branch)'}', ?name].join(' • ');
     final meter = _meter;
-    return [
+    final left = [
       if (meter != null) '${meter['used']} / ${meter['limit']} tokens',
-      for (final MapEntry(:key, :value) in _status.entries) '$key: $value',
-      'ctrl+o expand',
+      for (final MapEntry(:key, :value) in _status.entries)
+        if (value.position == 'left') '$key: ${value.text}',
     ].join(' · ');
+    final (model, level) = (_model['model'], _model['level']);
+    final right = [
+      ..._statusAt('right'),
+      '(${_model['provider']})${model == null ? '' : ' $model'}',
+      if (level != null) '$level',
+    ].join(' • ');
+    final style = TextStyle(color: Colors.grey);
+    return [
+      Row(
+        children: [Expanded(child: Text(place, style: style, maxLines: 1))],
+      ),
+      Row(
+        children: [
+          Expanded(child: Text(left, style: style, maxLines: 1)),
+          Text(' $right', style: style),
+        ],
+      ),
+    ];
   }
 
   Component _render(_Block block) => switch (block) {
     _Note(:final text, :final color) => Text(text, style: TextStyle(color: color)),
-    _Reply(:final text) => Text('$text'),
-    _Tool() => _renderTool(block),
+    _Reply(:final text) => MarkdownText('$text'.trimRight()),
+    _ToolGroup() => _renderGroup(block),
     _Thinking() => _renderThinking(block),
   };
 
@@ -241,28 +344,51 @@ class _DenTuiState extends State<DenTui> {
     );
   }
 
+  Component _renderGroup(_ToolGroup group) {
+    final count = group.tools.length;
+    // A closed group still shows the calls that run or failed.
+    final shown = group.open ? group.tools : group.tools.where((t) => t.result == null || t.isError);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        GestureDetector(
+          onTap: () => setState(() => group.open = !group.open),
+          child: Text(
+            '${group.open ? '▾' : '▸'} Ran $count ${count == 1 ? 'tool' : 'tools'}',
+            style: TextStyle(color: Colors.magenta),
+          ),
+        ),
+        for (final tool in shown) _renderTool(tool),
+      ],
+    );
+  }
+
+  /// A call line; under it the output: all of it when the call is open, the
+  /// first lines while it runs, the first error line when it failed.
   Component _renderTool(_Tool tool) {
     final input = jsonEncode(tool.input);
     final result = tool.result;
     final body = result ?? '${tool.output}'.trimRight();
     final lines = body.isEmpty ? const <String>[] : body.split('\n');
-    final cut = !_expanded && lines.length > shortResultLines;
-    final shown = cut ? lines.take(shortResultLines) : lines;
+    final limit = tool.open ? lines.length : (result == null ? shortResultLines : (tool.isError ? 1 : 0));
+    final cut = lines.length > limit;
+    final shown = cut ? lines.take(limit) : lines;
+    final color = tool.isError ? Colors.red : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          '● ${tool.name} $input',
-          style: TextStyle(color: Colors.magenta),
-          maxLines: _expanded ? null : 1,
-        ),
-        if (result == null) Text('  running…', style: TextStyle(color: Colors.grey)),
-        for (final line in shown) Text('  $line', style: TextStyle(color: tool.isError ? Colors.red : null)),
-        if (cut)
-          Text(
-            '  … ${lines.length - shortResultLines} more lines (ctrl+o to expand)',
-            style: TextStyle(color: Colors.grey),
+        GestureDetector(
+          onTap: () => setState(() => tool.open = !tool.open),
+          child: Text(
+            '  ● ${tool.name} $input',
+            style: TextStyle(color: color ?? Colors.magenta),
+            maxLines: tool.open ? null : 1,
           ),
+        ),
+        if (result == null) Text('    running…', style: TextStyle(color: Colors.grey)),
+        for (final line in shown) Text('    $line', style: TextStyle(color: color)),
+        if (cut && limit > 0)
+          Text('    … ${lines.length - limit} more lines (click to open)', style: TextStyle(color: Colors.grey)),
       ],
     );
   }

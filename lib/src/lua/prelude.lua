@@ -250,7 +250,8 @@ function den.provider(spec)
     handler = handler(run) })
 end
 
---- Registers an event handler for session_start, before_turn, tool_call, tool_result, compact or stop.
+--- Registers an event handler for session_start, before_turn, tool_call, tool_result, compact, stop or model.
+--- A model handler gets {provider, model, level} after a change of any of them (model nil: the default).
 --- A compact handler gets {summary, messages, from, to}; a string it returns replaces the summary.
 --- A tool_call handler gets {id, name, input}; returning {block = "reason"} stops the call: the tool does
 --- not run and the model gets an error result with the reason.
@@ -268,9 +269,12 @@ end
 
 den.ui = {}
 
---- Shows a status item in the client status line. A later call with the same
---- id replaces the item; text nil removes it. Needs no capability.
-function den.ui.status(id, text) host("ui.status", { id = id, text = text }) end
+--- Shows a status item. A later call with the same id replaces the item; text
+--- nil removes it. `opts.position`: "left" (default) or "right" in the footer,
+--- "bar" in the status bar above the input. Needs no capability.
+function den.ui.status(id, text, opts)
+  host("ui.status", { id = id, text = text, position = opts and opts.position })
+end
 
 --- Reads a whole file as text. Needs the `fs` capability.
 function den.fs.read(path) return host("fs.read", { path = path }) end

@@ -17,6 +17,9 @@ const systemPrompt =
 const compactPrompt =
     '''Summarize the conversation above for yourself, so that you can continue the work from the summary alone. Keep the task, decisions, changed files, open steps and facts you will need. Be brief.''';
 
+/// Thinking levels, from least to most reasoning. Each provider maps them to its API.
+const thinkingLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
+
 /// Share of the context window at which the core compacts before it asks the provider.
 const compactThreshold = 0.8;
 
@@ -54,11 +57,17 @@ class CoreOptions {
 /// protocol. Clients send messages with [send] and read [messages].
 ///
 /// Client to core: `{type: prompt, text}`, `{type: command, name, args}`
-/// (`/compact` is a core command; extensions add others with `den.command`),
-/// `{type: cancel}` (stops the running turn and kills its processes).
-/// Core to client: `session` {id, log, provider, status, meter, warnings},
-/// `status` {id, text} (text null removes the item), `text_delta` {text},
-/// `thinking_delta` {text},
+/// (`/compact`, `/new` and `/name` are core commands; extensions add others with
+/// `den.command`), `{type: cancel}` (stops the running turn and kills its processes),
+/// `{type: level, level}` (sets the thinking level from the next provider call),
+/// `{type: model, provider, model}` (switches both from the next turn; model null:
+/// the provider's default).
+/// Core to client: `session` {id, log, provider, model, level, name, cwd, branch,
+/// status, status_positions, meter, warnings} (model, name and branch can be null;
+/// also after `/new`), `model` {provider, model, level} after a change of the
+/// provider, model or thinking level, `name` {name} after `/name`,
+/// `status` {id, text, position} (text null removes the item and has no position),
+/// `text_delta` {text}, `thinking_delta` {text},
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
 /// a running tool), `tool_result` {id, content, is_error},
 /// `meter` {used, limit} after each provider reply, `turn_end` {text},
@@ -66,9 +75,15 @@ class CoreOptions {
 /// `error` {message}.
 class Core {
   final CoreOptions options;
-  final EventLog log;
+
+  /// The log of the current session. `/new` replaces it.
+  EventLog get log => _log;
+  EventLog _log;
   final Registry registry;
-  final Provider provider;
+
+  /// The provider of the next call. A `model` client message switches it.
+  Provider get provider => _provider;
+  Provider _provider;
   final _out = StreamController<Map<String, Object?>>.broadcast();
   final Processes _procs;
   final HttpStreams _http;
@@ -79,10 +94,18 @@ class Core {
   /// Status items by id, as set with `den.ui.status`.
   final _status = <String, String>{};
 
+  /// Position of each status item: `left`, `right` or `bar`.
+  final _statusPositions = <String, String>{};
+
+  /// The model and thinking level of the next provider call. A resumed session
+  /// starts on its last `model` entry.
+  String? _model;
+  String _level = 'medium';
+
   /// Collects the events of the provider call that is running.
   void Function(Map<String, Object?> event)? _emit;
 
-  Core._(this.options, this.log, this.registry, this.provider, this._procs, this._http);
+  Core._(this.options, this._log, this.registry, this._provider, this._procs, this._http);
 
   /// Loads the bundled and extra extensions, selects the provider and opens a
   /// session, or continues [CoreOptions.resume]. Throws [StateError] when the
@@ -125,25 +148,43 @@ class Core {
       final resume = options.resume;
       final log = resume == null ? EventLog.create(options.dataDir) : EventLog.open(options.dataDir, resume);
       core = Core._(options, log, registry, provider, procs, streams);
+      core._model = options.model;
+      final last = log.entries.lastWhere((e) => e['type'] == EntryType.model, orElse: () => {})['data'];
+      if (last is Map) {
+        if (thinkingLevels.contains(last['level'])) core._level = last['level'] as String;
+        core._model ??= last['model'] as String?;
+      }
     } catch (_) {
       await procs.kill();
       await streams.closeAll();
       registry.close();
       rethrow;
     }
-    core.log.append(EntryType.sessionStart, {
-      'cwd': options.cwd,
-      'provider': core.provider.name,
-      if (options.resume != null) 'resumed': true,
-    });
-    await core._fire('session_start', {
-      'session_id': core.log.sessionId,
-      'cwd': options.cwd,
-      'resumed': options.resume != null,
-      // The derived history of a resumed session; empty for a new one.
-      'history': options.resume != null ? deriveHistory(core.log.entries) : <Object?>[],
-    });
+    await core._startSession(resumed: options.resume != null);
     return core;
+  }
+
+  /// Appends the `session_start` entry and fires the `session_start` hooks.
+  Future<void> _startSession({required bool resumed}) async {
+    log.append(EntryType.sessionStart, {'cwd': options.cwd, 'provider': provider.name, if (resumed) 'resumed': true});
+    await _fire('session_start', {
+      'session_id': log.sessionId,
+      'cwd': options.cwd,
+      'resumed': resumed,
+      // The derived history of a resumed session; empty for a new one.
+      'history': resumed ? deriveHistory(log.entries) : <Object?>[],
+    });
+  }
+
+  /// `/new`: closes the current log and starts a new session in the same
+  /// working directory. Sends a new `session` message.
+  Future<void> _newSession() async {
+    // `stop` work of the old session finishes first, so it cannot reach the new log.
+    await Future.wait(List.of(_stops));
+    _log.close();
+    _log = EventLog.create(options.dataDir);
+    await _startSession(resumed: false);
+    _out.add(info);
   }
 
   /// Core-to-client messages. Subscribe before sending a prompt.
@@ -156,6 +197,14 @@ class Core {
         _queue = _queue.then((_) => _turn(message['text'] as String));
       case 'command':
         _queue = _queue.then((_) => _command(message['name'] as String, message['args'] as String? ?? ''));
+      case 'level':
+        final level = message['level'];
+        if (!thinkingLevels.contains(level)) return _error('unknown thinking level $level');
+        _level = level as String;
+        final data = _modelChanged();
+        _queue = _queue.then((_) => _fire('model', data));
+      case 'model':
+        _queue = _queue.then((_) => _switch(message['provider'], message['model']));
       case 'cancel':
         final running = _procs.turn;
         if (running == null) return;
@@ -167,13 +216,38 @@ class Core {
     }
   }
 
+  /// Switches to [name] and [model] (null: its default) from the next turn.
+  Future<void> _switch(Object? name, Object? model) async {
+    final next = registry.providers[name];
+    if (next == null) return _error('unknown provider "$name"; known: ${registry.providers.keys.join(', ')}');
+    if (model is! String?) return _error('model must be a string');
+    _provider = next;
+    _model = model;
+    await _fire('model', _modelChanged());
+  }
+
+  /// Records the provider, model and level in a `model` entry and tells the
+  /// client. Returns the payload for the `model` hooks.
+  Map<String, Object?> _modelChanged() {
+    final data = {'provider': provider.name, 'model': _model, 'level': _level};
+    log.append(EntryType.model, data);
+    _out.add({'type': 'model', ...data});
+    return data;
+  }
+
   /// Info a client shows at start.
   Map<String, Object?> get info => {
     'type': 'session',
     'id': log.sessionId,
     'log': log.file.path,
     'provider': provider.name,
+    'model': _model,
+    'level': _level,
+    'name': log.name,
+    'cwd': Directory(options.cwd).absolute.path,
+    'branch': gitBranch(options.cwd),
     'status': Map.of(_status),
+    'status_positions': Map.of(_statusPositions),
     'meter': meter(log.entries, provider.contextWindow),
     'warnings': log.warnings,
   };
@@ -232,6 +306,10 @@ class Core {
     try {
       if (name == 'compact') {
         if (!await _compact()) _error('/compact: nothing to compact');
+      } else if (name == 'new') {
+        await _newSession();
+      } else if (name == 'name') {
+        _name(args.trim());
       } else {
         final handler = registry.commands[name];
         if (handler == null) {
@@ -245,6 +323,13 @@ class Core {
       _error('/$name: $e');
     }
     _out.add({'type': 'command_end', 'name': name, 'text': text});
+  }
+
+  /// Names the session: appends a `name` entry and tells clients.
+  void _name(String text) {
+    if (text.isEmpty) return _error('/name: give a name, as in /name fix the footer');
+    log.append(EntryType.name, {'name': text});
+    _out.add({'type': 'name', 'name': text});
   }
 
   /// Compacts when the meter reaches [compactThreshold] of the context window.
@@ -327,7 +412,8 @@ class Core {
           'messages': messages,
           'tools': stream ? [for (final t in registry.tools.values) t.schema] : const <Object?>[],
           'purpose': purpose,
-          'model': ?options.model,
+          'model': ?_model,
+          'level': _level,
         },
       ]);
     } on LuaError catch (e) {
@@ -447,8 +533,18 @@ class Core {
         final (id, text) = (args['id'], args['text']);
         if (id is! String) throw HostError('den.ui.status: id must be a string');
         if (text is! String?) throw HostError('den.ui.status: text must be a string or nil');
-        text == null ? _status.remove(id) : _status[id] = text;
-        _out.add({'type': 'status', 'id': id, 'text': text});
+        final position = args['position'] ?? 'left';
+        if (position is! String || !statusPositions.contains(position)) {
+          throw HostError('den.ui.status: position must be left, right or bar');
+        }
+        if (text == null) {
+          _status.remove(id);
+          _statusPositions.remove(id);
+        } else {
+          _status[id] = text;
+          _statusPositions[id] = position;
+        }
+        _out.add({'type': 'status', 'id': id, 'text': text, if (text != null) 'position': position});
         return null;
       default:
         throw HostError('unknown host function $op');
@@ -464,6 +560,9 @@ class _Reply {
   Map<String, Object?>? usage;
   String? stopReason;
 }
+
+/// Places of a status item: the left or right of the footer, or the bar above the input.
+const statusPositions = {'left', 'right', 'bar'};
 
 /// Host functions each capability grants. `register`, `emit`, `ui.status`,
 /// `platform`, `cwd`, `date`, `now`, `sleep` and `tool.output` need none.
@@ -498,3 +597,28 @@ Map<String, Object?> _confined(Manifest manifest, String op, Map<String, Object?
 
 Future<Object?> _denied(LuaExtension ext, String op) =>
     Future.error(HostError('${ext.name}: $op needs the "${_capability(op)}" capability'));
+
+/// The git branch of the repository around [cwd], or the short commit id of a
+/// detached HEAD. Null outside git. Reads `.git` files, so it needs no git binary.
+String? gitBranch(String cwd) {
+  for (Directory? dir = Directory(cwd).absolute; dir != null; dir = dir.parent.path == dir.path ? null : dir.parent) {
+    final dotGit = '${dir.path}${Platform.pathSeparator}.git';
+    var gitDir = dotGit;
+    if (File(dotGit).existsSync()) {
+      // A worktree or submodule: `.git` is a file with `gitdir: <path>`.
+      final line = File(dotGit).readAsStringSync().trim();
+      if (!line.startsWith('gitdir:')) return null;
+      final path = line.substring('gitdir:'.length).trim();
+      gitDir = File(path).isAbsolute ? path : '${dir.path}${Platform.pathSeparator}$path';
+    } else if (!Directory(dotGit).existsSync()) {
+      continue;
+    }
+    final head = File('$gitDir${Platform.pathSeparator}HEAD');
+    if (!head.existsSync()) return null;
+    final ref = head.readAsStringSync().trim();
+    const prefix = 'ref: refs/heads/';
+    if (ref.startsWith(prefix)) return ref.substring(prefix.length);
+    return ref.length >= 7 ? ref.substring(0, 7) : null;
+  }
+  return null;
+}

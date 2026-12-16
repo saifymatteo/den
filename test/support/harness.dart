@@ -50,8 +50,10 @@ class Harness {
     return (code, out.toString(), err.toString());
   }
 
-  /// Starts a core with the echo provider. [env] adds to [Harness.env].
+  /// Starts a core with the echo provider. [env] adds to [Harness.env];
+  /// [cwd] replaces [workDir].
   Future<Core> core({
+    String? cwd,
     List<String> extensions = const [],
     String provider = 'echo',
     Map<String, String> env = const {},
@@ -60,7 +62,7 @@ class Harness {
     final core = await Core.start(
       CoreOptions(
         dataDir: dataDir,
-        cwd: workDir,
+        cwd: cwd ?? workDir,
         provider: provider,
         resume: resume,
         extensionDirs: extensions,

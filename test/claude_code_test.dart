@@ -131,7 +131,7 @@ void main() {
 
     expect(code, 0, reason: err);
     expect(out, 'Hello there!\n');
-    expect(err, 'meter: 965 / 1000000 tokens\n');
+    expect(err, 'den: claude-usage: 5h 23% · 7d 27%\nmeter: 965 / 1000000 tokens\n');
     final call = _calls(calls).single;
     final args = call['args'] as List;
     expect(args.sublist(0, 3), ['-p', '--model', 'haiku']);
@@ -144,6 +144,26 @@ void main() {
     expect(_unstamped(history), _stdinFixture('plain.stdin.jsonl'));
     final usage = h.entries.singleWhere((e) => e['type'] == 'assistant')['data'] as Map;
     expect(usage['usage'], {'input': 2, 'output': 7, 'cache_read': 956, 'cache_write': 0});
+  });
+
+  test('the Claude usage shows on the right while claude-code is the provider', () async {
+    final h = Harness.create();
+    _fakeClaude(h, ['plain.jsonl']);
+    final core = await h.core(provider: 'claude-code');
+    final usage = core.messages.where((m) => m['type'] == 'status' && m['id'] == 'claude-usage');
+    final shown = usage.first;
+
+    core.send({'type': 'prompt', 'text': 'Say hi in two words.'});
+
+    expect(await shown, {'type': 'status', 'id': 'claude-usage', 'text': '5h 23% · 7d 27%', 'position': 'right'});
+    final cleared = usage.first;
+    core.send({'type': 'model', 'provider': 'echo'});
+    expect((await cleared)['text'], isNull);
+    expect(core.info['status'], isEmpty);
+
+    final back = usage.first;
+    core.send({'type': 'model', 'provider': 'claude-code'});
+    expect((await back)['text'], '5h 23% · 7d 27%');
   });
 
   test('a .cmd shim of claude launches through cmd.exe with its arguments intact', () async {
@@ -287,7 +307,7 @@ void main() {
       final (code, out, err) = await h.cli(['--provider', 'claude-code', '--meter', '-p', 'Say hi in two words.']);
       expect(code, 0, reason: err);
       expect(out, 'Hello there!\n');
-      expect(err, 'meter: 965 / 1000000 tokens\n');
+      expect(err, 'den: claude-usage: 5h 23% · 7d 27%\nmeter: 965 / 1000000 tokens\n');
       final usage = h.entries.singleWhere((e) => e['type'] == 'assistant')['data'] as Map;
       expect(usage['usage'], {'input': 2, 'output': 7, 'cache_read': 956, 'cache_write': 0});
     });
@@ -784,6 +804,57 @@ void main() {
       await ask(b, 'two');
 
       expect(pids(calls), hasLength(2));
+    });
+
+    test('a changed thinking level starts a fresh process', () async {
+      final h = Harness.create();
+      final calls = _fakeClaude(h, ['plain.jsonl', _plainAfterZeroTurns(h, 1)]);
+      final core = await start(h);
+      await ask(core, 'one');
+      core.send({'type': 'level', 'level': 'high'});
+      await ask(core, 'two');
+
+      expect(pids(calls), hasLength(2));
+    });
+
+    test('each thinking level maps to its extra body; medium keeps the no-reasoning body', () async {
+      Map<String, Object?> body(String effort, {bool shown = true}) => {
+        'thinking': {'type': 'adaptive', 'display': ?(shown ? 'summarized' : null)},
+        'output_config': {'effort': effort},
+      };
+      final today = body('low', shown: false);
+      final disabled = {
+        'thinking': {'type': 'disabled'},
+        'context_management': {'edits': <Object?>[]},
+      };
+      final expected = <String?, Map<String, Map<String, Object?>>>{
+        null: {
+          'off': today,
+          'minimal': body('low'),
+          'low': body('low'),
+          'medium': today,
+          'high': body('high'),
+          'xhigh': body('xhigh'),
+        },
+        'haiku': {
+          for (final level in ['off', 'minimal', 'low', 'medium', 'high', 'xhigh']) level: disabled,
+        },
+      };
+      for (final MapEntry(key: model, value: levels) in expected.entries) {
+        for (final MapEntry(key: level, value: want) in levels.entries) {
+          final h = Harness.create();
+          final calls = _fakeClaude(h, ['plain.jsonl']);
+          final core = await start(h, model: model);
+          if (level != 'medium') core.send({'type': 'level', 'level': level});
+          await ask(core, 'hi');
+
+          final spawn = File(calls.path.replaceFirst('.calls.jsonl', '.spawn.${pids(calls).single}.json'));
+          final argv = ((jsonDecode(spawn.readAsStringSync()) as Map)['args'] as List).cast<String>();
+          final settings = jsonDecode(File(argv[argv.indexOf('--settings') + 1]).readAsStringSync()) as Map;
+          final extra = jsonDecode((settings['env'] as Map)['CLAUDE_CODE_EXTRA_BODY'] as String) as Map;
+          expect(extra..remove('tools'), want, reason: '$model $level');
+        }
+      }
     });
 
     test('a worker older than the limit is replaced', () async {
