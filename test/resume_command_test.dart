@@ -57,4 +57,60 @@ void main() {
     expect(list.map((s) => s['label']), ['named work', 'fix the footer\nwith details']);
     expect(DateTime.tryParse(list.first['ts'] as String), isNotNull);
   });
+
+  test('/resume <id> replays the old session, restores its level, and the next prompt appends to its log', () async {
+    final h = Harness.create()
+      ..file('a.txt', 'alpha')
+      ..script([
+        {
+          'thinking': 'Let me look.',
+          'text': 'Reading.',
+          'tool_calls': [
+            {
+              'id': 'c1',
+              'name': 'read',
+              'input': {'path': 'a.txt'},
+            },
+          ],
+        },
+        {'text': 'Done.'},
+        {'text': 'Again.'},
+      ]);
+    final old = await h.core();
+    old.send({'type': 'level', 'level': 'high'});
+    await prompt(old, 'read a.txt');
+    final oldId = old.log.sessionId;
+    final oldLog = old.log.file;
+    final core = await h.core();
+    expect(core.info['level'], 'medium');
+
+    final session = core.messages.firstWhere((m) => m['type'] == 'session');
+    await command(core, 'resume', oldId);
+    final info = await session;
+
+    expect(info['id'], oldId);
+    expect(info['level'], 'high');
+    final shown = [
+      for (final e in info['transcript'] as List)
+        if (!const {'session_start', 'model'}.contains((e as Map)['type'])) e,
+    ];
+    expect(shown.map((e) => e['type']), ['user', 'assistant', 'tool_call', 'tool_result', 'assistant']);
+    expect(shown[1]['data'], containsPair('thinking', 'Let me look.'));
+    expect(core.log.file.path, oldLog.path);
+
+    await prompt(core, 'next');
+    final types = [for (final e in oldLog.readAsLinesSync().map((l) => l.split('"type":"')[1].split('"').first)) e];
+    expect(types.sublist(types.length - 3), ['session_start', 'user', 'assistant']);
+  });
+
+  test('/resume with an unknown id keeps the current session', () async {
+    final core = await Harness.create().core();
+    final id = core.log.sessionId;
+    final error = core.messages.firstWhere((m) => m['type'] == 'error');
+
+    await command(core, 'resume', 'nope');
+
+    expect((await error)['message'], contains('no session "nope"'));
+    expect(core.log.sessionId, id);
+  });
 }
