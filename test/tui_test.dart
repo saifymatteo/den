@@ -900,4 +900,81 @@ void main() {
       });
     });
   });
+
+  group('Tab completion', () {
+    /// Types [text] after the input, presses Tab and waits for the command list.
+    Future<void> tab(NoctermTester tester, Core core, String text) async {
+      final listed = core.messages.firstWhere((m) => m['type'] == 'commands');
+      await tester.enterText(text);
+      await tester.sendKeyEvent(KeyboardEvent(logicalKey: LogicalKey.tab));
+      await listed;
+      await tester.pump();
+    }
+
+    test('one match completes the command name', () async {
+      final core = await Harness.create().core();
+
+      await testNocterm('one', (tester) async {
+        await pumpTui(tester, core);
+        await tab(tester, core, '/res');
+
+        expect(inputLine(tester), '/resume');
+        expect(core.info['level'], 'medium', reason: 'plain Tab is not Shift+Tab');
+      });
+    });
+
+    test('several matches show the list and complete their common part', () async {
+      final h = Harness.create();
+      final ext = h.extension('nav', '''
+        den.command("navigate", function() return "" end)
+        den.command("nap", function() return "" end)
+      ''');
+      final core = await h.core(extensions: [ext]);
+
+      await testNocterm('several', (tester) async {
+        await pumpTui(tester, core);
+        await tab(tester, core, '/n');
+
+        expect(tester.terminalState, containsText('/name  /nap  /navigate  /new'));
+        expect(inputLine(tester), '/n');
+
+        await tab(tester, core, 'a');
+        expect(inputLine(tester), '/na', reason: 'the common part of name, nap, navigate');
+
+        await tab(tester, core, 'v');
+        expect(inputLine(tester), '/navigate');
+      });
+    });
+
+    test('an extension command completes and runs', () async {
+      final h = Harness.create();
+      final ext = h.extension('hello', 'den.command("hello", function(args) return "hello " .. args end)');
+      final core = await h.core(extensions: [ext]);
+
+      await testNocterm('extension', (tester) async {
+        await pumpTui(tester, core);
+        await tab(tester, core, '/hel');
+        expect(inputLine(tester), '/hello');
+
+        final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+        await tester.enterText('you');
+        await tester.sendEnter();
+        await done;
+        await tester.pump();
+        expect(tester.terminalState, containsText('hello you'));
+      });
+    });
+
+    test('Tab after a space or outside a /command leaves the input alone', () async {
+      final core = await Harness.create().core();
+
+      await testNocterm('none', (tester) async {
+        await pumpTui(tester, core);
+        await tester.enterText('/name fo');
+        await tester.sendKeyEvent(KeyboardEvent(logicalKey: LogicalKey.tab));
+        await tester.pump();
+        expect(inputLine(tester), '/name fo');
+      });
+    });
+  });
 }
