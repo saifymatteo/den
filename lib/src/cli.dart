@@ -6,6 +6,7 @@ import 'package:nocterm/nocterm.dart' show runApp, shutdownApp;
 import 'core/core.dart';
 import 'core/event_log.dart';
 import 'core/extensions.dart' show coreCommands;
+import 'tui/backend.dart';
 import 'tui/tui.dart';
 
 final _parser = ArgParser()
@@ -81,10 +82,15 @@ Future<int> _tui(Core core) async {
   Future<void>? closing;
   Future<void> close() => closing ??= core.close();
   // shutdownApp exits the process, so the core closes before it.
+  void quit() => close().whenComplete(shutdownApp);
+  // SIGTERM exits at once; Windows has no SIGTERM watch.
+  final term = Platform.isWindows ? null : ProcessSignal.sigterm.watch().listen((_) => quit());
   await runApp(
-    DenTui(messages: core.messages, send: core.send, info: core.info, onQuit: () => close().whenComplete(shutdownApp)),
+    DenTui(messages: core.messages, send: core.send, info: core.info, onQuit: quit),
     enableHotReload: false,
+    backend: DenBackend(),
   );
+  await term?.cancel();
   await close();
   return 0;
 }

@@ -14,10 +14,12 @@ const shortResultLines = 4;
 /// it reads [messages], writes with [send], and starts from [info] (the
 /// `session` message).
 ///
-/// Keys: Enter sends, Esc (or Ctrl+C during a turn) cancels, Ctrl+O opens or
-/// closes thinking text and all tool groups and calls, Shift+Tab sets the next
-/// thinking level, PageUp/PageDown scroll, Ctrl+C when idle quits. A click on
-/// a group line or a call line opens or closes it.
+/// Keys: Enter sends, Shift+Enter or Ctrl+J adds a line, Esc cancels the
+/// turn, Ctrl+C clears the input and a second Ctrl+C in a row quits,
+/// Ctrl+D on an empty input quits, Ctrl+O opens or closes thinking text and
+/// all tool groups and calls, Shift+Tab sets the next thinking level,
+/// PageUp/PageDown scroll. A click on a group line or a call line opens or
+/// closes it.
 class DenTui extends StatefulComponent {
   const DenTui({super.key, required this.messages, required this.send, required this.info, this.onQuit});
 
@@ -25,7 +27,8 @@ class DenTui extends StatefulComponent {
   final void Function(Map<String, Object?> message) send;
   final Map<String, Object?> info;
 
-  /// Called on Ctrl+C when no turn runs. Default: [shutdownApp].
+  /// Called on the second Ctrl+C in a row, or on Ctrl+D when the input is
+  /// empty. Default: [shutdownApp].
   final void Function()? onQuit;
 
   @override
@@ -86,6 +89,9 @@ class _DenTuiState extends State<DenTui> {
   String? _name;
   bool _busy = false;
   bool _expanded = false;
+
+  /// The last key was Ctrl+C: a second one in a row exits.
+  bool _ctrlC = false;
 
   /// The current model, from each `session` and `model` message.
   late Map<String, Object?> _model;
@@ -193,12 +199,18 @@ class _DenTuiState extends State<DenTui> {
   }
 
   bool _onKey(KeyboardEvent event) {
-    if (event.logicalKey == LogicalKey.escape || event.matches(LogicalKey.keyC, ctrl: true)) {
-      if (_busy) {
-        component.send({'type': 'cancel'});
-      } else if (event.logicalKey != LogicalKey.escape) {
-        (component.onQuit ?? shutdownApp)();
-      }
+    final ctrlCBefore = _ctrlC;
+    _ctrlC = event.matches(LogicalKey.keyC, ctrl: true);
+    if (_ctrlC) {
+      ctrlCBefore ? (component.onQuit ?? shutdownApp)() : _input.clear();
+      return true;
+    }
+    if (event.matches(LogicalKey.keyD, ctrl: true)) {
+      if (_input.text.isEmpty) (component.onQuit ?? shutdownApp)();
+      return true;
+    }
+    if (event.logicalKey == LogicalKey.escape) {
+      if (_busy) component.send({'type': 'cancel'});
       return true;
     }
     if (event.matches(LogicalKey.tab, shift: true)) {
@@ -251,8 +263,13 @@ class _DenTuiState extends State<DenTui> {
             Text(_busy ? '… ' : '> ', style: TextStyle(color: Colors.green)),
             Expanded(
               child: TextField(
+                // Nocterm 0.9.0 lays out the placeholder but its setter only
+                // repaints, so a new placeholder needs a new field (#23).
+                key: ValueKey(_busy),
                 controller: _input,
                 focused: true,
+                // No line limit: the input grows to show every line.
+                maxLines: null,
                 placeholder: _busy ? 'working · esc to cancel' : 'prompt, or /command',
                 onSubmitted: _submit,
                 onKeyEvent: _onKey,

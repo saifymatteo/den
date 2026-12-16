@@ -18,6 +18,8 @@ Future<void> submit(NoctermTester tester, Core core, String text) async {
   await tester.pump();
 }
 
+KeyboardEvent ctrl(LogicalKey key) => KeyboardEvent(logicalKey: key, modifiers: const ModifierKeys(ctrl: true));
+
 Future<void> pumpTui(NoctermTester tester, Core core) =>
     tester.pumpComponent(DenTui(messages: core.messages, send: core.send, info: core.info));
 
@@ -403,6 +405,96 @@ void main() {
       expect(tester.terminalState, isNot(containsText('read {"path"')));
       expect(tester.terminalState, isNot(containsText('row 1')));
       expect(tester.terminalState, containsText('Done.'));
+    });
+  });
+  test('ctrl+j and shift+enter add a new line; the input grows and the prompt keeps the lines', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Got it.'},
+      ]);
+    final core = await h.core();
+    final sent = <Map<String, Object?>>[];
+
+    await testNocterm('multi-line', (tester) async {
+      await tester.pumpComponent(
+        DenTui(
+          messages: core.messages,
+          send: (m) {
+            sent.add(m);
+            core.send(m);
+          },
+          info: core.info,
+        ),
+      );
+      await tester.enterText('line one');
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyJ));
+      await tester.enterText('line two');
+      await tester.sendKeyEvent(
+        KeyboardEvent(logicalKey: LogicalKey.enter, modifiers: const ModifierKeys(shift: true)),
+      );
+      await tester.enterText('line three');
+
+      final one = tester.terminalState.findText('line one').single;
+      expect(tester.terminalState.findText('line two').single.y, one.y + 1);
+
+      await submit(tester, core, '');
+      expect(sent.single, {'type': 'prompt', 'text': 'line one\nline two\nline three'});
+    });
+  });
+  test('ctrl+c clears the input; a second ctrl+c in a row exits', () async {
+    final core = await Harness.create().core();
+    var quits = 0;
+
+    await testNocterm('ctrl+c', (tester) async {
+      await tester.pumpComponent(
+        DenTui(messages: core.messages, send: core.send, info: core.info, onQuit: () => quits++),
+      );
+      await tester.enterText('draft');
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyC));
+
+      expect(tester.terminalState, isNot(containsText('draft')));
+      expect(quits, 0);
+
+      await tester.enterText('x');
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyC));
+      expect(quits, 0, reason: 'a key between the two ctrl+c starts again');
+
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyC));
+      expect(quits, 1);
+    });
+  });
+  test('ctrl+d exits only when the input is empty', () async {
+    final core = await Harness.create().core();
+    var quits = 0;
+
+    await testNocterm('ctrl+d', (tester) async {
+      await tester.pumpComponent(
+        DenTui(messages: core.messages, send: core.send, info: core.info, onQuit: () => quits++),
+      );
+      await tester.enterText('draft');
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyD));
+      expect(quits, 0);
+
+      for (var i = 0; i < 5; i++) {
+        await tester.sendBackspace();
+      }
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyD));
+      expect(quits, 1);
+    });
+  });
+  test('the placeholder shows the idle text after turn_end (#23)', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Hello from echo.'},
+      ]);
+    final core = await h.core();
+
+    await testNocterm('placeholder', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'hi there');
+
+      expect(tester.terminalState, isNot(containsText('working')));
+      expect(tester.terminalState, containsText('prompt, or /command'));
     });
   });
   test('thinking text shows dimmed in its own block, cut until ctrl+o', () async {
