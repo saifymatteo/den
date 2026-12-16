@@ -62,7 +62,8 @@ class CoreOptions {
 /// `{type: level, level}` (sets the thinking level from the next provider call),
 /// `{type: model, provider, model}` (switches both from the next turn; model null:
 /// the provider's default), `{type: sessions}` (asks for the sessions to resume),
-/// `{type: models}` (asks for the models of every provider).
+/// `{type: models}` (asks for the models of every provider), `{type: commands}`
+/// (asks for the command names).
 /// Core to client: `session` {id, log, provider, model, level, name, cwd, branch,
 /// status, status_positions, meter, warnings} (model, name and branch can be null;
 /// also after `/new`; after `/resume` with `transcript`, the entries of the old
@@ -76,6 +77,7 @@ class CoreOptions {
 /// a running tool), `tool_result` {id, content, is_error},
 /// `meter` {used, limit} after each provider reply, `turn_end` {text},
 /// `compact` {from, to, summary} after a compaction, `command_end` {name, text},
+/// `commands` {commands: [name]} (core and extension commands, sorted, without `/`),
 /// `error` {message}.
 class Core {
   final CoreOptions options;
@@ -268,6 +270,11 @@ class Core {
         _out.add({'type': 'sessions', 'sessions': sessions});
       case 'models':
         _sendModels();
+      case 'commands':
+        _out.add({
+          'type': 'commands',
+          'commands': [...coreCommands, ...registry.commands.keys]..sort(),
+        });
       case 'cancel':
         final running = _procs.turn;
         if (running == null) return;
