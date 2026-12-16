@@ -108,6 +108,14 @@ class _DenTuiState extends State<DenTui> {
   /// The open picker, which takes the keys; null when none shows.
   Picker? _picker;
 
+  /// The `/command` text that Tab asked to complete; null when no `commands`
+  /// answer is due.
+  String? _completing;
+
+  /// The command names that match the last Tab, shown above the input; empty
+  /// when none shows. Any other key hides them.
+  List<String> _matches = const [];
+
   late final _history = component.history ?? PromptHistory.memory();
 
   /// The index in [_history] that the input shows; null while it shows the
@@ -216,6 +224,8 @@ class _DenTuiState extends State<DenTui> {
         _pickSession(m['sessions'] as List? ?? const []);
       case 'models':
         _pickModel(m['models'] as List? ?? const []);
+      case 'commands':
+        _complete([for (final name in m['commands'] as List? ?? const []) '$name']);
       case 'text_delta':
         if (_blocks.lastOrNull is! _Reply) _blocks.add(_Reply());
         (_blocks.last as _Reply).text.write(m['text']);
@@ -279,7 +289,31 @@ class _DenTuiState extends State<DenTui> {
     });
   }
 
+  /// Completes the `/command` name of [_completing] from [names]: one match
+  /// completes with a space after it; several extend the input to their
+  /// common start and show in [_matches].
+  void _complete(List<String> names) {
+    final typed = _completing;
+    _completing = null;
+    // The answer is stale when the input changed after Tab.
+    if (typed == null || _input.text != typed) return;
+    final matches = [
+      for (final name in names)
+        if (name.startsWith(typed.substring(1))) name,
+    ];
+    if (matches.isEmpty) return;
+    var common = matches.first;
+    for (final name in matches) {
+      while (!name.startsWith(common)) {
+        common = common.substring(0, common.length - 1);
+      }
+    }
+    _input.text = matches.length == 1 ? '/$common ' : '/$common';
+    _matches = matches.length == 1 ? const [] : matches;
+  }
+
   bool _onKey(KeyboardEvent event) {
+    if (_matches.isNotEmpty) setState(() => _matches = const []);
     final ctrlCBefore = _ctrlC;
     _ctrlC = event.matches(LogicalKey.keyC, ctrl: true);
     if (_ctrlC) {
@@ -300,6 +334,15 @@ class _DenTuiState extends State<DenTui> {
     if (event.matches(LogicalKey.tab, shift: true)) {
       final next = (_levels.indexOf('${_model['level']}') + 1) % _levels.length;
       component.send({'type': 'level', 'level': _levels[next]});
+      return true;
+    }
+    if (event.matches(LogicalKey.tab)) {
+      // Only a `/command` name without its arguments completes.
+      final text = _input.text;
+      if (text.startsWith('/') && !text.contains(RegExp(r'\s'))) {
+        _completing = text;
+        component.send({'type': 'commands'});
+      }
       return true;
     }
     if (event.matches(LogicalKey.keyO, ctrl: true)) {
@@ -358,6 +401,8 @@ class _DenTuiState extends State<DenTui> {
         ),
         if (_statusAt('bar').isNotEmpty)
           Text(_statusAt('bar').join(' · '), style: TextStyle(color: Colors.grey), maxLines: 1),
+        if (_matches.isNotEmpty)
+          Text(_matches.map((name) => '/$name').join('  '), style: TextStyle(color: Colors.grey)),
         const Divider(),
         ?_picker,
         if (_picker == null)

@@ -72,7 +72,7 @@ class Provider {
 const events = {'session_start', 'before_turn', 'tool_call', 'tool_result', 'compact', 'stop', 'model'};
 
 /// Commands the core runs itself. Extensions cannot register these names.
-const coreCommands = {'compact', 'new', 'resume'};
+const coreCommands = {'compact', 'name', 'new', 'resume'};
 
 /// Everything the loaded extensions registered.
 class Registry {
