@@ -61,10 +61,10 @@ class CoreOptions {
 /// `den.command`), `{type: cancel}` (stops the running turn and kills its processes),
 /// `{type: level, level}` (sets the thinking level from the next provider call),
 /// `{type: model, provider, model}` (switches both from the next turn; model null:
-/// the provider's default).
+/// the provider's default), `{type: sessions}` (asks for the sessions to resume).
 /// Core to client: `session` {id, log, provider, model, level, name, cwd, branch,
 /// status, status_positions, meter, warnings} (model, name and branch can be null;
-/// also after `/new`), `model` {provider, model, level} after a change of the
+/// also after `/new`), `sessions` {sessions: [{id, label, ts}]} (newest first), `model` {provider, model, level} after a change of the
 /// provider, model or thinking level, `name` {name} after `/name`,
 /// `status` {id, text, position} (text null removes the item and has no position),
 /// `text_delta` {text}, `thinking_delta` {text},
@@ -187,6 +187,14 @@ class Core {
     _out.add(info);
   }
 
+  /// The sessions of the working directory, newest first, without the
+  /// current one: `{id, label, ts}`. The label is the session name, or the
+  /// first prompt. A session with neither is left out.
+  List<Map<String, Object?>> get sessions => [
+    for (final (:id, :cwd, :label, :ts) in EventLog.summaries(options.dataDir))
+      if (cwd == options.cwd && label != null && id != log.sessionId) {'id': id, 'label': label, 'ts': ts},
+  ];
+
   /// Core-to-client messages. Subscribe before sending a prompt.
   Stream<Map<String, Object?>> get messages => _out.stream;
 
@@ -205,6 +213,8 @@ class Core {
         _queue = _queue.then((_) => _fire('model', data));
       case 'model':
         _queue = _queue.then((_) => _switch(message['provider'], message['model']));
+      case 'sessions':
+        _out.add({'type': 'sessions', 'sessions': sessions});
       case 'cancel':
         final running = _procs.turn;
         if (running == null) return;

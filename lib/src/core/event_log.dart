@@ -50,7 +50,7 @@ class EventLog {
     final file = File(session).existsSync() ? File(session) : _sessionFile(dataDir, session);
     if (!file.existsSync()) throw StateError('no session "$session" in ${file.parent.path}');
     final text = file.readAsStringSync();
-    final sessionId = file.uri.pathSegments.last.replaceFirst(RegExp(r'\.jsonl$'), '');
+    final sessionId = _idOf(file);
     final log = EventLog._(sessionId, file, file.openSync(mode: FileMode.append));
     // End a cut line, so the next entry starts on a line of its own.
     if (text.isNotEmpty && !text.endsWith('\n')) log._sink.writeStringSync('\n');
@@ -68,18 +68,39 @@ class EventLog {
 
   /// The id of the newest session that started in [cwd], or null.
   static String? latest(String dataDir, String cwd) {
-    final dir = Directory('$dataDir${Platform.pathSeparator}sessions');
-    if (!dir.existsSync()) return null;
-    // File names start with the UTC start time, so name order is start order.
-    final files = dir.listSync().whereType<File>().where((f) => f.path.endsWith('.jsonl')).toList()
-      ..sort((a, b) => b.path.compareTo(a.path));
-    for (final file in files) {
+    for (final file in _files(dataDir)) {
       final first = file.readAsLinesSync().firstOrNull;
       final data = first == null ? null : _decode(first)?['data'];
-      if (data is Map && data['cwd'] == cwd) return file.uri.pathSegments.last.replaceFirst(RegExp(r'\.jsonl$'), '');
+      if (data is Map && data['cwd'] == cwd) return _idOf(file);
     }
     return null;
   }
+
+  /// One summary per session, newest start first: the id, the `cwd` of the
+  /// first entry, the label (the latest name, else the first prompt, else
+  /// null) and `ts` of the start. Cut lines are skipped.
+  static Iterable<({String id, Object? cwd, String? label, String? ts})> summaries(String dataDir) sync* {
+    for (final file in _files(dataDir)) {
+      final entries = file.readAsLinesSync().map(_decode).nonNulls.toList();
+      if (entries.isEmpty) continue;
+      String? data(Entry? e, String key) => e == null ? null : (e['data'] as Map?)?[key] as String?;
+      final name = data(entries.lastWhere((e) => e['type'] == EntryType.name, orElse: () => {}), 'name');
+      final prompt = data(entries.where((e) => e['type'] == EntryType.user).firstOrNull, 'text');
+      final cwd = (entries.first['data'] as Map?)?['cwd'];
+      yield (id: _idOf(file), cwd: cwd, label: name ?? prompt, ts: entries.first['ts'] as String?);
+    }
+  }
+
+  /// Session files in [dataDir], newest start first. File names start with
+  /// the UTC start time, so name order is start order.
+  static List<File> _files(String dataDir) {
+    final dir = Directory('$dataDir${Platform.pathSeparator}sessions');
+    if (!dir.existsSync()) return [];
+    return dir.listSync().whereType<File>().where((f) => f.path.endsWith('.jsonl')).toList()
+      ..sort((a, b) => b.path.compareTo(a.path));
+  }
+
+  static String _idOf(File file) => file.uri.pathSegments.last.replaceFirst(RegExp(r'\.jsonl$'), '');
 
   List<Entry> get entries => List.unmodifiable(_entries);
 
