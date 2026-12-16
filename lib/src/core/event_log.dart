@@ -15,6 +15,9 @@ abstract final class EntryType {
   static const toolResult = 'tool_result';
   static const compact = 'compact';
   static const error = 'error';
+
+  /// A change of provider, model or thinking level: `{provider, model, level}`.
+  static const model = 'model';
 }
 
 /// Append-only JSONL log of one session. Each entry has `id`, `parent`,
