@@ -59,13 +59,15 @@ class CoreOptions {
 /// Client to core: `{type: prompt, text}`, `{type: command, name, args}`
 /// (`/compact`, `/new` and `/name` are core commands; extensions add others with
 /// `den.command`), `{type: cancel}` (stops the running turn and kills its processes),
-/// `{type: level, level}` (sets the thinking level from the next provider call).
+/// `{type: level, level}` (sets the thinking level from the next provider call),
+/// `{type: model, provider, model}` (switches both from the next turn; model null:
+/// the provider's default).
 /// Core to client: `session` {id, log, provider, model, level, name, cwd, branch,
-/// status, meter, warnings} (model, name and branch can be null; also after `/new`),
-/// `model` {provider, model, level} after a change of the thinking level,
-/// `name` {name} after `/name`,
-/// `status` {id, text} (text null removes the item), `text_delta` {text},
-/// `thinking_delta` {text},
+/// status, status_positions, meter, warnings} (model, name and branch can be null;
+/// also after `/new`), `model` {provider, model, level} after a change of the
+/// provider, model or thinking level, `name` {name} after `/name`,
+/// `status` {id, text, position} (text null removes the item and has no position),
+/// `text_delta` {text}, `thinking_delta` {text},
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
 /// a running tool), `tool_result` {id, content, is_error},
 /// `meter` {used, limit} after each provider reply, `turn_end` {text},
@@ -78,7 +80,10 @@ class Core {
   EventLog get log => _log;
   EventLog _log;
   final Registry registry;
-  final Provider provider;
+
+  /// The provider of the next call. A `model` client message switches it.
+  Provider get provider => _provider;
+  Provider _provider;
   final _out = StreamController<Map<String, Object?>>.broadcast();
   final Processes _procs;
   final HttpStreams _http;
@@ -89,6 +94,9 @@ class Core {
   /// Status items by id, as set with `den.ui.status`.
   final _status = <String, String>{};
 
+  /// Position of each status item: `left`, `right` or `bar`.
+  final _statusPositions = <String, String>{};
+
   /// The model and thinking level of the next provider call. A resumed session
   /// starts on its last `model` entry.
   String? _model;
@@ -97,7 +105,7 @@ class Core {
   /// Collects the events of the provider call that is running.
   void Function(Map<String, Object?> event)? _emit;
 
-  Core._(this.options, this._log, this.registry, this.provider, this._procs, this._http);
+  Core._(this.options, this._log, this.registry, this._provider, this._procs, this._http);
 
   /// Loads the bundled and extra extensions, selects the provider and opens a
   /// session, or continues [CoreOptions.resume]. Throws [StateError] when the
@@ -193,9 +201,10 @@ class Core {
         final level = message['level'];
         if (!thinkingLevels.contains(level)) return _error('unknown thinking level $level');
         _level = level as String;
-        final data = {'provider': provider.name, 'model': _model, 'level': _level};
-        log.append(EntryType.model, data);
-        _out.add({'type': 'model', ...data});
+        final data = _modelChanged();
+        _queue = _queue.then((_) => _fire('model', data));
+      case 'model':
+        _queue = _queue.then((_) => _switch(message['provider'], message['model']));
       case 'cancel':
         final running = _procs.turn;
         if (running == null) return;
@@ -205,6 +214,25 @@ class Core {
       default:
         _error('unknown client message ${message['type']}');
     }
+  }
+
+  /// Switches to [name] and [model] (null: its default) from the next turn.
+  Future<void> _switch(Object? name, Object? model) async {
+    final next = registry.providers[name];
+    if (next == null) return _error('unknown provider "$name"; known: ${registry.providers.keys.join(', ')}');
+    if (model is! String?) return _error('model must be a string');
+    _provider = next;
+    _model = model;
+    await _fire('model', _modelChanged());
+  }
+
+  /// Records the provider, model and level in a `model` entry and tells the
+  /// client. Returns the payload for the `model` hooks.
+  Map<String, Object?> _modelChanged() {
+    final data = {'provider': provider.name, 'model': _model, 'level': _level};
+    log.append(EntryType.model, data);
+    _out.add({'type': 'model', ...data});
+    return data;
   }
 
   /// Info a client shows at start.
@@ -219,6 +247,7 @@ class Core {
     'cwd': Directory(options.cwd).absolute.path,
     'branch': gitBranch(options.cwd),
     'status': Map.of(_status),
+    'status_positions': Map.of(_statusPositions),
     'meter': meter(log.entries, provider.contextWindow),
     'warnings': log.warnings,
   };
@@ -504,8 +533,18 @@ class Core {
         final (id, text) = (args['id'], args['text']);
         if (id is! String) throw HostError('den.ui.status: id must be a string');
         if (text is! String?) throw HostError('den.ui.status: text must be a string or nil');
-        text == null ? _status.remove(id) : _status[id] = text;
-        _out.add({'type': 'status', 'id': id, 'text': text});
+        final position = args['position'] ?? 'left';
+        if (position is! String || !statusPositions.contains(position)) {
+          throw HostError('den.ui.status: position must be left, right or bar');
+        }
+        if (text == null) {
+          _status.remove(id);
+          _statusPositions.remove(id);
+        } else {
+          _status[id] = text;
+          _statusPositions[id] = position;
+        }
+        _out.add({'type': 'status', 'id': id, 'text': text, if (text != null) 'position': position});
         return null;
       default:
         throw HostError('unknown host function $op');
@@ -521,6 +560,9 @@ class _Reply {
   Map<String, Object?>? usage;
   String? stopReason;
 }
+
+/// Places of a status item: the left or right of the footer, or the bar above the input.
+const statusPositions = {'left', 'right', 'bar'};
 
 /// Host functions each capability grants. `register`, `emit`, `ui.status`,
 /// `platform`, `cwd`, `date`, `now`, `sleep` and `tool.output` need none.

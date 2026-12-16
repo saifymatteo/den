@@ -131,7 +131,7 @@ void main() {
 
     expect(code, 0, reason: err);
     expect(out, 'Hello there!\n');
-    expect(err, 'meter: 965 / 1000000 tokens\n');
+    expect(err, 'den: claude-usage: 5h 23% · 7d 27%\nmeter: 965 / 1000000 tokens\n');
     final call = _calls(calls).single;
     final args = call['args'] as List;
     expect(args.sublist(0, 3), ['-p', '--model', 'haiku']);
@@ -144,6 +144,26 @@ void main() {
     expect(_unstamped(history), _stdinFixture('plain.stdin.jsonl'));
     final usage = h.entries.singleWhere((e) => e['type'] == 'assistant')['data'] as Map;
     expect(usage['usage'], {'input': 2, 'output': 7, 'cache_read': 956, 'cache_write': 0});
+  });
+
+  test('the Claude usage shows on the right while claude-code is the provider', () async {
+    final h = Harness.create();
+    _fakeClaude(h, ['plain.jsonl']);
+    final core = await h.core(provider: 'claude-code');
+    final usage = core.messages.where((m) => m['type'] == 'status' && m['id'] == 'claude-usage');
+    final shown = usage.first;
+
+    core.send({'type': 'prompt', 'text': 'Say hi in two words.'});
+
+    expect(await shown, {'type': 'status', 'id': 'claude-usage', 'text': '5h 23% · 7d 27%', 'position': 'right'});
+    final cleared = usage.first;
+    core.send({'type': 'model', 'provider': 'echo'});
+    expect((await cleared)['text'], isNull);
+    expect(core.info['status'], isEmpty);
+
+    final back = usage.first;
+    core.send({'type': 'model', 'provider': 'claude-code'});
+    expect((await back)['text'], '5h 23% · 7d 27%');
   });
 
   test('a .cmd shim of claude launches through cmd.exe with its arguments intact', () async {
@@ -287,7 +307,7 @@ void main() {
       final (code, out, err) = await h.cli(['--provider', 'claude-code', '--meter', '-p', 'Say hi in two words.']);
       expect(code, 0, reason: err);
       expect(out, 'Hello there!\n');
-      expect(err, 'meter: 965 / 1000000 tokens\n');
+      expect(err, 'den: claude-usage: 5h 23% · 7d 27%\nmeter: 965 / 1000000 tokens\n');
       final usage = h.entries.singleWhere((e) => e['type'] == 'assistant')['data'] as Map;
       expect(usage['usage'], {'input': 2, 'output': 7, 'cache_read': 956, 'cache_write': 0});
     });
