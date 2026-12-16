@@ -78,7 +78,9 @@ class _DenTuiState extends State<DenTui> {
   final _input = TextEditingController();
   final _scroll = AutoScrollController();
   late final StreamSubscription<Map<String, Object?>> _sub;
-  final _status = <String, String>{};
+
+  /// Status items by id: text and position (`left`, `right` or `bar`).
+  final _status = <String, ({String text, String position})>{};
   Map<String, Object?>? _meter;
   late Map<String, Object?> _session;
   String? _name;
@@ -103,9 +105,13 @@ class _DenTuiState extends State<DenTui> {
     _blocks.clear();
     _tools.clear();
     _expanded = false;
+    final positions = (info['status_positions'] as Map?) ?? {};
     _status
       ..clear()
-      ..addAll(((info['status'] as Map?) ?? {}).cast<String, String>());
+      ..addAll({
+        for (final MapEntry(:key, :value) in ((info['status'] as Map?) ?? {}).entries)
+          '$key': (text: '$value', position: '${positions[key] ?? 'left'}'),
+      });
     _meter = (info['meter'] as Map?)?.cast<String, Object?>();
     _name = info['name'] as String?;
     _model = {
@@ -156,7 +162,7 @@ class _DenTuiState extends State<DenTui> {
         _name = m['name'] as String?;
       case 'status':
         final (id, text) = ('${m['id']}', m['text'] as String?);
-        text == null ? _status.remove(id) : _status[id] = text;
+        text == null ? _status.remove(id) : _status[id] = (text: text, position: '${m['position'] ?? 'left'}');
       case 'error':
         _blocks.add(_Note('error: ${m['message']}', Colors.red));
       case 'command_end':
@@ -237,6 +243,8 @@ class _DenTuiState extends State<DenTui> {
             itemBuilder: (context, i) => _render(_blocks[i]),
           ),
         ),
+        if (_statusAt('bar').isNotEmpty)
+          Text(_statusAt('bar').join(' · '), style: TextStyle(color: Colors.grey), maxLines: 1),
         const Divider(),
         Row(
           children: [
@@ -258,8 +266,15 @@ class _DenTuiState extends State<DenTui> {
     );
   }
 
-  /// Line 1: `cwd (branch) • session name`. Line 2: the meter and status
-  /// items on the left, `(provider) model • level` on the right.
+  /// Texts of the status items at [position], in the order they were added.
+  List<String> _statusAt(String position) => [
+    for (final item in _status.values)
+      if (item.position == position) item.text,
+  ];
+
+  /// Line 1: `cwd (branch) • session name`. Line 2: the meter and `id: text`
+  /// of the left status items on the left; the right status items and
+  /// `(provider) model • level` on the right.
   List<Component> _footer() {
     final info = _session;
     final (branch, name) = (info['branch'], _name);
@@ -267,10 +282,15 @@ class _DenTuiState extends State<DenTui> {
     final meter = _meter;
     final left = [
       if (meter != null) '${meter['used']} / ${meter['limit']} tokens',
-      for (final MapEntry(:key, :value) in _status.entries) '$key: $value',
+      for (final MapEntry(:key, :value) in _status.entries)
+        if (value.position == 'left') '$key: ${value.text}',
     ].join(' · ');
     final (model, level) = (_model['model'], _model['level']);
-    final right = ['(${_model['provider']})${model == null ? '' : ' $model'}', if (level != null) '$level'].join(' • ');
+    final right = [
+      ..._statusAt('right'),
+      '(${_model['provider']})${model == null ? '' : ' $model'}',
+      if (level != null) '$level',
+    ].join(' • ');
     final style = TextStyle(color: Colors.grey);
     return [
       Row(

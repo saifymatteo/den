@@ -69,7 +69,7 @@ void main() {
       await pumpTui(tester, core);
 
       final lines = tester.terminalState.getText().split('\n');
-      final input = lines.indexWhere((l) => l.contains('prompt, or /command'));
+      final input = lines.lastIndexWhere((l) => l.startsWith(RegExp('[>…] ')));
       expect(lines[input - 1].trim(), matches(RegExp(r'^─+$')));
       expect(lines[input + 1].trim(), matches(RegExp(r'^─+$')));
       expect(lines[input + 2], startsWith('${core.info['cwd']} (main)'));
@@ -180,6 +180,54 @@ void main() {
 
       final footer = tester.terminalState.getText().split('\n').last;
       expect(footer, contains('memo: 3 memories'));
+    });
+  });
+  test('each status position renders in its place; an item without a position stays left', () async {
+    final h = Harness.create();
+    final ext = h.extension('look', '''
+      den.on("session_start", function()
+        den.ui.status("memo", "3 memories")
+        den.ui.status("usage", "5h 45%", { position = "right" })
+        den.ui.status("ready", "● READY", { position = "bar" })
+      end)
+    ''');
+    final core = await h.core(extensions: [ext]);
+
+    await testNocterm('positions', (tester) async {
+      await pumpTui(tester, core);
+
+      final lines = tester.terminalState.getText().split('\n');
+      final input = lines.indexWhere((l) => l.contains('prompt, or /command'));
+      expect(lines[input - 2].trim(), '● READY');
+      expect(lines.last, startsWith('0 / 200000 tokens · memo: 3 memories'));
+      expect(lines.last.trimRight(), endsWith('5h 45% • (echo) • medium'));
+    });
+  });
+  test('a status item moves when its position changes and leaves when removed', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Hi.'},
+      ]);
+    final ext = h.extension('look', '''
+      den.on("session_start", function() den.ui.status("usage", "5h 45%", { position = "bar" }) end)
+      den.on("before_turn", function()
+        den.ui.status("usage", "5h 46%", { position = "right" })
+        den.ui.status("gone", "x", { position = "bar" })
+        den.ui.status("gone", nil)
+      end)
+    ''');
+    final core = await h.core(extensions: [ext]);
+
+    await testNocterm('move', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'hello');
+
+      final lines = tester.terminalState.getText().split('\n');
+      final input = lines.lastIndexWhere((l) => l.startsWith(RegExp('[>…] ')));
+      expect(lines[input - 1].trim(), matches(RegExp(r'^─+$')));
+      expect(lines[input - 2], isNot(contains('5h')));
+      expect(lines.last.trimRight(), endsWith('5h 46% • (echo) • medium'));
+      expect(tester.terminalState.getText(), isNot(contains('gone')));
     });
   });
   test('partial output of a running tool shows inside its block', () async {
