@@ -62,7 +62,10 @@ class Provider {
   /// Set at registration; a `usage` event with `context_window` replaces it.
   int contextWindow;
   final Handler stream;
-  Provider(this.name, this.contextWindow, this.stream);
+
+  /// Lists the models a user can pick; null when the provider has no list.
+  final Handler? models;
+  Provider(this.name, this.contextWindow, this.stream, [this.models]);
 }
 
 /// Events an extension can handle with `den.on`.
@@ -91,7 +94,13 @@ class Registry {
       case 'provider':
         if (name == null || name.isEmpty) throw HostError('den.provider: name is required');
         if (providers.containsKey(name)) throw HostError('den.provider: provider "$name" already exists');
-        providers[name] = Provider(name, (args['context_window'] as num? ?? 0).toInt(), handler);
+        final models = args['models'];
+        providers[name] = Provider(
+          name,
+          (args['context_window'] as num? ?? 0).toInt(),
+          handler,
+          models is int ? Handler(ext, models) : null,
+        );
       case 'command':
         if (name == null || name.isEmpty) throw HostError('den.command: name is required');
         if (commands.containsKey(name) || coreCommands.contains(name)) {

@@ -1163,7 +1163,7 @@ void main() {
       });
 
       /// Two prompts on one core; [edit] may change the log between them. Returns the 2nd upstream body.
-      Future<String> twoTurns({void Function(Core core)? edit}) async {
+      Future<String> twoTurns({void Function(Core core)? edit, String? second}) async {
         final h = Harness.create();
         final up = await FakeUpstream.start([
           UpstreamReply(fixture: fx('thinking.jsonl')),
@@ -1174,7 +1174,10 @@ void main() {
           h,
           ['thinking.jsonl', _plainAfterZeroTurns(h, 1)],
           requests: 1,
-          bodies: ['request.json', edit == null ? 'relay_thinking.request.json' : 'relay_thinking_edited.request.json'],
+          bodies: [
+            'request.json',
+            second ?? (edit == null ? 'relay_thinking.request.json' : 'relay_thinking_edited.request.json'),
+          ],
         );
         h.vars['DEN_CLAUDE_UPSTREAM'] = up.url;
         final core = await Core.start(
@@ -1211,6 +1214,18 @@ void main() {
         );
         expect(body, isNot(contains('thinking')));
         expect(body, contains('{"role":"assistant","content":[{"type":"text","text":"392"}]}'));
+      });
+
+      test('after a switch to another provider and back, the thinking from before the switch is dropped', () async {
+        final body = await twoTurns(
+          second: 'relay_thinking.request.json',
+          edit: (core) {
+            core.send({'type': 'model', 'provider': 'echo'});
+            core.send({'type': 'model', 'provider': 'claude-code', 'model': null});
+          },
+        );
+        expect(body, isNot(contains('thinking')));
+        expect(body, contains('{"role":"assistant","content":[{"type":"text","text":"391"}]}'));
       });
     });
   });
@@ -1333,6 +1348,28 @@ void main() {
       expect(text.split('\n'), [
         'claude-fable-5-2[1m]  Fable 1M  1000000 tokens',
         'claude-fable-5-2  Fable  200000 tokens',
+      ]);
+    });
+
+    test('the provider lists the models of the initialize response, with their windows', () async {
+      final h = Harness.create();
+      _fakeClaude(
+        h,
+        ['plain.jsonl'],
+        extra: {
+          'models': [
+            {'value': 'default', 'displayName': 'Default (recommended)', 'description': 'Opus with 1M context'},
+            {'value': 'haiku', 'displayName': 'Haiku', 'description': 'Fastest'},
+          ],
+        },
+      );
+      final core = await h.core(provider: 'claude-code');
+      final reply = core.messages.firstWhere((m) => m['type'] == 'models');
+      core.send({'type': 'models'});
+      final models = (await reply)['models'] as List;
+      expect(models.where((m) => (m as Map)['provider'] == 'claude-code'), [
+        {'provider': 'claude-code', 'model': 'default', 'name': 'Default (recommended)', 'context_window': 1000000},
+        {'provider': 'claude-code', 'model': 'haiku', 'name': 'Haiku', 'context_window': 200000},
       ]);
     });
 

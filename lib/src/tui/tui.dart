@@ -21,7 +21,8 @@ const shortResultLines = 4;
 /// Ctrl+D on an empty input quits, Ctrl+O opens or closes thinking text and
 /// all tool groups and calls, Shift+Tab sets the next thinking level,
 /// PageUp/PageDown scroll. A click on a group line or a call line opens or
-/// closes it. `/resume` opens a [Picker] of the sessions to continue.
+/// closes it. `/resume` opens a [Picker] of the sessions to continue;
+/// `/model` opens one of the models of every provider.
 class DenTui extends StatefulComponent {
   const DenTui({super.key, required this.messages, required this.send, required this.info, this.onQuit});
 
@@ -166,6 +167,26 @@ class _DenTuiState extends State<DenTui> {
     );
   }
 
+  /// Opens the picker of the models in a `models` message, as `provider/model`.
+  /// A selection switches from the next turn.
+  void _pickModel(List<Object?> models) {
+    String label(Map m) => m['model'] == null ? '${m['provider']}' : '${m['provider']}/${m['model']}';
+    final byId = {for (final m in models.cast<Map>()) label(m): m};
+    _picker = Picker(
+      title: 'switch the model',
+      items: [
+        for (final MapEntry(key: id, value: m) in byId.entries)
+          if ([?m['name'] as String?, if (m['context_window'] case final int w) '$w tokens'] case final detail)
+            (id: id, label: id, detail: detail.isEmpty ? null : detail.join(' · ')),
+      ],
+      onSelect: (id) {
+        setState(() => _picker = null);
+        component.send({'type': 'model', 'provider': byId[id]!['provider'], 'model': byId[id]!['model']});
+      },
+      onClose: () => setState(() => _picker = null),
+    );
+  }
+
   @override
   void dispose() {
     _sub.cancel();
@@ -180,6 +201,8 @@ class _DenTuiState extends State<DenTui> {
         _showSession(m);
       case 'sessions':
         _pickSession(m['sessions'] as List? ?? const []);
+      case 'models':
+        _pickModel(m['models'] as List? ?? const []);
       case 'text_delta':
         if (_blocks.lastOrNull is! _Reply) _blocks.add(_Reply());
         (_blocks.last as _Reply).text.write(m['text']);
@@ -227,6 +250,8 @@ class _DenTuiState extends State<DenTui> {
       _blocks.add(_Note('> $text', Colors.cyan));
       if (text == '/resume') {
         component.send({'type': 'sessions'});
+      } else if (text == '/model') {
+        component.send({'type': 'models'});
       } else if (text.startsWith('/')) {
         final space = text.indexOf(' ');
         final name = space < 0 ? text.substring(1) : text.substring(1, space);

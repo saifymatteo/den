@@ -42,7 +42,7 @@ Extra extensions load after the bundled ones from each `--extension <dir>`.
 | [bin/den.dart](bin/den.dart) | Entry point. Calls `runCli`. |
 | [lib/src/cli.dart](lib/src/cli.dart) | Parses flags. Starts the core, then the TUI or the headless client. |
 | [lib/src/tui/tui.dart](lib/src/tui/tui.dart) | Terminal client (Nocterm). Knows the core only through the client protocol. |
-| [lib/src/tui/picker.dart](lib/src/tui/picker.dart) | Picker: a filtered list of items `(id, label, detail)` to choose one from. `/resume` uses it. |
+| [lib/src/tui/picker.dart](lib/src/tui/picker.dart) | Picker: a filtered list of items `(id, label, detail)` to choose one from. `/resume` and `/model` use it. |
 | [lib/src/tui/backend.dart](lib/src/tui/backend.dart) | Nocterm stdio backend for the TUI: turns off `icrnl` so Ctrl+J differs from Enter, and restores the saved tty settings on exit. |
 | [lib/src/core/core.dart](lib/src/core/core.dart) | Agent loop, client protocol, host functions, capability gate. |
 | [lib/src/core/extensions.dart](lib/src/core/extensions.dart) | Manifests, extension sources, registry, event names. |
@@ -110,13 +110,15 @@ Bundled grants: `bash` proc; `read`, `edit`, `write` fs; `context` fs:cwd; `echo
 - One session is one file: `<data-dir>/sessions/<UTC start time>-<random id>.jsonl`. The default data dir is `~/.den`.
 - Each line is one entry: `{id, parent, type, ts, data}`. `ts` is UTC ISO 8601.
 - Entry types: `session_start`, `user`, `assistant`, `tool_call`, `tool_result`, `compact`, `error`, `name`, `model`.
-- The `level` client message sets the thinking level from the next provider call. The core appends a `model` entry `{provider, model, level}` and sends a `model` client message. A resumed session continues on its last `model` entry; the derived history ignores it.
+- The `level` client message sets the thinking level from the next provider call. The core appends a `model` entry `{provider, model, level, context_window}` and sends a `model` client message. A resumed session continues on the provider, model and level of its last `model` entry; the derived history ignores it. A provider that is not loaded gives a warning, and the chosen provider stays. `--model` keeps the chosen provider.
+- The `models` client message asks for the models of every provider. The core answers `models` `{models: [{provider, model, name, context_window}]}`. A provider registers an optional `models` function; it runs once per core, and its list is kept. A provider without a list shows once with model null.
 - The `model` client message `{provider, model}` switches both from the next turn (model null: the provider's default). It also appends a `model` entry and sends a `model` client message. After each change of provider, model or level the core fires the `model` hooks with `{provider, model, level}`.
+- The context window of the meter is the window of the current model: the model list gives it at a switch, a `usage` event with `context_window` replaces it, and else the provider's registered window holds. A switch sends a `meter` message. When the history no longer fits the new window, the next turn compacts first (step 4 below). The derived history is neutral, so a switch needs no conversion (ADR 0005).
 - `/name <text>` is a core command. It appends a `name` entry `{name}` and sends a `name` client message. The latest entry wins; the derived history ignores it.
 - The core appends and flushes each entry. It never rewrites the file.
 - `/new` closes the log and starts a new session in the same working directory: a new file, a `session_start` entry, the `session_start` hooks, then a new `session` message to the client.
 - `/resume <id>` is a core command: it closes the log, opens session `<id>`, continues on its last `model` entry, appends `session_start` (`resumed: true`) and fires the `session_start` hooks. Its `session` message also holds `transcript`: the entries of the old log, which the TUI replays. An unknown id is an `error`; the session stays.
-- The `sessions` client message asks for the sessions of the working directory. The core answers `sessions` `{sessions: [{id, label, ts}]}`, newest first, without the current session. The label is the session name, else the first prompt; a session with neither is left out. The TUI `/resume` shows them in a [Picker](lib/src/tui/picker.dart).
+- The `sessions` client message asks for the sessions of the working directory. The core answers `sessions` `{sessions: [{id, label, ts}]}`, newest first, without the current session. The label is the session name, else the first prompt; a session with neither is left out. The TUI `/resume` shows them in a [Picker](lib/src/tui/picker.dart). The TUI `/model` sends `models` and shows `provider/model` items in a Picker; a selection sends `model`.
 - `--resume <id|path>` opens a session; `--continue` opens the newest session of the working directory. A cut line is skipped with a warning.
 - [history.dart](lib/src/core/history.dart) derives the model history: the path from the root to the last entry, with each `compact` entry in place of its range. Compactions nest.
 - The `session` client message (`Core.info`) gives a client the `cwd`, the git `branch` (null outside git), the `model`, the thinking `level` and the session `name` (null until `/name`). The core reads the branch from `.git/HEAD`, also through the `gitdir:` file of a worktree, so it needs no git binary. The TUI footer shows them.
@@ -133,6 +135,8 @@ Bundled grants: `bash` proc; `read`, `edit`, `write` fs; `context` fs:cwd; `echo
 5. The relay accepts one `POST /v1/messages` per call. A second request gets HTTP 400.
 6. The relay places cache breakpoints, sends the body upstream with `den.http.open`, and streams the reply back.
 7. The relay parses the SSE stream into den events. A `tool_use` becomes a den tool call.
+
+A switch to another provider drops the signed thinking and the tool tracking of the session: after a switch back, the provider replays den's neutral history only (ADR 0005). Its `models` list comes from the `initialize` answer of a probe process, as `/claude-code-models` shows it.
 
 The thinking level goes into `CLAUDE_CODE_EXTRA_BODY` (pi's `buildExtraBody`). `off` and `medium` send adaptive thinking with effort `low` (the body from before levels). `minimal` and `low` send effort `low`, `high` and `xhigh` their own effort, all with summarized thinking. Haiku keeps thinking disabled at every level. A level change starts a fresh worker.
 

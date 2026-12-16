@@ -761,4 +761,44 @@ void main() {
       });
     });
   });
+
+  test('/model lists the models of every provider; typing filters; enter switches and the footer shows it', () async {
+    final h = Harness.create();
+    final ext = h.extension('two', r'''
+      den.provider({ name = "alpha", context_window = 1000, stream = function() end,
+        models = function() return { { id = "a-fast", name = "Fast" }, { id = "a-deep", context_window = 2000 } } end })
+      den.provider({ name = "beta", context_window = 1000, stream = function() end,
+        models = function() return { { id = "b-small", context_window = 500 } } end })
+    ''');
+    final core = await h.core(extensions: [ext]);
+
+    await testNocterm('model', (tester) async {
+      await pumpTui(tester, core);
+      final listed = core.messages.firstWhere((m) => m['type'] == 'models');
+      await tester.enterText('/model');
+      await tester.sendEnter();
+      await listed;
+      await tester.pump();
+
+      expect(tester.terminalState, containsText('alpha/a-fast'));
+      expect(tester.terminalState, containsText('Fast'));
+      expect(tester.terminalState, containsText('alpha/a-deep'));
+      expect(tester.terminalState, containsText('beta/b-small'));
+
+      await tester.enterText('beta');
+      expect(tester.terminalState, containsText('› beta/b-small'));
+      expect(tester.terminalState, isNot(containsText('alpha/a-fast')));
+
+      final told = core.messages.firstWhere((m) => m['type'] == 'meter');
+      await tester.sendEnter();
+      await told;
+      await tester.pump();
+
+      final lines = tester.terminalState.getText().split('\n');
+      expect(lines.last.trimRight(), endsWith('(beta) b-small • medium'));
+      expect(lines.last, startsWith('0 / 500 tokens'));
+      expect(tester.terminalState, containsText('prompt, or /command'));
+      expect(core.info['provider'], 'beta');
+    });
+  });
 }

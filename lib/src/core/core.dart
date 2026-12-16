@@ -61,12 +61,15 @@ class CoreOptions {
 /// `den.command`), `{type: cancel}` (stops the running turn and kills its processes),
 /// `{type: level, level}` (sets the thinking level from the next provider call),
 /// `{type: model, provider, model}` (switches both from the next turn; model null:
-/// the provider's default), `{type: sessions}` (asks for the sessions to resume).
+/// the provider's default), `{type: sessions}` (asks for the sessions to resume),
+/// `{type: models}` (asks for the models of every provider).
 /// Core to client: `session` {id, log, provider, model, level, name, cwd, branch,
 /// status, status_positions, meter, warnings} (model, name and branch can be null;
 /// also after `/new`; after `/resume` with `transcript`, the entries of the old
-/// log), `sessions` {sessions: [{id, label, ts}]} (newest first), `model` {provider, model, level} after a change of the
-/// provider, model or thinking level, `name` {name} after `/name`,
+/// log), `sessions` {sessions: [{id, label, ts}]} (newest first), `models` {models: [{provider, model, name,
+/// context_window}]} (model null: a provider without a list, at its default; name and context_window only when
+/// known), `model` {provider, model, level, context_window} after a change of the provider, model or thinking
+/// level (context_window only when the model list gave one), `name` {name} after `/name`,
 /// `status` {id, text, position} (text null removes the item and has no position),
 /// `text_delta` {text}, `thinking_delta` {text},
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
@@ -102,6 +105,14 @@ class Core {
   /// starts on its last `model` entry.
   String? _model;
   String _level = 'medium';
+
+  /// The context window of the current model, from the model list or the
+  /// last `usage` event. Null: the provider's registered window.
+  int? _window;
+  int get _contextWindow => _window ?? provider.contextWindow;
+
+  /// The model list of each provider, once it was asked for.
+  final _lists = <String, List<Map<String, Object?>>>{};
 
   /// Collects the events of the provider call that is running.
   void Function(Map<String, Object?> event)? _emit;
@@ -140,14 +151,19 @@ class Core {
         manifests[ext] = src.manifest;
         registry.track(ext);
       }
-      final name = options.provider;
-      if (name == null) throw StateError('no provider selected; use --provider <name>');
-      final provider = registry.providers[name];
-      if (provider == null) {
-        throw StateError('unknown provider "$name"; known: ${registry.providers.keys.join(', ')}');
-      }
       final resume = options.resume;
       final log = resume == null ? EventLog.create(options.dataDir) : EventLog.open(options.dataDir, resume);
+      // A resumed session names its own provider; without one, the option must.
+      final name = options.provider ?? _lastModel(log)?['provider'];
+      if (name == null) {
+        log.close();
+        throw StateError('no provider selected; use --provider <name>');
+      }
+      final provider = registry.providers[name];
+      if (provider == null) {
+        log.close();
+        throw StateError('unknown provider "$name"; known: ${registry.providers.keys.join(', ')}');
+      }
       core = Core._(options, log, registry, provider, procs, streams);
       core._model = options.model;
       core._restoreModel(log, keepModel: true);
@@ -161,13 +177,29 @@ class Core {
     return core;
   }
 
-  /// Continues on the model and level of the last `model` entry of [log], if
-  /// any. With [keepModel], a model already set wins.
+  /// The data of the last `model` entry of [log], or null.
+  static Map<Object?, Object?>? _lastModel(EventLog log) =>
+      log.entries.lastWhere((e) => e['type'] == EntryType.model, orElse: () => {})['data'] as Map?;
+
+  /// Continues on the provider, model and level of the last `model` entry of
+  /// [log], if any. With [keepModel], a model already set wins, and the
+  /// provider stays with it. A provider that is no longer registered gives a
+  /// warning; the current provider stays.
   void _restoreModel(EventLog log, {bool keepModel = false}) {
-    final last = log.entries.lastWhere((e) => e['type'] == EntryType.model, orElse: () => {})['data'];
-    if (last is! Map) return;
+    final last = _lastModel(log);
+    if (last == null) return;
     if (thinkingLevels.contains(last['level'])) _level = last['level'] as String;
-    if (!keepModel || _model == null) _model = last['model'] as String?;
+    if (keepModel && _model != null) return;
+    final name = last['provider'];
+    final next = registry.providers[name];
+    if (name != null && next == null) {
+      log.warnings.add('provider "$name" of the last model is not loaded; staying on ${provider.name}');
+      return;
+    }
+    if (next != null) _provider = next;
+    _model = last['model'] as String?;
+    final window = last['context_window'];
+    _window = window is int && window > 0 ? window : null;
   }
 
   /// Appends the `session_start` entry and fires the `session_start` hooks.
@@ -234,6 +266,8 @@ class Core {
         _queue = _queue.then((_) => _switch(message['provider'], message['model']));
       case 'sessions':
         _out.add({'type': 'sessions', 'sessions': sessions});
+      case 'models':
+        _sendModels();
       case 'cancel':
         final running = _procs.turn;
         if (running == null) return;
@@ -245,20 +279,70 @@ class Core {
     }
   }
 
+  /// Sends the `models` message: the models of every provider, in load order.
+  /// A provider whose list fails shows at its default, after an `error`.
+  Future<void> _sendModels() async {
+    final models = <Map<String, Object?>>[];
+    for (final p in registry.providers.values) {
+      try {
+        models.addAll(
+          await _listOf(p) ??
+              [
+                {'provider': p.name, 'model': null},
+              ],
+        );
+      } on LuaError catch (e) {
+        _error('provider ${p.name}: cannot list its models: $e');
+        models.add({'provider': p.name, 'model': null});
+      }
+    }
+    _out.add({'type': 'models', 'models': models});
+  }
+
+  /// The models of [p] as `{provider, model, name, context_window}`, asked
+  /// once and kept. Null when [p] has no list. Throws [LuaError].
+  Future<List<Map<String, Object?>>?> _listOf(Provider p) async {
+    final handler = p.models;
+    if (handler == null) return null;
+    if (_lists[p.name] case final list?) return list;
+    final answer = await handler.call(const []);
+    if (answer is! List) throw LuaError('models must return a list');
+    return _lists[p.name] = [
+      for (final m in answer)
+        if (m is Map && m['id'] is String)
+          {
+            'provider': p.name,
+            'model': m['id'],
+            if (m['name'] is String) 'name': m['name'],
+            if (m['context_window'] case final int w when w > 0) 'context_window': w,
+          },
+    ];
+  }
+
   /// Switches to [name] and [model] (null: its default) from the next turn.
+  /// The meter takes the window of the new model, from the model list if it
+  /// has one; the next turn compacts first when the history no longer fits.
   Future<void> _switch(Object? name, Object? model) async {
     final next = registry.providers[name];
     if (next == null) return _error('unknown provider "$name"; known: ${registry.providers.keys.join(', ')}');
     if (model is! String?) return _error('model must be a string');
     _provider = next;
     _model = model;
+    _window = null;
+    try {
+      final listed = (await _listOf(next))?.where((m) => m['model'] == model).firstOrNull;
+      _window = listed?['context_window'] as int?;
+    } on LuaError {
+      // No list: the provider's registered window stands until its first reply.
+    }
     await _fire('model', _modelChanged());
+    _out.add({'type': 'meter', ...meter(log.entries, _contextWindow)});
   }
 
   /// Records the provider, model and level in a `model` entry and tells the
   /// client. Returns the payload for the `model` hooks.
   Map<String, Object?> _modelChanged() {
-    final data = {'provider': provider.name, 'model': _model, 'level': _level};
+    final data = {'provider': provider.name, 'model': _model, 'level': _level, 'context_window': ?_window};
     log.append(EntryType.model, data);
     _out.add({'type': 'model', ...data});
     return data;
@@ -277,7 +361,7 @@ class Core {
     'branch': gitBranch(options.cwd),
     'status': Map.of(_status),
     'status_positions': Map.of(_statusPositions),
-    'meter': meter(log.entries, provider.contextWindow),
+    'meter': meter(log.entries, _contextWindow),
     'warnings': log.warnings,
   };
 
@@ -312,7 +396,7 @@ class Core {
           'stop_reason': reply.stopReason,
           'usage': reply.usage,
         });
-        _out.add({'type': 'meter', ...meter(log.entries, provider.contextWindow)});
+        _out.add({'type': 'meter', ...meter(log.entries, _contextWindow)});
         if (reply.toolCalls.isEmpty || _cancelled) break;
         for (final call in reply.toolCalls) {
           if (_cancelled) break;
@@ -371,7 +455,7 @@ class Core {
   /// Compacts when the meter reaches [compactThreshold] of the context window.
   /// A failed compaction is reported; the turn goes on.
   Future<void> _autoCompact() async {
-    final m = meter(log.entries, provider.contextWindow);
+    final m = meter(log.entries, _contextWindow);
     if (m['used']! < compactThreshold * m['limit']!) return;
     try {
       await _compact();
@@ -405,7 +489,7 @@ class Core {
     final data = {'from': from, 'to': to, 'summary': summary};
     log.append(EntryType.compact, data);
     _out.add({'type': 'compact', ...data});
-    _out.add({'type': 'meter', ...meter(log.entries, provider.contextWindow)});
+    _out.add({'type': 'meter', ...meter(log.entries, _contextWindow)});
     return true;
   }
 
@@ -432,7 +516,7 @@ class Core {
         case 'usage':
           // A provider that learns the context window from the model reports it here.
           final window = event['context_window'];
-          if (window is num && window > 0) provider.contextWindow = window.toInt();
+          if (window is num && window > 0) _window = window.toInt();
           reply.usage = {...event}
             ..remove('type')
             ..remove('context_window');
