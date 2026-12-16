@@ -57,14 +57,15 @@ class CoreOptions {
 /// protocol. Clients send messages with [send] and read [messages].
 ///
 /// Client to core: `{type: prompt, text}`, `{type: command, name, args}`
-/// (`/compact`, `/new` and `/name` are core commands; extensions add others with
+/// (`/compact`, `/new`, `/name` and `/resume <id>` are core commands; extensions add others with
 /// `den.command`), `{type: cancel}` (stops the running turn and kills its processes),
 /// `{type: level, level}` (sets the thinking level from the next provider call),
 /// `{type: model, provider, model}` (switches both from the next turn; model null:
-/// the provider's default).
+/// the provider's default), `{type: sessions}` (asks for the sessions to resume).
 /// Core to client: `session` {id, log, provider, model, level, name, cwd, branch,
 /// status, status_positions, meter, warnings} (model, name and branch can be null;
-/// also after `/new`), `model` {provider, model, level} after a change of the
+/// also after `/new`; after `/resume` with `transcript`, the entries of the old
+/// log), `sessions` {sessions: [{id, label, ts}]} (newest first), `model` {provider, model, level} after a change of the
 /// provider, model or thinking level, `name` {name} after `/name`,
 /// `status` {id, text, position} (text null removes the item and has no position),
 /// `text_delta` {text}, `thinking_delta` {text},
@@ -149,11 +150,7 @@ class Core {
       final log = resume == null ? EventLog.create(options.dataDir) : EventLog.open(options.dataDir, resume);
       core = Core._(options, log, registry, provider, procs, streams);
       core._model = options.model;
-      final last = log.entries.lastWhere((e) => e['type'] == EntryType.model, orElse: () => {})['data'];
-      if (last is Map) {
-        if (thinkingLevels.contains(last['level'])) core._level = last['level'] as String;
-        core._model ??= last['model'] as String?;
-      }
+      core._restoreModel(log, keepModel: true);
     } catch (_) {
       await procs.kill();
       await streams.closeAll();
@@ -162,6 +159,15 @@ class Core {
     }
     await core._startSession(resumed: options.resume != null);
     return core;
+  }
+
+  /// Continues on the model and level of the last `model` entry of [log], if
+  /// any. With [keepModel], a model already set wins.
+  void _restoreModel(EventLog log, {bool keepModel = false}) {
+    final last = log.entries.lastWhere((e) => e['type'] == EntryType.model, orElse: () => {})['data'];
+    if (last is! Map) return;
+    if (thinkingLevels.contains(last['level'])) _level = last['level'] as String;
+    if (!keepModel || _model == null) _model = last['model'] as String?;
   }
 
   /// Appends the `session_start` entry and fires the `session_start` hooks.
@@ -187,6 +193,27 @@ class Core {
     _out.add(info);
   }
 
+  /// `/resume <id>`: closes the current log and continues the session [id].
+  /// Sends a `session` message with the `transcript` of the old session.
+  Future<void> _resume(String id) async {
+    if (id.isEmpty) return _error('/resume: give a session id');
+    final next = EventLog.open(options.dataDir, id);
+    await Future.wait(List.of(_stops));
+    _log.close();
+    _log = next;
+    _restoreModel(next);
+    await _startSession(resumed: true);
+    _out.add({...info, 'transcript': next.entries});
+  }
+
+  /// The sessions of the working directory, newest first, without the
+  /// current one: `{id, label, ts}`. The label is the session name, or the
+  /// first prompt. A session with neither is left out.
+  List<Map<String, Object?>> get sessions => [
+    for (final (:id, :cwd, :label, :ts) in EventLog.summaries(options.dataDir))
+      if (cwd == options.cwd && label != null && id != log.sessionId) {'id': id, 'label': label, 'ts': ts},
+  ];
+
   /// Core-to-client messages. Subscribe before sending a prompt.
   Stream<Map<String, Object?>> get messages => _out.stream;
 
@@ -205,6 +232,8 @@ class Core {
         _queue = _queue.then((_) => _fire('model', data));
       case 'model':
         _queue = _queue.then((_) => _switch(message['provider'], message['model']));
+      case 'sessions':
+        _out.add({'type': 'sessions', 'sessions': sessions});
       case 'cancel':
         final running = _procs.turn;
         if (running == null) return;
@@ -277,7 +306,12 @@ class Core {
           deriveHistory(log.entries),
         );
         text = reply.text;
-        log.append(EntryType.assistant, {'text': reply.text, 'stop_reason': reply.stopReason, 'usage': reply.usage});
+        log.append(EntryType.assistant, {
+          'text': reply.text,
+          if (reply.thinking.isNotEmpty) 'thinking': reply.thinking,
+          'stop_reason': reply.stopReason,
+          'usage': reply.usage,
+        });
         _out.add({'type': 'meter', ...meter(log.entries, provider.contextWindow)});
         if (reply.toolCalls.isEmpty || _cancelled) break;
         for (final call in reply.toolCalls) {
@@ -308,6 +342,8 @@ class Core {
         if (!await _compact()) _error('/compact: nothing to compact');
       } else if (name == 'new') {
         await _newSession();
+      } else if (name == 'resume') {
+        await _resume(args.trim());
       } else if (name == 'name') {
         _name(args.trim());
       } else {
@@ -385,6 +421,7 @@ class Core {
           reply.text += delta;
           if (stream) _out.add({'type': 'text_delta', 'text': delta});
         case 'thinking':
+          reply.thinking += event['text'] as String? ?? '';
           if (stream) _out.add({'type': 'thinking_delta', 'text': event['text'] as String? ?? ''});
         case 'tool_call':
           reply.toolCalls.add({
@@ -556,6 +593,7 @@ class Core {
 
 class _Reply {
   String text = '';
+  String thinking = '';
   final toolCalls = <Map<String, Object?>>[];
   Map<String, Object?>? usage;
   String? stopReason;

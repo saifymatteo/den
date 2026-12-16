@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:nocterm/nocterm.dart';
 
+import 'picker.dart';
+
 /// Thinking levels in Shift+Tab order (as `thinkingLevels` in the core).
 const _levels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
 
@@ -19,7 +21,7 @@ const shortResultLines = 4;
 /// Ctrl+D on an empty input quits, Ctrl+O opens or closes thinking text and
 /// all tool groups and calls, Shift+Tab sets the next thinking level,
 /// PageUp/PageDown scroll. A click on a group line or a call line opens or
-/// closes it.
+/// closes it. `/resume` opens a [Picker] of the sessions to continue.
 class DenTui extends StatefulComponent {
   const DenTui({super.key, required this.messages, required this.send, required this.info, this.onQuit});
 
@@ -96,6 +98,9 @@ class _DenTuiState extends State<DenTui> {
   /// The current model, from each `session` and `model` message.
   late Map<String, Object?> _model;
 
+  /// The open picker, which takes the keys; null when none shows.
+  Picker? _picker;
+
   @override
   void initState() {
     super.initState();
@@ -127,6 +132,38 @@ class _DenTuiState extends State<DenTui> {
     for (final warning in (info['warnings'] as List?) ?? const []) {
       _blocks.add(_Note('warning: $warning', Colors.yellow));
     }
+    for (final entry in (info['transcript'] as List?) ?? const []) {
+      _replay((entry as Map).cast<String, Object?>());
+    }
+  }
+
+  /// Shows one entry of a resumed log as the live messages showed it.
+  void _replay(Map<String, Object?> entry) {
+    final data = (entry['data'] as Map?)?.cast<String, Object?>() ?? {};
+    switch (entry['type']) {
+      case 'user':
+        _blocks.add(_Note('> ${data['text']}', Colors.cyan));
+      case 'assistant':
+        if (data['thinking'] case final String thinking) _receive({'type': 'thinking_delta', 'text': thinking});
+        if (data['text'] case final String text when text.isNotEmpty) _receive({'type': 'text_delta', 'text': text});
+      case 'tool_call' || 'tool_result' || 'error':
+        _receive({...data, 'type': entry['type']});
+    }
+  }
+
+  /// Opens the picker of the sessions in a `sessions` message.
+  void _pickSession(List<Object?> sessions) {
+    if (sessions.isEmpty) return _blocks.add(_Note('no other session in this directory', Colors.grey));
+    String time(Object? ts) => DateTime.tryParse('$ts')?.toLocal().toString().substring(0, 16) ?? '';
+    _picker = Picker(
+      title: 'resume a session',
+      items: [for (final s in sessions.cast<Map>()) (id: '${s['id']}', label: '${s['label']}', detail: time(s['ts']))],
+      onSelect: (id) {
+        setState(() => _picker = null);
+        component.send({'type': 'command', 'name': 'resume', 'args': id});
+      },
+      onClose: () => setState(() => _picker = null),
+    );
   }
 
   @override
@@ -141,6 +178,8 @@ class _DenTuiState extends State<DenTui> {
     switch (m['type']) {
       case 'session':
         _showSession(m);
+      case 'sessions':
+        _pickSession(m['sessions'] as List? ?? const []);
       case 'text_delta':
         if (_blocks.lastOrNull is! _Reply) _blocks.add(_Reply());
         (_blocks.last as _Reply).text.write(m['text']);
@@ -186,7 +225,9 @@ class _DenTuiState extends State<DenTui> {
     _input.clear();
     setState(() {
       _blocks.add(_Note('> $text', Colors.cyan));
-      if (text.startsWith('/')) {
+      if (text == '/resume') {
+        component.send({'type': 'sessions'});
+      } else if (text.startsWith('/')) {
         final space = text.indexOf(' ');
         final name = space < 0 ? text.substring(1) : text.substring(1, space);
         final args = space < 0 ? '' : text.substring(space + 1).trim();
@@ -258,25 +299,27 @@ class _DenTuiState extends State<DenTui> {
         if (_statusAt('bar').isNotEmpty)
           Text(_statusAt('bar').join(' · '), style: TextStyle(color: Colors.grey), maxLines: 1),
         const Divider(),
-        Row(
-          children: [
-            Text(_busy ? '… ' : '> ', style: TextStyle(color: Colors.green)),
-            Expanded(
-              child: TextField(
-                // Nocterm 0.9.0 lays out the placeholder but its setter only
-                // repaints, so a new placeholder needs a new field (#23).
-                key: ValueKey(_busy),
-                controller: _input,
-                focused: true,
-                // No line limit: the input grows to show every line.
-                maxLines: null,
-                placeholder: _busy ? 'working · esc to cancel' : 'prompt, or /command',
-                onSubmitted: _submit,
-                onKeyEvent: _onKey,
+        ?_picker,
+        if (_picker == null)
+          Row(
+            children: [
+              Text(_busy ? '… ' : '> ', style: TextStyle(color: Colors.green)),
+              Expanded(
+                child: TextField(
+                  // Nocterm 0.9.0 lays out the placeholder but its setter only
+                  // repaints, so a new placeholder needs a new field (#23).
+                  key: ValueKey(_busy),
+                  controller: _input,
+                  focused: _picker == null,
+                  // No line limit: the input grows to show every line.
+                  maxLines: null,
+                  placeholder: _busy ? 'working · esc to cancel' : 'prompt, or /command',
+                  onSubmitted: _submit,
+                  onKeyEvent: _onKey,
+                ),
               ),
-            ),
-          ],
-        ),
+            ],
+          ),
         const Divider(),
         ..._footer(),
       ],

@@ -20,6 +20,7 @@
 - **Thinking level**: how much the model reasons before it replies: `off`, `minimal`, `low`, `medium`, `high` or `xhigh`. Each provider maps it to its own API.
 - **Endpoint**: an entry in `~/.den/providers.json`: a named provider reached over HTTP with one API format, such as `openai-completions`.
 - **Decision model**: a model that does not chat. It answers typed questions about JSON data with probabilities. It never shows in `/model`.
+- **Picker**: the TUI list to choose one item from; typing filters it. `/resume` and `/model` use it.
 - **Tool group**: tool calls in a row, shown in the TUI as one line that opens into one line per call.
 - **Look**: how the TUI draws the session. The default look is plain; extensions change it through look APIs such as `den.ui.status` and `den.ui.style`.
 - **Relay**: the loopback HTTP server of the `claude-code` provider. Claude Code sends its model request to it; the relay rewrites the request and forwards it upstream (ADR 0003).
