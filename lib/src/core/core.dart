@@ -17,6 +17,9 @@ const systemPrompt =
 const compactPrompt =
     '''Summarize the conversation above for yourself, so that you can continue the work from the summary alone. Keep the task, decisions, changed files, open steps and facts you will need. Be brief.''';
 
+/// Thinking levels, from least to most reasoning. Each provider maps them to its API.
+const thinkingLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
+
 /// Share of the context window at which the core compacts before it asks the provider.
 const compactThreshold = 0.8;
 
@@ -54,12 +57,15 @@ class CoreOptions {
 /// protocol. Clients send messages with [send] and read [messages].
 ///
 /// Client to core: `{type: prompt, text}`, `{type: command, name, args}`
-/// (`/compact` and `/new` are core commands; extensions add others with `den.command`),
-/// `{type: cancel}` (stops the running turn and kills its processes).
-/// Core to client: `session` {id, log, provider, model, cwd, branch, status,
-/// status_positions, meter, warnings} (model and branch can be null; also after
-/// `/new`), `status` {id, text, position} (text null removes the item and has
-/// no position), `text_delta` {text}, `thinking_delta` {text},
+/// (`/compact`, `/new` and `/name` are core commands; extensions add others with
+/// `den.command`), `{type: cancel}` (stops the running turn and kills its processes),
+/// `{type: level, level}` (sets the thinking level from the next provider call).
+/// Core to client: `session` {id, log, provider, model, level, name, cwd, branch,
+/// status, status_positions, meter, warnings} (model, name and branch can be null;
+/// also after `/new`), `model` {provider, model, level} after a change of the
+/// thinking level, `name` {name} after `/name`,
+/// `status` {id, text, position} (text null removes the item and has no position),
+/// `text_delta` {text}, `thinking_delta` {text},
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
 /// a running tool), `tool_result` {id, content, is_error},
 /// `meter` {used, limit} after each provider reply, `turn_end` {text},
@@ -85,6 +91,11 @@ class Core {
 
   /// Position of each status item: `left`, `right` or `bar`.
   final _statusPositions = <String, String>{};
+
+  /// The model and thinking level of the next provider call. A resumed session
+  /// starts on its last `model` entry.
+  String? _model;
+  String _level = 'medium';
 
   /// Collects the events of the provider call that is running.
   void Function(Map<String, Object?> event)? _emit;
@@ -132,6 +143,12 @@ class Core {
       final resume = options.resume;
       final log = resume == null ? EventLog.create(options.dataDir) : EventLog.open(options.dataDir, resume);
       core = Core._(options, log, registry, provider, procs, streams);
+      core._model = options.model;
+      final last = log.entries.lastWhere((e) => e['type'] == EntryType.model, orElse: () => {})['data'];
+      if (last is Map) {
+        if (thinkingLevels.contains(last['level'])) core._level = last['level'] as String;
+        core._model ??= last['model'] as String?;
+      }
     } catch (_) {
       await procs.kill();
       await streams.closeAll();
@@ -175,6 +192,13 @@ class Core {
         _queue = _queue.then((_) => _turn(message['text'] as String));
       case 'command':
         _queue = _queue.then((_) => _command(message['name'] as String, message['args'] as String? ?? ''));
+      case 'level':
+        final level = message['level'];
+        if (!thinkingLevels.contains(level)) return _error('unknown thinking level $level');
+        _level = level as String;
+        final data = {'provider': provider.name, 'model': _model, 'level': _level};
+        log.append(EntryType.model, data);
+        _out.add({'type': 'model', ...data});
       case 'cancel':
         final running = _procs.turn;
         if (running == null) return;
@@ -192,7 +216,9 @@ class Core {
     'id': log.sessionId,
     'log': log.file.path,
     'provider': provider.name,
-    'model': options.model,
+    'model': _model,
+    'level': _level,
+    'name': log.name,
     'cwd': Directory(options.cwd).absolute.path,
     'branch': gitBranch(options.cwd),
     'status': Map.of(_status),
@@ -257,6 +283,8 @@ class Core {
         if (!await _compact()) _error('/compact: nothing to compact');
       } else if (name == 'new') {
         await _newSession();
+      } else if (name == 'name') {
+        _name(args.trim());
       } else {
         final handler = registry.commands[name];
         if (handler == null) {
@@ -270,6 +298,13 @@ class Core {
       _error('/$name: $e');
     }
     _out.add({'type': 'command_end', 'name': name, 'text': text});
+  }
+
+  /// Names the session: appends a `name` entry and tells clients.
+  void _name(String text) {
+    if (text.isEmpty) return _error('/name: give a name, as in /name fix the footer');
+    log.append(EntryType.name, {'name': text});
+    _out.add({'type': 'name', 'name': text});
   }
 
   /// Compacts when the meter reaches [compactThreshold] of the context window.
@@ -352,7 +387,8 @@ class Core {
           'messages': messages,
           'tools': stream ? [for (final t in registry.tools.values) t.schema] : const <Object?>[],
           'purpose': purpose,
-          'model': ?options.model,
+          'model': ?_model,
+          'level': _level,
         },
       ]);
     } on LuaError catch (e) {

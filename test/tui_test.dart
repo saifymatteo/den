@@ -74,7 +74,7 @@ void main() {
       expect(lines[input + 1].trim(), matches(RegExp(r'^─+$')));
       expect(lines[input + 2], startsWith('${core.info['cwd']} (main)'));
       expect(lines[input + 3], startsWith('0 / 200000 tokens'));
-      expect(lines[input + 3].trimRight(), endsWith('(echo)'));
+      expect(lines[input + 3].trimRight(), endsWith('(echo) • medium'));
     });
   });
   test('the footer shows no branch outside git, and the model when one is set', () async {
@@ -115,6 +115,59 @@ void main() {
 
       expect(tester.terminalState, containsText('/new/place (feature)'));
       expect(tester.terminalState, containsText('other-model'));
+    });
+  });
+  test('/name shows the session name in the footer', () async {
+    final core = await Harness.create().core();
+
+    await testNocterm('name', (tester) async {
+      await pumpTui(tester, core);
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      await tester.enterText('/name fix the footer');
+      await tester.sendEnter();
+      await done;
+      await tester.pump();
+
+      expect(tester.terminalState, containsText('${core.info['cwd']} • fix the footer'));
+    });
+  });
+  test('a resumed named session shows its name in the footer', () async {
+    final h = Harness.create();
+    final first = await h.core();
+    final done = first.messages.firstWhere((m) => m['type'] == 'command_end');
+    first.send({'type': 'command', 'name': 'name', 'args': 'old work'});
+    await done;
+    final core = await h.core(resume: first.log.sessionId);
+
+    await testNocterm('resume name', (tester) async {
+      await pumpTui(tester, core);
+
+      expect(tester.terminalState, containsText('• old work'));
+    });
+  });
+  test('Shift+Tab cycles the thinking level and the footer shows it', () async {
+    final h = Harness.create();
+    final core = await h.core();
+
+    await testNocterm('level', (tester) async {
+      await pumpTui(tester, core);
+      String footer() => tester.terminalState.getText().split('\n').last.trimRight();
+      Future<void> shiftTab() async {
+        final told = core.messages.firstWhere((m) => m['type'] == 'model');
+        await tester.sendKeyEvent(
+          KeyboardEvent(logicalKey: LogicalKey.tab, modifiers: const ModifierKeys(shift: true)),
+        );
+        await told;
+        await tester.pump();
+      }
+
+      expect(footer(), endsWith('(echo) • medium'));
+      await shiftTab();
+      expect(footer(), endsWith('(echo) • high'));
+      await shiftTab();
+      await shiftTab();
+      expect(footer(), endsWith('(echo) • off'));
+      expect(core.info['level'], 'off');
     });
   });
   test('extension status items show in the footer', () async {
@@ -425,6 +478,57 @@ void main() {
       expect(screen, isNot(contains('session $oldId')));
       expect(screen, isNot(contains('Old reply.')));
       expect(screen, isNot(contains('old prompt')));
+    });
+  });
+  test('/new clears the session name in the footer', () async {
+    final core = await Harness.create().core();
+
+    await testNocterm('new name', (tester) async {
+      await pumpTui(tester, core);
+      final named = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      await tester.enterText('/name old work');
+      await tester.sendEnter();
+      await named;
+      await tester.pump();
+      expect(tester.terminalState, containsText('• old work'));
+
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      await tester.enterText('/new');
+      await tester.sendEnter();
+      await done;
+      await tester.pump();
+
+      expect(tester.terminalState, isNot(containsText('old work')));
+    });
+  });
+  test('/new drops the old tool groups and closes the new ones', () async {
+    final h = Harness.create()
+      ..file('a.txt', 'alpha')
+      ..script([
+        {
+          'tool_calls': [readCall('c1', 'a.txt'), readCall('c2', 'a.txt')],
+        },
+        {'text': 'Done.'},
+      ]);
+    final core = await h.core();
+
+    await testNocterm('new groups', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'old prompt');
+      await ctrlO(tester);
+      expect(tester.terminalState, containsText('alpha'));
+
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      await tester.enterText('/new');
+      await tester.sendEnter();
+      await done;
+      await tester.pump();
+      // The echo script starts again in the new session.
+      await submit(tester, core, 'new prompt');
+
+      expect(tester.terminalState.findText('Ran 2 tools'), hasLength(1));
+      expect(tester.terminalState, isNot(containsText('alpha')));
+      expect(tester.terminalState, isNot(containsText('old prompt')));
     });
   });
 }

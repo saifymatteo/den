@@ -3,6 +3,9 @@ import 'dart:convert';
 
 import 'package:nocterm/nocterm.dart';
 
+/// Thinking levels in Shift+Tab order (as `thinkingLevels` in the core).
+const _levels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
+
 /// Lines of thinking text, or of the output of a running tool, shown before
 /// they are cut.
 const shortResultLines = 4;
@@ -12,9 +15,9 @@ const shortResultLines = 4;
 /// `session` message).
 ///
 /// Keys: Enter sends, Esc (or Ctrl+C during a turn) cancels, Ctrl+O opens or
-/// closes thinking text and all tool groups and calls, PageUp/PageDown scroll,
-/// Ctrl+C when idle quits. A click on a group line or a call line opens or
-/// closes it.
+/// closes thinking text and all tool groups and calls, Shift+Tab sets the next
+/// thinking level, PageUp/PageDown scroll, Ctrl+C when idle quits. A click on
+/// a group line or a call line opens or closes it.
 class DenTui extends StatefulComponent {
   const DenTui({super.key, required this.messages, required this.send, required this.info, this.onQuit});
 
@@ -78,8 +81,12 @@ class _DenTuiState extends State<DenTui> {
   final _status = <String, String>{};
   Map<String, Object?>? _meter;
   late Map<String, Object?> _session;
+  String? _name;
   bool _busy = false;
   bool _expanded = false;
+
+  /// The current model, from each `session` and `model` message.
+  late Map<String, Object?> _model;
 
   @override
   void initState() {
@@ -89,16 +96,21 @@ class _DenTuiState extends State<DenTui> {
   }
 
   /// Starts the transcript of the session in [info] (a `session` message):
-  /// clears the old one, then shows the header and the warnings. The footer
-  /// reads [info] too.
+  /// clears the old one and its tool groups (closed again), then shows the
+  /// header and the warnings. The footer reads [info] too.
   void _showSession(Map<String, Object?> info) {
     _session = info;
     _blocks.clear();
     _tools.clear();
+    _expanded = false;
     _status
       ..clear()
       ..addAll(((info['status'] as Map?) ?? {}).cast<String, String>());
     _meter = (info['meter'] as Map?)?.cast<String, Object?>();
+    _name = info['name'] as String?;
+    _model = {
+      for (final key in ['provider', 'model', 'level']) key: info[key],
+    };
     _blocks.add(_Note('den · ${info['provider']} · session ${info['id']}', Colors.grey));
     for (final warning in (info['warnings'] as List?) ?? const []) {
       _blocks.add(_Note('warning: $warning', Colors.yellow));
@@ -138,6 +150,10 @@ class _DenTuiState extends State<DenTui> {
           ..isError = m['is_error'] == true;
       case 'meter':
         _meter = m;
+      case 'model':
+        _model = {..._model, ...m}..remove('type');
+      case 'name':
+        _name = m['name'] as String?;
       case 'status':
         final (id, text) = ('${m['id']}', m['text'] as String?);
         text == null ? _status.remove(id) : _status[id] = text;
@@ -177,6 +193,11 @@ class _DenTuiState extends State<DenTui> {
       } else if (event.logicalKey != LogicalKey.escape) {
         (component.onQuit ?? shutdownApp)();
       }
+      return true;
+    }
+    if (event.matches(LogicalKey.tab, shift: true)) {
+      final next = (_levels.indexOf('${_model['level']}') + 1) % _levels.length;
+      component.send({'type': 'level', 'level': _levels[next]});
       return true;
     }
     if (event.matches(LogicalKey.keyO, ctrl: true)) {
@@ -241,15 +262,15 @@ class _DenTuiState extends State<DenTui> {
   /// items on the left, `(provider) model • level` on the right.
   List<Component> _footer() {
     final info = _session;
-    final (branch, name) = (info['branch'], info['name']);
-    final place = ['${info['cwd']}${branch == null ? '' : ' ($branch)'}', if (name != null) '$name'].join(' • ');
+    final (branch, name) = (info['branch'], _name);
+    final place = ['${info['cwd']}${branch == null ? '' : ' ($branch)'}', ?name].join(' • ');
     final meter = _meter;
     final left = [
       if (meter != null) '${meter['used']} / ${meter['limit']} tokens',
       for (final MapEntry(:key, :value) in _status.entries) '$key: $value',
     ].join(' · ');
-    final (model, level) = (info['model'], info['level']);
-    final right = ['(${info['provider']})${model == null ? '' : ' $model'}', if (level != null) '$level'].join(' • ');
+    final (model, level) = (_model['model'], _model['level']);
+    final right = ['(${_model['provider']})${model == null ? '' : ' $model'}', if (level != null) '$level'].join(' • ');
     final style = TextStyle(color: Colors.grey);
     return [
       Row(

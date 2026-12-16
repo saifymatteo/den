@@ -63,7 +63,7 @@ Extra extensions load after the bundled ones from each `--extension <dir>`.
 2. The core appends a `user` entry to the event log.
 3. The core fires `before_turn`. Each string a handler returns joins the system prompt.
 4. The core checks the meter. At 80 % of the context window it compacts first (see step 11).
-5. The core derives the history from the event log and calls the provider's `stream` handler. The request holds `system`, `messages`, `tools`, `purpose` and `model`.
+5. The core derives the history from the event log and calls the provider's `stream` handler. The request holds `system`, `messages`, `tools`, `purpose`, `model` and the thinking `level` (`off` to `xhigh`, default `medium`).
 6. The provider emits `text`, `thinking`, `tool_call`, `usage` and `stop` events. The core sends deltas to the client.
 7. The core appends an `assistant` entry with text, stop reason and usage. It sends a `meter` message.
 8. For each tool call, the core:
@@ -107,12 +107,14 @@ Bundled grants: `bash` proc; `read`, `edit`, `write` fs; `context` fs:cwd; `echo
 
 - One session is one file: `<data-dir>/sessions/<UTC start time>-<random id>.jsonl`. The default data dir is `~/.den`.
 - Each line is one entry: `{id, parent, type, ts, data}`. `ts` is UTC ISO 8601.
-- Entry types: `session_start`, `user`, `assistant`, `tool_call`, `tool_result`, `compact`, `error`.
+- Entry types: `session_start`, `user`, `assistant`, `tool_call`, `tool_result`, `compact`, `error`, `name`, `model`.
+- The `level` client message sets the thinking level from the next provider call. The core appends a `model` entry `{provider, model, level}` and sends a `model` client message. A resumed session continues on its last `model` entry; the derived history ignores it.
+- `/name <text>` is a core command. It appends a `name` entry `{name}` and sends a `name` client message. The latest entry wins; the derived history ignores it.
 - The core appends and flushes each entry. It never rewrites the file.
 - `/new` closes the log and starts a new session in the same working directory: a new file, a `session_start` entry, the `session_start` hooks, then a new `session` message to the client.
 - `--resume <id|path>` opens a session; `--continue` opens the newest session of the working directory. A cut line is skipped with a warning.
 - [history.dart](lib/src/core/history.dart) derives the model history: the path from the root to the last entry, with each `compact` entry in place of its range. Compactions nest.
-- The `session` client message (`Core.info`) gives a client the `cwd`, the git `branch` (null outside git) and the `model`. The core reads the branch from `.git/HEAD`, also through the `gitdir:` file of a worktree, so it needs no git binary. The TUI footer shows them.
+- The `session` client message (`Core.info`) gives a client the `cwd`, the git `branch` (null outside git), the `model`, the thinking `level` and the session `name` (null until `/name`). The core reads the branch from `.git/HEAD`, also through the `gitdir:` file of a worktree, so it needs no git binary. The TUI footer shows them.
 - [meter.dart](lib/src/core/meter.dart) takes the usage of the last reply and adds about one token per 4 characters for later entries.
 
 ## The claude-code provider
@@ -126,6 +128,8 @@ Bundled grants: `bash` proc; `read`, `edit`, `write` fs; `context` fs:cwd; `echo
 5. The relay accepts one `POST /v1/messages` per call. A second request gets HTTP 400.
 6. The relay places cache breakpoints, sends the body upstream with `den.http.open`, and streams the reply back.
 7. The relay parses the SSE stream into den events. A `tool_use` becomes a den tool call.
+
+The thinking level goes into `CLAUDE_CODE_EXTRA_BODY` (pi's `buildExtraBody`). `off` and `medium` send adaptive thinking with effort `low` (the body from before levels). `minimal` and `low` send effort `low`, `high` and `xhigh` their own effort, all with summarized thinking. Haiku keeps thinking disabled at every level. A level change starts a fresh worker.
 
 The core answers 404 for any path outside the prefix and for any request with an `Origin` header. Auth headers pass through in memory only. The tests use [test/support/fake_claude.dart](test/support/fake_claude.dart) and [test/support/fake_upstream.dart](test/support/fake_upstream.dart).
 
