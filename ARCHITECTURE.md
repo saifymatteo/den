@@ -152,14 +152,19 @@ The core answers 404 for any path outside the prefix and for any request with an
 [extensions/http-providers/init.lua](extensions/http-providers/init.lua) reads `~/.den/providers.json` while it loads ([sample](docs/examples/providers.json)). The format is a subset of pi's `models.json`: `providers.<name>` with `api`, `baseUrl`, `apiKey`, `headers` and `models`. Each entry registers one provider, an **endpoint**.
 
 - A missing file adds no providers. A file that does not parse shows in the status item `http-providers`.
-- An entry with an unsupported `api`, a bad `baseUrl` or a literal `apiKey` still registers; its first use fails with a clear error. Supported: `openai-completions`.
+- An entry with an unsupported `api`, a bad `baseUrl` or a literal `apiKey` still registers; its first use fails with a clear error. Supported: `openai-completions`, `anthropic-messages`.
 - `apiKey` and `headers` values take `$NAME` (an environment variable) or `!command` (its trimmed stdout; `sh -c`, `cmd.exe /c` on Windows). Headers can also be literal. The key resolves on first use and stays in memory; every error message has each resolved value replaced with `[redacted]`.
-- `models`: the entry's `models` list (`id`, `name`, `contextWindow`, `reasoning`), else `GET <baseUrl>/models` (`data[].id`, window from `context_window`, `context_length` or `max_model_len`). `"type": "classifier"` models are skipped. Without `--model`, a turn uses the first model.
+- `models`: the entry's `models` list (`id`, `name`, `contextWindow`, `reasoning`, `maxTokens`), else `GET <baseUrl>/models` (`data[].id`, window from `context_window`, `context_length` or `max_model_len`). `"type": "classifier"` models are skipped. Without `--model`, a turn uses the first model.
 - Each API is one table `{list, stream}` in `apis`; key handling, the model list, SSE and errors are shared.
 - `openai-completions`: `POST <baseUrl>/chat/completions` with `stream: true` and `include_usage`. Tool calls stream as argument fragments and are emitted at the end. Usage maps `prompt_tokens - cached_tokens` to `input` and `cached_tokens` to `cache_read`. A model with `reasoning: true` gets `reasoning_effort` from the thinking level (`xhigh` sends `high`, `off` sends none); `reasoning_content` deltas become thinking.
+- Each API is `{list, stream}` plus optional `auth(key)` (default `authorization: Bearer <key>`) and default `headers`; an entry header of the same name wins.
+- `anthropic-messages`: `POST <baseUrl>/v1/messages` (pi's `baseUrl` has no `/v1`) with `x-api-key`, `anthropic-version: 2023-06-01` and `stream: true`. `max_tokens` is the model's `maxTokens`, else 32000. The list is `GET <baseUrl>/v1/models` (`display_name`, window from `max_input_tokens`, `reasoning` when adaptive thinking is supported). Tool results go into user messages. Usage maps `input_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens`.
+  - Caching (ADR 0003 goal): two `cache_control` breakpoints, on the system block (it covers the tools) and on the last block of the last message. Each call writes only the new tail and reads the rest.
+  - Thinking: a model with `reasoning: true` gets `output_config.effort` from the level (`minimal` and `low` send `low`, `xhigh` sends `xhigh`) and `thinking: {type: adaptive, display: summarized}`. `off` sends effort `low` and no `thinking` field, because Claude 5 models reject `disabled`. Other models get neither.
+  - Signed thinking: the native content of each reply with thinking stays in memory, by endpoint and by projection (text and tool calls). A den message replays it only on the same endpoint and model while the projection matches; else it replays den's neutral content. A new session or a switch to another provider drops it (ADR 0005). The derived history stays neutral.
 - A non-200 answer fails the turn with `upstream status <code>: <error.message>`.
 
-The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart).
+The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and [test/support/fake_anthropic.dart](test/support/fake_anthropic.dart).
 
 ## The hindsight extension
 

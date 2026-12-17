@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:den/den.dart';
 import 'package:test/test.dart';
 
+import 'support/fake_anthropic.dart' show FakeAnthropic;
 import 'support/fake_openai.dart';
 import 'support/harness.dart';
 
@@ -168,7 +169,10 @@ void main() {
     final (litCode, litOut, litErr) = await h.cli(['--provider', 'literal', '-p', 'hi']);
 
     expect(oddCode, isNot(0));
-    expect(oddErr, contains('odd: api "google-generative-ai" is not supported; use openai-completions'));
+    expect(
+      oddErr,
+      contains('odd: api "google-generative-ai" is not supported; use anthropic-messages, openai-completions'),
+    );
     expect(litCode, isNot(0));
     expect(litErr, contains(r'literal: apiKey must be $NAME or !command; a literal key is rejected'));
     expect('$litOut$litErr', isNot(contains(_key)));
@@ -195,21 +199,31 @@ void main() {
       ChatReply.error(401, '{"error":{"message":"Incorrect API key provided: $_key"}}'),
       ChatReply.error(500, 'upstream says $cmdKey'),
     ]);
+    final claude = await FakeAnthropic.start([
+      ChatReply.error(
+        401,
+        '{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key $_key"}}',
+      ),
+    ]);
     providersFile(h, {
       'env': _entry(up, models: _oneModel),
       'cmd': _entry(up, models: _oneModel, apiKey: '!echo $cmdKey'),
+      'claude': {'api': 'anthropic-messages', 'baseUrl': claude.url, 'apiKey': r'$LOCAL_KEY', 'models': _oneModel},
     });
 
     final (c1, out1, err1) = await h.cli(['--provider', 'env', '-p', 'Read notes.txt.']);
     final (c2, out2, err2) = await h.cli(['--provider', 'cmd', '-p', 'hi']);
+    final (c3, out3, err3) = await h.cli(['--provider', 'claude', '-p', 'hi']);
 
-    expect([c1, c2], everyElement(isNot(0)));
+    expect([c1, c2, c3], everyElement(isNot(0)));
     expect(err1, contains('upstream status 401'));
+    expect(err3, contains('upstream status 401: invalid x-api-key [redacted]'));
     expect(up.chats.last.headers['authorization'], 'Bearer $cmdKey');
+    expect(claude.received.single.headers['x-api-key'], _key);
     final logs = [
       for (final f in Directory('${h.dataDir}/sessions').listSync().whereType<File>()) f.readAsStringSync(),
     ].join();
-    for (final text in [out1, err1, out2, err2, logs]) {
+    for (final text in [out1, err1, out2, err2, out3, err3, logs]) {
       expect(text, isNot(contains(_key)));
       expect(text, isNot(contains(cmdKey)));
     }

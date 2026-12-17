@@ -1,5 +1,14 @@
 {
   "providers": {
+    "anthropic": {
+      "api": "anthropic-messages",
+      "baseUrl": "https://api.anthropic.com",
+      "apiKey": "$ANTHROPIC_API_KEY",
+      "models": [
+        { "id": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5", "contextWindow": 1000000, "reasoning": true, "maxTokens": 64000 },
+        { "id": "claude-haiku-5-5", "name": "Claude Haiku 5.5", "contextWindow": 1000000, "reasoning": true }
+      ]
+    },
     "openai": {
       "api": "openai-completions",
       "baseUrl": "https://api.openai.com/v1",
