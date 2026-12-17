@@ -5,7 +5,6 @@ import 'package:nocterm/nocterm.dart' show runApp, shutdownApp;
 
 import 'core/core.dart';
 import 'core/event_log.dart';
-import 'core/extensions.dart' show coreCommands;
 import 'tui/backend.dart';
 import 'tui/prompt_history.dart';
 import 'tui/tui.dart';
@@ -104,6 +103,7 @@ Future<int> _headless(Core core, String prompt, StringSink out, StringSink err, 
   for (final warning in core.log.warnings) {
     err.writeln('den: warning: $warning');
   }
+  final commands = await _commands(core, prompt);
   var failed = false;
   String? answer;
   Map<String, Object?>? meter;
@@ -138,7 +138,7 @@ Future<int> _headless(Core core, String prompt, StringSink out, StringSink err, 
   var isCommand = false;
   final space = prompt.indexOf(' ');
   final name = prompt.startsWith('/') ? prompt.substring(1, space < 0 ? null : space) : null;
-  if (name != null && (coreCommands.contains(name) || core.registry.commands.containsKey(name))) {
+  if (name != null && commands.contains(name)) {
     final args = space < 0 ? '' : prompt.substring(space + 1).trim();
     isCommand = true;
     core.send({'type': 'command', 'name': name, 'args': args});
@@ -150,6 +150,15 @@ Future<int> _headless(Core core, String prompt, StringSink out, StringSink err, 
   if (answer != null && (answer!.isNotEmpty || !isCommand)) out.writeln(answer);
   if (showMeter && meter != null) err.writeln('meter: ${meter!['used']} / ${meter!['limit']} tokens');
   return failed || answer == null ? 1 : 0;
+}
+
+/// The command names the core knows, from the `commands` message; none when
+/// [prompt] does not start with `/`.
+Future<List<Object?>> _commands(Core core, String prompt) async {
+  if (!prompt.startsWith('/')) return const [];
+  final reply = core.messages.firstWhere((m) => m['type'] == 'commands');
+  core.send({'type': 'commands'});
+  return (await reply)['commands'] as List<Object?>;
 }
 
 String _defaultDataDir(Map<String, String> env) {
