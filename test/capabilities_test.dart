@@ -48,6 +48,39 @@ void main() {
     expect(results[1], {'id': 'c2', 'content': 'alpha', 'is_error': false});
   });
 
+  test('den.env and den.fs serve an extension while it loads', () async {
+    final h = Harness.create()..file('config.txt', 'from a file');
+    h.vars['GREETING'] = 'from env';
+    h.script([
+      {'text': 'x'},
+    ]);
+    final ext = h.extension(
+      'early',
+      '''
+      local env, file = den.env("GREETING"), den.fs.read("config.txt")
+      den.fs.write("copy.txt", file)
+      den.command("early", function() return env .. ", " .. file end)
+    ''',
+      capabilities: ['env', 'fs:cwd'],
+    );
+
+    final (code, out, err) = await h.cli(['--provider', 'echo', '--extension', ext, '-p', '/early']);
+
+    expect(code, 0, reason: err);
+    expect(out, 'from env, from a file\n');
+    expect(File('${h.workDir}/copy.txt').readAsStringSync(), 'from a file');
+  });
+
+  test('the capability gate also holds while an extension loads', () async {
+    final h = Harness.create();
+    final ext = h.extension('early', 'den.env("HOME")');
+
+    final (code, _, err) = await h.cli(['--provider', 'echo', '--extension', ext, '-p', 'hi']);
+
+    expect(code, isNot(0));
+    expect(err, contains('env needs the "env" capability'));
+  });
+
   group('fs limited to the working directory', () {
     // File symlinks need extra rights on Windows; the other cases still run there.
     final links = !Platform.isWindows;

@@ -1,0 +1,1 @@
+{"name": "http-providers", "capabilities": ["env", "fs", "http", "proc"]}

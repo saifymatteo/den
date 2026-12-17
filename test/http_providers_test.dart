@@ -1,0 +1,254 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:den/den.dart';
+import 'package:test/test.dart';
+
+import 'support/fake_openai.dart';
+import 'support/harness.dart';
+
+const _key = testKey;
+
+/// One openai-completions entry for [up].
+Map<String, Object?> _entry(FakeOpenAI up, {Object? models, String apiKey = r'$LOCAL_KEY'}) => {
+  'api': 'openai-completions',
+  'baseUrl': up.url,
+  'apiKey': apiKey,
+  'headers': {'X-Title': 'den'},
+  'models': ?models,
+};
+
+const _oneModel = [
+  {'id': 'm1', 'name': 'Model One', 'contextWindow': 32000},
+];
+
+Future<List<Object?>> _models(Core core) async {
+  final reply = core.messages.firstWhere((m) => m['type'] == 'models');
+  core.send({'type': 'models'});
+  return (await reply)['models'] as List<Object?>;
+}
+
+void main() {
+  test('a streamed reply reaches den with its usage; the request has the key, headers and history', () async {
+    final h = Harness.create();
+    final up = await FakeOpenAI.start([
+      ChatReply([textChunk('Hello '), textChunk('there!'), finishChunk('stop'), usageChunk(120, 7, cached: 100)]),
+    ]);
+    providersFile(h, {'local': _entry(up, models: _oneModel)});
+
+    final (code, out, err) = await h.cli(['--provider', 'local', '--meter', '-p', 'Say hi.']);
+
+    expect(code, 0, reason: err);
+    expect(out, 'Hello there!\n');
+    expect(err, 'meter: 127 / 32000 tokens\n');
+    final usage = (h.entries.singleWhere((e) => e['type'] == 'assistant')['data'] as Map)['usage'];
+    expect(usage, {'input': 20, 'output': 7, 'cache_read': 100, 'cache_write': 0});
+    final chat = up.chats.single;
+    expect(chat.headers['authorization'], 'Bearer $_key');
+    expect(chat.headers['x-title'], 'den');
+    final body = chat.body as Map;
+    expect(body['model'], 'm1');
+    expect(body['stream'], true);
+    expect(body['stream_options'], {'include_usage': true});
+    expect((body['messages'] as List).first, containsPair('role', 'system'));
+    expect((body['messages'] as List).last, {'role': 'user', 'content': 'Say hi.'});
+    expect((body['tools'] as List).map((t) => (t as Map)['function']['name']), containsAll(['read', 'bash']));
+  });
+
+  test('a streamed tool call runs, and the next request replays the call and its result', () async {
+    final h = Harness.create()..file('notes.txt', 'The word is PAPAYA.');
+    final up = await FakeOpenAI.start([
+      ChatReply([
+        textChunk('Reading.'),
+        toolChunk(0, id: 'call_1', name: 'read', arguments: '{"pa'),
+        toolChunk(0, arguments: 'th": "notes.txt"}'),
+        finishChunk('tool_calls'),
+      ]),
+      ChatReply([textChunk('It says PAPAYA.'), finishChunk('stop')]),
+    ]);
+    providersFile(h, {'local': _entry(up, models: _oneModel)});
+
+    final (code, out, err) = await h.cli(['--provider', 'local', '-p', 'Read notes.txt.']);
+
+    expect(code, 0, reason: err);
+    expect(out, 'It says PAPAYA.\n');
+    expect(h.entries.singleWhere((e) => e['type'] == 'tool_call')['data'], {
+      'id': 'call_1',
+      'name': 'read',
+      'input': {'path': 'notes.txt'},
+    });
+    final messages = (up.chats[1].body as Map)['messages'] as List;
+    expect(messages.sublist(2), [
+      {
+        'role': 'assistant',
+        'content': 'Reading.',
+        'tool_calls': [
+          {
+            'id': 'call_1',
+            'type': 'function',
+            'function': {'name': 'read', 'arguments': '{"path":"notes.txt"}'},
+          },
+        ],
+      },
+      {'role': 'tool', 'tool_call_id': 'call_1', 'content': 'The word is PAPAYA.'},
+    ]);
+  });
+
+  test('an upstream error fails the turn with its status and message', () async {
+    final h = Harness.create();
+    final up = await FakeOpenAI.start([
+      const ChatReply.error(429, '{"error":{"message":"Rate limit reached","type":"rate_limit"}}'),
+    ]);
+    providersFile(h, {'local': _entry(up, models: _oneModel)});
+
+    final (code, _, err) = await h.cli(['--provider', 'local', '-p', 'hi']);
+
+    expect(code, isNot(0));
+    expect(err, contains('local: upstream status 429: Rate limit reached'));
+  });
+
+  test('the model list comes from GET <baseUrl>/models; classifier models are skipped', () async {
+    final h = Harness.create();
+    final up = await FakeOpenAI.start(
+      [],
+      models: {
+        'object': 'list',
+        'data': [
+          {'id': 'gpt-a', 'object': 'model', 'context_length': 64000},
+          {'id': 'judge', 'object': 'model', 'type': 'classifier'},
+          {'id': 'gpt-b', 'object': 'model'},
+        ],
+      },
+    );
+    providersFile(h, {'local': _entry(up)});
+    final core = await h.core();
+
+    final models = await _models(core);
+
+    expect(models.where((m) => (m as Map)['provider'] == 'local'), [
+      {'provider': 'local', 'model': 'gpt-a', 'context_window': 64000},
+      {'provider': 'local', 'model': 'gpt-b'},
+    ]);
+    expect(up.received.single.headers['authorization'], 'Bearer $_key');
+  });
+
+  test('a models list in the entry replaces the endpoint list', () async {
+    final h = Harness.create();
+    final up = await FakeOpenAI.start([]);
+    providersFile(h, {
+      'local': _entry(
+        up,
+        models: [
+          ..._oneModel,
+          {'id': 'judge', 'type': 'classifier'},
+          {'id': 'm2'},
+        ],
+      ),
+    });
+    final core = await h.core();
+
+    final models = await _models(core);
+
+    expect(models.where((m) => (m as Map)['provider'] == 'local'), [
+      {'provider': 'local', 'model': 'm1', 'name': 'Model One', 'context_window': 32000},
+      {'provider': 'local', 'model': 'm2'},
+    ]);
+    expect(up.received, isEmpty);
+  });
+
+  test('an unsupported api and a literal key give clear errors and never print the key', () async {
+    final h = Harness.create();
+    final up = await FakeOpenAI.start([]);
+    providersFile(h, {
+      'odd': {..._entry(up, models: _oneModel), 'api': 'google-generative-ai'},
+      'literal': _entry(up, models: _oneModel, apiKey: _key),
+    });
+
+    final (oddCode, _, oddErr) = await h.cli(['--provider', 'odd', '-p', 'hi']);
+    final (litCode, litOut, litErr) = await h.cli(['--provider', 'literal', '-p', 'hi']);
+
+    expect(oddCode, isNot(0));
+    expect(oddErr, contains('odd: api "google-generative-ai" is not supported; use openai-completions'));
+    expect(litCode, isNot(0));
+    expect(litErr, contains(r'literal: apiKey must be $NAME or !command; a literal key is rejected'));
+    expect('$litOut$litErr', isNot(contains(_key)));
+    expect(up.received, isEmpty);
+  });
+
+  test('a bad providers.json shows in a status item, and den still starts', () async {
+    final h = Harness.create();
+    final up = await FakeOpenAI.start([]);
+    providersFile(h, {});
+    File('${h.vars['HOME']}/.den/providers.json').writeAsStringSync('{"providers": ');
+
+    final core = await h.core();
+
+    expect(core.info['status'], {'http-providers': startsWith('cannot read ')});
+    expect(up.received, isEmpty);
+  });
+
+  test('the key never reaches output, errors or the event log, also from a !command', () async {
+    final h = Harness.create()..file('notes.txt', 'text');
+    const cmdKey = 'sk-from-command-987654';
+    final up = await FakeOpenAI.start([
+      ChatReply([toolChunk(0, id: 'c1', name: 'read', arguments: '{"path":"notes.txt"}'), finishChunk('tool_calls')]),
+      ChatReply.error(401, '{"error":{"message":"Incorrect API key provided: $_key"}}'),
+      ChatReply.error(500, 'upstream says $cmdKey'),
+    ]);
+    providersFile(h, {
+      'env': _entry(up, models: _oneModel),
+      'cmd': _entry(up, models: _oneModel, apiKey: '!echo $cmdKey'),
+    });
+
+    final (c1, out1, err1) = await h.cli(['--provider', 'env', '-p', 'Read notes.txt.']);
+    final (c2, out2, err2) = await h.cli(['--provider', 'cmd', '-p', 'hi']);
+
+    expect([c1, c2], everyElement(isNot(0)));
+    expect(err1, contains('upstream status 401'));
+    expect(up.chats.last.headers['authorization'], 'Bearer $cmdKey');
+    final logs = [
+      for (final f in Directory('${h.dataDir}/sessions').listSync().whereType<File>()) f.readAsStringSync(),
+    ].join();
+    for (final text in [out1, err1, out2, err2, logs]) {
+      expect(text, isNot(contains(_key)));
+      expect(text, isNot(contains(cmdKey)));
+    }
+  });
+
+  test('an endpoint gets the full neutral history another provider wrote', () async {
+    final h = Harness.create()
+      ..file('a.txt', 'alpha')
+      ..script([
+        {
+          'thinking': 'Let me look.',
+          'text': 'Reading.',
+          'tool_calls': [
+            {
+              'id': 'c1',
+              'name': 'read',
+              'input': {'path': 'a.txt'},
+            },
+          ],
+        },
+        {'text': 'Done.'},
+      ]);
+    final up = await FakeOpenAI.start([
+      ChatReply([textChunk('Continued.'), finishChunk('stop')]),
+    ]);
+    providersFile(h, {'local': _entry(up, models: _oneModel)});
+    final core = await h.core();
+    Future<String?> ask(String text) async {
+      final end = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+      core.send({'type': 'prompt', 'text': text});
+      return (await end)['text'] as String?;
+    }
+
+    await ask('read a.txt');
+    core.send({'type': 'model', 'provider': 'local', 'model': 'm1'});
+
+    expect(await ask('next'), 'Continued.');
+    final messages = (up.chats.single.body as Map)['messages'] as List;
+    expect(messages.map((m) => (m as Map)['role']), ['system', 'user', 'assistant', 'tool', 'assistant', 'user']);
+    expect(jsonEncode(messages), isNot(contains('Let me look')));
+  });
+}
