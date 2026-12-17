@@ -19,7 +19,7 @@
 - **Model**: the `provider/model` pair a turn uses. `/model` switches it for the next turn; the event log records each switch.
 - **Thinking level**: how much the model reasons before it replies: `off`, `minimal`, `low`, `medium`, `high` or `xhigh`. Each provider maps it to its own API.
 - **Endpoint**: an entry in `~/.den/providers.json`: a named provider reached over HTTP with one API format, such as `openai-completions`. The bundled `http-providers` extension registers one provider for each entry.
-- **API format**: the wire format of an endpoint, its `api` field: `openai-completions` (Chat Completions). Any other value is an error.
+- **API format**: the wire format of an endpoint, its `api` field: `openai-completions` (Chat Completions) or `anthropic-messages` (the Anthropic Messages API). Any other value is an error.
 - **Decision model**: a model that does not chat. It answers typed questions about JSON data with probabilities. It never shows in `/model`.
 - **Picker**: the TUI list to choose one item from; typing filters it. `/resume` and `/model` use it.
 - **Prompt history**: the prompts sent in one working directory, which the TUI browses with Up and Down. The TUI keeps it in `<data-dir>/prompts/`; it is not part of the event log.

@@ -8,6 +8,8 @@
 -- Each API is one table in `apis` with two functions:
 --   list(entry)                    -> {{id, name, context_window, reasoning}, ...} from the endpoint
 --   stream(entry, model, request, emit)  sends one request and emits den events
+-- and two optional fields: `auth(key) -> headers` (default `authorization: Bearer <key>`) and
+-- `headers`, sent unless the entry sets the same header.
 -- `entry` holds name, base and headers (auth included); `fail` redacts every secret.
 -- A new API adds one table; loading, keys, model lists, SSE and errors are shared.
 
@@ -86,11 +88,14 @@ local function prepare(entry)
       end
     end
   end
+  for k, v in pairs(entry.api.headers or {}) do
+    if headers[k] == nil then headers[k] = v end
+  end
   if raw.apiKey ~= nil then
     local key = type(raw.apiKey) == "string" and resolve(raw.apiKey)
     if not key then fail("apiKey must be $NAME or !command; a literal key is rejected") end
     secrets[#secrets + 1] = key
-    headers.authorization = "Bearer " .. key
+    for k, v in pairs(entry.api.auth and entry.api.auth(key) or { authorization = "Bearer " .. key }) do headers[k] = v end
   end
   entry.headers = headers
   return entry
@@ -264,7 +269,241 @@ function openai.stream(entry, model, request, emit)
   emit({ type = "stop", reason = STOP[finish] or finish })
 end
 
-local apis = { ["openai-completions"] = openai }
+---------------------------------------------------------------- anthropic-messages
+
+-- pi's baseUrl for Anthropic has no /v1 (https://api.anthropic.com); paths add it.
+local anthropic = { headers = { ["anthropic-version"] = "2023-06-01" } }
+
+function anthropic.auth(key) return { ["x-api-key"] = key } end
+
+function anthropic.list(entry)
+  local answer = get_json(entry, "/v1/models?limit=1000")
+  local data = type(answer) == "table" and answer.data
+  if type(data) ~= "table" then fail("GET /v1/models has no data list") end
+  local models = {}
+  for _, m in ipairs(data) do
+    if type(m) == "table" and type(m.id) == "string" then
+      local caps = type(m.capabilities) == "table" and m.capabilities or {}
+      local thinking = type(caps.thinking) == "table" and type(caps.thinking.types) == "table" and caps.thinking.types
+      local adaptive = thinking and type(thinking.adaptive) == "table" and thinking.adaptive.supported == true
+      models[#models + 1] = { id = m.id, name = type(m.display_name) == "string" and m.display_name or nil,
+        context_window = window_of({ context_window = m.max_input_tokens }),
+        max_tokens = math.type(m.max_tokens) == "integer" and m.max_tokens > 0 and m.max_tokens or nil,
+        reasoning = adaptive or false }
+    end
+  end
+  return models
+end
+
+-- JSON with sorted keys: two equal values give equal text, whatever the key order.
+local function canonical(value)
+  if type(value) ~= "table" or value == json.null then return json.encode(value) end
+  if #value > 0 or next(value) == nil then
+    local parts = {}
+    for i, item in ipairs(value) do parts[i] = canonical(item) end
+    return "[" .. table.concat(parts, ",") .. "]"
+  end
+  local keys = {}
+  for k in pairs(value) do keys[#keys + 1] = k end
+  table.sort(keys)
+  local parts = {}
+  for i, k in ipairs(keys) do parts[i] = json.encode(k) .. ":" .. canonical(value[k]) end
+  return "{" .. table.concat(parts, ",") .. "}"
+end
+
+-- What den keeps of a reply: its joined text and its tool calls.
+local function projection(blocks, text_type, call_type)
+  local text, calls = {}, {}
+  for _, b in ipairs(blocks) do
+    if b.type == text_type then
+      text[#text + 1] = b.text or ""
+    elseif b.type == call_type then
+      calls[#calls + 1] = { id = b.id, name = b.name, input = b.input or {} }
+    end
+  end
+  return canonical({ text = table.concat(text), calls = calls })
+end
+
+-- Signed thinking (ADR 0005). Each reply's native content is kept in memory,
+-- by provider and by projection. A den message replays it only on the same
+-- provider and model, while its projection matches; else it replays den's
+-- neutral content. A new session or a switch to another provider drops them.
+local signed = {}
+
+den.on("session_start", function() signed = {} end)
+den.on("model", function(e)
+  for name in pairs(signed) do
+    if name ~= e.provider then signed[name] = nil end
+  end
+end)
+
+local function keep_signed(entry, model, content)
+  local has_thinking = false
+  for _, b in ipairs(content) do
+    if b.type == "thinking" or b.type == "redacted_thinking" then has_thinking = true end
+  end
+  if not has_thinking then return end
+  local pools = signed[entry.name] or {}
+  signed[entry.name] = pools
+  local key = projection(content, "text", "tool_use")
+  pools[key] = pools[key] or {}
+  table.insert(pools[key], { model = model.id, content = content })
+end
+
+local EPHEMERAL = { type = "ephemeral" }
+
+-- den's neutral history as Messages API messages. Tool results go into a user
+-- message; adjacent user messages merge. The last block gets a cache breakpoint.
+local function anthropic_messages(entry, model, request)
+  local out = {}
+  local pools, taken = signed[entry.name] or {}, {}
+  local function add(role, content)
+    if #content == 0 then return end
+    local last = out[#out]
+    if last and last.role == role and role == "user" then
+      for _, b in ipairs(content) do last.content[#last.content + 1] = b end
+    else
+      out[#out + 1] = { role = role, content = content }
+    end
+  end
+  for _, message in ipairs(request.messages) do
+    local content = {}
+    for _, block in ipairs(message.content) do
+      if block.type == "text" and block.text ~= "" then
+        content[#content + 1] = { type = "text", text = block.text }
+      elseif block.type == "tool_call" then
+        content[#content + 1] = { type = "tool_use", id = block.id, name = block.name, input = block.input or {} }
+      elseif block.type == "tool_result" then
+        content[#content + 1] = { type = "tool_result", tool_use_id = block.id, content = block.content or "",
+          is_error = block.is_error == true }
+      end
+    end
+    if message.role == "assistant" then
+      local key = projection(message.content, "text", "tool_call")
+      local at = (taken[key] or 0) + 1
+      local pool = pools[key]
+      if pool and pool[at] and pool[at].model == model.id then
+        taken[key] = at
+        content = pool[at].content
+      end
+      add("assistant", content)
+    else
+      add("user", content)
+    end
+  end
+  local last = out[#out]
+  if last then
+    -- A copy: a kept native block must not carry the marker into later calls.
+    local blocks = {}
+    for i, b in ipairs(last.content) do blocks[i] = b end
+    local tail = {}
+    for k, v in pairs(blocks[#blocks]) do tail[k] = v end
+    tail.cache_control = EPHEMERAL
+    blocks[#blocks] = tail
+    out[#out] = { role = last.role, content = blocks }
+  end
+  return out
+end
+
+-- Thinking level to effort. `off` keeps the thinking hidden at the lowest effort:
+-- Claude 5 models reject `disabled`. A model without "reasoning": true gets neither.
+local ANTHROPIC_EFFORT = { off = "low", minimal = "low", low = "low", medium = "medium", high = "high",
+  xhigh = "xhigh" }
+
+function anthropic.stream(entry, model, request, emit)
+  local body = { model = model.id, max_tokens = model.max_tokens or 32000, stream = true,
+    messages = anthropic_messages(entry, model, request) }
+  -- Breakpoint on the system prompt: it caches the tools and the system prompt.
+  if request.system and request.system ~= "" then
+    body.system = { { type = "text", text = request.system, cache_control = EPHEMERAL } }
+  end
+  if #(request.tools or {}) > 0 then
+    body.tools = {}
+    for i, t in ipairs(request.tools) do
+      body.tools[i] = { name = t.name, description = t.description,
+        input_schema = t.parameters or { type = "object", properties = {} } }
+    end
+  end
+  local effort = model.reasoning and ANTHROPIC_EFFORT[request.level]
+  if effort then
+    body.output_config = { effort = effort }
+    if request.level ~= "off" then body.thinking = { type = "adaptive", display = "summarized" } end
+  end
+
+  local blocks, usage, stop, done = {}, {}, nil, false
+  local function add_usage(u)
+    if type(u) ~= "table" then return end
+    for k, v in pairs(u) do
+      if math.type(v) == "integer" then usage[k] = v end
+    end
+  end
+  post_sse(entry, "/v1/messages", body, function(text)
+    local ok, event = pcall(json.decode, text)
+    if not ok or type(event) ~= "table" then fail("bad stream event") end
+    local kind = event.type
+    if kind == "error" then
+      fail("upstream error: " .. tostring(type(event.error) == "table" and event.error.message or event.error))
+    elseif kind == "message_start" then
+      add_usage(type(event.message) == "table" and event.message.usage)
+    elseif kind == "content_block_start" then
+      local b = event.content_block or {}
+      local block = { type = b.type }
+      if b.type == "text" then
+        block.text = ""
+      elseif b.type == "thinking" then
+        block.thinking, block.signature = "", ""
+      elseif b.type == "redacted_thinking" then
+        block.data = b.data
+      elseif b.type == "tool_use" then
+        block.id, block.name, block.json = b.id, b.name, {}
+      end
+      blocks[(event.index or #blocks) + 1] = block
+    elseif kind == "content_block_delta" then
+      local block, d = blocks[(event.index or 0) + 1], event.delta or {}
+      if not block then return end
+      if d.type == "text_delta" and block.type == "text" then
+        block.text = block.text .. d.text
+        emit({ type = "text", text = d.text })
+      elseif d.type == "thinking_delta" and block.type == "thinking" then
+        block.thinking = block.thinking .. d.thinking
+        emit({ type = "thinking", text = d.thinking })
+      elseif d.type == "signature_delta" and block.type == "thinking" then
+        block.signature = block.signature .. d.signature
+      elseif d.type == "input_json_delta" and block.type == "tool_use" then
+        block.json[#block.json + 1] = d.partial_json
+      end
+    elseif kind == "message_delta" then
+      add_usage(event.usage)
+      if type(event.delta) == "table" and type(event.delta.stop_reason) == "string" then
+        stop = event.delta.stop_reason
+      end
+    elseif kind == "message_stop" then
+      done = true
+    end
+  end)
+  if not done then fail("the stream ended before message_stop") end
+
+  local content = {}
+  for i = 1, #blocks do
+    local b = blocks[i]
+    if b.type == "tool_use" then
+      local args = table.concat(b.json)
+      local ok, input = pcall(json.decode, args == "" and "{}" or args)
+      b.input, b.json = ok and type(input) == "table" and input or {}, nil
+      emit({ type = "tool_call", id = b.id, name = b.name, input = b.input })
+    end
+    if b.type == "text" or b.type == "thinking" or b.type == "redacted_thinking" or b.type == "tool_use" then
+      content[#content + 1] = b
+    end
+  end
+  keep_signed(entry, model, content)
+  emit({ type = "usage", input = usage.input_tokens or 0, output = usage.output_tokens or 0,
+    cache_read = usage.cache_read_input_tokens or 0, cache_write = usage.cache_creation_input_tokens or 0,
+    context_window = model.context_window })
+  emit({ type = "stop", reason = stop or "end_turn" })
+end
+
+local apis = { ["openai-completions"] = openai, ["anthropic-messages"] = anthropic }
 
 local function supported()
   local names = {}
@@ -285,6 +524,7 @@ local function models_of(entry)
       if type(m) == "table" and type(m.id) == "string" and m.type ~= "classifier" then
         list[#list + 1] = { id = m.id, name = type(m.name) == "string" and m.name or nil,
           context_window = math.type(m.contextWindow) == "integer" and m.contextWindow or nil,
+          max_tokens = math.type(m.maxTokens) == "integer" and m.maxTokens > 0 and m.maxTokens or nil,
           reasoning = m.reasoning == true }
       end
     end
