@@ -179,6 +179,19 @@ void main() {
     expect(up.received, isEmpty);
   });
 
+  test('an apiKey command with empty output gives a clear error and sends nothing', () async {
+    final h = Harness.create();
+    final up = await FakeOpenAI.start([ChatReply.error(401, 'no key')]);
+    // `exit 0` prints nothing and succeeds in both sh and cmd.exe.
+    providersFile(h, {'empty': _entry(up, models: _oneModel, apiKey: '!exit 0')});
+
+    final (code, _, err) = await h.cli(['--provider', 'empty', '-p', 'hi']).timeout(const Duration(seconds: 10));
+
+    expect(code, isNot(0));
+    expect(err, contains('empty: the apiKey command printed nothing'));
+    expect(up.received, isEmpty);
+  });
+
   test('a bad providers.json shows in a status item, and den still starts', () async {
     final h = Harness.create();
     final up = await FakeOpenAI.start([]);

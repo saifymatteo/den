@@ -34,7 +34,8 @@ local function redact(text)
   text = tostring(text)
   for _, secret in ipairs(secrets) do
     local at = 1
-    while true do
+    -- An empty secret matches everywhere and would loop forever.
+    while secret ~= "" do
       local i, j = text:find(secret, at, true)
       if not i then break end
       text = text:sub(1, i - 1) .. "[redacted]" .. text:sub(j + 1)
@@ -58,7 +59,9 @@ local function run_command(command)
   if not ok then fail("cannot run the apiKey command") end
   local out, _, exit = proc:collect()
   if exit.exit ~= 0 then fail("the apiKey command failed with exit code " .. tostring(exit.exit)) end
-  return (out:gsub("%s+$", ""))
+  local key = out:gsub("%s+$", "")
+  if key == "" then fail("the apiKey command printed nothing") end
+  return key
 end
 
 -- The value of "$NAME" or "!command"; nil for anything else.
