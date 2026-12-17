@@ -56,6 +56,7 @@ Both transports use the same extension API.
 | `den.emit` / `den.on("ext:<name>")` (planned) | `pi.events` | 26 |
 | `den.provider(...)` | `registerProvider` | 3 |
 | `den.ui.status(...)` | status items | new |
+| `den.ui.style(...)` | themes, look extensions | new |
 | `den.ui.message(...)` (planned) | `registerMessageRenderer` | 5 |
 | `den.key(...)` (planned) | `registerShortcut` | 9 |
 
@@ -70,6 +71,7 @@ Both transports use the same extension API.
 
 - `bash`, `read`, `edit`, `write`: Lua scripts on top of the host functions. If `edit` is hard to write in Lua, the API is wrong.
 - `context`: adds the working directory, platform, date and the project's `AGENTS.md` (or `CLAUDE.md`) to the system prompt before each turn.
+- `den-look`: Matteo's pi look on top of `den.ui.style` and `den.ui.status` (ADR 0004). `--disable den-look` turns it off.
 
 ## Sessions
 

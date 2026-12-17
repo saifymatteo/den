@@ -42,6 +42,9 @@ class CoreOptions {
   /// Model name for the provider, sent as `model` in each request. Null: the provider's default.
   final String? model;
 
+  /// Names of bundled extensions that do not load, such as `den-look`.
+  final Set<String> disabled;
+
   CoreOptions({
     required this.dataDir,
     required this.cwd,
@@ -49,6 +52,7 @@ class CoreOptions {
     this.resume,
     this.model,
     this.extensionDirs = const [],
+    this.disabled = const {},
     Map<String, String>? env,
   }) : env = env ?? Platform.environment;
 }
@@ -144,7 +148,14 @@ class Core {
       _ => core._serveHost(ext, op, args, registry),
     };
 
-    final sources = [...ExtensionSource.bundled(), ...options.extensionDirs.map(ExtensionSource.fromDir)];
+    final bundled = ExtensionSource.bundled();
+    final unknown = options.disabled.difference({for (final src in bundled) src.manifest.name});
+    if (unknown.isNotEmpty) throw StateError('cannot disable "${unknown.join('", "')}": no such bundled extension');
+    final sources = [
+      for (final src in bundled)
+        if (!options.disabled.contains(src.manifest.name)) src,
+      ...options.extensionDirs.map(ExtensionSource.fromDir),
+    ];
     final manifests = <LuaExtension, Manifest>{};
     try {
       for (final src in sources) {
@@ -215,6 +226,9 @@ class Core {
       'session_id': log.sessionId,
       'cwd': options.cwd,
       'resumed': resumed,
+      'provider': provider.name,
+      'model': _model,
+      'level': _level,
       // The derived history of a resumed session; empty for a new one.
       'history': resumed ? deriveHistory(log.entries) : <Object?>[],
     });

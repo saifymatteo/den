@@ -1046,5 +1046,34 @@ void main() {
         expect(state.getText(), isNot(matches(stamp)));
       });
     });
+
+    test('den-look rebuilds the pi look; the bar follows the state, model and level', () async {
+      final h = Harness.create()
+        ..script([
+          {'text': reply},
+        ]);
+      final core = await h.core(disabled: const {});
+
+      await testNocterm('den-look', (tester) async {
+        await pumpTui(tester, core);
+        expect(tester.terminalState, containsText('● READY › echo · medium'));
+
+        await submit(tester, core, 'show code');
+        final state = tester.terminalState;
+        expect(state.getText(), contains('╭'));
+        expect(state.findText(' dart '), hasLength(1));
+        expect(state.getText(), matches(stamp));
+        final band = state.findText('> show code').single;
+        expect(state.getCellAt(79, band.y)!.style.backgroundColor, isNotNull);
+
+        final high = core.messages.firstWhere((m) => m['type'] == 'status' && '${m['text']}'.endsWith('high'));
+        await tester.sendKeyEvent(
+          KeyboardEvent(logicalKey: LogicalKey.tab, modifiers: const ModifierKeys(shift: true)),
+        );
+        await high;
+        await tester.pump();
+        expect(tester.terminalState, containsText('● READY › echo · high'));
+      });
+    });
   });
 }

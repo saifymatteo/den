@@ -24,4 +24,7 @@
 - **Prompt history**: the prompts sent in one working directory, which the TUI browses with Up and Down. The TUI keeps it in `<data-dir>/prompts/`; it is not part of the event log.
 - **Tool group**: tool calls in a row, shown in the TUI as one line that opens into one line per call.
 - **Look**: how the TUI draws the session. The default look is plain; extensions change it through look APIs such as `den.ui.status` and `den.ui.style`.
+- **Style**: the look sections an extension sets with `den.ui.style`: `prompt` bands, `code` frames, the status `bar` and `reply` stamps. The core forwards them to the client.
+- **den-look**: the bundled extension that rebuilds Matteo's pi look with the look APIs. It loads by default; `--disable den-look` gives the plain look.
+- **Disabled extension**: a bundled extension that `--disable <name>` keeps from loading.
 - **Relay**: the loopback HTTP server of the `claude-code` provider. Claude Code sends its model request to it; the relay rewrites the request and forwards it upstream (ADR 0003).

@@ -20,6 +20,7 @@ final _parser = ArgParser()
   ..addFlag('continue', abbr: 'c', negatable: false, help: 'Continue the latest session of the working directory.')
   ..addFlag('meter', negatable: false, help: 'With -p: print the final meter to stderr.')
   ..addMultiOption('extension', abbr: 'e', help: 'Load an extra extension from this directory.')
+  ..addMultiOption('disable', help: 'Do not load this bundled extension, such as den-look (the plain look).')
   ..addFlag('help', abbr: 'h', negatable: false);
 
 /// Runs den with [args]. Returns the exit code.
@@ -64,6 +65,7 @@ Future<int> runCli(List<String> args, {Map<String, String>? env, StringSink? out
         resume: resume,
         model: opts.option('model'),
         extensionDirs: opts.multiOption('extension'),
+        disabled: {...opts.multiOption('disable')},
         env: env,
       ),
     );
@@ -111,6 +113,8 @@ Future<int> _headless(Core core, String prompt, StringSink out, StringSink err, 
       case 'status':
         final id = m['id'] as String;
         final text = m['text'] as String?;
+        // The status bar is part of the TUI look; -p has no bar.
+        if (m['position'] == 'bar') break;
         if (text == null) {
           statuses.remove(id);
         } else if (statuses[id] != text) {

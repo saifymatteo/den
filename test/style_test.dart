@@ -74,4 +74,26 @@ void main() {
     expect(seen.where((m) => m['type'] == 'style'), isEmpty);
     expect(core.info['style'], isEmpty);
   });
+
+  test('den-look loads by default and sets a style; disabled, it does not load', () async {
+    final h = Harness.create();
+    expect((await h.core(disabled: const {})).info['style'], isNotEmpty);
+    expect((await h.core()).info['style'], isEmpty);
+    expect((await h.core()).info['status'], isEmpty);
+  });
+
+  test('--disable turns off a bundled extension; den -p prints no bar items', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Hi.'},
+        {'text': 'Hi.'},
+      ]);
+    expect(await h.cli(['--provider', 'echo', '-p', 'hi']), (0, 'Hi.\n', ''));
+    expect(await h.cli(['--provider', 'echo', '--disable', 'den-look', '-p', 'hi']), (0, 'Hi.\n', ''));
+    expect(await h.cli(['--provider', 'echo', '--disable', 'echo', '-p', 'hi']), (
+      1,
+      '',
+      'den: unknown provider "echo"; known: claude-code\n',
+    ));
+  });
 }
