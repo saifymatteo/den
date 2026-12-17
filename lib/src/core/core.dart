@@ -42,6 +42,9 @@ class CoreOptions {
   /// Model name for the provider, sent as `model` in each request. Null: the provider's default.
   final String? model;
 
+  /// Names of bundled extensions that do not load, such as `den-look`.
+  final Set<String> disabled;
+
   CoreOptions({
     required this.dataDir,
     required this.cwd,
@@ -49,6 +52,7 @@ class CoreOptions {
     this.resume,
     this.model,
     this.extensionDirs = const [],
+    this.disabled = const {},
     Map<String, String>? env,
   }) : env = env ?? Platform.environment;
 }
@@ -65,13 +69,14 @@ class CoreOptions {
 /// `{type: models}` (asks for the models of every provider), `{type: commands}`
 /// (asks for the command names).
 /// Core to client: `session` {id, log, provider, model, level, name, cwd, branch,
-/// status, status_positions, meter, warnings} (model, name and branch can be null;
+/// status, status_positions, style, meter, warnings} (model, name and branch can be null;
 /// also after `/new`; after `/resume` with `transcript`, the entries of the old
 /// log), `sessions` {sessions: [{id, label, ts}]} (newest first), `models` {models: [{provider, model, name,
 /// context_window}]} (model null: a provider without a list, at its default; name and context_window only when
 /// known), `model` {provider, model, level, context_window} after a change of the provider, model or thinking
 /// level (context_window only when the model list gave one), `name` {name} after `/name`,
 /// `status` {id, text, position} (text null removes the item and has no position),
+/// `style` {style: {section: {field: value}}} (all sections set so far; `session` has `style` too),
 /// `text_delta` {text}, `thinking_delta` {text},
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
 /// a running tool), `tool_result` {id, content, is_error},
@@ -102,6 +107,9 @@ class Core {
 
   /// Position of each status item: `left`, `right` or `bar`.
   final _statusPositions = <String, String>{};
+
+  /// The look sections set with `den.ui.style`; a later call replaces a section.
+  final _style = <String, Map<String, Object?>>{};
 
   /// The model and thinking level of the next provider call. A resumed session
   /// starts on its last `model` entry.
@@ -140,7 +148,14 @@ class Core {
       _ => core._serveHost(ext, op, args, registry),
     };
 
-    final sources = [...ExtensionSource.bundled(), ...options.extensionDirs.map(ExtensionSource.fromDir)];
+    final bundled = ExtensionSource.bundled();
+    final unknown = options.disabled.difference({for (final src in bundled) src.manifest.name});
+    if (unknown.isNotEmpty) throw StateError('cannot disable "${unknown.join('", "')}": no such bundled extension');
+    final sources = [
+      for (final src in bundled)
+        if (!options.disabled.contains(src.manifest.name)) src,
+      ...options.extensionDirs.map(ExtensionSource.fromDir),
+    ];
     final manifests = <LuaExtension, Manifest>{};
     try {
       for (final src in sources) {
@@ -211,6 +226,9 @@ class Core {
       'session_id': log.sessionId,
       'cwd': options.cwd,
       'resumed': resumed,
+      'provider': provider.name,
+      'model': _model,
+      'level': _level,
       // The derived history of a resumed session; empty for a new one.
       'history': resumed ? deriveHistory(log.entries) : <Object?>[],
     });
@@ -368,6 +386,7 @@ class Core {
     'branch': gitBranch(options.cwd),
     'status': Map.of(_status),
     'status_positions': Map.of(_statusPositions),
+    'style': Map.of(_style),
     'meter': meter(log.entries, _contextWindow),
     'warnings': log.warnings,
   };
@@ -674,6 +693,10 @@ class Core {
         }
         _out.add({'type': 'status', 'id': id, 'text': text, if (text != null) 'position': position});
         return null;
+      case 'ui.style':
+        _style.addAll(_checkStyle(args['style']));
+        _out.add({'type': 'style', 'style': Map.of(_style)});
+        return null;
       default:
         throw HostError('unknown host function $op');
     }
@@ -693,7 +716,52 @@ class _Reply {
 /// Places of a status item: the left or right of the footer, or the bar above the input.
 const statusPositions = {'left', 'right', 'bar'};
 
-/// Host functions each capability grants. `register`, `emit`, `ui.status`,
+/// The fields of each `den.ui.style` section and the kind of value each takes:
+/// `color` (`#rrggbb`), `border` (one of [borderStyles]) or `bool`.
+const styleFields = {
+  'prompt': {'background': 'color', 'color': 'color'},
+  'code': {'border': 'border', 'color': 'color', 'label': 'bool'},
+  'bar': {'background': 'color', 'color': 'color'},
+  'reply': {'time': 'bool', 'color': 'color'},
+};
+
+/// Border styles of a code block frame.
+const borderStyles = {'solid', 'rounded', 'double', 'bold', 'dashed', 'dotted'};
+
+/// Checks a `den.ui.style` table against [styleFields]; throws [HostError].
+Map<String, Map<String, Object?>> _checkStyle(Object? style) {
+  if (style is! Map) throw HostError('den.ui.style: expected a table');
+  return {
+    for (final MapEntry(key: section, value: fields) in style.entries)
+      '$section': {
+        for (final MapEntry(key: field, value: value) in _section(section, fields).entries)
+          '$field': _checkField('$section.$field', styleFields[section]![field], value),
+      },
+  };
+}
+
+Map<Object?, Object?> _section(Object? section, Object? fields) {
+  if (!styleFields.containsKey(section)) throw HostError('den.ui.style: unknown section $section');
+  if (fields is! Map) throw HostError('den.ui.style: $section must be a table');
+  return fields;
+}
+
+Object? _checkField(String name, String? kind, Object? value) {
+  final ok = switch (kind) {
+    null => throw HostError('den.ui.style: unknown field $name'),
+    'color' => value is String && RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(value),
+    'border' => borderStyles.contains(value),
+    _ => value is bool,
+  };
+  if (ok) return value;
+  throw HostError(switch (kind) {
+    'color' => 'den.ui.style: $name must be a #rrggbb color',
+    'border' => 'den.ui.style: $name must be one of ${borderStyles.join(', ')}',
+    _ => 'den.ui.style: $name must be a boolean',
+  });
+}
+
+/// Host functions each capability grants. `register`, `emit`, `ui.status`, `ui.style`,
 /// `platform`, `cwd`, `date`, `now`, `sleep` and `tool.output` need none.
 const _capabilityOf = {'fs.read': 'fs', 'fs.write': 'fs', 'env': 'env', 'http': 'http'};
 

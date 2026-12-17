@@ -31,9 +31,10 @@ This file is a map of the code as it is today. It does not describe plans. For t
    echo         provider: plays a scripted reply list (tests, smoke runs)
    claude-code  provider: `claude -p` through a loopback relay
    hindsight    memory: autoInject, retain on stop, hindsight_* tools
+   den-look     look: den.ui.style and the `● READY › model · level` bar
 ```
 
-Extra extensions load after the bundled ones from each `--extension <dir>`.
+Extra extensions load after the bundled ones from each `--extension <dir>`. `--disable <name>` (repeatable; `CoreOptions.disabled`) keeps a bundled extension from loading; an unknown name stops the start.
 
 ## Files
 
@@ -102,9 +103,9 @@ Each extension declares capabilities in `extension.json`. The gate in [core.dart
 | `proc` | `den.proc.spawn`, `den.proc.which`, process methods |
 | `http` | `den.http`, `den.http.open` and its response methods |
 | `http.serve` | `den.http.serve` and its request methods |
-| none | `den.tool`, `den.provider`, `den.on`, `den.command`, `den.ui.status`, `den.platform`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, tool output, provider `emit` |
+| none | `den.tool`, `den.provider`, `den.on`, `den.command`, `den.ui.status`, `den.ui.style`, `den.platform`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, tool output, provider `emit` |
 
-Bundled grants: `bash` proc; `read`, `edit`, `write` fs; `context` fs:cwd; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `hindsight` env, fs, http, proc.
+Bundled grants: `bash` proc; `read`, `edit`, `write` fs; `context` fs:cwd; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `hindsight` env, fs, http, proc; `den-look` none.
 
 ## Event log and sessions
 
@@ -154,6 +155,17 @@ The core answers 404 for any path outside the prefix and for any request with an
 - `stop`: retains the whole session as one document (`document_id` = session id).
 - Tools: `hindsight_search_pages`, `hindsight_list_pages`, `hindsight_read_page`, `hindsight_reflect`, and the write tools `hindsight_capture_initiative` and `hindsight_ingest_document`.
 - A failure shows in the status item `hindsight`. Memory never blocks a turn.
+
+## The look
+
+The TUI draws a plain look; extensions change it with look APIs (ADR 0004). The core only checks and forwards the data; the TUI renders it.
+
+- `den.ui.status(id, text, {position})`: `left` and `right` sit on footer line 2, `bar` on one line above the input.
+- `den.ui.style(table)`: sections `prompt` {background, color} (the band of each sent prompt), `code` {border, color, label} (a frame around each code block of a reply, with the language as title), `bar` {background, color} and `reply` {time, color} (a `HH:MM · 1.2s` line after each turn). Colors are `#rrggbb`; borders are `solid`, `rounded`, `double`, `bold`, `dashed` or `dotted`. Each call replaces the sections it names. The core refuses unknown sections, fields and values with an error.
+- The core sends `style` `{style}` with every section set so far; the `session` message has `style` too. A section that was never set keeps the plain look.
+- Host functions are not served while an extension loads, so a look extension calls `den.ui.style` in `session_start`. The `session_start` payload has `provider`, `model` and `level`.
+- [extensions/den-look/init.lua](extensions/den-look/init.lua) sets Matteo's pi style and keeps the bar item `● READY|WORKING › model · level` current through `session_start`, `before_turn`, `stop` and `model`. It loads by default; `--disable den-look` gives the plain look.
+- `den -p` prints `left` and `right` status items to stderr, never `bar` items.
 
 ## Build and bundling
 

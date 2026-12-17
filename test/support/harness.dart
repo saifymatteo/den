@@ -57,13 +57,15 @@ class Harness {
   }
 
   /// Starts a core with the echo provider. [env] adds to [Harness.env];
-  /// [cwd] replaces [workDir].
+  /// [cwd] replaces [workDir]. [disabled] bundled extensions do not load; by
+  /// default `den-look` is off, so tests see the plain look.
   Future<Core> core({
     String? cwd,
     List<String> extensions = const [],
     String provider = 'echo',
     Map<String, String> env = const {},
     String? resume,
+    Set<String> disabled = const {'den-look'},
   }) async {
     final core = await Core.start(
       CoreOptions(
@@ -72,6 +74,7 @@ class Harness {
         provider: provider,
         resume: resume,
         extensionDirs: extensions,
+        disabled: disabled,
         env: {...this.env, ...env},
       ),
     );

@@ -278,6 +278,15 @@ function den.ui.status(id, text, opts)
   host("ui.status", { id = id, text = text, position = opts and opts.position })
 end
 
+--- Sets the look of the TUI. Each section of `style` replaces the same section of earlier calls:
+--- prompt = {background, color} (the band of each sent prompt), code = {border, color, label}
+--- (a frame around code blocks; border solid|rounded|double|bold|dashed|dotted; label shows the
+--- language), bar = {background, color} (the status bar), reply = {time, color} (time and duration
+--- under each reply). Colors are "#rrggbb". Needs no capability.
+function den.ui.style(style)
+  host("ui.style", { style = style })
+end
+
 --- Reads a whole file as text. Needs the `fs` capability.
 function den.fs.read(path) return host("fs.read", { path = path }) end
 
