@@ -59,7 +59,8 @@ class Tool {
 class Provider {
   final String name;
 
-  /// Set at registration; a `usage` event with `context_window` replaces it.
+  /// Set at registration. The core uses it only while it knows no window of
+  /// the current model, from the model list or a `usage` event.
   int contextWindow;
   final Handler stream;
 
