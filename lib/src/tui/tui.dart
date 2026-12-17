@@ -52,6 +52,20 @@ class _Note extends _Block {
   final Color color;
 }
 
+/// A prompt or command the user sent. A `prompt` style tints its line as a band.
+class _Prompt extends _Block {
+  _Prompt(this.text);
+  final String text;
+}
+
+/// The local time at the end of a turn and how long the turn took. A turn
+/// adds one only while a `reply` style has `time`.
+class _Stamp extends _Block {
+  _Stamp(this.at, this.took);
+  final DateTime at;
+  final Duration took;
+}
+
 class _Reply extends _Block {
   final text = StringBuffer();
 }
@@ -94,6 +108,12 @@ class _DenTuiState extends State<DenTui> {
   /// Status items by id: text and position (`left`, `right` or `bar`).
   final _status = <String, ({String text, String position})>{};
   Map<String, Object?>? _meter;
+
+  /// The look sections of `den.ui.style`, from each `session` and `style` message.
+  Map<String, Map<String, Object?>> _style = const {};
+
+  /// When the running turn started; null when no turn runs.
+  DateTime? _turnStart;
   late Map<String, Object?> _session;
   String? _name;
   bool _busy = false;
@@ -146,6 +166,7 @@ class _DenTuiState extends State<DenTui> {
           '$key': (text: '$value', position: '${positions[key] ?? 'left'}'),
       });
     _meter = (info['meter'] as Map?)?.cast<String, Object?>();
+    _setStyle(info['style']);
     _name = info['name'] as String?;
     _model = {
       for (final key in ['provider', 'model', 'level']) key: info[key],
@@ -164,7 +185,7 @@ class _DenTuiState extends State<DenTui> {
     final data = (entry['data'] as Map?)?.cast<String, Object?>() ?? {};
     switch (entry['type']) {
       case 'user':
-        _blocks.add(_Note('> ${data['text']}', Colors.cyan));
+        _blocks.add(_Prompt('> ${data['text']}'));
       case 'assistant':
         if (data['thinking'] case final String thinking) _receive({'type': 'thinking_delta', 'text': thinking});
         if (data['text'] case final String text when text.isNotEmpty) _receive({'type': 'text_delta', 'text': text});
@@ -251,6 +272,8 @@ class _DenTuiState extends State<DenTui> {
         _model = {..._model, ...m}..remove('type');
       case 'name':
         _name = m['name'] as String?;
+      case 'style':
+        _setStyle(m['style']);
       case 'status':
         final (id, text) = ('${m['id']}', m['text'] as String?);
         text == null ? _status.remove(id) : _status[id] = (text: text, position: '${m['position'] ?? 'left'}');
@@ -262,7 +285,23 @@ class _DenTuiState extends State<DenTui> {
       case 'turn_end':
         // A cancelled turn already reported `error: cancelled`.
         _busy = false;
+        final start = _turnStart;
+        _turnStart = null;
+        if (start != null && _style['reply']?['time'] == true) {
+          _blocks.add(_Stamp(DateTime.now(), DateTime.now().difference(start)));
+        }
     }
+  }
+
+  void _setStyle(Object? style) => _style = {
+    for (final MapEntry(:key, :value) in ((style as Map?) ?? const {}).entries)
+      '$key': (value as Map).cast<String, Object?>(),
+  };
+
+  /// The color of [field] in the style [section], or null when unset.
+  Color? _color(String section, String field) {
+    final hex = _style[section]?[field];
+    return hex is String ? Color(int.parse(hex.substring(1), radix: 16)) : null;
   }
 
   void _submit(String line) {
@@ -272,7 +311,7 @@ class _DenTuiState extends State<DenTui> {
     _shown = null;
     _history.add(text);
     setState(() {
-      _blocks.add(_Note('> $text', Colors.cyan));
+      _blocks.add(_Prompt('> $text'));
       if (text == '/resume') {
         component.send({'type': 'sessions'});
       } else if (text == '/model') {
@@ -284,6 +323,7 @@ class _DenTuiState extends State<DenTui> {
         component.send({'type': 'command', 'name': name, 'args': args});
       } else {
         _busy = true;
+        _turnStart = DateTime.now();
         component.send({'type': 'prompt', 'text': text});
       }
     });
@@ -399,8 +439,7 @@ class _DenTuiState extends State<DenTui> {
             itemBuilder: (context, i) => _render(_blocks[i]),
           ),
         ),
-        if (_statusAt('bar').isNotEmpty)
-          Text(_statusAt('bar').join(' · '), style: TextStyle(color: Colors.grey), maxLines: 1),
+        if (_statusAt('bar').isNotEmpty) _band(_statusAt('bar').join(' · '), 'bar', Colors.grey),
         if (_matches.isNotEmpty)
           Text(_matches.map((name) => '/$name').join('  '), style: TextStyle(color: Colors.grey)),
         const Divider(),
@@ -470,12 +509,66 @@ class _DenTuiState extends State<DenTui> {
     ];
   }
 
+  /// One full-width line of [text] in the colors of the style [section].
+  Component _band(String text, String section, Color fallback) {
+    final background = _color(section, 'background');
+    final style = TextStyle(color: _color(section, 'color') ?? fallback, backgroundColor: background);
+    final line = Text(text, style: style, maxLines: section == 'bar' ? 1 : null);
+    // Expanded: the line starts at the left edge, and a background fills it.
+    return Row(
+      children: [
+        Expanded(
+          child: Container(color: background, child: line),
+        ),
+      ],
+    );
+  }
+
   Component _render(_Block block) => switch (block) {
     _Note(:final text, :final color) => Text(text, style: TextStyle(color: color)),
-    _Reply(:final text) => MarkdownText('$text'.trimRight()),
+    _Prompt(:final text) => _band(text, 'prompt', Colors.cyan),
+    _Stamp(:final at, :final took) => Text(
+      '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')} · '
+      '${(took.inMilliseconds / 1000).toStringAsFixed(1)}s',
+      style: TextStyle(color: _color('reply', 'color') ?? Colors.grey),
+    ),
+    _Reply(:final text) => _renderReply('$text'),
     _ToolGroup() => _renderGroup(block),
     _Thinking() => _renderThinking(block),
   };
+
+  /// Markdown, or with a `code` style, markdown parts between framed code
+  /// blocks. A frame has the border and color of the style, and the language
+  /// as its title when `label` is true. A fence still open while the reply
+  /// streams frames the rest.
+  Component _renderReply(String text) {
+    final code = _style['code'];
+    if (code == null) return MarkdownText(text.trimRight());
+    final color = _color('code', 'color') ?? Colors.grey;
+    final border = BoxBorder.all(color: color, style: BoxBorderStyle.values.byName('${code['border'] ?? 'solid'}'));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final part in _splitFences(text))
+          if (part.lang == null)
+            if (part.body.trim().isNotEmpty) MarkdownText(part.body.trimRight()) else ...[]
+          else
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 1),
+              decoration: BoxDecoration(
+                border: border,
+                title: code['label'] == true && part.lang!.isNotEmpty
+                    ? BorderTitle(
+                        text: part.lang!,
+                        style: TextStyle(color: color),
+                      )
+                    : null,
+              ),
+              child: Text(part.body.trimRight()),
+            ),
+      ],
+    );
+  }
 
   Component _renderThinking(_Thinking thinking) {
     final lines = '${thinking.text}'.trimRight().split('\n');
@@ -540,4 +633,25 @@ class _DenTuiState extends State<DenTui> {
       ],
     );
   }
+}
+
+/// Splits markdown [text] at its ``` fences: parts with a null `lang` are
+/// markdown; the others are the bodies of code blocks with their language
+/// (empty when the fence names none).
+List<({String? lang, String body})> _splitFences(String text) {
+  final parts = <({String? lang, String body})>[];
+  final body = StringBuffer();
+  String? lang;
+  for (final line in text.split('\n')) {
+    final fence = RegExp(r'^\s*```\s*(\S*)').firstMatch(line);
+    if (fence == null) {
+      body.writeln(line);
+      continue;
+    }
+    parts.add((lang: lang, body: '$body'));
+    body.clear();
+    lang = lang == null ? fence[1]! : null;
+  }
+  parts.add((lang: lang, body: '$body'));
+  return parts;
 }

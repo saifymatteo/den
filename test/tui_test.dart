@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:den/den.dart';
-import 'package:nocterm/nocterm.dart' show FontWeight;
+import 'package:nocterm/nocterm.dart' show Color, Colors, FontWeight;
 import 'package:nocterm/nocterm_test.dart';
 import 'package:test/test.dart';
 
@@ -974,6 +974,76 @@ void main() {
         await tester.sendKeyEvent(KeyboardEvent(logicalKey: LogicalKey.tab));
         await tester.pump();
         expect(inputLine(tester), '/name fo');
+      });
+    });
+  });
+  group('look', () {
+    const styled = '''
+      den.on("session_start", function()
+        den.ui.style({
+          prompt = { background = "#2a2f3a" },
+          code = { border = "rounded", color = "#626875", label = true },
+          bar = { color = "#8bd598", background = "#101010" },
+          reply = { time = true },
+        })
+        den.ui.status("ready", "● READY", { position = "bar" })
+      end)
+    ''';
+    final stamp = RegExp(r'\d\d:\d\d · \d+\.\ds');
+
+    test('den.ui.style tints prompt bands, frames code with a label, colors the bar, stamps replies', () async {
+      final h = Harness.create()
+        ..script([
+          {'text': reply},
+        ]);
+      final core = await h.core(extensions: [h.extension('look', styled)]);
+
+      await testNocterm('styled', (tester) async {
+        await pumpTui(tester, core);
+        await submit(tester, core, 'show code');
+
+        final state = tester.terminalState;
+        final band = state.findText('> show code').single;
+        expect(state.getCellAt(band.x, band.y)!.style.backgroundColor, const Color(0x2a2f3a));
+        // The band fills the whole line.
+        expect(state.getCellAt(79, band.y)!.style.backgroundColor, const Color(0x2a2f3a));
+        final label = state.findText(' dart ').single;
+        expect(state.getTextAt(label.x - 1, label.y, length: 1), '─');
+        expect(state.getCellAt(label.x - 1, label.y)!.style.color, const Color(0x626875));
+        expect(state.getText(), contains('╭'));
+        final code = state.findText('print(42)').single;
+        expect(state.getText().split('\n')[code.y].trimLeft(), startsWith('│'));
+        expect(state.getText(), contains('• first'));
+        final ready = state.findText('● READY').single;
+        expect(state.getCellAt(ready.x, ready.y)!.style.color, const Color(0x8bd598));
+        expect(state.getCellAt(ready.x, ready.y)!.style.backgroundColor, const Color(0x101010));
+        expect(state.getText(), matches(stamp));
+      });
+    });
+
+    test('without a style the bands, code blocks and bar stay plain', () async {
+      final h = Harness.create()
+        ..script([
+          {'text': reply},
+        ]);
+      final ext = h.extension(
+        'bar',
+        'den.on("session_start", function() den.ui.status("ready", "● READY", { position = "bar" }) end)',
+      );
+      final core = await h.core(extensions: [ext]);
+
+      await testNocterm('plain', (tester) async {
+        await pumpTui(tester, core);
+        await submit(tester, core, 'show code');
+
+        final state = tester.terminalState;
+        final band = state.findText('> show code').single;
+        expect(state.getCellAt(79, band.y)!.style.backgroundColor, isNull);
+        expect(state.getText(), isNot(contains('╭')));
+        expect(state.getText(), isNot(contains(' dart ')));
+        final ready = state.findText('● READY').single;
+        expect(state.getCellAt(ready.x, ready.y)!.style.color, Colors.grey);
+        expect(state.getText(), isNot(matches(stamp)));
       });
     });
   });
