@@ -8,6 +8,8 @@
 -- Each API is one table in `apis` with two functions:
 --   list(entry)                    -> {{id, name, context_window, reasoning}, ...} from the endpoint
 --   stream(entry, model, request, emit)  sends one request and emits den events
+-- and two optional fields: `auth(key) -> headers` (default `authorization: Bearer <key>`) and
+-- `headers`, sent unless the entry sets the same header.
 -- `entry` holds name, base and headers (auth included); `fail` redacts every secret.
 -- A new API adds one table; loading, keys, model lists, SSE and errors are shared.
 
@@ -86,11 +88,14 @@ local function prepare(entry)
       end
     end
   end
+  for k, v in pairs(entry.api.headers or {}) do
+    if headers[k] == nil then headers[k] = v end
+  end
   if raw.apiKey ~= nil then
     local key = type(raw.apiKey) == "string" and resolve(raw.apiKey)
     if not key then fail("apiKey must be $NAME or !command; a literal key is rejected") end
     secrets[#secrets + 1] = key
-    headers.authorization = "Bearer " .. key
+    for k, v in pairs(entry.api.auth and entry.api.auth(key) or { authorization = "Bearer " .. key }) do headers[k] = v end
   end
   entry.headers = headers
   return entry
