@@ -176,6 +176,24 @@ void main() {
       expect(core.info['level'], 'off');
     });
   });
+  test('Shift+Tab cycles the levels of the session message', () async {
+    final core = await Harness.create().core();
+    expect(core.info['levels'], ['off', 'minimal', 'low', 'medium', 'high', 'xhigh']);
+    final sent = <Map<String, Object?>>[];
+    final info = {
+      ...core.info,
+      'levels': ['medium', 'deep'],
+    };
+
+    await testNocterm('levels', (tester) async {
+      await tester.pumpComponent(DenTui(messages: core.messages, send: sent.add, info: info));
+      await tester.sendKeyEvent(KeyboardEvent(logicalKey: LogicalKey.tab, modifiers: const ModifierKeys(shift: true)));
+
+      expect(sent, [
+        {'type': 'level', 'level': 'deep'},
+      ]);
+    });
+  });
   test('extension status items show in the footer', () async {
     final h = Harness.create();
     final ext = h.extension('memo', 'den.on("session_start", function() den.ui.status("memo", "3 memories") end)');

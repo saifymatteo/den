@@ -384,6 +384,7 @@ class Core {
     'provider': provider.name,
     'model': _model,
     'level': _level,
+    'levels': thinkingLevels,
     'name': log.name,
     'cwd': Directory(options.cwd).absolute.path,
     'branch': gitBranch(options.cwd),

@@ -6,9 +6,6 @@ import 'package:nocterm/nocterm.dart';
 import 'picker.dart';
 import 'prompt_history.dart';
 
-/// Thinking levels in Shift+Tab order (as `thinkingLevels` in the core).
-const _levels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
-
 /// Lines of thinking text, or of the output of a running tool, shown before
 /// they are cut.
 const shortResultLines = 4;
@@ -372,8 +369,11 @@ class _DenTuiState extends State<DenTui> {
       return true;
     }
     if (event.matches(LogicalKey.tab, shift: true)) {
-      final next = (_levels.indexOf('${_model['level']}') + 1) % _levels.length;
-      component.send({'type': 'level', 'level': _levels[next]});
+      // Shift+Tab order is the `levels` list of the session message.
+      final levels = [for (final l in _session['levels'] as List? ?? const []) '$l'];
+      if (levels.isEmpty) return true;
+      final next = (levels.indexOf('${_model['level']}') + 1) % levels.length;
+      component.send({'type': 'level', 'level': levels[next]});
       return true;
     }
     if (event.matches(LogicalKey.tab)) {
