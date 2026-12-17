@@ -145,6 +145,7 @@ class Core {
       'date' => DateTime.now().toIso8601String().substring(0, 10),
       _ when op.startsWith('proc.') => procs.serve(ext, op, args, options.cwd),
       _ when op.startsWith('http.') => streams.serve(ext, op, args),
+      'fs.read' || 'fs.write' || 'env' || 'http' => _serveOptions(options, op, args),
       _ => core._serveHost(ext, op, args, registry),
     };
 
@@ -642,32 +643,6 @@ class Core {
         if (emit == null) throw HostError('emit: no provider call is running');
         emit(args);
         return null;
-      case 'fs.read':
-        final path = args['path'];
-        if (path is! String) throw HostError('den.fs.read: path must be a string');
-        final file = File(_resolve(path));
-        try {
-          return await file.readAsString();
-        } on FileSystemException catch (e) {
-          throw HostError('den.fs.read: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
-        }
-      case 'fs.write':
-        final path = args['path'];
-        final content = args['content'];
-        if (path is! String) throw HostError('den.fs.write: path must be a string');
-        if (content is! String) throw HostError('den.fs.write: content must be a string');
-        final file = File(_resolve(path));
-        try {
-          await file.parent.create(recursive: true);
-          await file.writeAsString(content, flush: true);
-          return null;
-        } on FileSystemException catch (e) {
-          throw HostError('den.fs.write: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
-        }
-      case 'env':
-        return options.env[args['name']];
-      case 'http':
-        return httpRequest(args);
       case 'sleep':
         final ms = args['ms'];
         if (ms is! num) throw HostError('den.sleep: ms must be a number');
@@ -701,8 +676,6 @@ class Core {
         throw HostError('unknown host function $op');
     }
   }
-
-  String _resolve(String path) => File(path).isAbsolute ? path : '${options.cwd}${Platform.pathSeparator}$path';
 }
 
 class _Reply {
@@ -711,6 +684,43 @@ class _Reply {
   final toolCalls = <Map<String, Object?>>[];
   Map<String, Object?>? usage;
   String? stopReason;
+}
+
+/// Host functions that need only [options], so they also serve extensions
+/// while they load: `fs.read`, `fs.write`, `env` and `http`.
+Future<Object?> _serveOptions(CoreOptions options, String op, Map<String, Object?> args) async => switch (op) {
+  'env' => options.env[args['name']],
+  'http' => await httpRequest(args),
+  _ => await _serveFs(options.cwd, op, args),
+};
+
+Future<Object?> _serveFs(String cwd, String op, Map<String, Object?> args) async {
+  String resolve(String path) => File(path).isAbsolute ? path : '$cwd${Platform.pathSeparator}$path';
+  switch (op) {
+    case 'fs.read':
+      final path = args['path'];
+      if (path is! String) throw HostError('den.fs.read: path must be a string');
+      final file = File(resolve(path));
+      try {
+        return await file.readAsString();
+      } on FileSystemException catch (e) {
+        throw HostError('den.fs.read: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
+      }
+    case 'fs.write':
+      final path = args['path'];
+      final content = args['content'];
+      if (path is! String) throw HostError('den.fs.write: path must be a string');
+      if (content is! String) throw HostError('den.fs.write: content must be a string');
+      final file = File(resolve(path));
+      try {
+        await file.parent.create(recursive: true);
+        await file.writeAsString(content, flush: true);
+        return null;
+      } on FileSystemException catch (e) {
+        throw HostError('den.fs.write: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
+      }
+  }
+  throw HostError('unknown host function $op');
 }
 
 /// Places of a status item: the left or right of the footer, or the bar above the input.

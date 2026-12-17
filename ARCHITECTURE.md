@@ -163,7 +163,7 @@ The TUI draws a plain look; extensions change it with look APIs (ADR 0004). The 
 - `den.ui.status(id, text, {position})`: `left` and `right` sit on footer line 2, `bar` on one line above the input.
 - `den.ui.style(table)`: sections `prompt` {background, color} (the band of each sent prompt), `code` {border, color, label} (a frame around each code block of a reply, with the language as title), `bar` {background, color} and `reply` {time, color} (a `HH:MM · 1.2s` line after each turn). Colors are `#rrggbb`; borders are `solid`, `rounded`, `double`, `bold`, `dashed` or `dotted`. Each call replaces the sections it names. The core refuses unknown sections, fields and values with an error.
 - The core sends `style` `{style}` with every section set so far; the `session` message has `style` too. A section that was never set keeps the plain look.
-- Host functions are not served while an extension loads, so a look extension calls `den.ui.style` in `session_start`. The `session_start` payload has `provider`, `model` and `level`.
+- While an extension loads, only `den.env`, `den.fs`, `den.http`, `den.proc` and `den.http.open` serve it (capabilities still apply); the others wait for the core, so a look extension calls `den.ui.style` in `session_start`. The `session_start` payload has `provider`, `model` and `level`.
 - [extensions/den-look/init.lua](extensions/den-look/init.lua) sets Matteo's pi style and keeps the bar item `● READY|WORKING › model · level` current through `session_start`, `before_turn`, `stop` and `model`. It loads by default; `--disable den-look` gives the plain look.
 - `den -p` prints `left` and `right` status items to stderr, never `bar` items.
 
