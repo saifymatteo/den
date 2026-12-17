@@ -1,6 +1,6 @@
 # 0004: The rich look lives in extensions
 
-Status: proposed (2026-12-13, milestone 2 grilling)
+Status: accepted (2026-12-17, #56: `den.ui.style` and `den-look`; proposed 2026-12-13, milestone 2 grilling)
 
 ## Context
 
