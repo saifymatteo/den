@@ -41,6 +41,27 @@ void main() {
     expect(entry['data'], {'provider': 'echo', 'model': null, 'level': 'xhigh'});
   });
 
+  test('a level change during a turn waits for the turn; its model entry comes after the turn', () async {
+    final h = Harness.create();
+    final slow = h.extension('slow', r'''
+      den.provider({ name = "slow", context_window = 1000, stream = function(request, emit)
+        den.sleep(200)
+        emit({ type = "text", text = tostring(request.level) })
+      end })
+    ''');
+    final core = await h.core(provider: 'slow', extensions: [slow]);
+    final told = core.messages.firstWhere((m) => m['type'] == 'model');
+    final end = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+
+    core.send({'type': 'prompt', 'text': 'one'});
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    core.send({'type': 'level', 'level': 'high'});
+
+    expect((await end)['text'], 'medium');
+    await told;
+    expect(h.entries.map((e) => e['type']).last, 'model');
+  });
+
   test('an unknown level is an error and changes nothing', () async {
     final h = Harness.create();
     final core = await h.core();

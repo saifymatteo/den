@@ -280,9 +280,11 @@ class Core {
       case 'level':
         final level = message['level'];
         if (!thinkingLevels.contains(level)) return _error('unknown thinking level $level');
-        _level = level as String;
-        final data = _modelChanged();
-        _queue = _queue.then((_) => _fire('model', data));
+        // Queued like `model`: the entry must not land between the entries of a running turn.
+        _queue = _queue.then((_) async {
+          _level = level as String;
+          await _fire('model', _modelChanged());
+        });
       case 'model':
         _queue = _queue.then((_) => _switch(message['provider'], message['model']));
       case 'sessions':
