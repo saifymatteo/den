@@ -5,6 +5,7 @@ import 'package:test/test.dart';
 
 import 'package:den/den.dart';
 
+import 'support/fake_openai.dart';
 import 'support/fake_upstream.dart';
 import 'support/harness.dart';
 
@@ -164,6 +165,39 @@ void main() {
     final back = usage.first;
     core.send({'type': 'model', 'provider': 'claude-code'});
     expect((await back)['text'], '5h 23% · 7d 27%');
+  });
+
+  test('a session switches from claude-code to an endpoint and continues there', () async {
+    final h = Harness.create()..file('notes.txt', 'The secret word is PAPAYA.');
+    _fakeClaude(h, ['tool_call.jsonl', 'tool_result.jsonl']);
+    final up = await FakeOpenAI.start([
+      ChatReply([textChunk('Still PAPAYA.'), finishChunk('stop')]),
+    ]);
+    providersFile(h, {
+      'local': {
+        'api': 'openai-completions',
+        'baseUrl': up.url,
+        'apiKey': r'$LOCAL_KEY',
+        'models': [
+          {'id': 'm1'},
+        ],
+      },
+    });
+    final core = await h.core(provider: 'claude-code');
+    Future<String?> ask(String text) async {
+      final end = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+      core.send({'type': 'prompt', 'text': text});
+      return (await end)['text'] as String?;
+    }
+
+    expect(await ask('Use the read tool on notes.txt, then tell me what it says.'), contains('PAPAYA'));
+    core.send({'type': 'model', 'provider': 'local', 'model': 'm1'});
+
+    expect(await ask('And now?'), 'Still PAPAYA.');
+    final messages = (up.chats.single.body as Map)['messages'] as List;
+    expect(messages.map((m) => (m as Map)['role']), ['system', 'user', 'assistant', 'tool', 'assistant', 'user']);
+    expect((messages[3] as Map)['content'], 'The secret word is PAPAYA.');
+    expect(h.entries.last['type'], 'assistant');
   });
 
   test('a .cmd shim of claude launches through cmd.exe with its arguments intact', () async {

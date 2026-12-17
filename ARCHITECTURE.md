@@ -30,6 +30,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
    context      before_turn: cwd, platform, date, AGENTS.md or CLAUDE.md
    echo         provider: plays a scripted reply list (tests, smoke runs)
    claude-code  provider: `claude -p` through a loopback relay
+   http-providers  providers: the endpoints of ~/.den/providers.json
    hindsight    memory: autoInject, retain on stop, hindsight_* tools
    den-look     look: den.ui.style and the `● READY › model · level` bar
 ```
@@ -105,7 +106,7 @@ Each extension declares capabilities in `extension.json`. The gate in [core.dart
 | `http.serve` | `den.http.serve` and its request methods |
 | none | `den.tool`, `den.provider`, `den.on`, `den.command`, `den.ui.status`, `den.ui.style`, `den.platform`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, tool output, provider `emit` |
 
-Bundled grants: `bash` proc; `read`, `edit`, `write` fs; `context` fs:cwd; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `hindsight` env, fs, http, proc; `den-look` none.
+Bundled grants: `bash` proc; `read`, `edit`, `write` fs; `context` fs:cwd; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` env, fs, http, proc; `hindsight` env, fs, http, proc; `den-look` none.
 
 ## Event log and sessions
 
@@ -145,6 +146,20 @@ A switch to another provider drops the signed thinking and the tool tracking of 
 The thinking level goes into `CLAUDE_CODE_EXTRA_BODY` (pi's `buildExtraBody`). `off` and `medium` send adaptive thinking with effort `low` (the body from before levels). `minimal` and `low` send effort `low`, `high` and `xhigh` their own effort, all with summarized thinking. Haiku keeps thinking disabled at every level. A level change starts a fresh worker.
 
 The core answers 404 for any path outside the prefix and for any request with an `Origin` header. Auth headers pass through in memory only. The tests use [test/support/fake_claude.dart](test/support/fake_claude.dart) and [test/support/fake_upstream.dart](test/support/fake_upstream.dart).
+
+## The http-providers extension
+
+[extensions/http-providers/init.lua](extensions/http-providers/init.lua) reads `~/.den/providers.json` while it loads ([sample](docs/examples/providers.json)). The format is a subset of pi's `models.json`: `providers.<name>` with `api`, `baseUrl`, `apiKey`, `headers` and `models`. Each entry registers one provider, an **endpoint**.
+
+- A missing file adds no providers. A file that does not parse shows in the status item `http-providers`.
+- An entry with an unsupported `api`, a bad `baseUrl` or a literal `apiKey` still registers; its first use fails with a clear error. Supported: `openai-completions`.
+- `apiKey` and `headers` values take `$NAME` (an environment variable) or `!command` (its trimmed stdout; `sh -c`, `cmd.exe /c` on Windows). Headers can also be literal. The key resolves on first use and stays in memory; every error message has each resolved value replaced with `[redacted]`.
+- `models`: the entry's `models` list (`id`, `name`, `contextWindow`, `reasoning`), else `GET <baseUrl>/models` (`data[].id`, window from `context_window`, `context_length` or `max_model_len`). `"type": "classifier"` models are skipped. Without `--model`, a turn uses the first model.
+- Each API is one table `{list, stream}` in `apis`; key handling, the model list, SSE and errors are shared.
+- `openai-completions`: `POST <baseUrl>/chat/completions` with `stream: true` and `include_usage`. Tool calls stream as argument fragments and are emitted at the end. Usage maps `prompt_tokens - cached_tokens` to `input` and `cached_tokens` to `cache_read`. A model with `reasoning: true` gets `reasoning_effort` from the thinking level (`xhigh` sends `high`, `off` sends none); `reasoning_content` deltas become thinking.
+- A non-200 answer fails the turn with `upstream status <code>: <error.message>`.
+
+The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart).
 
 ## The hindsight extension
 
