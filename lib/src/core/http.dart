@@ -66,27 +66,27 @@ class HttpStreams {
   Future<Object?> serve(LuaExtension ext, String op, Map<String, Object?> args) async {
     switch (op) {
       case 'http.open':
-        return _open(args);
+        return _open(ext, args);
       case 'http.read':
-        return _find(_responses, args).read();
+        return _find(_responses, ext, args).read();
       case 'http.close':
-        _responses[args['id']]?.abort();
+        _mine(_responses, ext, args)?.abort();
         return null;
       case 'http.serve':
         return _serve(ext, args);
       case 'http.server_close':
-        await _servers.remove(args['id'])?.close();
+        if (_mine(_servers, ext, args) != null) await _servers.remove(args['id'])?.close();
         return null;
       case 'http.respond':
-        await _find(_conns, args).respond(args);
+        await _find(_conns, ext, args).respond(args);
         return null;
       case 'http.write':
         final text = args['text'];
         if (text is! String) throw HostError('den.http: write needs a string');
-        await _find(_conns, args).write(text);
+        await _find(_conns, ext, args).write(text);
         return null;
       case 'http.finish':
-        await _find(_conns, args).finish();
+        await _find(_conns, ext, args).finish();
         return null;
       default:
         throw HostError('unknown host function $op');
@@ -110,13 +110,17 @@ class HttpStreams {
     await Future.wait([for (final s in _servers.values.toList()) s.close()]);
   }
 
-  T _find<T>(Map<int, T> from, Map<String, Object?> args) {
+  /// The handle `args.id` when [owner] opened it; another extension's handle
+  /// counts as missing.
+  T? _mine<T extends _Owned>(Map<int, T> from, Object owner, Map<String, Object?> args) {
     final found = from[args['id']];
-    if (found == null) throw HostError('den.http: no open ${args['id']}');
-    return found;
+    return found != null && found.owner == owner ? found : null;
   }
 
-  Future<Map<String, Object?>> _open(Map<String, Object?> args) async {
+  T _find<T extends _Owned>(Map<int, T> from, Object owner, Map<String, Object?> args) =>
+      _mine(from, owner, args) ?? (throw HostError('den.http: no open ${args['id']}'));
+
+  Future<Map<String, Object?>> _open(Object owner, Map<String, Object?> args) async {
     final (url, method, headers, body, timeout) = (
       args['url'],
       args['method'] ?? 'GET',
@@ -135,7 +139,7 @@ class HttpStreams {
     final limit = timeout is num ? Duration(milliseconds: timeout.toInt()) : _defaultTimeout;
     final what = 'den.http: $method $url';
     final id = ++_next;
-    final open = _Open(what, limit);
+    final open = _Open(owner, what, limit);
     _responses[id] = open;
     turn?.add(id);
     try {
@@ -151,6 +155,7 @@ class HttpStreams {
       response.headers.forEach((name, values) => out[name] = values.join(', '));
       return {'id': id, 'status': response.statusCode, 'headers': out};
     } on TimeoutException {
+      _responses.remove(id);
       throw HostError('$what timed out after ${limit.inMilliseconds} ms');
     } on IOException catch (e) {
       _responses.remove(id);
@@ -168,7 +173,7 @@ class HttpStreams {
     final prefix = base64Url.encode([for (var i = 0; i < 32; i++) random.nextInt(256)]).replaceAll('=', '');
     final http = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final id = ++_next;
-    final server = _Server(http);
+    final server = _Server(ext, http);
     _servers[id] = server;
     http.listen((request) async {
       final path = request.uri.path;
@@ -184,7 +189,7 @@ class HttpStreams {
           .join()
           .catchError((_) => '');
       final connId = ++_next;
-      final conn = _Conn(request.response);
+      final conn = _Conn(ext, request.response);
       _conns[connId] = conn;
       server.conns.add(conn);
       turn?.add(connId);
@@ -216,7 +221,14 @@ class HttpStreams {
   }
 }
 
-class _Open {
+/// A handle that belongs to the extension that opened it.
+abstract class _Owned {
+  Object get owner;
+}
+
+class _Open implements _Owned {
+  @override
+  final Object owner;
   final String what;
   final Duration limit;
   final client = HttpClient();
@@ -226,7 +238,7 @@ class _Open {
   var _aborted = false;
   var _cancelled = false;
 
-  _Open(this.what, this.limit) {
+  _Open(this.owner, this.what, this.limit) {
     _timer = Timer(limit, () {
       timedOut = true;
       abort();
@@ -266,14 +278,16 @@ class _Open {
   }
 }
 
-class _Conn {
+class _Conn implements _Owned {
+  @override
+  final Object owner;
   final HttpResponse response;
   Socket? _socket;
   var responded = false;
   var _finished = false;
   var disconnected = false;
 
-  _Conn(this.response);
+  _Conn(this.owner, this.response);
 
   /// Sends the head. The core detaches the socket and writes chunked HTTP itself:
   /// dart:io neither sends the head before the first body bytes nor notices a
@@ -369,11 +383,13 @@ const _reasons = {
 
 String _reason(int code) => _reasons[code] ?? 'Status';
 
-class _Server {
+class _Server implements _Owned {
+  @override
+  final Object owner;
   final HttpServer http;
   final conns = <_Conn>{};
   var _closed = false;
-  _Server(this.http);
+  _Server(this.owner, this.http);
 
   Future<void> close() async {
     if (_closed) return;
