@@ -135,7 +135,7 @@ The default look is plain, as in pi and maki. A rich look comes from extensions 
   - A mouse click on a call line opens or closes the full output of that call.
   - Ctrl+O opens or closes all groups and calls.
   - A failed call always shows its line, also in a closed group.
-- The input line sits between two rules.
+- The input line sits between two rules, as in pi: no prompt sign, no placeholder. While a turn runs, a spinner line `⠋ Working · esc to cancel` shows above the rule.
 - The footer has 2 lines:
   1. `cwd (branch) • session name`
   2. The meter on the left, `(provider) model • level` on the right.

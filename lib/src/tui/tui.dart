@@ -121,6 +121,18 @@ class _DenTuiState extends State<DenTui> {
   bool _busy = false;
   bool _expanded = false;
 
+  /// Frame of the working spinner, as pi's loader: braille dots every 80 ms.
+  static const _spinner = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+  int _frame = 0;
+  Timer? _spin;
+
+  /// Starts or stops a turn: the spinner runs while it is busy.
+  set _working(bool busy) {
+    _busy = busy;
+    _spin?.cancel();
+    _spin = busy ? Timer.periodic(const Duration(milliseconds: 80), (_) => setState(() => _frame++)) : null;
+  }
+
   /// The last key was Ctrl+C: a second one in a row exits.
   bool _ctrlC = false;
 
@@ -235,6 +247,7 @@ class _DenTuiState extends State<DenTui> {
   @override
   void dispose() {
     _sub.cancel();
+    _spin?.cancel();
     _input.dispose();
     _scroll.dispose();
     super.dispose();
@@ -289,7 +302,7 @@ class _DenTuiState extends State<DenTui> {
         if (text != null) _blocks.add(_Note('$text', Colors.white));
       case 'turn_end':
         // A cancelled turn already reported `error: cancelled`.
-        _busy = false;
+        _working = false;
         final start = _turnStart;
         _turnStart = null;
         if (start != null && _style['reply']?['time'] == true) {
@@ -327,7 +340,7 @@ class _DenTuiState extends State<DenTui> {
         final args = space < 0 ? '' : text.substring(space + 1).trim();
         component.send({'type': 'command', 'name': name, 'args': args});
       } else {
-        _busy = true;
+        _working = true;
         _turnStart = DateTime.now();
         component.send({'type': 'prompt', 'text': text});
       }
@@ -454,29 +467,21 @@ class _DenTuiState extends State<DenTui> {
             ),
           ),
         ),
+        // While a turn runs, as pi: the state shows here, not in the input (#23).
+        if (_busy)
+          Text(' ${_spinner[_frame % _spinner.length]} Working · esc to cancel', style: TextStyle(color: Colors.grey)),
         if (_matches.isNotEmpty)
           Text(_matches.map((name) => '/$name').join('  '), style: TextStyle(color: Colors.grey)),
         _rule(),
         ?_picker,
         if (_picker == null)
-          Row(
-            children: [
-              Text(_busy ? '… ' : '> ', style: TextStyle(color: Colors.green)),
-              Expanded(
-                child: TextField(
-                  // Nocterm 0.9.0 lays out the placeholder but its setter only
-                  // repaints, so a new placeholder needs a new field (#23).
-                  key: ValueKey(_busy),
-                  controller: _input,
-                  focused: _picker == null,
-                  // No line limit: the input grows to show every line.
-                  maxLines: null,
-                  placeholder: _busy ? 'working · esc to cancel' : 'prompt, or /command',
-                  onSubmitted: _submit,
-                  onKeyEvent: _onKey,
-                ),
-              ),
-            ],
+          TextField(
+            controller: _input,
+            focused: _picker == null,
+            // No line limit: the input grows to show every line.
+            maxLines: null,
+            onSubmitted: _submit,
+            onKeyEvent: _onKey,
           ),
         const Divider(),
         ..._footer(),

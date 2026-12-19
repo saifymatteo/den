@@ -23,9 +23,12 @@ KeyboardEvent ctrl(LogicalKey key) => KeyboardEvent(logicalKey: key, modifiers: 
 Future<void> pumpTui(NoctermTester tester, Core core, {PromptHistory? history}) =>
     tester.pumpComponent(DenTui(messages: core.messages, send: core.send, info: core.info, history: history));
 
-/// The text of the input line (the line after the last `> ` prompt sign).
-String inputLine(NoctermTester tester) =>
-    tester.terminalState.getText().split('\n').lastWhere((l) => l.startsWith(RegExp('[>…] '))).substring(2).trim();
+/// The text of the input line.
+String inputLine(NoctermTester tester) {
+  // The input sits right above the last rule, which has the two footer lines under it.
+  final lines = tester.terminalState.getText().split('\n');
+  return lines[lines.lastIndexWhere((l) => l.startsWith('─')) - 1].trim();
+}
 
 /// A call to the `read` tool of [path], with id [id].
 Map<String, Object?> readCall(String id, String path) => {
@@ -75,7 +78,8 @@ void main() {
       await pumpTui(tester, core);
 
       final lines = tester.terminalState.getText().split('\n');
-      final input = lines.lastIndexWhere((l) => l.startsWith(RegExp('[>…] ')));
+      final input = lines.lastIndexWhere((l) => l.startsWith('─')) - 1;
+      expect(lines[input].trim(), '', reason: 'no prompt sign, no placeholder (#68)');
       expect(lines[input - 1].trim(), matches(RegExp(r'^─+$')));
       expect(lines[input + 1].trim(), matches(RegExp(r'^─+$')));
       expect(lines[input + 2], startsWith('${core.info['cwd']} (main)'));
@@ -221,9 +225,9 @@ void main() {
       await pumpTui(tester, core);
 
       final lines = tester.terminalState.getText().split('\n');
-      final input = lines.indexWhere((l) => l.contains('prompt, or /command'));
-      // Bar items sit in the rule above the input.
-      expect(lines[input - 1], startsWith('── ● READY ──'));
+      // Bar items sit in the rule above the input; the empty input, the
+      // second rule and the two footer lines follow.
+      expect(lines[lines.length - 5], startsWith('── ● READY ──'));
       expect(lines.last, startsWith('0 / 200000 tokens · memo: 3 memories'));
       expect(lines.last.trimRight(), endsWith('5h 45% • (echo) • medium'));
     });
@@ -268,9 +272,8 @@ void main() {
       await submit(tester, core, 'hello');
 
       final lines = tester.terminalState.getText().split('\n');
-      final input = lines.lastIndexWhere((l) => l.startsWith(RegExp('[>…] ')));
+      final input = lines.lastIndexWhere((l) => l.startsWith('─')) - 1;
       expect(lines[input - 1].trim(), matches(RegExp(r'^─+$')));
-      expect(lines[input - 2], isNot(contains('5h')));
       expect(lines.last.trimRight(), endsWith('5h 46% • (echo) • medium'));
       expect(tester.terminalState.getText(), isNot(contains('gone')));
     });
@@ -566,19 +569,29 @@ void main() {
       expect(quits, 1);
     });
   });
-  test('the placeholder shows the idle text after turn_end (#23)', () async {
+  test('the input is bare, as in pi; Working shows only while a turn runs (#68, #23)', () async {
     final h = Harness.create()
       ..script([
         {'text': 'Hello from echo.'},
       ]);
     final core = await h.core();
 
-    await testNocterm('placeholder', (tester) async {
+    await testNocterm('input', (tester) async {
       await pumpTui(tester, core);
-      await submit(tester, core, 'hi there');
+      final lines = tester.terminalState.getText().split('\n');
+      // Rule, empty input, rule, two footer lines: no prompt sign, no placeholder.
+      expect(lines[lines.length - 5], startsWith('─'));
+      expect(lines[lines.length - 4].trim(), '');
+      expect(lines[lines.length - 3], startsWith('─'));
 
-      expect(tester.terminalState, isNot(containsText('working')));
-      expect(tester.terminalState, containsText('prompt, or /command'));
+      final end = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+      await tester.enterText('hi there');
+      await tester.sendEnter();
+      expect(tester.terminalState, containsText('Working · esc to cancel'));
+      await end;
+      await tester.pump();
+      expect(tester.terminalState, isNot(containsText('Working')));
+      expect(tester.terminalState, containsText('Hello from echo.'));
     });
   });
   test('thinking shows as dim italic Thinking... until a click or ctrl+o opens it (#64)', () async {
@@ -845,7 +858,7 @@ void main() {
 
         await tester.sendEscape();
         expect(tester.terminalState, isNot(containsText('fix the footer')));
-        expect(tester.terminalState, containsText('prompt, or /command'));
+        expect(tester.terminalState, containsText('tokens'), reason: 'the picker closed');
       });
     });
 
@@ -917,7 +930,6 @@ void main() {
       final lines = tester.terminalState.getText().split('\n');
       expect(lines.last.trimRight(), endsWith('(beta) b-small • medium'));
       expect(lines.last, startsWith('0 / 500 tokens'));
-      expect(tester.terminalState, containsText('prompt, or /command'));
       expect(core.info['provider'], 'beta');
     });
   });
