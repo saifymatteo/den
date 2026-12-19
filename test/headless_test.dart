@@ -5,6 +5,7 @@ import 'support/fake_http.dart';
 import 'support/harness.dart';
 
 void main() {
+  commandTests();
   test('den -p with the echo provider prints the scripted answer', () async {
     final h = Harness.create()
       ..script([
@@ -24,7 +25,7 @@ void main() {
       ..script([
         {'text': 'Done.'},
       ]);
-    h.vars.addAll(hindsightHome(h, selfHosted(server)));
+    h.vars.addAll(hindsightHome(h, selfHosted(server, {'autoInject': 'recall'})));
 
     final (code, out, err) = await h.cli(['--provider', 'echo', '-p', 'hi']);
 
@@ -80,5 +81,40 @@ void main() {
     expect(code, 0);
     expect(out, 'Hello.\n');
     expect(err, 'meter: 1234 / 200000 tokens\n');
+  });
+}
+
+void commandTests() {
+  test('den -p "/name args" runs a registered command and prints its result', () async {
+    final h = Harness.create()..script([]);
+    final ext = h.extension('cmd', 'den.command("greet", function(args) return "hello " .. args end)');
+
+    final (code, out, err) = await h.cli(['--provider', 'echo', '--extension', ext, '-p', '/greet world']);
+
+    expect(err, isEmpty);
+    expect(code, 0);
+    expect(out, 'hello world\n');
+  });
+
+  test('den -p "/unknown" goes to the model as a prompt', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Model answer.'},
+      ]);
+
+    final (code, out, _) = await h.cli(['--provider', 'echo', '-p', '/nope x']);
+
+    expect(code, 0);
+    expect(out, 'Model answer.\n');
+  });
+
+  test('den -p with a failing command exits 1 and reports the error', () async {
+    final h = Harness.create()..script([]);
+    final ext = h.extension('cmd', 'den.command("boom", function() error("bad") end)');
+
+    final (code, _, err) = await h.cli(['--provider', 'echo', '--extension', ext, '-p', '/boom']);
+
+    expect(code, 1);
+    expect(err, contains('/boom'));
   });
 }

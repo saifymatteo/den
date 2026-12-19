@@ -9,7 +9,8 @@ class Manifest {
   final String name;
 
   /// Host function groups the extension may use: `fs`, `fs:cwd` (fs limited
-  /// to the working directory), `env`.
+  /// to the working directory), `env`, `proc`, `http` (`den.http`,
+  /// `den.http.open`) and `http.serve` (`den.http.serve`).
   final Set<String> capabilities;
 
   Manifest(this.name, this.capabilities);
@@ -58,17 +59,21 @@ class Tool {
 class Provider {
   final String name;
 
-  /// Set at registration; a `usage` event with `context_window` replaces it.
+  /// Set at registration. The core uses it only while it knows no window of
+  /// the current model, from the model list or a `usage` event.
   int contextWindow;
   final Handler stream;
-  Provider(this.name, this.contextWindow, this.stream);
+
+  /// Lists the models a user can pick; null when the provider has no list.
+  final Handler? models;
+  Provider(this.name, this.contextWindow, this.stream, [this.models]);
 }
 
 /// Events an extension can handle with `den.on`.
-const events = {'session_start', 'before_turn', 'tool_call', 'tool_result', 'compact', 'stop'};
+const events = {'session_start', 'before_turn', 'tool_call', 'tool_result', 'compact', 'stop', 'model'};
 
 /// Commands the core runs itself. Extensions cannot register these names.
-const coreCommands = {'compact'};
+const coreCommands = {'compact', 'name', 'new', 'resume'};
 
 /// Everything the loaded extensions registered.
 class Registry {
@@ -90,7 +95,13 @@ class Registry {
       case 'provider':
         if (name == null || name.isEmpty) throw HostError('den.provider: name is required');
         if (providers.containsKey(name)) throw HostError('den.provider: provider "$name" already exists');
-        providers[name] = Provider(name, (args['context_window'] as num? ?? 0).toInt(), handler);
+        final models = args['models'];
+        providers[name] = Provider(
+          name,
+          (args['context_window'] as num? ?? 0).toInt(),
+          handler,
+          models is int ? Handler(ext, models) : null,
+        );
       case 'command':
         if (name == null || name.isEmpty) throw HostError('den.command: name is required');
         if (commands.containsKey(name) || coreCommands.contains(name)) {

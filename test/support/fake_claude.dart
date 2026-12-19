@@ -1,13 +1,34 @@
 // A fake `claude` for tests. It replays recorded stdout from
 // test/fixtures/claude-code/ and checks the stdin protocol of ADR 0002.
 //
-// Config `<exe>.json`: {"fixtures": [path, ...], "overage": bool}; call N plays
-// fixture N. Each call appends {args, env, stdin} to `<exe>.calls.jsonl`.
+// Config `<exe>.json`: {"fixtures": [path, ...], "overage": bool, "body": path,
+// "requests": n, "bodies": [path, ...]}; call N plays fixture N and sends
+// body N of `bodies` (default: `body`). Each call appends {args, env, stdin,
+// relay} to `<exe>.calls.jsonl`.
+//
+// Like the real CLI, before its model reply it POSTs the recorded request body
+// (`body`, `requests` times, default 0) to `$ANTHROPIC_BASE_URL/v1/messages`
+// with fake auth headers, and notes each {status, body} in `relay`. It does so
+// only when the fixture has a model reply and ANTHROPIC_BASE_URL is set.
 //
 // It waits for the client where the real CLI would: for `initialize` before it
 // answers it, for the answer to each `control_request`, for a `shouldQuery:
 // false` user line before each zero-turn result, for the last user line before
 // the model reply, and for the end of stdin before it exits.
+//
+// Config `dieOnContinue`: a further real user line makes the process exit with code 3, with no output.
+//
+// `claude auth status`: prints config `auth` (default a logged-in JSON) and exits with `authExit` (default 0);
+// each run appends a line to `<exe>.auth`.
+// Model probe (no `--system-prompt-file` in the args): answers the `initialize` control request with config
+// `models` as a success `control_response`, then exits when stdin ends.
+//
+// Warm process: after its model reply the process keeps reading stdin. Each
+// further real user line (no `shouldQuery`) plays the model reply of the next
+// fixture (from its first `stream_event` or `assistant` line). Fixture N is the
+// Nth play over all processes (counted in `<exe>.plays`). After each play the
+// process writes `<exe>.spawn.<pid>.json` ({args, stdin, plays}), so a test sees
+// it although den kills it; `<exe>.pids` lists the pids at start.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -15,20 +36,55 @@ import 'dart:io';
 Future<void> main(List<String> args) async {
   final exe = Platform.resolvedExecutable;
   final config = jsonDecode(File('$exe.json').readAsStringSync()) as Map;
+  if (args.isNotEmpty && args.first == 'auth') {
+    File('$exe.auth').writeAsStringSync('${args.join(' ')}\n', mode: FileMode.append);
+    stdout.write(config['auth'] ?? '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}');
+    await stdout.flush();
+    exit((config['authExit'] as int?) ?? 0);
+  }
+  if (!args.contains('--system-prompt-file')) {
+    File('$exe.probe').writeAsStringSync(jsonEncode({'args': args, 'env': Platform.environment['CLAUDE_CONFIG_DIR']}));
+    await for (final raw in stdin.transform(utf8.decoder).transform(const LineSplitter())) {
+      final line = jsonDecode(raw) as Map;
+      if (line['type'] == 'control_request') {
+        stdout.writeln(
+          jsonEncode({
+            'type': 'control_response',
+            'response': {
+              'subtype': 'success',
+              'request_id': line['request_id'],
+              'response': {'models': config['models']},
+            },
+          }),
+        );
+      }
+    }
+    exit(0);
+  }
   final calls = File('$exe.calls.jsonl');
-  final n = calls.existsSync() ? calls.readAsLinesSync().length : 0;
-  final fixture = File((config['fixtures'] as List)[n] as String).readAsLinesSync();
+  final playsFile = File('$exe.plays');
+  var n = playsFile.existsSync() ? int.parse(playsFile.readAsStringSync()) : 0;
+  final fixtures = config['fixtures'] as List;
+  final fixture = File(fixtures[n] as String).readAsLinesSync();
+  File('$exe.pids').writeAsStringSync('$pid\n', mode: FileMode.append);
+  var playsHere = 0;
+  calls.writeAsStringSync('{}\n', mode: FileMode.append);
+  final slot = calls.readAsLinesSync().length - 1;
 
   final input = StreamIterator(stdin.transform(utf8.decoder).transform(const LineSplitter()));
   final received = <Map>[];
   var zeroTurns = 0;
+  final relayed = <Map>[];
 
   void record() {
     final env = {
       for (final e in Platform.environment.entries)
         if (RegExp(r'^(ANTHROPIC_|CLAUDE_CODE_|DISABLE_|ENABLE_TOOL_SEARCH)').hasMatch(e.key)) e.key: e.value,
     };
-    calls.writeAsStringSync('${jsonEncode({'args': args, 'env': env, 'stdin': received})}\n', mode: FileMode.append);
+    // One line for each process, rewritten after each play: den may kill a warm process.
+    final all = calls.readAsLinesSync();
+    all[slot] = jsonEncode({'args': args, 'env': env, 'stdin': received, 'relay': relayed});
+    calls.writeAsStringSync('${all.join('\n')}\n');
   }
 
   /// Reads stdin until [ready] holds. Exits with code 2 when stdin ends first.
@@ -43,6 +99,33 @@ Future<void> main(List<String> args) async {
     }
   }
 
+  Future<void> relay() async {
+    final base = Platform.environment['ANTHROPIC_BASE_URL'];
+    final body = config['body'];
+    if (base == null || body is! String) return;
+    final bodies = config['bodies'];
+    final bytes = File(bodies is List ? bodies[n] as String : body).readAsBytesSync();
+    final client = HttpClient();
+    for (var i = 0; i < ((config['requests'] as int?) ?? 0); i++) {
+      try {
+        final request = await client.postUrl(Uri.parse('$base/v1/messages'));
+        request.headers
+          ..set('content-type', 'application/json')
+          ..set('authorization', 'Bearer sk-ant-fake-secret-value')
+          ..set('x-api-key', 'fake-api-key-value')
+          ..set('anthropic-version', '2023-06-01')
+          ..set('anthropic-beta', 'claude-code-20250219,oauth-2025-04-20')
+          ..set('accept-encoding', 'gzip');
+        request.add(bytes);
+        final response = await request.close();
+        relayed.add({'status': response.statusCode, 'body': await utf8.decodeStream(response)});
+      } on Object catch (e) {
+        relayed.add({'status': null, 'error': e.runtimeType.toString()});
+      }
+    }
+    client.close(force: true);
+  }
+
   bool isUser(Map l) => l['type'] == 'user';
   bool isControl(Map l, String type) => l['type'] == type;
 
@@ -51,37 +134,70 @@ Future<void> main(List<String> args) async {
   if (mcp) await waitFor('initialize', () => received.any(isInit));
 
   var exitCode = 0;
-  for (final raw in fixture) {
-    final line = jsonDecode(raw) as Map<String, Object?>;
-    switch (line['type']) {
-      case 'control_response':
-        (line['response'] as Map)['request_id'] = received.firstWhere(isInit)['request_id'];
-      case 'control_request':
-        stdout.writeln(raw);
-        final id = line['request_id'];
-        await waitFor(
-          'the answer to $id',
-          () => received.any((l) => isControl(l, 'control_response') && (l['response'] as Map)['request_id'] == id),
-        );
-        continue;
-      case 'result' when line['num_turns'] == 0:
-        zeroTurns++;
-        await waitFor(
-          'a shouldQuery:false user line',
-          () => received.where((l) => isUser(l) && l['shouldQuery'] == false).length >= zeroTurns,
-        );
-      case 'stream_event' || 'assistant':
-        await waitFor('the last user line', () => received.any((l) => isUser(l) && l['shouldQuery'] == null));
-      case 'rate_limit_event' when config['overage'] == true:
-        (line['rate_limit_info'] as Map)['isUsingOverage'] = true;
-      case 'result':
-        exitCode = line['is_error'] == true ? 1 : 0;
+  Future<void> play(List<String> lines) async {
+    var relayedThisPlay = false;
+    for (final raw in lines) {
+      final line = jsonDecode(raw) as Map<String, Object?>;
+      switch (line['type']) {
+        case 'control_response':
+          (line['response'] as Map)['request_id'] = received.firstWhere(isInit)['request_id'];
+        case 'control_request':
+          stdout.writeln(raw);
+          final id = line['request_id'];
+          await waitFor(
+            'the answer to $id',
+            () => received.any((l) => isControl(l, 'control_response') && (l['response'] as Map)['request_id'] == id),
+          );
+          continue;
+        case 'result' when line['num_turns'] == 0:
+          zeroTurns++;
+          await waitFor(
+            'a shouldQuery:false user line',
+            () => received.where((l) => isUser(l) && l['shouldQuery'] == false).length >= zeroTurns,
+          );
+        case 'stream_event' || 'assistant':
+          await waitFor(
+            'the last user line',
+            () => received.where((l) => isUser(l) && l['shouldQuery'] == null).length > playsHere,
+          );
+          if (!relayedThisPlay) {
+            relayedThisPlay = true;
+            await relay();
+          }
+        case 'rate_limit_event' when config['overage'] == true:
+          (line['rate_limit_info'] as Map)['isUsingOverage'] = true;
+        case 'result':
+          exitCode = line['is_error'] == true ? 1 : 0;
+      }
+      stdout.writeln(jsonEncode(line));
     }
-    stdout.writeln(jsonEncode(line));
+    playsHere++;
+    n++;
+    playsFile.writeAsStringSync('$n');
+    record();
+    File('$exe.spawn.$pid.json').writeAsStringSync(jsonEncode({'args': args, 'stdin': received, 'plays': playsHere}));
   }
-  // The real CLI also exits only when stdin ends.
+
+  await play(fixture);
+  // The real CLI also exits only when stdin ends. A further real user line plays the next fixture.
   while (await input.moveNext()) {
-    received.add(jsonDecode(input.current) as Map);
+    final line = jsonDecode(input.current) as Map;
+    received.add(line);
+    // Record before the reply: den can end its turn, and a test read this file, before play returns.
+    File('$exe.spawn.$pid.json').writeAsStringSync(jsonEncode({'args': args, 'stdin': received, 'plays': playsHere}));
+    if (config['dieOnContinue'] == true && isUser(line) && line['shouldQuery'] == null) {
+      File('$exe.spawn.$pid.json').writeAsStringSync(jsonEncode({'args': args, 'stdin': received, 'plays': playsHere}));
+      stderr.writeln('fake claude: stale worker');
+      exit(3);
+    }
+    if (isUser(line) &&
+        line['shouldQuery'] == null &&
+        received.where((l) => isUser(l) && l['shouldQuery'] == null).length > playsHere &&
+        n < fixtures.length) {
+      final next = File(fixtures[n] as String).readAsLinesSync();
+      final from = next.indexWhere((l) => l.contains('"type":"stream_event"') || l.contains('"type":"assistant"'));
+      await play(next.sublist(from));
+    }
   }
   record();
   await stdout.flush();

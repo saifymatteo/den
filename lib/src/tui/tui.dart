@@ -3,24 +3,39 @@ import 'dart:convert';
 
 import 'package:nocterm/nocterm.dart';
 
-/// Lines of a tool result shown before it is cut.
+import 'picker.dart';
+import 'prompt_history.dart';
+
+/// Lines of thinking text, or of the output of a running tool, shown before
+/// they are cut.
 const shortResultLines = 4;
 
 /// The terminal client. It knows the core only through the client protocol:
 /// it reads [messages], writes with [send], and starts from [info] (the
 /// `session` message).
 ///
-/// Keys: Enter sends, Esc (or Ctrl+C during a turn) cancels, Ctrl+O expands
-/// or cuts the tool results, PageUp/PageDown scroll, Ctrl+C when idle quits.
+/// Keys: Enter sends, Shift+Enter or Ctrl+J adds a line, Esc cancels the
+/// turn, Ctrl+C clears the input and a second Ctrl+C in a row quits,
+/// Ctrl+D on an empty input quits, Ctrl+O opens or closes thinking text and
+/// all tool groups and calls, Shift+Tab sets the next thinking level,
+/// PageUp/PageDown scroll, Up on the top line of the input shows the
+/// previous prompt of [history] and Down on the bottom line the next one,
+/// then the draft. A click on a group line or a call line opens or
+/// closes it. `/resume` opens a [Picker] of the sessions to continue;
+/// `/model` opens one of the models of every provider.
 class DenTui extends StatefulComponent {
-  const DenTui({super.key, required this.messages, required this.send, required this.info, this.onQuit});
+  const DenTui({super.key, required this.messages, required this.send, required this.info, this.onQuit, this.history});
 
   final Stream<Map<String, Object?>> messages;
   final void Function(Map<String, Object?> message) send;
   final Map<String, Object?> info;
 
-  /// Called on Ctrl+C when no turn runs. Default: [shutdownApp].
+  /// Called on the second Ctrl+C in a row, or on Ctrl+D when the input is
+  /// empty. Default: [shutdownApp].
   final void Function()? onQuit;
+
+  /// The prompts of the working directory. Default: a history in memory.
+  final PromptHistory? history;
 
   @override
   State<DenTui> createState() => _DenTuiState();
@@ -34,6 +49,20 @@ class _Note extends _Block {
   final Color color;
 }
 
+/// A prompt or command the user sent. A `prompt` style tints its line as a band.
+class _Prompt extends _Block {
+  _Prompt(this.text);
+  final String text;
+}
+
+/// The local time at the end of a turn and how long the turn took. A turn
+/// adds one only while a `reply` style has `time`.
+class _Stamp extends _Block {
+  _Stamp(this.at, this.took);
+  final DateTime at;
+  final Duration took;
+}
+
 class _Reply extends _Block {
   final text = StringBuffer();
 }
@@ -42,7 +71,7 @@ class _Thinking extends _Block {
   final text = StringBuffer();
 }
 
-class _Tool extends _Block {
+class _Tool {
   _Tool(this.name, this.input);
   final String name;
   final Object? input;
@@ -51,6 +80,19 @@ class _Tool extends _Block {
   final output = StringBuffer();
   String? result;
   bool isError = false;
+
+  /// Whether the full output shows. A click on the call line flips it.
+  bool open = false;
+}
+
+/// Tool calls in a row, with no text between them: one line that opens into
+/// one line per call.
+class _ToolGroup extends _Block {
+  _ToolGroup({required this.open});
+  final tools = <_Tool>[];
+
+  /// Whether the call lines show. A click on the group line flips it.
+  bool open;
 }
 
 class _DenTuiState extends State<DenTui> {
@@ -59,22 +101,129 @@ class _DenTuiState extends State<DenTui> {
   final _input = TextEditingController();
   final _scroll = AutoScrollController();
   late final StreamSubscription<Map<String, Object?>> _sub;
-  final _status = <String, String>{};
+
+  /// Status items by id: text and position (`left`, `right` or `bar`).
+  final _status = <String, ({String text, String position})>{};
   Map<String, Object?>? _meter;
+
+  /// The look sections of `den.ui.style`, from each `session` and `style` message.
+  Map<String, Map<String, Object?>> _style = const {};
+
+  /// When the running turn started; null when no turn runs.
+  DateTime? _turnStart;
+  late Map<String, Object?> _session;
+  String? _name;
   bool _busy = false;
   bool _expanded = false;
+
+  /// The last key was Ctrl+C: a second one in a row exits.
+  bool _ctrlC = false;
+
+  /// The current model, from each `session` and `model` message.
+  late Map<String, Object?> _model;
+
+  /// The open picker, which takes the keys; null when none shows.
+  Picker? _picker;
+
+  /// The `/command` text that Tab asked to complete; null when no `commands`
+  /// answer is due.
+  String? _completing;
+
+  /// The command names that match the last Tab, shown above the input; empty
+  /// when none shows. Any other key hides them.
+  List<String> _matches = const [];
+
+  late final _history = component.history ?? PromptHistory.memory();
+
+  /// The index in [_history] that the input shows; null while it shows the
+  /// draft, which [_draft] keeps during browsing.
+  int? _shown;
+  String _draft = '';
 
   @override
   void initState() {
     super.initState();
-    final info = component.info;
-    _status.addAll(((info['status'] as Map?) ?? {}).cast<String, String>());
+    _showSession(component.info);
+    _sub = component.messages.listen((m) => setState(() => _receive(m)));
+  }
+
+  /// Starts the transcript of the session in [info] (a `session` message):
+  /// clears the old one and its tool groups (closed again), then shows the
+  /// header and the warnings. The footer reads [info] too.
+  void _showSession(Map<String, Object?> info) {
+    _session = info;
+    _blocks.clear();
+    _tools.clear();
+    _expanded = false;
+    final positions = (info['status_positions'] as Map?) ?? {};
+    _status
+      ..clear()
+      ..addAll({
+        for (final MapEntry(:key, :value) in ((info['status'] as Map?) ?? {}).entries)
+          '$key': (text: '$value', position: '${positions[key] ?? 'left'}'),
+      });
     _meter = (info['meter'] as Map?)?.cast<String, Object?>();
+    _setStyle(info['style']);
+    _name = info['name'] as String?;
+    _model = {
+      for (final key in ['provider', 'model', 'level']) key: info[key],
+    };
     _blocks.add(_Note('den · ${info['provider']} · session ${info['id']}', Colors.grey));
     for (final warning in (info['warnings'] as List?) ?? const []) {
       _blocks.add(_Note('warning: $warning', Colors.yellow));
     }
-    _sub = component.messages.listen((m) => setState(() => _receive(m)));
+    for (final entry in (info['transcript'] as List?) ?? const []) {
+      _replay((entry as Map).cast<String, Object?>());
+    }
+  }
+
+  /// Shows one entry of a resumed log as the live messages showed it.
+  void _replay(Map<String, Object?> entry) {
+    final data = (entry['data'] as Map?)?.cast<String, Object?>() ?? {};
+    switch (entry['type']) {
+      case 'user':
+        _blocks.add(_Prompt('> ${data['text']}'));
+      case 'assistant':
+        if (data['thinking'] case final String thinking) _receive({'type': 'thinking_delta', 'text': thinking});
+        if (data['text'] case final String text when text.isNotEmpty) _receive({'type': 'text_delta', 'text': text});
+      case 'tool_call' || 'tool_result' || 'error':
+        _receive({...data, 'type': entry['type']});
+    }
+  }
+
+  /// Opens the picker of the sessions in a `sessions` message.
+  void _pickSession(List<Object?> sessions) {
+    if (sessions.isEmpty) return _blocks.add(_Note('no other session in this directory', Colors.grey));
+    String time(Object? ts) => DateTime.tryParse('$ts')?.toLocal().toString().substring(0, 16) ?? '';
+    _picker = Picker(
+      title: 'resume a session',
+      items: [for (final s in sessions.cast<Map>()) (id: '${s['id']}', label: '${s['label']}', detail: time(s['ts']))],
+      onSelect: (id) {
+        setState(() => _picker = null);
+        component.send({'type': 'command', 'name': 'resume', 'args': id});
+      },
+      onClose: () => setState(() => _picker = null),
+    );
+  }
+
+  /// Opens the picker of the models in a `models` message, as `provider/model`.
+  /// A selection switches from the next turn.
+  void _pickModel(List<Object?> models) {
+    String label(Map m) => m['model'] == null ? '${m['provider']}' : '${m['provider']}/${m['model']}';
+    final byId = {for (final m in models.cast<Map>()) label(m): m};
+    _picker = Picker(
+      title: 'switch the model',
+      items: [
+        for (final MapEntry(key: id, value: m) in byId.entries)
+          if ([?m['name'] as String?, if (m['context_window'] case final int w) '$w tokens'] case final detail)
+            (id: id, label: id, detail: detail.isEmpty ? null : detail.join(' · ')),
+      ],
+      onSelect: (id) {
+        setState(() => _picker = null);
+        component.send({'type': 'model', 'provider': byId[id]!['provider'], 'model': byId[id]!['model']});
+      },
+      onClose: () => setState(() => _picker = null),
+    );
   }
 
   @override
@@ -87,6 +236,14 @@ class _DenTuiState extends State<DenTui> {
 
   void _receive(Map<String, Object?> m) {
     switch (m['type']) {
+      case 'session':
+        _showSession(m);
+      case 'sessions':
+        _pickSession(m['sessions'] as List? ?? const []);
+      case 'models':
+        _pickModel(m['models'] as List? ?? const []);
+      case 'commands':
+        _complete([for (final name in m['commands'] as List? ?? const []) '$name']);
       case 'text_delta':
         if (_blocks.lastOrNull is! _Reply) _blocks.add(_Reply());
         (_blocks.last as _Reply).text.write(m['text']);
@@ -94,9 +251,10 @@ class _DenTuiState extends State<DenTui> {
         if (_blocks.lastOrNull is! _Thinking) _blocks.add(_Thinking());
         (_blocks.last as _Thinking).text.write(m['text']);
       case 'tool_call':
-        final tool = _Tool('${m['name']}', m['input']);
+        final tool = _Tool('${m['name']}', m['input'])..open = _expanded;
         _tools[m['id']] = tool;
-        _blocks.add(tool);
+        if (_blocks.lastOrNull is! _ToolGroup) _blocks.add(_ToolGroup(open: _expanded));
+        (_blocks.last as _ToolGroup).tools.add(tool);
       case 'tool_output':
         _tools[m['id']]?.output.write(m['text']);
       case 'tool_result':
@@ -107,9 +265,15 @@ class _DenTuiState extends State<DenTui> {
           ..isError = m['is_error'] == true;
       case 'meter':
         _meter = m;
+      case 'model':
+        _model = {..._model, ...m}..remove('type');
+      case 'name':
+        _name = m['name'] as String?;
+      case 'style':
+        _setStyle(m['style']);
       case 'status':
         final (id, text) = ('${m['id']}', m['text'] as String?);
-        text == null ? _status.remove(id) : _status[id] = text;
+        text == null ? _status.remove(id) : _status[id] = (text: text, position: '${m['position'] ?? 'left'}');
       case 'error':
         _blocks.add(_Note('error: ${m['message']}', Colors.red));
       case 'command_end':
@@ -118,38 +282,111 @@ class _DenTuiState extends State<DenTui> {
       case 'turn_end':
         // A cancelled turn already reported `error: cancelled`.
         _busy = false;
+        final start = _turnStart;
+        _turnStart = null;
+        if (start != null && _style['reply']?['time'] == true) {
+          _blocks.add(_Stamp(DateTime.now(), DateTime.now().difference(start)));
+        }
     }
+  }
+
+  void _setStyle(Object? style) => _style = {
+    for (final MapEntry(:key, :value) in ((style as Map?) ?? const {}).entries)
+      '$key': (value as Map).cast<String, Object?>(),
+  };
+
+  /// The color of [field] in the style [section], or null when unset.
+  Color? _color(String section, String field) {
+    final hex = _style[section]?[field];
+    return hex is String ? Color(int.parse(hex.substring(1), radix: 16)) : null;
   }
 
   void _submit(String line) {
     final text = line.trim();
     if (text.isEmpty) return;
     _input.clear();
+    _shown = null;
+    _history.add(text);
     setState(() {
-      _blocks.add(_Note('> $text', Colors.cyan));
-      if (text.startsWith('/')) {
+      _blocks.add(_Prompt('> $text'));
+      if (text == '/resume') {
+        component.send({'type': 'sessions'});
+      } else if (text == '/model') {
+        component.send({'type': 'models'});
+      } else if (text.startsWith('/')) {
         final space = text.indexOf(' ');
         final name = space < 0 ? text.substring(1) : text.substring(1, space);
         final args = space < 0 ? '' : text.substring(space + 1).trim();
         component.send({'type': 'command', 'name': name, 'args': args});
       } else {
         _busy = true;
+        _turnStart = DateTime.now();
         component.send({'type': 'prompt', 'text': text});
       }
     });
   }
 
+  /// Completes the `/command` name of [_completing] from [names]: one match
+  /// completes with a space after it; several extend the input to their
+  /// common start and show in [_matches].
+  void _complete(List<String> names) {
+    final typed = _completing;
+    _completing = null;
+    // The answer is stale when the input changed after Tab.
+    if (typed == null || _input.text != typed) return;
+    final matches = [
+      for (final name in names)
+        if (name.startsWith(typed.substring(1))) name,
+    ];
+    if (matches.isEmpty) return;
+    var common = matches.first;
+    for (final name in matches) {
+      while (!name.startsWith(common)) {
+        common = common.substring(0, common.length - 1);
+      }
+    }
+    _input.text = matches.length == 1 ? '/$common ' : '/$common';
+    _matches = matches.length == 1 ? const [] : matches;
+  }
+
   bool _onKey(KeyboardEvent event) {
-    if (event.logicalKey == LogicalKey.escape || event.matches(LogicalKey.keyC, ctrl: true)) {
-      if (_busy) {
-        component.send({'type': 'cancel'});
-      } else if (event.logicalKey != LogicalKey.escape) {
-        (component.onQuit ?? shutdownApp)();
+    if (_matches.isNotEmpty) setState(() => _matches = const []);
+    final ctrlCBefore = _ctrlC;
+    _ctrlC = event.matches(LogicalKey.keyC, ctrl: true);
+    if (_ctrlC) {
+      ctrlCBefore ? (component.onQuit ?? shutdownApp)() : _input.clear();
+      _shown = null;
+      return true;
+    }
+    if (event.matches(LogicalKey.arrowUp, shift: false)) return _browse(-1);
+    if (event.matches(LogicalKey.arrowDown, shift: false)) return _browse(1);
+    if (event.matches(LogicalKey.keyD, ctrl: true)) {
+      if (_input.text.isEmpty) (component.onQuit ?? shutdownApp)();
+      return true;
+    }
+    if (event.logicalKey == LogicalKey.escape) {
+      if (_busy) component.send({'type': 'cancel'});
+      return true;
+    }
+    if (event.matches(LogicalKey.tab, shift: true)) {
+      // Shift+Tab order is the `levels` list of the session message.
+      final levels = [for (final l in _session['levels'] as List? ?? const []) '$l'];
+      if (levels.isEmpty) return true;
+      final next = (levels.indexOf('${_model['level']}') + 1) % levels.length;
+      component.send({'type': 'level', 'level': levels[next]});
+      return true;
+    }
+    if (event.matches(LogicalKey.tab)) {
+      // Only a `/command` name without its arguments completes.
+      final text = _input.text;
+      if (text.startsWith('/') && !text.contains(RegExp(r'\s'))) {
+        _completing = text;
+        component.send({'type': 'commands'});
       }
       return true;
     }
     if (event.matches(LogicalKey.keyO, ctrl: true)) {
-      setState(() => _expanded = !_expanded);
+      setState(_toggleAll);
       return true;
     }
     if (event.logicalKey == LogicalKey.pageUp) {
@@ -163,6 +400,34 @@ class _DenTuiState extends State<DenTui> {
     return false;
   }
 
+  /// Up ([step] -1) on the top line of the input shows the previous prompt;
+  /// Down (1) on the bottom line shows the next one, and after the newest the
+  /// draft. On any other line the key moves the cursor: returns false.
+  bool _browse(int step) {
+    final (text, cursor) = (_input.text, _input.selection.extentOffset);
+    final onEdge = step < 0 ? !text.substring(0, cursor).contains('\n') : !text.substring(cursor).contains('\n');
+    final prompts = _history.prompts;
+    if (!onEdge || prompts.isEmpty) return false;
+    final current = _shown ?? prompts.length;
+    final next = (current + step).clamp(0, prompts.length);
+    if (next == current) return true;
+    if (_shown == null) _draft = text;
+    _shown = next == prompts.length ? null : next;
+    setState(() => _input.text = _shown == null ? _draft : prompts[next]);
+    return true;
+  }
+
+  /// Ctrl+O: opens or closes thinking text and every tool group and call.
+  void _toggleAll() {
+    _expanded = !_expanded;
+    for (final group in _blocks.whereType<_ToolGroup>()) {
+      group.open = _expanded;
+      for (final tool in group.tools) {
+        tool.open = _expanded;
+      }
+    }
+  }
+
   @override
   Component build(BuildContext context) {
     return Column(
@@ -174,40 +439,136 @@ class _DenTuiState extends State<DenTui> {
             itemBuilder: (context, i) => _render(_blocks[i]),
           ),
         ),
-        Row(
-          children: [
-            Text(_busy ? '… ' : '> ', style: TextStyle(color: Colors.green)),
-            Expanded(
-              child: TextField(
-                controller: _input,
-                focused: true,
-                placeholder: _busy ? 'working · esc to cancel' : 'prompt, or /command',
-                onSubmitted: _submit,
-                onKeyEvent: _onKey,
+        if (_statusAt('bar').isNotEmpty) _band(_statusAt('bar').join(' · '), 'bar', Colors.grey),
+        if (_matches.isNotEmpty)
+          Text(_matches.map((name) => '/$name').join('  '), style: TextStyle(color: Colors.grey)),
+        const Divider(),
+        ?_picker,
+        if (_picker == null)
+          Row(
+            children: [
+              Text(_busy ? '… ' : '> ', style: TextStyle(color: Colors.green)),
+              Expanded(
+                child: TextField(
+                  // Nocterm 0.9.0 lays out the placeholder but its setter only
+                  // repaints, so a new placeholder needs a new field (#23).
+                  key: ValueKey(_busy),
+                  controller: _input,
+                  focused: _picker == null,
+                  // No line limit: the input grows to show every line.
+                  maxLines: null,
+                  placeholder: _busy ? 'working · esc to cancel' : 'prompt, or /command',
+                  onSubmitted: _submit,
+                  onKeyEvent: _onKey,
+                ),
               ),
-            ),
-          ],
-        ),
-        Text(_statusLine(), style: TextStyle(color: Colors.grey)),
+            ],
+          ),
+        const Divider(),
+        ..._footer(),
       ],
     );
   }
 
-  String _statusLine() {
+  /// Texts of the status items at [position], in the order they were added.
+  List<String> _statusAt(String position) => [
+    for (final item in _status.values)
+      if (item.position == position) item.text,
+  ];
+
+  /// Line 1: `cwd (branch) • session name`. Line 2: the meter and `id: text`
+  /// of the left status items on the left; the right status items and
+  /// `(provider) model • level` on the right.
+  List<Component> _footer() {
+    final info = _session;
+    final (branch, name) = (info['branch'], _name);
+    final place = ['${info['cwd']}${branch == null ? '' : ' ($branch)'}', ?name].join(' • ');
     final meter = _meter;
-    return [
+    final left = [
       if (meter != null) '${meter['used']} / ${meter['limit']} tokens',
-      for (final MapEntry(:key, :value) in _status.entries) '$key: $value',
-      'ctrl+o expand',
+      for (final MapEntry(:key, :value) in _status.entries)
+        if (value.position == 'left') '$key: ${value.text}',
     ].join(' · ');
+    final (model, level) = (_model['model'], _model['level']);
+    final right = [
+      ..._statusAt('right'),
+      '(${_model['provider']})${model == null ? '' : ' $model'}',
+      if (level != null) '$level',
+    ].join(' • ');
+    final style = TextStyle(color: Colors.grey);
+    return [
+      Row(
+        children: [Expanded(child: Text(place, style: style, maxLines: 1))],
+      ),
+      Row(
+        children: [
+          Expanded(child: Text(left, style: style, maxLines: 1)),
+          Text(' $right', style: style),
+        ],
+      ),
+    ];
+  }
+
+  /// One full-width line of [text] in the colors of the style [section].
+  Component _band(String text, String section, Color fallback) {
+    final background = _color(section, 'background');
+    final style = TextStyle(color: _color(section, 'color') ?? fallback, backgroundColor: background);
+    final line = Text(text, style: style, maxLines: section == 'bar' ? 1 : null);
+    // Expanded: the line starts at the left edge, and a background fills it.
+    return Row(
+      children: [
+        Expanded(
+          child: Container(color: background, child: line),
+        ),
+      ],
+    );
   }
 
   Component _render(_Block block) => switch (block) {
     _Note(:final text, :final color) => Text(text, style: TextStyle(color: color)),
-    _Reply(:final text) => Text('$text'),
-    _Tool() => _renderTool(block),
+    _Prompt(:final text) => _band(text, 'prompt', Colors.cyan),
+    _Stamp(:final at, :final took) => Text(
+      '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')} · '
+      '${(took.inMilliseconds / 1000).toStringAsFixed(1)}s',
+      style: TextStyle(color: _color('reply', 'color') ?? Colors.grey),
+    ),
+    _Reply(:final text) => _renderReply('$text'),
+    _ToolGroup() => _renderGroup(block),
     _Thinking() => _renderThinking(block),
   };
+
+  /// Markdown, or with a `code` style, markdown parts between framed code
+  /// blocks. A frame has the border and color of the style, and the language
+  /// as its title when `label` is true. A fence still open while the reply
+  /// streams frames the rest.
+  Component _renderReply(String text) {
+    final code = _style['code'];
+    if (code == null) return MarkdownText(text.trimRight());
+    final color = _color('code', 'color') ?? Colors.grey;
+    final border = BoxBorder.all(color: color, style: BoxBorderStyle.values.byName('${code['border'] ?? 'solid'}'));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final part in _splitFences(text))
+          if (part.lang == null)
+            if (part.body.trim().isNotEmpty) MarkdownText(part.body.trimRight()) else ...[]
+          else
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 1),
+              decoration: BoxDecoration(
+                border: border,
+                title: code['label'] == true && part.lang!.isNotEmpty
+                    ? BorderTitle(
+                        text: part.lang!,
+                        style: TextStyle(color: color),
+                      )
+                    : null,
+              ),
+              child: Text(part.body.trimRight()),
+            ),
+      ],
+    );
+  }
 
   Component _renderThinking(_Thinking thinking) {
     final lines = '${thinking.text}'.trimRight().split('\n');
@@ -224,29 +585,73 @@ class _DenTuiState extends State<DenTui> {
     );
   }
 
+  Component _renderGroup(_ToolGroup group) {
+    final count = group.tools.length;
+    // A closed group still shows the calls that run or failed.
+    final shown = group.open ? group.tools : group.tools.where((t) => t.result == null || t.isError);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        GestureDetector(
+          onTap: () => setState(() => group.open = !group.open),
+          child: Text(
+            '${group.open ? '▾' : '▸'} Ran $count ${count == 1 ? 'tool' : 'tools'}',
+            style: TextStyle(color: Colors.magenta),
+          ),
+        ),
+        for (final tool in shown) _renderTool(tool),
+      ],
+    );
+  }
+
+  /// A call line; under it the output: all of it when the call is open, the
+  /// first lines while it runs, the first error line when it failed.
   Component _renderTool(_Tool tool) {
     final input = jsonEncode(tool.input);
     final result = tool.result;
     final body = result ?? '${tool.output}'.trimRight();
     final lines = body.isEmpty ? const <String>[] : body.split('\n');
-    final cut = !_expanded && lines.length > shortResultLines;
-    final shown = cut ? lines.take(shortResultLines) : lines;
+    final limit = tool.open ? lines.length : (result == null ? shortResultLines : (tool.isError ? 1 : 0));
+    final cut = lines.length > limit;
+    final shown = cut ? lines.take(limit) : lines;
+    final color = tool.isError ? Colors.red : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          '● ${tool.name} $input',
-          style: TextStyle(color: Colors.magenta),
-          maxLines: _expanded ? null : 1,
-        ),
-        if (result == null) Text('  running…', style: TextStyle(color: Colors.grey)),
-        for (final line in shown) Text('  $line', style: TextStyle(color: tool.isError ? Colors.red : null)),
-        if (cut)
-          Text(
-            '  … ${lines.length - shortResultLines} more lines (ctrl+o to expand)',
-            style: TextStyle(color: Colors.grey),
+        GestureDetector(
+          onTap: () => setState(() => tool.open = !tool.open),
+          child: Text(
+            '  ● ${tool.name} $input',
+            style: TextStyle(color: color ?? Colors.magenta),
+            maxLines: tool.open ? null : 1,
           ),
+        ),
+        if (result == null) Text('    running…', style: TextStyle(color: Colors.grey)),
+        for (final line in shown) Text('    $line', style: TextStyle(color: color)),
+        if (cut && limit > 0)
+          Text('    … ${lines.length - limit} more lines (click to open)', style: TextStyle(color: Colors.grey)),
       ],
     );
   }
+}
+
+/// Splits markdown [text] at its ``` fences: parts with a null `lang` are
+/// markdown; the others are the bodies of code blocks with their language
+/// (empty when the fence names none).
+List<({String? lang, String body})> _splitFences(String text) {
+  final parts = <({String? lang, String body})>[];
+  final body = StringBuffer();
+  String? lang;
+  for (final line in text.split('\n')) {
+    final fence = RegExp(r'^\s*```\s*(\S*)').firstMatch(line);
+    if (fence == null) {
+      body.writeln(line);
+      continue;
+    }
+    parts.add((lang: lang, body: '$body'));
+    body.clear();
+    lang = lang == null ? fence[1]! : null;
+  }
+  parts.add((lang: lang, body: '$body'));
+  return parts;
 }

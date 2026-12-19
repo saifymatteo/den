@@ -3,11 +3,29 @@
 - **Core**: the den process that runs the agent loop, the event log, the meter, compaction and the extension host. It has no provider and no tools.
 - **Room**: the environment the core gives the agent. Extensions furnish it.
 - **Extension**: any unit that adds tools, providers, hooks, commands or UI points. Bundled tools are extensions too.
+- **Bundled extension**: an extension in `extensions/` that the binary embeds through `lib/src/bundled.g.dart`. It loads before any `--extension` directory.
+- **Provider**: an extension handler, registered with `den.provider`, that sends the derived history to a model and emits text, tool calls and usage.
+- **Prelude**: the Lua file `lib/src/lua/prelude.lua` that runs first in each extension state. It defines the `den` API and `den.json`.
+- **Hook**: a handler that an extension registers with `den.on` for a core event, such as `before_turn` or `stop`.
 - **Transport**: how an extension talks to the core. Either Lua (in-process) or process (JSON-RPC over stdio).
 - **Host function**: a core function that Lua extensions call, such as `den.proc`, `den.fs` or `den.http`.
-- **Capability**: a permission that an extension declares to use a host function.
+- **Capability**: a permission that an extension declares to use a host function, such as `fs`, `proc`, `http` or `http.serve` (the loopback server of `den.http.serve`).
 - **Client**: a UI that talks to the core through the client protocol. The TUI is the first client.
 - **Event log**: the append-only JSONL file of a session. Entries link by `id` and `parent`.
+- **Session name**: a label for a session, set with `/name`. The latest `name` entry in the event log wins; the derived history ignores it.
 - **Derived history**: the message list the core builds from the event log and sends to the model.
 - **Meter**: the core's count of tokens against the model's context window.
 - **Compaction**: shrinking the derived history by appending a `compact` event. The event log keeps everything.
+- **Model**: the `provider/model` pair a turn uses. `/model` switches it for the next turn; the event log records each switch.
+- **Thinking level**: how much the model reasons before it replies: `off`, `minimal`, `low`, `medium`, `high` or `xhigh`. Each provider maps it to its own API.
+- **Endpoint**: an entry in `~/.den/providers.json`: a named provider reached over HTTP with one API format, such as `openai-completions`. The bundled `http-providers` extension registers one provider for each entry.
+- **API format**: the wire format of an endpoint, its `api` field: `openai-completions` (Chat Completions) or `anthropic-messages` (the Anthropic Messages API). Any other value is an error.
+- **Decision model**: a model that does not chat. It answers typed questions about JSON data with probabilities. It never shows in `/model`.
+- **Picker**: the TUI list to choose one item from; typing filters it. `/resume` and `/model` use it.
+- **Prompt history**: the prompts sent in one working directory, which the TUI browses with Up and Down. The TUI keeps it in `<data-dir>/prompts/`; it is not part of the event log.
+- **Tool group**: tool calls in a row, shown in the TUI as one line that opens into one line per call.
+- **Look**: how the TUI draws the session. The default look is plain; extensions change it through look APIs such as `den.ui.status` and `den.ui.style`.
+- **Style**: the look sections an extension sets with `den.ui.style`: `prompt` bands, `code` frames, the status `bar` and `reply` stamps. The core forwards them to the client.
+- **den-look**: the bundled extension that rebuilds Matteo's pi look with the look APIs. It loads by default; `--disable den-look` gives the plain look.
+- **Disabled extension**: a bundled extension that `--disable <name>` keeps from loading.
+- **Relay**: the loopback HTTP server of the `claude-code` provider. Claude Code sends its model request to it; the relay rewrites the request and forwards it upstream (ADR 0003).

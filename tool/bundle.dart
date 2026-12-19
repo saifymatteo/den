@@ -24,4 +24,10 @@ String generate() {
   return out.toString();
 }
 
-void main() => File('lib/src/bundled.g.dart').writeAsStringSync(generate());
+void main() {
+  const path = 'lib/src/bundled.g.dart';
+  File(path).writeAsStringSync(generate());
+  // Format here so CI's format check passes without a second command.
+  final format = Process.runSync(Platform.resolvedExecutable, ['format', path]);
+  if (format.exitCode != 0) throw StateError('dart format failed: ${format.stderr}');
+}

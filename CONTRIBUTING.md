@@ -1,0 +1,70 @@
+# Contributing to den
+
+Read [DESIGN.md](DESIGN.md) first. Then read [ARCHITECTURE.md](ARCHITECTURE.md) for the part of the code you change.
+
+## Prerequisites
+
+- Dart SDK 3.13.7, the version CI uses. The Flutter SDK 3.47.9 includes it. `pubspec.yaml` needs Dart 3.10 or later.
+- A C compiler: gcc or clang on Linux, Xcode command line tools on macOS, Visual Studio Build Tools on Windows. The build hook compiles the vendored Lua with it.
+
+## Build and run
+
+1. Get the dependencies: `dart pub get`.
+2. Build the binary: `dart build cli -t bin/den.dart`.
+3. Find the binary in `build/cli/<os>_<arch>/bundle/bin/den`.
+4. Write a reply script: `echo '[{"text": "Hello."}]' > script.json`.
+5. Run it: `DEN_ECHO_SCRIPT=script.json build/cli/linux_x64/bundle/bin/den --provider echo -p "hi"`.
+
+Without `-p`, den starts the TUI. Use `dart run bin/den.dart` to run without a build.
+
+## Checks
+
+Run all of these before you push. CI runs the first three on Linux and Windows.
+
+1. Format: `dart format --set-exit-if-changed .`
+2. Analyze: `dart analyze --fatal-infos`
+3. Test: `dart test`
+4. macOS: `bash tool/mac-test.sh`. It runs `dart test` over SSH on `$DEN_MAC_HOST` (default `mac`). CI has no macOS runner while the repository is private.
+
+Windows has no local script. Push the branch and read the `windows-latest` job of the `ci` workflow.
+
+## Bundled extensions
+
+The binary embeds `lib/src/lua/prelude.lua` and `extensions/`. After you change a `.lua` file or an `extension.json` file, run `dart run tool/bundle.dart`. It writes and formats the file.
+
+`test/bundle_test.dart` fails if you forget it.
+
+## Rules for a change
+
+- **The core stays a room.** A tool, a provider or a UI point that one extension can supply goes into an extension, not into the core.
+- **ADR first.** A change that contradicts DESIGN.md needs a new ADR in `docs/adr/` before the code.
+- **Test from outside.** Every change ships with a test that drives den through `test/support/harness.dart`. Assert on client protocol messages, CLI output or the event log.
+- **No real services in tests.** Use the fakes in `test/support/`.
+- **Docs follow behaviour.** When behaviour changes, update DESIGN.md, ARCHITECTURE.md, GLOSSARY.md or an ADR in the same change.
+- **Three platforms.** Code that touches paths, processes or native libraries must work on Linux, macOS and Windows.
+
+## Commits and branches
+
+- Use conventional commits: `feat: …`, `fix: …`, `docs: …`, `test: …`, `chore: …`.
+- Put one behaviour in each commit. Each commit passes the checks alone.
+- Do each ticket on its own branch.
+- Merge ticket branches into the integration branch of the milestone (for example `m1`).
+- Merge the integration branch into `main` after review.
+
+## Licensing
+
+Nothing formal: contributions are licensed under AGPL-3.0-only, inbound = outbound.
+
+Ported third-party code keeps its licence notice. Add an entry with the full licence text to [THIRD_PARTY.md](THIRD_PARTY.md).
+
+## AI-written contributions
+
+AI-written code is welcome, on three conditions:
+
+1. You read every line of the change.
+2. You tested it, and you can explain it in review.
+3. You state in the PR that you used AI, and for which parts.
+
+## Conduct and security
+
+Follow the [Code of Conduct](CODE_OF_CONDUCT.md). Report a vulnerability as [SECURITY.md](SECURITY.md) says, not in a public issue.

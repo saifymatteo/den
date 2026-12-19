@@ -5,6 +5,8 @@ import 'package:nocterm/nocterm.dart' show runApp, shutdownApp;
 
 import 'core/core.dart';
 import 'core/event_log.dart';
+import 'tui/backend.dart';
+import 'tui/prompt_history.dart';
 import 'tui/tui.dart';
 
 final _parser = ArgParser()
@@ -17,6 +19,7 @@ final _parser = ArgParser()
   ..addFlag('continue', abbr: 'c', negatable: false, help: 'Continue the latest session of the working directory.')
   ..addFlag('meter', negatable: false, help: 'With -p: print the final meter to stderr.')
   ..addMultiOption('extension', abbr: 'e', help: 'Load an extra extension from this directory.')
+  ..addMultiOption('disable', help: 'Do not load this bundled extension, such as den-look (the plain look).')
   ..addFlag('help', abbr: 'h', negatable: false);
 
 /// Runs den with [args]. Returns the exit code.
@@ -61,6 +64,7 @@ Future<int> runCli(List<String> args, {Map<String, String>? env, StringSink? out
         resume: resume,
         model: opts.option('model'),
         extensionDirs: opts.multiOption('extension'),
+        disabled: {...opts.multiOption('disable')},
         env: env,
       ),
     );
@@ -71,19 +75,24 @@ Future<int> runCli(List<String> args, {Map<String, String>? env, StringSink? out
     err.writeln('den: $e');
     return 1;
   }
-  if (prompt == null) return _tui(core);
+  if (prompt == null) return _tui(core, PromptHistory.open(dataDir, cwd));
   return _headless(core, prompt, out, err, showMeter: opts.flag('meter'));
 }
 
 /// Terminal client: runs [DenTui] until the user quits, then closes [core].
-Future<int> _tui(Core core) async {
+Future<int> _tui(Core core, PromptHistory history) async {
   Future<void>? closing;
   Future<void> close() => closing ??= core.close();
   // shutdownApp exits the process, so the core closes before it.
+  void quit() => close().whenComplete(shutdownApp);
+  // SIGTERM exits at once; Windows has no SIGTERM watch.
+  final term = Platform.isWindows ? null : ProcessSignal.sigterm.watch().listen((_) => quit());
   await runApp(
-    DenTui(messages: core.messages, send: core.send, info: core.info, onQuit: () => close().whenComplete(shutdownApp)),
+    DenTui(messages: core.messages, send: core.send, info: core.info, onQuit: quit, history: history),
     enableHotReload: false,
+    backend: DenBackend(),
   );
+  await term?.cancel();
   await close();
   return 0;
 }
@@ -94,6 +103,7 @@ Future<int> _headless(Core core, String prompt, StringSink out, StringSink err, 
   for (final warning in core.log.warnings) {
     err.writeln('den: warning: $warning');
   }
+  final commands = await _commands(core, prompt);
   var failed = false;
   String? answer;
   Map<String, Object?>? meter;
@@ -103,6 +113,8 @@ Future<int> _headless(Core core, String prompt, StringSink out, StringSink err, 
       case 'status':
         final id = m['id'] as String;
         final text = m['text'] as String?;
+        // The status bar is part of the TUI look; -p has no bar.
+        if (m['position'] == 'bar') break;
         if (text == null) {
           statuses.remove(id);
         } else if (statuses[id] != text) {
@@ -117,15 +129,36 @@ Future<int> _headless(Core core, String prompt, StringSink out, StringSink err, 
       case 'turn_end':
         answer = m['text'] as String?;
         return true;
+      case 'command_end':
+        answer = (m['text'] as String?) ?? '';
+        return true;
     }
     return false;
   });
-  core.send({'type': 'prompt', 'text': prompt});
+  var isCommand = false;
+  final space = prompt.indexOf(' ');
+  final name = prompt.startsWith('/') ? prompt.substring(1, space < 0 ? null : space) : null;
+  if (name != null && commands.contains(name)) {
+    final args = space < 0 ? '' : prompt.substring(space + 1).trim();
+    isCommand = true;
+    core.send({'type': 'command', 'name': name, 'args': args});
+  } else {
+    core.send({'type': 'prompt', 'text': prompt});
+  }
   await done;
   await core.close();
-  if (answer != null) out.writeln(answer);
+  if (answer != null && (answer!.isNotEmpty || !isCommand)) out.writeln(answer);
   if (showMeter && meter != null) err.writeln('meter: ${meter!['used']} / ${meter!['limit']} tokens');
   return failed || answer == null ? 1 : 0;
+}
+
+/// The command names the core knows, from the `commands` message; none when
+/// [prompt] does not start with `/`.
+Future<List<Object?>> _commands(Core core, String prompt) async {
+  if (!prompt.startsWith('/')) return const [];
+  final reply = core.messages.firstWhere((m) => m['type'] == 'commands');
+  core.send({'type': 'commands'});
+  return (await reply)['commands'] as List<Object?>;
 }
 
 String _defaultDataDir(Map<String, String> env) {

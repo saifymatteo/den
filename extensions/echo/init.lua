@@ -1,7 +1,7 @@
 -- Scripted fake provider for tests. DEN_ECHO_SCRIPT names a JSON file with a
 -- list of replies; model call N plays reply N, where N counts the assistant
 -- messages already in the history (so a resumed session continues the script).
--- Reply: {text = "...", tool_calls = {{id, name, input}}, usage = {...}, stop = "..."}.
+-- Reply: {thinking = "...", text = "...", tool_calls = {{id, name, input}}, usage = {...}, stop = "..."}.
 -- A summary request (purpose "compact") does not use the script. Its answer is
 -- "[echo: R replies] Summary of N messages.", and R counts the summarized replies, so
 -- the script continues at the right reply after a compaction.
@@ -30,6 +30,7 @@ den.provider({
     local n = replies + 1
     local reply = script()[n]
     if not reply then error("echo: the script has no reply " .. n, 0) end
+    if reply.thinking then emit({ type = "thinking", text = reply.thinking }) end
     -- Stream the text word by word so clients see deltas.
     for chunk in (reply.text or ""):gmatch("%S+%s*") do emit({ type = "text", text = chunk }) end
     for _, call in ipairs(reply.tool_calls or {}) do

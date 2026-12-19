@@ -6,15 +6,24 @@ Core rule: the core stays a room. A feature that one extension can supply (a too
 
 Platforms: Linux and macOS are first class. Windows must keep working. Code that touches paths, processes or native libraries handles all three.
 
+## Rules
+
+Learned on milestone 1. Each rule has its reason after the dash.
+
+- Read `ARCHITECTURE.md` before you change a subsystem — it lists the invariants a change must keep.
+- A merge is done only when Windows CI is green on the merge commit — Linux green alone hid a Windows-only regex bug for a day.
+- After any provider change, run one live call and record `cache_read` and `cache_write` — a cache bug once cost about 4x tokens, and fixture tests cannot see it (method: ADR 0003, "How cost is measured").
+- When you change a shared API (`extension.json`, host functions, `prelude.lua`), grep every `extensions/*/init.lua` for its uses — bundled extensions break silently.
+- Keep tokens (Hindsight `apiToken`, Claude auth headers) out of output, logs, the event log and commits — the repo goes public (issue #17), and git history keeps a leak forever.
+- Tests reach only fakes in `test/support/` — real services make tests slow, flaky and costly.
+- Edit files with the edit and write tools; use bash for commands.
+
 ## Layout
 
-- `bin/den.dart`: entry point. `lib/src/cli.dart` parses flags and runs a client (headless `-p` today).
-- `lib/src/core/`: the core. `core.dart` (agent loop, client protocol, host functions, capabilities), `extensions.dart` (manifests, registry), `event_log.dart` (append-only JSONL), `history.dart` (derived history, pure).
-- `lib/src/lua/`: the Lua host. `ffi.dart` (bindings), `host.dart` (one Lua state per extension, coroutine tasks), `prelude.lua` (the `den` API and JSON, runs before each extension).
-- `native/den_shim.c` + `hook/build.dart`: the C shim and the build hook that compiles it with `vendor/lua-5.4.9` (ADR 0001). Data crosses Dart and Lua only as JSON strings.
-- `extensions/<name>/`: bundled extensions, `extension.json` (name, capabilities) + `init.lua`.
-- `lib/src/bundled.g.dart`: generated; embeds the prelude and `extensions/`. After you change a `.lua` or `extension.json` file, run `dart run tool/bundle.dart`.
-- `test/`: tests drive den from outside through `test/support/harness.dart` (temp data and work dirs, the scripted `echo` provider via `DEN_ECHO_SCRIPT`). Assert on client protocol messages, CLI output and the event log.
+`ARCHITECTURE.md` maps every file and the life of a turn. Facts it does not repeat:
+
+- `lib/src/bundled.g.dart` is generated; it embeds `lib/src/lua/prelude.lua` and `extensions/`. After you change a `.lua` or `extension.json` file, run `dart run tool/bundle.dart` (it also formats the output).
+- Tests drive den from outside through `test/support/harness.dart` (temp data and work dirs, the scripted `echo` provider via `DEN_ECHO_SCRIPT`). Assert on client protocol messages, CLI output and the event log.
 
 ## Commands
 
@@ -23,7 +32,7 @@ Platforms: Linux and macOS are first class. Windows must keep working. Code that
 - Build: `dart build cli -t bin/den.dart`; the binary is in `build/cli/<os>_<arch>/bundle/bin/`.
 - Try: `DEN_ECHO_SCRIPT=script.json den --provider echo -p "hi"`, where `script.json` is `[{"text": "Hello."}]`.
 
-Commits: conventional commits (`feat: …`, `fix: …`, `chore: …`).
+Commits and branches: see `CONTRIBUTING.md`.
 
 ## Agent skills
 

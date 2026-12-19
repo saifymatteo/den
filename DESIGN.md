@@ -2,7 +2,7 @@
 
 `den` is a minimal agent harness: a room where an agent works. The core supplies the room. Extensions supply everything the agent uses in it.
 
-Status: milestone 1 passed on 2026-12-12: den ran a real task in `/mnt/dev/Settings` (unit tests for `scripts/health.sh`, commit 19c2fc4) through the TUI, the `claude-code` provider and Hindsight. Open follow-ups: #21 (Hindsight like the pi client), #24 (review findings), #25 (models skip `edit`).
+Status: milestone 1 passed on 2026-12-12: den ran a real task in `/mnt/dev/Settings` (unit tests for `scripts/health.sh`, commit 19c2fc4) through the TUI, the `claude-code` provider and Hindsight. Open follow-ups: #21 (Hindsight like the pi client), #24 (review findings), #25 (models skip `edit`). Milestone 2 (the TUI) is planned below.
 
 ## Why den exists
 
@@ -35,14 +35,14 @@ Linux and macOS are first class. Windows is supported.
 
 - The core runs headless. The TUI talks to it through the client protocol over an in-memory stream.
 - `den` starts the core and the TUI in one process.
-- `den serve` exposes the same protocol on a socket for other clients.
+- `den serve` (planned, later milestone) exposes the same protocol on a socket for other clients.
 
 ## Extensions
 
 A compiled Dart binary cannot load Dart code at runtime ([dart-lang/sdk#50406](https://github.com/dart-lang/sdk/issues/50406)). Extensions therefore use one of two transports:
 
 1. **Lua, in-process.** Real Lua 5.4 through FFI. This is the default way to write an extension. Milestone 0 must prove it first (see [ADR 0001](docs/adr/0001-lua-extensions-gated-by-spike.md)).
-2. **Process, JSON-RPC over stdio.** For code in other languages. Same pattern as LSP and MCP.
+2. **Process, JSON-RPC over stdio (planned, later milestone).** For code in other languages. Same pattern as LSP and MCP.
 
 Both transports use the same extension API.
 
@@ -53,11 +53,12 @@ Both transports use the same extension API.
 | `den.tool(...)` | `registerTool` | 13 |
 | `den.command(...)` | `registerCommand` | 21 |
 | `den.on(event, fn)` | `pi.on` | 115 |
-| `den.emit` / `den.on("ext:<name>")` | `pi.events` | 26 |
+| `den.emit` / `den.on("ext:<name>")` (planned) | `pi.events` | 26 |
 | `den.provider(...)` | `registerProvider` | 3 |
 | `den.ui.status(...)` | status items | new |
-| `den.ui.message(...)` | `registerMessageRenderer` | 5 |
-| `den.key(...)` | `registerShortcut` | 9 |
+| `den.ui.style(...)` | themes, look extensions | new |
+| `den.ui.message(...)` (planned) | `registerMessageRenderer` | 5 |
+| `den.key(...)` (planned) | `registerShortcut` | 9 |
 
 - Events: `session_start`, `before_turn`, `tool_call`, `tool_result`, `compact`, `stop` (the agent stops; for example retain to memory).
   - A `tool_call` handler that returns `{block = "reason"}` blocks the call: the tool does not run and the model gets an error result with the reason. The first block wins.
@@ -70,6 +71,7 @@ Both transports use the same extension API.
 
 - `bash`, `read`, `edit`, `write`: Lua scripts on top of the host functions. If `edit` is hard to write in Lua, the API is wrong.
 - `context`: adds the working directory, platform, date and the project's `AGENTS.md` (or `CLAUDE.md`) to the system prompt before each turn.
+- `den-look`: Matteo's pi look on top of `den.ui.style` and `den.ui.status` (ADR 0004). `--disable den-look` turns it off.
 
 ## Sessions
 
@@ -116,7 +118,89 @@ Done when all of these work:
 
 Then run one real task in `/mnt/dev/Settings` with den.
 
+### Milestone 2: daily driver TUI
+
+Scope: the TUI and the APIs it needs. `den serve`, the process transport and `den.emit` wait for a later milestone.
+
+Done when Matteo uses den instead of pi for one full working day, with no switch to pi. Each switch to pi becomes an issue. Then the day starts again.
+
+#### Default look
+
+The default look is plain, as in pi and maki. A rich look comes from extensions ([ADR 0004](docs/adr/0004-rich-look-as-extensions.md)).
+
+- Replies render as markdown (Nocterm `MarkdownText`). Thinking text and tool output stay plain text.
+- Tool calls in a row form one **tool group**: one line, such as `Ran 3 tools`.
+  - A mouse click on a group line opens or closes its call lines.
+  - A mouse click on a call line opens or closes the full output of that call.
+  - Ctrl+O opens or closes all groups and calls.
+  - A failed call always shows its line, also in a closed group.
+- The input line sits between two rules.
+- The footer has 2 lines:
+  1. `cwd (branch) • session name`
+  2. The meter on the left, `(provider) model • level` on the right.
+- Nocterm bugs, such as #23, get a workaround in den code. An upstream report or a fork is the last resort.
+
+#### Input
+
+The keys follow pi's keymap.
+
+| Key | Action |
+|---|---|
+| Enter | Send the prompt |
+| Shift+Enter, Ctrl+J | New line (Ctrl+J also works in tmux without `extended-keys`) |
+| Up, Down | Earlier and later prompts, at the top and bottom line of the input |
+| Tab | Complete a `/command` name |
+| Esc | Cancel the running turn |
+| Ctrl+C | Clear the input; a second Ctrl+C exits |
+| Ctrl+D | Exit, when the input is empty |
+| Shift+Tab | Next thinking level |
+| Ctrl+O | Open or close all tool groups and calls |
+
+- den keeps the prompt history per working directory in the data dir.
+- Out of milestone 2: external editor, image paste, draft save, session finder.
+
+#### Sessions
+
+- `/new` starts a new session in the same working directory.
+- `/resume` opens a picker of the sessions of the working directory, newest first. The label is the session name, or the first prompt. The TUI replays the history of the selected session.
+- `/name <text>` names the session. It appends a `name` entry to the event log.
+
+#### Models and providers
+
+- `/model` opens one picker with the models of every provider, as `provider/model`. Typing filters the list.
+- A switch applies from the next turn. It can change the provider in the middle of a session ([ADR 0005](docs/adr/0005-provider-switch-mid-session.md)). The event log records the switch, so `/resume` continues on the last model.
+- **Thinking level:** `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, as in pi. Each provider maps the level to its own API. The default is `medium`.
+- `claude-code` stays its own extension. Its models show in `/model`.
+- A new bundled extension, `http-providers`, reads `~/.den/providers.json`:
+  - The format is a subset of pi's `models.json`: `providers.<name>` with `api`, `baseUrl`, `apiKey`, `headers` and `models`. An entry copied from pi works in den.
+  - Two APIs in milestone 2: `openai-completions` and `anthropic-messages`. Any other `api` gives a clear error.
+  - `apiKey` takes `$NAME` (an environment variable) or `!command` (the output of a command). It never takes a literal key.
+  - The model list comes from `GET <baseUrl>/models`. A `models` list in the entry replaces it.
+  - A model with `"type": "classifier"` (a decision model) loads and is skipped. It runs in a later milestone.
+  - The sample is `docs/examples/providers.json`, with one entry for each API.
+
+#### Look APIs
+
+- `den.ui.status(id, text, {position})`: `position` is `left` or `right` (footer), or `bar` (a status bar above the input). The default is `left`.
+- `den.ui.style(table)`: colors and borders for prompt bands, code block frames and the status bar.
+- A bundled extension, `den-look`, uses both APIs to give Matteo's pi look: prompt bands, framed code blocks, time and duration under each reply, and the `● READY › model · level` bar. Without it, den has the default look.
+- `claude-code` shows the Claude usage (`5h 45% · 7d 90%`) as a footer item, only while it is the current provider.
+- Later milestones: side panels, `den.ui.message`, custom renderers, `den.key`.
+
+#### Tests and order
+
+- Each feature gets a `nocterm_test` test in `test/tui_test.dart` or a new test file.
+- Keys that only a real terminal sends (Shift+Enter, mouse clicks) get one manual check script, `tool/tui-check.sh`. It drives den in tmux. Run it before the milestone closes.
+- Order of the work:
+  1. Input editor, markdown, #23.
+  2. Default look and tool groups.
+  3. `/new`, `/resume`, `/name`.
+  4. Thinking level, `/model`, provider switch, `http-providers`.
+  5. Look APIs, `den-look`, Claude usage.
+  6. The done-day.
+
 ## Open items
 
 - Domain: `den` is a common name. `den-ai.dev` is the candidate.
 - Port order of the other Pi packages after milestone 1.
+- Decision models (`den.classify`): each service has its own endpoint and request format (for example OpenAI's Decisions API and TypeSafe's Jev). den bundles no format: an extension or the config supplies each one.

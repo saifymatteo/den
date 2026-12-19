@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:den/den.dart';
+import 'package:nocterm/nocterm.dart' show Color, Colors, FontWeight;
 import 'package:nocterm/nocterm_test.dart';
 import 'package:test/test.dart';
 
@@ -16,17 +18,240 @@ Future<void> submit(NoctermTester tester, Core core, String text) async {
   await tester.pump();
 }
 
-Future<void> pumpTui(NoctermTester tester, Core core) =>
-    tester.pumpComponent(DenTui(messages: core.messages, send: core.send, info: core.info));
+KeyboardEvent ctrl(LogicalKey key) => KeyboardEvent(logicalKey: key, modifiers: const ModifierKeys(ctrl: true));
+
+Future<void> pumpTui(NoctermTester tester, Core core, {PromptHistory? history}) =>
+    tester.pumpComponent(DenTui(messages: core.messages, send: core.send, info: core.info, history: history));
+
+/// The text of the input line (the line after the last `> ` prompt sign).
+String inputLine(NoctermTester tester) =>
+    tester.terminalState.getText().split('\n').lastWhere((l) => l.startsWith(RegExp('[>…] '))).substring(2).trim();
+
+/// A call to the `read` tool of [path], with id [id].
+Map<String, Object?> readCall(String id, String path) => {
+  'id': id,
+  'name': 'read',
+  'input': {'path': path},
+};
+
+Future<void> ctrlO(NoctermTester tester) =>
+    tester.sendKeyEvent(KeyboardEvent(logicalKey: LogicalKey.keyO, modifiers: const ModifierKeys(ctrl: true)));
+
+const reply =
+    '## Plan\n\nThis is **bold** and *italic*. See [docs](https://example.com).\n\n- first\n- second\n\n```dart\nprint(42);\n```\n';
 
 void main() {
-  test('the status line shows the meter before the first turn', () async {
-    final core = await Harness.create().core();
+  test('consecutive tool calls show as one closed group line', () async {
+    final h = Harness.create()
+      ..file('a.txt', 'alpha')
+      ..script([
+        {
+          'tool_calls': [readCall('c1', 'a.txt'), readCall('c2', 'a.txt')],
+        },
+        {
+          'tool_calls': [readCall('c3', 'a.txt')],
+        },
+        {'text': 'Done.'},
+      ]);
+    final core = await h.core();
 
-    await testNocterm('meter', (tester) async {
+    await testNocterm('group', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'read them');
+
+      expect(tester.terminalState, containsText('Ran 3 tools'));
+      expect(tester.terminalState, isNot(containsText('read {"path"')));
+      expect(tester.terminalState, isNot(containsText('alpha')));
+      expect(tester.terminalState, containsText('Done.'));
+    });
+  });
+  test('the input sits between two rules, above a 2-line footer', () async {
+    final h = Harness.create();
+    Directory('${h.workDir}/.git').createSync();
+    h.file('.git/HEAD', 'ref: refs/heads/main\n');
+    final core = await h.core();
+
+    await testNocterm('look', (tester) async {
       await pumpTui(tester, core);
 
-      expect(tester.terminalState, containsText('0 / 200000 tokens'));
+      final lines = tester.terminalState.getText().split('\n');
+      final input = lines.lastIndexWhere((l) => l.startsWith(RegExp('[>…] ')));
+      expect(lines[input - 1].trim(), matches(RegExp(r'^─+$')));
+      expect(lines[input + 1].trim(), matches(RegExp(r'^─+$')));
+      expect(lines[input + 2], startsWith('${core.info['cwd']} (main)'));
+      expect(lines[input + 3], startsWith('0 / 200000 tokens'));
+      expect(lines[input + 3].trimRight(), endsWith('(echo) • medium'));
+    });
+  });
+  test('the footer shows no branch outside git, and the model when one is set', () async {
+    final h = Harness.create();
+    final core = await Core.start(
+      CoreOptions(dataDir: h.dataDir, cwd: h.workDir, provider: 'echo', model: 'echo-1', env: h.env),
+    );
+    addTearDown(core.close);
+
+    await testNocterm('no git', (tester) async {
+      await pumpTui(tester, core);
+
+      final screen = tester.terminalState.getText();
+      expect(screen, isNot(contains('(main)')));
+      expect(tester.terminalState.findText('${core.info['cwd']}').single, isNotNull);
+      expect(screen, contains('(echo) echo-1'));
+    });
+  });
+  test('a Windows cwd shows as it is in the footer', () async {
+    final core = await Harness.create().core();
+    final info = {...core.info, 'cwd': r'C:\Users\me\den', 'branch': 'main'};
+
+    await testNocterm('windows', (tester) async {
+      await tester.pumpComponent(DenTui(messages: core.messages, send: core.send, info: info));
+
+      expect(tester.terminalState, containsText(r'C:\Users\me\den (main)'));
+    });
+  });
+  test('a new session message updates the footer', () async {
+    final core = await Harness.create().core();
+    final messages = StreamController<Map<String, Object?>>.broadcast();
+
+    await testNocterm('footer', (tester) async {
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: core.send, info: core.info));
+      messages.add({...core.info, 'cwd': '/new/place', 'branch': 'feature', 'model': 'other-model'});
+      await Future<void>.delayed(Duration.zero);
+      await tester.pump();
+
+      expect(tester.terminalState, containsText('/new/place (feature)'));
+      expect(tester.terminalState, containsText('other-model'));
+    });
+  });
+  test('/name shows the session name in the footer', () async {
+    final core = await Harness.create().core();
+
+    await testNocterm('name', (tester) async {
+      await pumpTui(tester, core);
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      await tester.enterText('/name fix the footer');
+      await tester.sendEnter();
+      await done;
+      await tester.pump();
+
+      expect(tester.terminalState, containsText('${core.info['cwd']} • fix the footer'));
+    });
+  });
+  test('a resumed named session shows its name in the footer', () async {
+    final h = Harness.create();
+    final first = await h.core();
+    final done = first.messages.firstWhere((m) => m['type'] == 'command_end');
+    first.send({'type': 'command', 'name': 'name', 'args': 'old work'});
+    await done;
+    final core = await h.core(resume: first.log.sessionId);
+
+    await testNocterm('resume name', (tester) async {
+      await pumpTui(tester, core);
+
+      expect(tester.terminalState, containsText('• old work'));
+    });
+  });
+  test('Shift+Tab cycles the thinking level and the footer shows it', () async {
+    final h = Harness.create();
+    final core = await h.core();
+
+    await testNocterm('level', (tester) async {
+      await pumpTui(tester, core);
+      String footer() => tester.terminalState.getText().split('\n').last.trimRight();
+      Future<void> shiftTab() async {
+        final told = core.messages.firstWhere((m) => m['type'] == 'model');
+        await tester.sendKeyEvent(
+          KeyboardEvent(logicalKey: LogicalKey.tab, modifiers: const ModifierKeys(shift: true)),
+        );
+        await told;
+        await tester.pump();
+      }
+
+      expect(footer(), endsWith('(echo) • medium'));
+      await shiftTab();
+      expect(footer(), endsWith('(echo) • high'));
+      await shiftTab();
+      await shiftTab();
+      expect(footer(), endsWith('(echo) • off'));
+      expect(core.info['level'], 'off');
+    });
+  });
+  test('Shift+Tab cycles the levels of the session message', () async {
+    final core = await Harness.create().core();
+    expect(core.info['levels'], ['off', 'minimal', 'low', 'medium', 'high', 'xhigh']);
+    final sent = <Map<String, Object?>>[];
+    final info = {
+      ...core.info,
+      'levels': ['medium', 'deep'],
+    };
+
+    await testNocterm('levels', (tester) async {
+      await tester.pumpComponent(DenTui(messages: core.messages, send: sent.add, info: info));
+      await tester.sendKeyEvent(KeyboardEvent(logicalKey: LogicalKey.tab, modifiers: const ModifierKeys(shift: true)));
+
+      expect(sent, [
+        {'type': 'level', 'level': 'deep'},
+      ]);
+    });
+  });
+  test('extension status items show in the footer', () async {
+    final h = Harness.create();
+    final ext = h.extension('memo', 'den.on("session_start", function() den.ui.status("memo", "3 memories") end)');
+    final core = await h.core(extensions: [ext]);
+
+    await testNocterm('status', (tester) async {
+      await pumpTui(tester, core);
+
+      final footer = tester.terminalState.getText().split('\n').last;
+      expect(footer, contains('memo: 3 memories'));
+    });
+  });
+  test('each status position renders in its place; an item without a position stays left', () async {
+    final h = Harness.create();
+    final ext = h.extension('look', '''
+      den.on("session_start", function()
+        den.ui.status("memo", "3 memories")
+        den.ui.status("usage", "5h 45%", { position = "right" })
+        den.ui.status("ready", "● READY", { position = "bar" })
+      end)
+    ''');
+    final core = await h.core(extensions: [ext]);
+
+    await testNocterm('positions', (tester) async {
+      await pumpTui(tester, core);
+
+      final lines = tester.terminalState.getText().split('\n');
+      final input = lines.indexWhere((l) => l.contains('prompt, or /command'));
+      expect(lines[input - 2].trim(), '● READY');
+      expect(lines.last, startsWith('0 / 200000 tokens · memo: 3 memories'));
+      expect(lines.last.trimRight(), endsWith('5h 45% • (echo) • medium'));
+    });
+  });
+  test('a status item moves when its position changes and leaves when removed', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Hi.'},
+      ]);
+    final ext = h.extension('look', '''
+      den.on("session_start", function() den.ui.status("usage", "5h 45%", { position = "bar" }) end)
+      den.on("before_turn", function()
+        den.ui.status("usage", "5h 46%", { position = "right" })
+        den.ui.status("gone", "x", { position = "bar" })
+        den.ui.status("gone", nil)
+      end)
+    ''');
+    final core = await h.core(extensions: [ext]);
+
+    await testNocterm('move', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'hello');
+
+      final lines = tester.terminalState.getText().split('\n');
+      final input = lines.lastIndexWhere((l) => l.startsWith(RegExp('[>…] ')));
+      expect(lines[input - 1].trim(), matches(RegExp(r'^─+$')));
+      expect(lines[input - 2], isNot(contains('5h')));
+      expect(lines.last.trimRight(), endsWith('5h 46% • (echo) • medium'));
+      expect(tester.terminalState.getText(), isNot(contains('gone')));
     });
   });
   test('partial output of a running tool shows inside its block', () async {
@@ -91,40 +316,207 @@ void main() {
       expect(tester.terminalState, containsText('Hello from echo.'));
     });
   });
-  test('a tool call and its result show as one block; a long result is cut until ctrl+o', () async {
+  test('a failed call shows its line and first error line in a closed group', () async {
     final h = Harness.create()
-      ..file('long.txt', [for (var i = 1; i <= 10; i++) 'row $i'].join('\n'))
+      ..file('a.txt', 'alpha')
       ..script([
         {
-          'text': 'Reading.',
           'tool_calls': [
-            {
-              'id': 'c1',
-              'name': 'read',
-              'input': {'path': 'long.txt'},
-            },
+            readCall('c1', 'a.txt'),
+            {'id': 'c2', 'name': 'nope', 'input': <String, Object?>{}},
           ],
         },
         {'text': 'Done.'},
       ]);
     final core = await h.core();
 
-    await testNocterm('tool block', (tester) async {
+    await testNocterm('failed call', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'read them');
+
+      expect(tester.terminalState, containsText('Ran 2 tools'));
+      final call = tester.terminalState.findText('nope {}').single;
+      expect(tester.terminalState.findText('unknown tool "nope"').single.y, call.y + 1);
+      expect(tester.terminalState, isNot(containsText('read {"path"')));
+    });
+  });
+  test('a click on the group line opens its calls; a click on a call line opens its output', () async {
+    final h = Harness.create()
+      ..file('a.txt', 'alpha')
+      ..script([
+        {
+          'tool_calls': [readCall('c1', 'a.txt'), readCall('c2', 'a.txt')],
+        },
+        {'text': 'Done.'},
+      ]);
+    final core = await h.core();
+
+    await testNocterm('click', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'read them');
+
+      final group = tester.terminalState.findText('Ran 2 tools').single;
+      await tester.tap(group.x, group.y);
+      expect(tester.terminalState.findText('read {"path":"a.txt"}'), hasLength(2));
+      expect(tester.terminalState, isNot(containsText('alpha')));
+
+      final call = tester.terminalState.findText('read {"path"').first;
+      await tester.tap(call.x, call.y);
+      expect(tester.terminalState.findText('alpha'), hasLength(1));
+      await tester.tap(call.x, call.y);
+      expect(tester.terminalState, isNot(containsText('alpha')));
+
+      await tester.tap(group.x, group.y);
+      expect(tester.terminalState, isNot(containsText('read {"path"')));
+    });
+  });
+  test('text between tool calls starts a new group', () async {
+    final h = Harness.create()
+      ..file('a.txt', 'alpha')
+      ..script([
+        {
+          'tool_calls': [readCall('c1', 'a.txt'), readCall('c2', 'a.txt')],
+        },
+        {
+          'text': 'Now the third.',
+          'tool_calls': [readCall('c3', 'a.txt')],
+        },
+        {'text': 'Done.'},
+      ]);
+    final core = await h.core();
+
+    await testNocterm('two groups', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'read them');
+
+      final first = tester.terminalState.findText('Ran 2 tools').single;
+      final text = tester.terminalState.findText('Now the third.').single;
+      final second = tester.terminalState.findText('Ran 1 tool').single;
+      expect(first.y, lessThan(text.y));
+      expect(text.y, lessThan(second.y));
+    });
+  });
+  test('ctrl+o opens every group and the full output of every call; again closes them', () async {
+    final h = Harness.create()
+      ..file('long.txt', [for (var i = 1; i <= 5; i++) 'row $i'].join('\n'))
+      ..script([
+        {
+          'tool_calls': [readCall('c1', 'long.txt')],
+        },
+        {
+          'text': 'Reading.',
+          'tool_calls': [readCall('c2', 'long.txt')],
+        },
+        {'text': 'Done.'},
+      ]);
+    final core = await h.core();
+
+    await testNocterm('ctrl+o', (tester) async {
       await pumpTui(tester, core);
       await submit(tester, core, 'read it');
+      expect(tester.terminalState, isNot(containsText('row 1')));
 
-      final screen = tester.terminalState.getText();
-      expect(screen, contains('read {"path":"long.txt"}'));
-      expect(screen, contains('row 1'));
-      expect(screen, isNot(contains('row 10')));
-      expect(screen, contains('more lines'));
-      // The result sits right under its call.
-      final call = tester.terminalState.findText('read {"path"').single;
+      await ctrlO(tester);
+      expect(tester.terminalState.findText('read {"path":"long.txt"}'), hasLength(2));
+      expect(tester.terminalState.findText('row 5'), hasLength(2));
+      // The output sits right under its call.
+      final call = tester.terminalState.findText('read {"path"').first;
       expect(tester.terminalState.findText('row 1').first.y, call.y + 1);
 
-      await tester.sendKeyEvent(KeyboardEvent(logicalKey: LogicalKey.keyO, modifiers: const ModifierKeys(ctrl: true)));
-      expect(tester.terminalState, containsText('row 10'));
+      await ctrlO(tester);
+      expect(tester.terminalState, isNot(containsText('read {"path"')));
+      expect(tester.terminalState, isNot(containsText('row 1')));
       expect(tester.terminalState, containsText('Done.'));
+    });
+  });
+  test('ctrl+j and shift+enter add a new line; the input grows and the prompt keeps the lines', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Got it.'},
+      ]);
+    final core = await h.core();
+    final sent = <Map<String, Object?>>[];
+
+    await testNocterm('multi-line', (tester) async {
+      await tester.pumpComponent(
+        DenTui(
+          messages: core.messages,
+          send: (m) {
+            sent.add(m);
+            core.send(m);
+          },
+          info: core.info,
+        ),
+      );
+      await tester.enterText('line one');
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyJ));
+      await tester.enterText('line two');
+      await tester.sendKeyEvent(
+        KeyboardEvent(logicalKey: LogicalKey.enter, modifiers: const ModifierKeys(shift: true)),
+      );
+      await tester.enterText('line three');
+
+      final one = tester.terminalState.findText('line one').single;
+      expect(tester.terminalState.findText('line two').single.y, one.y + 1);
+
+      await submit(tester, core, '');
+      expect(sent.single, {'type': 'prompt', 'text': 'line one\nline two\nline three'});
+    });
+  });
+  test('ctrl+c clears the input; a second ctrl+c in a row exits', () async {
+    final core = await Harness.create().core();
+    var quits = 0;
+
+    await testNocterm('ctrl+c', (tester) async {
+      await tester.pumpComponent(
+        DenTui(messages: core.messages, send: core.send, info: core.info, onQuit: () => quits++),
+      );
+      await tester.enterText('draft');
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyC));
+
+      expect(tester.terminalState, isNot(containsText('draft')));
+      expect(quits, 0);
+
+      await tester.enterText('x');
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyC));
+      expect(quits, 0, reason: 'a key between the two ctrl+c starts again');
+
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyC));
+      expect(quits, 1);
+    });
+  });
+  test('ctrl+d exits only when the input is empty', () async {
+    final core = await Harness.create().core();
+    var quits = 0;
+
+    await testNocterm('ctrl+d', (tester) async {
+      await tester.pumpComponent(
+        DenTui(messages: core.messages, send: core.send, info: core.info, onQuit: () => quits++),
+      );
+      await tester.enterText('draft');
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyD));
+      expect(quits, 0);
+
+      for (var i = 0; i < 5; i++) {
+        await tester.sendBackspace();
+      }
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyD));
+      expect(quits, 1);
+    });
+  });
+  test('the placeholder shows the idle text after turn_end (#23)', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Hello from echo.'},
+      ]);
+    final core = await h.core();
+
+    await testNocterm('placeholder', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'hi there');
+
+      expect(tester.terminalState, isNot(containsText('working')));
+      expect(tester.terminalState, containsText('prompt, or /command'));
     });
   });
   test('thinking text shows dimmed in its own block, cut until ctrl+o', () async {
@@ -148,6 +540,558 @@ void main() {
 
       await tester.sendKeyEvent(KeyboardEvent(logicalKey: LogicalKey.keyO, modifiers: const ModifierKeys(ctrl: true)));
       expect(tester.terminalState, containsText('idea 10'));
+    });
+  });
+  test('a reply renders as markdown; thinking and tool output stay plain', () async {
+    final h = Harness.create()
+      ..file('notes.md', '# raw heading\n- raw item')
+      ..script([
+        {
+          'tool_calls': [
+            {
+              'id': 'c1',
+              'name': 'read',
+              'input': {'path': 'notes.md'},
+            },
+          ],
+        },
+        {'text': reply},
+      ]);
+    final core = await h.core();
+    final messages = StreamController<Map<String, Object?>>.broadcast();
+
+    await testNocterm('markdown', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'read it');
+      await ctrlO(tester);
+
+      final screen = tester.terminalState.getText();
+      final heading = tester.terminalState.findText('Plan').single;
+      expect(tester.terminalState.getCellAt(heading.x, heading.y)!.style.fontWeight, FontWeight.bold);
+      // Nocterm keeps the `##` of a heading and styles the line.
+      final rawHeading = tester.terminalState.findText('# raw heading').single;
+      expect(tester.terminalState.getCellAt(rawHeading.x + 2, rawHeading.y)!.style.fontWeight, isNot(FontWeight.bold));
+      final code = tester.terminalState.findText('print(42)').single;
+      expect(tester.terminalState.getCellAt(code.x, code.y)!.style.backgroundColor, isNotNull);
+      expect(screen, contains('• first'));
+      expect(screen, isNot(contains('- first')));
+      expect(screen, contains('print(42)'));
+      expect(screen, isNot(contains('```')));
+      expect(screen, isNot(contains('**')));
+      // The tool output keeps its markdown signs.
+      expect(screen, contains('- raw item'));
+    });
+
+    await testNocterm('plain thinking', (tester) async {
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: core.send, info: core.info));
+      messages.add({'type': 'thinking_delta', 'text': '## not a heading\n- not a list'});
+      await Future<void>.delayed(Duration.zero);
+      await tester.pump();
+
+      expect(tester.terminalState, containsText('## not a heading'));
+      expect(tester.terminalState, containsText('- not a list'));
+    });
+  });
+  test('a reply that streams in parts renders the same as one that arrives whole', () async {
+    final core = await Harness.create().core();
+
+    Future<String> render(List<String> parts) async {
+      final messages = StreamController<Map<String, Object?>>.broadcast();
+      late String screen;
+      await testNocterm('stream', (tester) async {
+        await tester.pumpComponent(DenTui(messages: messages.stream, send: core.send, info: core.info));
+        for (final part in parts) {
+          messages.add({'type': 'text_delta', 'text': part});
+          await Future<void>.delayed(Duration.zero);
+          await tester.pump();
+        }
+        screen = tester.terminalState.getStyledText().join('\n');
+      });
+      return screen;
+    }
+
+    final whole = await render([reply]);
+    // Cut inside the bold markers, the list and the code fence.
+    final parts = [for (var i = 0; i < reply.length; i += 7) reply.substring(i, (i + 7).clamp(0, reply.length))];
+    expect(await render(parts), whole);
+    expect(whole, contains('print(42)'));
+  });
+  test('/new clears the transcript and shows the new session header', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Old reply.'},
+      ]);
+    final core = await h.core();
+    final oldId = core.log.sessionId;
+
+    await testNocterm('new session', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'old prompt');
+      final session = core.messages.firstWhere((m) => m['type'] == 'session');
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      await tester.enterText('/new');
+      await tester.sendEnter();
+      final newId = (await session)['id'];
+      await done;
+      await tester.pump();
+
+      final screen = tester.terminalState.getText();
+      expect(screen, contains('session $newId'));
+      expect(screen, isNot(contains('session $oldId')));
+      expect(screen, isNot(contains('Old reply.')));
+      expect(screen, isNot(contains('old prompt')));
+    });
+  });
+  test('/new clears the session name in the footer', () async {
+    final core = await Harness.create().core();
+
+    await testNocterm('new name', (tester) async {
+      await pumpTui(tester, core);
+      final named = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      await tester.enterText('/name old work');
+      await tester.sendEnter();
+      await named;
+      await tester.pump();
+      expect(tester.terminalState, containsText('• old work'));
+
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      await tester.enterText('/new');
+      await tester.sendEnter();
+      await done;
+      await tester.pump();
+
+      expect(tester.terminalState, isNot(containsText('old work')));
+    });
+  });
+  test('/new drops the old tool groups and closes the new ones', () async {
+    final h = Harness.create()
+      ..file('a.txt', 'alpha')
+      ..script([
+        {
+          'tool_calls': [readCall('c1', 'a.txt'), readCall('c2', 'a.txt')],
+        },
+        {'text': 'Done.'},
+      ]);
+    final core = await h.core();
+
+    await testNocterm('new groups', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'old prompt');
+      await ctrlO(tester);
+      expect(tester.terminalState, containsText('alpha'));
+
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      await tester.enterText('/new');
+      await tester.sendEnter();
+      await done;
+      await tester.pump();
+      // The echo script starts again in the new session.
+      await submit(tester, core, 'new prompt');
+
+      expect(tester.terminalState.findText('Ran 2 tools'), hasLength(1));
+      expect(tester.terminalState, isNot(containsText('alpha')));
+      expect(tester.terminalState, isNot(containsText('old prompt')));
+    });
+  });
+  group('/resume', () {
+    /// Two old sessions in the work dir: "fix the footer" (thinking, text and
+    /// a tool group) and, newer, one named "named work". Returns the core of
+    /// a third, new session.
+    Future<Core> twoOldSessions(Harness h) async {
+      h
+        ..file('a.txt', 'alpha')
+        ..script([
+          {
+            'thinking': 'Let me look.',
+            'text': 'Reading.',
+            'tool_calls': [readCall('c1', 'a.txt'), readCall('c2', 'a.txt')],
+          },
+          {'text': 'Old answer.'},
+          {'text': 'New answer.'},
+        ]);
+      final first = await h.core();
+      final done = first.messages.firstWhere((m) => m['type'] == 'turn_end');
+      first.send({'type': 'prompt', 'text': 'fix the footer'});
+      await done;
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      final second = await h.core();
+      final named = second.messages.firstWhere((m) => m['type'] == 'command_end');
+      second.send({'type': 'command', 'name': 'name', 'args': 'named work'});
+      await named;
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      return h.core();
+    }
+
+    Future<void> openPicker(NoctermTester tester, Core core) async {
+      final listed = core.messages.firstWhere((m) => m['type'] == 'sessions');
+      await tester.enterText('/resume');
+      await tester.sendEnter();
+      await listed;
+      await tester.pump();
+    }
+
+    test('lists the sessions newest first; typing filters; esc closes', () async {
+      final core = await twoOldSessions(Harness.create());
+
+      await testNocterm('picker', (tester) async {
+        await pumpTui(tester, core);
+        await openPicker(tester, core);
+
+        final screen = tester.terminalState.getText();
+        expect(screen, contains('› named work'));
+        expect(screen.indexOf('named work'), lessThan(screen.indexOf('fix the footer')));
+
+        await tester.enterText('FOOT');
+        expect(tester.terminalState, containsText('› fix the footer'));
+        expect(tester.terminalState, isNot(containsText('named work')));
+
+        await tester.sendEscape();
+        expect(tester.terminalState, isNot(containsText('fix the footer')));
+        expect(tester.terminalState, containsText('prompt, or /command'));
+      });
+    });
+
+    test('enter replays the session: text, thinking and tool groups; the next prompt appends to it', () async {
+      final h = Harness.create();
+      final core = await twoOldSessions(h);
+      final logs = Directory('${h.dataDir}/sessions').listSync().whereType<File>().toList()
+        ..sort((a, b) => a.path.compareTo(b.path));
+      final oldLog = logs.first;
+
+      await testNocterm('replay', (tester) async {
+        await pumpTui(tester, core);
+        await openPicker(tester, core);
+        await tester.sendArrowDown();
+        final session = core.messages.firstWhere((m) => m['type'] == 'session');
+        await tester.sendEnter();
+        await session;
+        await tester.pump();
+
+        final screen = tester.terminalState.getText();
+        expect(screen, contains('> fix the footer'));
+        expect(screen, contains('✻ thinking'));
+        expect(screen, contains('Let me look.'));
+        expect(screen, contains('Reading.'));
+        expect(screen, contains('Ran 2 tools'));
+        expect(screen, contains('Old answer.'));
+        await ctrlO(tester);
+        expect(tester.terminalState, containsText('alpha'));
+
+        await submit(tester, core, 'go on');
+        expect(tester.terminalState, containsText('New answer.'));
+        expect(oldLog.readAsStringSync(), contains('"text":"go on"'));
+      });
+    });
+  });
+
+  test('/model lists the models of every provider; typing filters; enter switches and the footer shows it', () async {
+    final h = Harness.create();
+    final ext = h.extension('two', r'''
+      den.provider({ name = "alpha", context_window = 1000, stream = function() end,
+        models = function() return { { id = "a-fast", name = "Fast" }, { id = "a-deep", context_window = 2000 } } end })
+      den.provider({ name = "beta", context_window = 1000, stream = function() end,
+        models = function() return { { id = "b-small", context_window = 500 } } end })
+    ''');
+    final core = await h.core(extensions: [ext]);
+
+    await testNocterm('model', (tester) async {
+      await pumpTui(tester, core);
+      final listed = core.messages.firstWhere((m) => m['type'] == 'models');
+      await tester.enterText('/model');
+      await tester.sendEnter();
+      await listed;
+      await tester.pump();
+
+      expect(tester.terminalState, containsText('alpha/a-fast'));
+      expect(tester.terminalState, containsText('Fast'));
+      expect(tester.terminalState, containsText('alpha/a-deep'));
+      expect(tester.terminalState, containsText('beta/b-small'));
+
+      await tester.enterText('beta');
+      expect(tester.terminalState, containsText('› beta/b-small'));
+      expect(tester.terminalState, isNot(containsText('alpha/a-fast')));
+
+      final told = core.messages.firstWhere((m) => m['type'] == 'meter');
+      await tester.sendEnter();
+      await told;
+      await tester.pump();
+
+      final lines = tester.terminalState.getText().split('\n');
+      expect(lines.last.trimRight(), endsWith('(beta) b-small • medium'));
+      expect(lines.last, startsWith('0 / 500 tokens'));
+      expect(tester.terminalState, containsText('prompt, or /command'));
+      expect(core.info['provider'], 'beta');
+    });
+  });
+
+  group('prompt history', () {
+    test('up shows earlier prompts, down goes back to later ones and the draft', () async {
+      final h = Harness.create()
+        ..script([
+          {'text': 'One.'},
+          {'text': 'Two.'},
+        ]);
+      final core = await h.core();
+
+      await testNocterm('history', (tester) async {
+        await pumpTui(tester, core);
+        await submit(tester, core, 'first prompt');
+        await submit(tester, core, 'second prompt');
+        await tester.enterText('draft');
+
+        await tester.sendArrowUp();
+        expect(inputLine(tester), 'second prompt');
+        await tester.sendArrowUp();
+        expect(inputLine(tester), 'first prompt');
+        await tester.sendArrowUp();
+        expect(inputLine(tester), 'first prompt', reason: 'the oldest prompt stays');
+        await tester.sendArrowDown();
+        expect(inputLine(tester), 'second prompt');
+        await tester.sendArrowDown();
+        expect(inputLine(tester), 'draft');
+      });
+    });
+    test('up on a lower line of the input moves the cursor; up on the top line shows the earlier prompt', () async {
+      final h = Harness.create()
+        ..script([
+          {'text': 'One.'},
+        ]);
+      final core = await h.core();
+      final sent = <Map<String, Object?>>[];
+
+      await testNocterm('history lines', (tester) async {
+        await tester.pumpComponent(
+          DenTui(
+            messages: core.messages,
+            send: (m) {
+              sent.add(m);
+              core.send(m);
+            },
+            info: core.info,
+          ),
+        );
+        await submit(tester, core, 'old prompt');
+        await tester.enterText('top');
+        await tester.sendKeyEvent(ctrl(LogicalKey.keyJ));
+        await tester.enterText('middle');
+        await tester.sendKeyEvent(ctrl(LogicalKey.keyJ));
+        await tester.enterText('bottom');
+
+        await tester.sendArrowUp();
+        await tester.sendArrowUp();
+        expect(tester.terminalState, containsText('middle'), reason: 'up moved the cursor, not the history');
+        await tester.enterText('X');
+        await tester.sendArrowDown();
+        await tester.sendArrowDown();
+        expect(tester.terminalState, containsText('bottom'), reason: 'down moved the cursor, not the history');
+        await tester.sendArrowUp();
+        await tester.sendArrowUp();
+        await tester.sendArrowUp();
+        expect(tester.terminalState, containsText('old prompt'));
+        expect(tester.terminalState, isNot(containsText('middle')));
+        await tester.sendArrowDown();
+        await submit(tester, core, '');
+        expect(sent.last, {'type': 'prompt', 'text': 'topX\nmiddle\nbottom'});
+      });
+    });
+    test('the history survives a restart in the same directory and is separate per directory', () async {
+      final h = Harness.create()
+        ..script([
+          {'text': 'One.'},
+        ]);
+      final other = Directory('${h.root.path}/other')..createSync();
+      final core = await h.core();
+
+      await testNocterm('before restart', (tester) async {
+        await pumpTui(tester, core, history: PromptHistory.open(h.dataDir, h.workDir));
+        await submit(tester, core, 'remember me');
+      });
+      await testNocterm('after restart', (tester) async {
+        await pumpTui(tester, await h.core(), history: PromptHistory.open(h.dataDir, h.workDir));
+        await tester.sendArrowUp();
+        expect(inputLine(tester), 'remember me');
+      });
+      await testNocterm('other directory', (tester) async {
+        await pumpTui(tester, await h.core(cwd: other.path), history: PromptHistory.open(h.dataDir, other.path));
+        await tester.sendArrowUp();
+        expect(inputLine(tester), isNot('remember me'));
+      });
+    });
+  });
+
+  group('Tab completion', () {
+    /// Types [text] after the input, presses Tab and waits for the command list.
+    Future<void> tab(NoctermTester tester, Core core, String text) async {
+      final listed = core.messages.firstWhere((m) => m['type'] == 'commands');
+      await tester.enterText(text);
+      await tester.sendKeyEvent(KeyboardEvent(logicalKey: LogicalKey.tab));
+      await listed;
+      await tester.pump();
+    }
+
+    test('one match completes the command name', () async {
+      final core = await Harness.create().core();
+
+      await testNocterm('one', (tester) async {
+        await pumpTui(tester, core);
+        await tab(tester, core, '/res');
+
+        expect(inputLine(tester), '/resume');
+        expect(core.info['level'], 'medium', reason: 'plain Tab is not Shift+Tab');
+      });
+    });
+
+    test('several matches show the list and complete their common part', () async {
+      final h = Harness.create();
+      final ext = h.extension('nav', '''
+        den.command("navigate", function() return "" end)
+        den.command("nap", function() return "" end)
+      ''');
+      final core = await h.core(extensions: [ext]);
+
+      await testNocterm('several', (tester) async {
+        await pumpTui(tester, core);
+        await tab(tester, core, '/n');
+
+        expect(tester.terminalState, containsText('/name  /nap  /navigate  /new'));
+        expect(inputLine(tester), '/n');
+
+        await tab(tester, core, 'a');
+        expect(inputLine(tester), '/na', reason: 'the common part of name, nap, navigate');
+
+        await tab(tester, core, 'v');
+        expect(inputLine(tester), '/navigate');
+      });
+    });
+
+    test('an extension command completes and runs', () async {
+      final h = Harness.create();
+      final ext = h.extension('hello', 'den.command("hello", function(args) return "hello " .. args end)');
+      final core = await h.core(extensions: [ext]);
+
+      await testNocterm('extension', (tester) async {
+        await pumpTui(tester, core);
+        await tab(tester, core, '/hel');
+        expect(inputLine(tester), '/hello');
+
+        final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+        await tester.enterText('you');
+        await tester.sendEnter();
+        await done;
+        await tester.pump();
+        expect(tester.terminalState, containsText('hello you'));
+      });
+    });
+
+    test('Tab after a space or outside a /command leaves the input alone', () async {
+      final core = await Harness.create().core();
+
+      await testNocterm('none', (tester) async {
+        await pumpTui(tester, core);
+        await tester.enterText('/name fo');
+        await tester.sendKeyEvent(KeyboardEvent(logicalKey: LogicalKey.tab));
+        await tester.pump();
+        expect(inputLine(tester), '/name fo');
+      });
+    });
+  });
+  group('look', () {
+    const styled = '''
+      den.on("session_start", function()
+        den.ui.style({
+          prompt = { background = "#2a2f3a" },
+          code = { border = "rounded", color = "#626875", label = true },
+          bar = { color = "#8bd598", background = "#101010" },
+          reply = { time = true },
+        })
+        den.ui.status("ready", "● READY", { position = "bar" })
+      end)
+    ''';
+    final stamp = RegExp(r'\d\d:\d\d · \d+\.\ds');
+
+    test('den.ui.style tints prompt bands, frames code with a label, colors the bar, stamps replies', () async {
+      final h = Harness.create()
+        ..script([
+          {'text': reply},
+        ]);
+      final core = await h.core(extensions: [h.extension('look', styled)]);
+
+      await testNocterm('styled', (tester) async {
+        await pumpTui(tester, core);
+        await submit(tester, core, 'show code');
+
+        final state = tester.terminalState;
+        final band = state.findText('> show code').single;
+        expect(state.getCellAt(band.x, band.y)!.style.backgroundColor, const Color(0x2a2f3a));
+        // The band fills the whole line.
+        expect(state.getCellAt(79, band.y)!.style.backgroundColor, const Color(0x2a2f3a));
+        final label = state.findText(' dart ').single;
+        expect(state.getTextAt(label.x - 1, label.y, length: 1), '─');
+        expect(state.getCellAt(label.x - 1, label.y)!.style.color, const Color(0x626875));
+        expect(state.getText(), contains('╭'));
+        final code = state.findText('print(42)').single;
+        expect(state.getText().split('\n')[code.y].trimLeft(), startsWith('│'));
+        expect(state.getText(), contains('• first'));
+        final ready = state.findText('● READY').single;
+        expect(state.getCellAt(ready.x, ready.y)!.style.color, const Color(0x8bd598));
+        expect(state.getCellAt(ready.x, ready.y)!.style.backgroundColor, const Color(0x101010));
+        expect(state.getText(), matches(stamp));
+      });
+    });
+
+    test('without a style the bands, code blocks and bar stay plain', () async {
+      final h = Harness.create()
+        ..script([
+          {'text': reply},
+        ]);
+      final ext = h.extension(
+        'bar',
+        'den.on("session_start", function() den.ui.status("ready", "● READY", { position = "bar" }) end)',
+      );
+      final core = await h.core(extensions: [ext]);
+
+      await testNocterm('plain', (tester) async {
+        await pumpTui(tester, core);
+        await submit(tester, core, 'show code');
+
+        final state = tester.terminalState;
+        final band = state.findText('> show code').single;
+        expect(state.getCellAt(79, band.y)!.style.backgroundColor, isNull);
+        expect(state.getText(), isNot(contains('╭')));
+        expect(state.getText(), isNot(contains(' dart ')));
+        final ready = state.findText('● READY').single;
+        expect(state.getCellAt(ready.x, ready.y)!.style.color, Colors.grey);
+        expect(state.getText(), isNot(matches(stamp)));
+      });
+    });
+
+    test('den-look rebuilds the pi look; the bar follows the state, model and level', () async {
+      final h = Harness.create()
+        ..script([
+          {'text': reply},
+        ]);
+      final core = await h.core(disabled: const {});
+
+      await testNocterm('den-look', (tester) async {
+        await pumpTui(tester, core);
+        expect(tester.terminalState, containsText('● READY › echo · medium'));
+
+        await submit(tester, core, 'show code');
+        final state = tester.terminalState;
+        expect(state.getText(), contains('╭'));
+        expect(state.findText(' dart '), hasLength(1));
+        expect(state.getText(), matches(stamp));
+        final band = state.findText('> show code').single;
+        expect(state.getCellAt(79, band.y)!.style.backgroundColor, isNotNull);
+
+        final high = core.messages.firstWhere((m) => m['type'] == 'status' && '${m['text']}'.endsWith('high'));
+        await tester.sendKeyEvent(
+          KeyboardEvent(logicalKey: LogicalKey.tab, modifiers: const ModifierKeys(shift: true)),
+        );
+        await high;
+        await tester.pump();
+        expect(tester.terminalState, containsText('● READY › echo · high'));
+      });
     });
   });
 }

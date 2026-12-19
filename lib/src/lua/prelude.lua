@@ -26,6 +26,10 @@ local function is_array(t)
   return count == n
 end
 
+-- Decoded values carry a hidden metatable: arrays share `array_mt` (so an
+-- empty array stays an array), objects get `{ order = {keys...} }`.
+local array_mt = {}
+
 local encode_value
 encode_value = function(v, out)
   local kind = type(v)
@@ -39,7 +43,8 @@ encode_value = function(v, out)
   elseif kind == "string" then
     out[#out + 1] = encode_string(v)
   elseif kind == "table" then
-    if is_array(v) then
+    local mt = getmetatable(v)
+    if mt == array_mt or (mt == nil and is_array(v)) then
       out[#out + 1] = "["
       for i = 1, #v do
         if i > 1 then out[#out + 1] = "," end
@@ -49,14 +54,33 @@ encode_value = function(v, out)
     else
       out[#out + 1] = "{"
       local first = true
-      for k, item in pairs(v) do
-        if type(k) ~= "string" then error("json: object keys must be strings") end
+      local function put(k, item)
         if not first then out[#out + 1] = "," end
         first = false
         out[#out + 1] = encode_string(k)
         out[#out + 1] = ":"
         encode_value(item, out)
       end
+      local order = mt and mt.order
+      local seen = {}
+      if order then
+        for _, k in ipairs(order) do
+          local item = rawget(v, k)
+          if item == nil and mt.nulls[k] then item = json.null end
+          if item ~= nil then
+            seen[k] = true
+            put(k, item)
+          end
+        end
+      end
+      -- Keys without a recorded place (built in Lua) follow, sorted: stable bytes.
+      local extra = {}
+      for k in pairs(v) do
+        if type(k) ~= "string" then error("json: object keys must be strings") end
+        if not seen[k] then extra[#extra + 1] = k end
+      end
+      table.sort(extra)
+      for _, k in ipairs(extra) do put(k, v[k]) end
       out[#out + 1] = "}"
     end
   else
@@ -114,7 +138,10 @@ decode_value = function(s, i)
   i = skip(s, i)
   local c = s:sub(i, i)
   if c == "{" then
-    local obj = {}
+    -- A null member reads as nil (as before) and is recorded in `nulls`, so
+    -- encode writes it back in place until Lua sets a value.
+    local obj, order, nulls, n = {}, {}, {}, 0
+    setmetatable(obj, { order = order, nulls = nulls })
     i = skip(s, i + 1)
     if s:sub(i, i) == "}" then return obj, i + 1 end
     while true do
@@ -123,7 +150,17 @@ decode_value = function(s, i)
       key, i = decode_string(s, i)
       i = skip(s, i)
       if s:sub(i, i) ~= ":" then decode_error(s, i, "expected ':'") end
-      obj[key], i = decode_value(s, i + 1)
+      if obj[key] == nil and not nulls[key] then
+        n = n + 1
+        order[n] = key
+      end
+      local value
+      value, i = decode_value(s, i + 1)
+      if value == json.null then
+        obj[key], nulls[key] = nil, true
+      else
+        obj[key], nulls[key] = value, nil
+      end
       i = skip(s, i)
       local sep = s:sub(i, i)
       if sep == "}" then return obj, i + 1 end
@@ -131,7 +168,7 @@ decode_value = function(s, i)
       i = skip(s, i + 1)
     end
   elseif c == "[" then
-    local arr, n = {}, 0
+    local arr, n = setmetatable({}, array_mt), 0
     i = skip(s, i + 1)
     if s:sub(i, i) == "]" then return arr, i + 1 end
     while true do
@@ -150,14 +187,16 @@ decode_value = function(s, i)
   elseif s:sub(i, i + 4) == "false" then
     return false, i + 5
   elseif s:sub(i, i + 3) == "null" then
-    return nil, i + 4
+    return json.null, i + 4
   end
   local num = s:match("^-?%d+%.?%d*[eE]?[-+]?%d*", i)
   if not num or num == "" then decode_error(s, i, "unexpected character") end
   return math.tointeger(tonumber(num)) or tonumber(num), i + #num
 end
 
---- Decodes a JSON text. JSON null becomes nil.
+--- Decodes a JSON text. A null object member reads as nil; a null array item is
+--- den.json.null. Objects and arrays
+--- remember key order and emptiness for a byte-exact encode.
 function json.decode(s)
   local value, i = decode_value(s, 1)
   if skip(s, i) <= #s then decode_error(s, i, "trailing data") end
@@ -178,6 +217,7 @@ end
 local function host(op, args)
   local reply = json.decode(coroutine.yield(json.encode({ op = op, args = args or {} })))
   if reply.error then error(reply.error, 3) end
+  if reply.value == json.null then return nil end
   return reply.value
 end
 
@@ -196,7 +236,9 @@ function den.tool(spec)
     parameters = spec.parameters, handler = handler(run) })
 end
 
---- Registers a provider: {name, context_window, stream = function(request, emit)}.
+--- Registers a provider: {name, context_window, stream = function(request, emit), models = function()}.
+--- `models` (optional) returns the models a user can pick: {{id, name, context_window}, ...}; name and
+--- context_window are optional. A provider without it shows once, with its default model.
 --- request = {system, messages, tools, purpose, model}; purpose is "turn", or "compact" for a summary
 --- request; model is the `--model` choice or nil.
 --- `emit` sends one event: {type = "text"|"thinking"|"tool_call"|"usage"|"stop", ...}. A usage event
@@ -207,10 +249,11 @@ function den.provider(spec)
     return stream(request, function(event) host("emit", event) end)
   end
   host("register", { kind = "provider", name = spec.name, context_window = spec.context_window,
-    handler = handler(run) })
+    handler = handler(run), models = spec.models and handler(spec.models) or nil })
 end
 
---- Registers an event handler for session_start, before_turn, tool_call, tool_result, compact or stop.
+--- Registers an event handler for session_start, before_turn, tool_call, tool_result, compact, stop or model.
+--- A model handler gets {provider, model, level} after a change of any of them (model nil: the default).
 --- A compact handler gets {summary, messages, from, to}; a string it returns replaces the summary.
 --- A tool_call handler gets {id, name, input}; returning {block = "reason"} stops the call: the tool does
 --- not run and the model gets an error result with the reason.
@@ -228,9 +271,21 @@ end
 
 den.ui = {}
 
---- Shows a status item in the client status line. A later call with the same
---- id replaces the item; text nil removes it. Needs no capability.
-function den.ui.status(id, text) host("ui.status", { id = id, text = text }) end
+--- Shows a status item. A later call with the same id replaces the item; text
+--- nil removes it. `opts.position`: "left" (default) or "right" in the footer,
+--- "bar" in the status bar above the input. Needs no capability.
+function den.ui.status(id, text, opts)
+  host("ui.status", { id = id, text = text, position = opts and opts.position })
+end
+
+--- Sets the look of the TUI. Each section of `style` replaces the same section of earlier calls:
+--- prompt = {background, color} (the band of each sent prompt), code = {border, color, label}
+--- (a frame around code blocks; border solid|rounded|double|bold|dashed|dotted; label shows the
+--- language), bar = {background, color} (the status bar), reply = {time, color} (time and duration
+--- under each reply). Colors are "#rrggbb". Needs no capability.
+function den.ui.style(style)
+  host("ui.style", { style = style })
+end
 
 --- Reads a whole file as text. Needs the `fs` capability.
 function den.fs.read(path) return host("fs.read", { path = path }) end
@@ -284,6 +339,9 @@ function den.cwd() return host("cwd") end
 --- Today's local date as YYYY-MM-DD.
 function den.date() return host("date") end
 
+--- Milliseconds since the Unix epoch.
+function den.now() return host("now") end
+
 --- Waits `ms` milliseconds; other tasks run meanwhile. Needs no capability.
 function den.sleep(ms) host("sleep", { ms = ms }) end
 
@@ -293,7 +351,48 @@ function den.env(name) return host("env", { name = name }) end
 --- Sends an HTTP request: {method = "GET", url, headers = {}, body, timeout = ms}.
 --- A table body is sent as JSON. Returns {status, body}; any status is a result.
 --- Raises on a network failure or the timeout (default 30000). Needs `http`.
-function den.http(request) return host("http", request) end
+den.http = setmetatable({}, { __call = function(_, request) return host("http", request) end })
+
+local Response = {}
+Response.__index = Response
+--- Next body chunk as a string (UTF-8, never split inside a character); nil at the end.
+--- Raises on a network error, the timeout or a cancel.
+function Response:read() return host("http.read", { id = self.id }) end
+--- Aborts the request and closes the socket. Safe to call twice.
+function Response:close() host("http.close", { id = self.id }) end
+
+--- Opens a streaming request: {method = "GET", url, headers = {}, body, timeout = ms (whole request)}.
+--- Returns after the response headers: {status, headers = {name = value, lower case}, read, close}.
+--- Raises on a network failure or the timeout (default 30000). A cancel closes it. Needs `http`.
+function den.http.open(request)
+  return setmetatable(host("http.open", request), Response)
+end
+
+local Request = {}
+Request.__index = Request
+--- Sends the status line and headers: {status = 200, headers = {}}.
+function Request:respond(head) host("http.respond", { id = self.id, status = head and head.status, headers = head and head.headers }) end
+--- Sends one body chunk and waits for the socket to drain. Raises when the client disconnected.
+function Request:write(text) host("http.write", { id = self.id, text = text }) end
+--- Ends the response.
+function Request:finish() host("http.finish", { id = self.id }) end
+
+--- Starts a loopback server on 127.0.0.1, a free port and a random 256-bit path prefix:
+--- `den.http.serve({handler = function(req) ... end})` returns {url, close}. `url` is
+--- "http://127.0.0.1:<port>/<prefix>" without a trailing slash. Each request under the prefix runs
+--- `handler(req)` as a new task; req has method, path (after the prefix), query (raw, no "?"), headers
+--- (lower case), body, and the methods respond({status, headers}), write(text), finish().
+--- Other paths and any request with an Origin header get 404 and never reach Lua. If the handler
+--- returns without finish the core ends the response; an error or return before respond gives 500.
+--- `server:close()` stops listening and drops open connections; the core closes it at its end.
+--- A cancel closes the connections of the running turn. Needs `http.serve`.
+function den.http.serve(spec)
+  if type(spec) ~= "table" then error("den.http.serve: expected a table", 2) end
+  local id = handler(function(req) return spec.handler(setmetatable(req, Request)) end)
+  local server = host("http.serve", { handler = id })
+  server.close = function(self) host("http.server_close", { id = self.id }) end
+  return server
+end
 
 -- Entry point of every task the core starts: load the extension, or call a handler.
 function __den_entry(input)
@@ -306,7 +405,11 @@ function __den_entry(input)
     end
     local fn = handlers[msg.handler]
     if not fn then error("unknown handler " .. tostring(msg.handler), 0) end
-    return fn(table.unpack(msg.args or {}))
+    local args = msg.args or {}
+    for i = 1, #args do
+      if args[i] == json.null then args[i] = nil end
+    end
+    return fn(table.unpack(args, 1, #args))
   end)
   if ok then return json.encode({ value = value }) end
   return json.encode({ error = tostring(value) })

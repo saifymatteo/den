@@ -38,7 +38,15 @@ class Harness {
   /// Extra variables for den.env, on top of DEN_ECHO_SCRIPT.
   final vars = <String, String>{};
 
-  Map<String, String> get env => {'DEN_ECHO_SCRIPT': scriptPath, ...vars};
+  /// TMPDIR keeps extension temp files inside the test root; on Windows the
+  /// harness env has no TEMP, and the `/tmp` fallback does not exist.
+  /// DEN_CLAUDE_BIN points to no file, so a model list never starts a real `claude`.
+  Map<String, String> get env => {
+    'DEN_ECHO_SCRIPT': scriptPath,
+    'TMPDIR': root.path,
+    'DEN_CLAUDE_BIN': '${root.path}/no-claude',
+    ...vars,
+  };
 
   /// Runs the CLI in process and returns (exit code, stdout, stderr).
   Future<(int, String, String)> cli(List<String> args) async {
@@ -48,20 +56,25 @@ class Harness {
     return (code, out.toString(), err.toString());
   }
 
-  /// Starts a core with the echo provider. [env] adds to [Harness.env].
+  /// Starts a core with the echo provider. [env] adds to [Harness.env];
+  /// [cwd] replaces [workDir]. [disabled] bundled extensions do not load; by
+  /// default `den-look` is off, so tests see the plain look.
   Future<Core> core({
+    String? cwd,
     List<String> extensions = const [],
     String provider = 'echo',
     Map<String, String> env = const {},
     String? resume,
+    Set<String> disabled = const {'den-look'},
   }) async {
     final core = await Core.start(
       CoreOptions(
         dataDir: dataDir,
-        cwd: workDir,
+        cwd: cwd ?? workDir,
         provider: provider,
         resume: resume,
         extensionDirs: extensions,
+        disabled: disabled,
         env: {...this.env, ...env},
       ),
     );

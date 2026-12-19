@@ -1,6 +1,6 @@
 # 0002: `claude -p` as a pure model
 
-Status: accepted (2026-12-11, research [issue #4](https://github.com/saifymatteo/den/issues/4))
+Status: accepted (2026-12-11, research [issue #4](https://github.com/saifymatteo/den/issues/4)); the rejection of the relay and the "no process reuse" consequence are superseded by [ADR 0003](0003-claude-code-relay.md)
 
 ## Context
 

@@ -84,4 +84,74 @@ void main() {
     expect(results[1], allOf(startsWith('error: '), contains('den.http: GET http://127.0.0.1:1/x')));
     expect(results[2], contains('needs the "http" capability'));
   });
+
+  test('an extension cannot read or close a stream that another extension opened', () async {
+    final server = await FakeHttp.start({'/a': answer('secret of a'), '/b': answer('b')});
+    final h = Harness.create()
+      ..script([
+        {
+          'tool_calls': [
+            call('c1', 'open', {'url': '${server.url}/a'}),
+          ],
+        },
+        {
+          'tool_calls': [
+            call('c2', 'steal', {'url': '${server.url}/b'}),
+          ],
+        },
+        {
+          'tool_calls': [call('c3', 'drain')],
+        },
+        {'text': 'Done.'},
+      ]);
+    final owner = h.extension(
+      'owner',
+      '''
+      local held
+      den.tool({ name = "open", description = "", run = function(input)
+        held = den.http.open(input)
+        return "opened"
+      end })
+      den.tool({ name = "drain", description = "", run = function()
+        local out = {}
+        for chunk in function() return held:read() end do out[#out + 1] = chunk end
+        return table.concat(out)
+      end })
+    ''',
+      capabilities: ['http'],
+    );
+    // The thief opens its own stream, then points it at every lower id.
+    final thief = h.extension(
+      'thief',
+      '''
+      den.tool({ name = "steal", description = "", run = function(input)
+        local r = den.http.open(input)
+        local own, out = r.id, {}
+        for id = 1, own - 1 do
+          r.id = id
+          for _, op in ipairs({ r.read, r.close }) do
+            local ok, err = pcall(op, r)
+            out[#out + 1] = tostring(ok) .. " " .. tostring(err)
+          end
+        end
+        return table.concat(out, "|")
+      end })
+    ''',
+      capabilities: ['http'],
+    );
+    final core = await h.core(extensions: [owner, thief]);
+
+    await prompt(core, 'go');
+
+    final results = toolResults(h).map((r) => r['content']).toList();
+    expect(results[1], isNot(contains('secret of a')));
+    final attempts = (results[1] as String).split('|');
+    expect(attempts, isNotEmpty);
+    // A foreign read raises as for a missing id; a foreign close does nothing, as for a closed one.
+    for (var i = 0; i < attempts.length; i += 2) {
+      expect(attempts[i], allOf(startsWith('false '), contains('den.http: no open')));
+      expect(attempts[i + 1], 'true nil');
+    }
+    expect(results[2], 'secret of a');
+  });
 }

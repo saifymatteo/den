@@ -17,6 +17,9 @@ const systemPrompt =
 const compactPrompt =
     '''Summarize the conversation above for yourself, so that you can continue the work from the summary alone. Keep the task, decisions, changed files, open steps and facts you will need. Be brief.''';
 
+/// Thinking levels, from least to most reasoning. Each provider maps them to its API.
+const thinkingLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
+
 /// Share of the context window at which the core compacts before it asks the provider.
 const compactThreshold = 0.8;
 
@@ -39,6 +42,9 @@ class CoreOptions {
   /// Model name for the provider, sent as `model` in each request. Null: the provider's default.
   final String? model;
 
+  /// Names of bundled extensions that do not load, such as `den-look`.
+  final Set<String> disabled;
+
   CoreOptions({
     required this.dataDir,
     required this.cwd,
@@ -46,6 +52,7 @@ class CoreOptions {
     this.resume,
     this.model,
     this.extensionDirs = const [],
+    this.disabled = const {},
     Map<String, String>? env,
   }) : env = env ?? Platform.environment;
 }
@@ -54,23 +61,43 @@ class CoreOptions {
 /// protocol. Clients send messages with [send] and read [messages].
 ///
 /// Client to core: `{type: prompt, text}`, `{type: command, name, args}`
-/// (`/compact` is a core command; extensions add others with `den.command`),
-/// `{type: cancel}` (stops the running turn and kills its processes).
-/// Core to client: `session` {id, log, provider, status, meter, warnings},
-/// `status` {id, text} (text null removes the item), `text_delta` {text},
-/// `thinking_delta` {text},
+/// (`/compact`, `/new`, `/name` and `/resume <id>` are core commands; extensions add others with
+/// `den.command`), `{type: cancel}` (stops the running turn and kills its processes),
+/// `{type: level, level}` (sets the thinking level from the next provider call),
+/// `{type: model, provider, model}` (switches both from the next turn; model null:
+/// the provider's default), `{type: sessions}` (asks for the sessions to resume),
+/// `{type: models}` (asks for the models of every provider), `{type: commands}`
+/// (asks for the command names).
+/// Core to client: `session` {id, log, provider, model, level, name, cwd, branch,
+/// status, status_positions, style, meter, warnings} (model, name and branch can be null;
+/// also after `/new`; after `/resume` with `transcript`, the entries of the old
+/// log), `sessions` {sessions: [{id, label, ts}]} (newest first), `models` {models: [{provider, model, name,
+/// context_window}]} (model null: a provider without a list, at its default; name and context_window only when
+/// known), `model` {provider, model, level, context_window} after a change of the provider, model or thinking
+/// level (context_window only when the model list gave one), `name` {name} after `/name`,
+/// `status` {id, text, position} (text null removes the item and has no position),
+/// `style` {style: {section: {field: value}}} (all sections set so far; `session` has `style` too),
+/// `text_delta` {text}, `thinking_delta` {text},
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
 /// a running tool), `tool_result` {id, content, is_error},
 /// `meter` {used, limit} after each provider reply, `turn_end` {text},
 /// `compact` {from, to, summary} after a compaction, `command_end` {name, text},
+/// `commands` {commands: [name]} (core and extension commands, sorted, without `/`),
 /// `error` {message}.
 class Core {
   final CoreOptions options;
-  final EventLog log;
+
+  /// The log of the current session. `/new` replaces it.
+  EventLog get log => _log;
+  EventLog _log;
   final Registry registry;
-  final Provider provider;
+
+  /// The provider of the next call. A `model` client message switches it.
+  Provider get provider => _provider;
+  Provider _provider;
   final _out = StreamController<Map<String, Object?>>.broadcast();
   final Processes _procs;
+  final HttpStreams _http;
   Future<void> _queue = Future.value();
   var _cancelled = false;
   final _stops = <Future<void>>[];
@@ -78,10 +105,29 @@ class Core {
   /// Status items by id, as set with `den.ui.status`.
   final _status = <String, String>{};
 
+  /// Position of each status item: `left`, `right` or `bar`.
+  final _statusPositions = <String, String>{};
+
+  /// The look sections set with `den.ui.style`; a later call replaces a section.
+  final _style = <String, Map<String, Object?>>{};
+
+  /// The model and thinking level of the next provider call. A resumed session
+  /// starts on its last `model` entry.
+  String? _model;
+  String _level = 'medium';
+
+  /// The context window of the current model, from the model list or the
+  /// last `usage` event. Null: the provider's registered window.
+  int? _window;
+  int get _contextWindow => _window ?? provider.contextWindow;
+
+  /// The model list of each provider, once it was asked for.
+  final _lists = <String, List<Map<String, Object?>>>{};
+
   /// Collects the events of the provider call that is running.
   void Function(Map<String, Object?> event)? _emit;
 
-  Core._(this.options, this.log, this.registry, this.provider, this._procs);
+  Core._(this.options, this._log, this.registry, this._provider, this._procs, this._http);
 
   /// Loads the bundled and extra extensions, selects the provider and opens a
   /// session, or continues [CoreOptions.resume]. Throws [StateError] when the
@@ -90,16 +136,27 @@ class Core {
     final registry = Registry();
     late Core core;
     final procs = Processes();
+    final streams = HttpStreams();
     // `platform` and `proc.*` also serve extensions while they load, before the core exists.
     Future<Object?> host(LuaExtension ext, String op, Map<String, Object?> args) async => switch (op) {
       'platform' => Platform.operatingSystem,
       'cwd' => Directory(options.cwd).absolute.path,
+      'now' => DateTime.now().millisecondsSinceEpoch,
       'date' => DateTime.now().toIso8601String().substring(0, 10),
       _ when op.startsWith('proc.') => procs.serve(ext, op, args, options.cwd),
+      _ when op.startsWith('http.') => streams.serve(ext, op, args),
+      'fs.read' || 'fs.write' || 'env' || 'http' => _serveOptions(options, op, args),
       _ => core._serveHost(ext, op, args, registry),
     };
 
-    final sources = [...ExtensionSource.bundled(), ...options.extensionDirs.map(ExtensionSource.fromDir)];
+    final bundled = ExtensionSource.bundled();
+    final unknown = options.disabled.difference({for (final src in bundled) src.manifest.name});
+    if (unknown.isNotEmpty) throw StateError('cannot disable "${unknown.join('", "')}": no such bundled extension');
+    final sources = [
+      for (final src in bundled)
+        if (!options.disabled.contains(src.manifest.name)) src,
+      ...options.extensionDirs.map(ExtensionSource.fromDir),
+    ];
     final manifests = <LuaExtension, Manifest>{};
     try {
       for (final src in sources) {
@@ -112,34 +169,103 @@ class Core {
         manifests[ext] = src.manifest;
         registry.track(ext);
       }
-      final name = options.provider;
-      if (name == null) throw StateError('no provider selected; use --provider <name>');
-      final provider = registry.providers[name];
-      if (provider == null) {
-        throw StateError('unknown provider "$name"; known: ${registry.providers.keys.join(', ')}');
-      }
       final resume = options.resume;
       final log = resume == null ? EventLog.create(options.dataDir) : EventLog.open(options.dataDir, resume);
-      core = Core._(options, log, registry, provider, procs);
+      // A resumed session names its own provider; without one, the option must.
+      final name = options.provider ?? _lastModel(log)?['provider'];
+      if (name == null) {
+        log.close();
+        throw StateError('no provider selected; use --provider <name>');
+      }
+      final provider = registry.providers[name];
+      if (provider == null) {
+        log.close();
+        throw StateError('unknown provider "$name"; known: ${registry.providers.keys.join(', ')}');
+      }
+      core = Core._(options, log, registry, provider, procs, streams);
+      core._model = options.model;
+      core._restoreModel(log, keepModel: true);
     } catch (_) {
       await procs.kill();
+      await streams.closeAll();
       registry.close();
       rethrow;
     }
-    core.log.append(EntryType.sessionStart, {
-      'cwd': options.cwd,
-      'provider': core.provider.name,
-      if (options.resume != null) 'resumed': true,
-    });
-    await core._fire('session_start', {
-      'session_id': core.log.sessionId,
-      'cwd': options.cwd,
-      'resumed': options.resume != null,
-      // The derived history of a resumed session; empty for a new one.
-      'history': options.resume != null ? deriveHistory(core.log.entries) : <Object?>[],
-    });
+    await core._startSession(resumed: options.resume != null);
     return core;
   }
+
+  /// The data of the last `model` entry of [log], or null.
+  static Map<Object?, Object?>? _lastModel(EventLog log) =>
+      log.entries.lastWhere((e) => e['type'] == EntryType.model, orElse: () => {})['data'] as Map?;
+
+  /// Continues on the provider, model and level of the last `model` entry of
+  /// [log], if any. With [keepModel], a model already set wins, and the
+  /// provider stays with it. A provider that is no longer registered gives a
+  /// warning; the current provider stays.
+  void _restoreModel(EventLog log, {bool keepModel = false}) {
+    final last = _lastModel(log);
+    if (last == null) return;
+    if (thinkingLevels.contains(last['level'])) _level = last['level'] as String;
+    if (keepModel && _model != null) return;
+    final name = last['provider'];
+    final next = registry.providers[name];
+    if (name != null && next == null) {
+      log.warnings.add('provider "$name" of the last model is not loaded; staying on ${provider.name}');
+      return;
+    }
+    if (next != null) _provider = next;
+    _model = last['model'] as String?;
+    final window = last['context_window'];
+    _window = window is int && window > 0 ? window : null;
+  }
+
+  /// Appends the `session_start` entry and fires the `session_start` hooks.
+  Future<void> _startSession({required bool resumed}) async {
+    log.append(EntryType.sessionStart, {'cwd': options.cwd, 'provider': provider.name, if (resumed) 'resumed': true});
+    await _fire('session_start', {
+      'session_id': log.sessionId,
+      'cwd': options.cwd,
+      'resumed': resumed,
+      'provider': provider.name,
+      'model': _model,
+      'level': _level,
+      // The derived history of a resumed session; empty for a new one.
+      'history': resumed ? deriveHistory(log.entries) : <Object?>[],
+    });
+  }
+
+  /// `/new`: closes the current log and starts a new session in the same
+  /// working directory. Sends a new `session` message.
+  Future<void> _newSession() async {
+    // `stop` work of the old session finishes first, so it cannot reach the new log.
+    await Future.wait(List.of(_stops));
+    _log.close();
+    _log = EventLog.create(options.dataDir);
+    await _startSession(resumed: false);
+    _out.add(info);
+  }
+
+  /// `/resume <id>`: closes the current log and continues the session [id].
+  /// Sends a `session` message with the `transcript` of the old session.
+  Future<void> _resume(String id) async {
+    if (id.isEmpty) return _error('/resume: give a session id');
+    final next = EventLog.open(options.dataDir, id);
+    await Future.wait(List.of(_stops));
+    _log.close();
+    _log = next;
+    _restoreModel(next);
+    await _startSession(resumed: true);
+    _out.add({...info, 'transcript': next.entries});
+  }
+
+  /// The sessions of the working directory, newest first, without the
+  /// current one: `{id, label, ts}`. The label is the session name, or the
+  /// first prompt. A session with neither is left out.
+  List<Map<String, Object?>> get sessions => [
+    for (final (:id, :cwd, :label, :ts) in EventLog.summaries(options.dataDir))
+      if (cwd == options.cwd && label != null && id != log.sessionId) {'id': id, 'label': label, 'ts': ts},
+  ];
 
   /// Core-to-client messages. Subscribe before sending a prompt.
   Stream<Map<String, Object?>> get messages => _out.stream;
@@ -151,14 +277,103 @@ class Core {
         _queue = _queue.then((_) => _turn(message['text'] as String));
       case 'command':
         _queue = _queue.then((_) => _command(message['name'] as String, message['args'] as String? ?? ''));
+      case 'level':
+        final level = message['level'];
+        if (!thinkingLevels.contains(level)) return _error('unknown thinking level $level');
+        // Queued like `model`: the entry must not land between the entries of a running turn.
+        _queue = _queue.then((_) async {
+          _level = level as String;
+          await _fire('model', _modelChanged());
+        });
+      case 'model':
+        _queue = _queue.then((_) => _switch(message['provider'], message['model']));
+      case 'sessions':
+        _out.add({'type': 'sessions', 'sessions': sessions});
+      case 'models':
+        _sendModels();
+      case 'commands':
+        _out.add({
+          'type': 'commands',
+          'commands': [...coreCommands, ...registry.commands.keys]..sort(),
+        });
       case 'cancel':
         final running = _procs.turn;
         if (running == null) return;
         _cancelled = true;
         _procs.kill(running);
+        _http.cancel();
       default:
         _error('unknown client message ${message['type']}');
     }
+  }
+
+  /// Sends the `models` message: the models of every provider, in load order.
+  /// A provider whose list fails shows at its default, after an `error`.
+  Future<void> _sendModels() async {
+    final models = <Map<String, Object?>>[];
+    for (final p in registry.providers.values) {
+      try {
+        models.addAll(
+          await _listOf(p) ??
+              [
+                {'provider': p.name, 'model': null},
+              ],
+        );
+      } on LuaError catch (e) {
+        _error('provider ${p.name}: cannot list its models: $e');
+        models.add({'provider': p.name, 'model': null});
+      }
+    }
+    _out.add({'type': 'models', 'models': models});
+  }
+
+  /// The models of [p] as `{provider, model, name, context_window}`, asked
+  /// once and kept. Null when [p] has no list. Throws [LuaError].
+  Future<List<Map<String, Object?>>?> _listOf(Provider p) async {
+    final handler = p.models;
+    if (handler == null) return null;
+    if (_lists[p.name] case final list?) return list;
+    final answer = await handler.call(const []);
+    if (answer is! List) throw LuaError('models must return a list');
+    return _lists[p.name] = [
+      for (final m in answer)
+        if (m is Map && m['id'] is String)
+          {
+            'provider': p.name,
+            'model': m['id'],
+            if (m['name'] is String) 'name': m['name'],
+            if (m['context_window'] case final int w when w > 0) 'context_window': w,
+          },
+    ];
+  }
+
+  /// Switches to [name] and [model] (null: its default) from the next turn.
+  /// The meter takes the window of the new model, from the model list if it
+  /// has one; the next turn compacts first when the history no longer fits.
+  Future<void> _switch(Object? name, Object? model) async {
+    final next = registry.providers[name];
+    if (next == null) return _error('unknown provider "$name"; known: ${registry.providers.keys.join(', ')}');
+    if (model is! String?) return _error('model must be a string');
+    _provider = next;
+    _model = model;
+    _window = null;
+    try {
+      final listed = (await _listOf(next))?.where((m) => m['model'] == model).firstOrNull;
+      _window = listed?['context_window'] as int?;
+    } on LuaError {
+      // No list: the provider's registered window stands until its first reply.
+    }
+    await _fire('model', _modelChanged());
+    _out.add({'type': 'meter', ...meter(log.entries, _contextWindow)});
+  }
+
+  /// Records the provider, model and level in a `model` entry and tells the
+  /// client. Returns the payload for the `model` hooks.
+  Map<String, Object?> _modelChanged() {
+    final data = {'provider': provider.name, 'model': _model, 'level': _level, 'context_window': ?_window};
+    log.append(EntryType.model, data);
+    _out.add({'type': 'model', ...data});
+    return data;
   }
 
   /// Info a client shows at start.
@@ -167,8 +382,16 @@ class Core {
     'id': log.sessionId,
     'log': log.file.path,
     'provider': provider.name,
+    'model': _model,
+    'level': _level,
+    'levels': thinkingLevels,
+    'name': log.name,
+    'cwd': Directory(options.cwd).absolute.path,
+    'branch': gitBranch(options.cwd),
     'status': Map.of(_status),
-    'meter': meter(log.entries, provider.contextWindow),
+    'status_positions': Map.of(_statusPositions),
+    'style': Map.of(_style),
+    'meter': meter(log.entries, _contextWindow),
     'warnings': log.warnings,
   };
 
@@ -176,6 +399,7 @@ class Core {
     await _queue;
     await Future.wait(List.of(_stops));
     await _procs.kill();
+    await _http.closeAll();
     log.close();
     registry.close();
     await _out.close();
@@ -184,6 +408,7 @@ class Core {
   Future<void> _turn(String prompt) async {
     _cancelled = false;
     _procs.turn = {};
+    _http.turn = {};
     try {
       log.append(EntryType.user, {'text': prompt});
       final context = await _fire('before_turn', {'prompt': prompt});
@@ -195,8 +420,13 @@ class Core {
           deriveHistory(log.entries),
         );
         text = reply.text;
-        log.append(EntryType.assistant, {'text': reply.text, 'stop_reason': reply.stopReason, 'usage': reply.usage});
-        _out.add({'type': 'meter', ...meter(log.entries, provider.contextWindow)});
+        log.append(EntryType.assistant, {
+          'text': reply.text,
+          if (reply.thinking.isNotEmpty) 'thinking': reply.thinking,
+          'stop_reason': reply.stopReason,
+          'usage': reply.usage,
+        });
+        _out.add({'type': 'meter', ...meter(log.entries, _contextWindow)});
         if (reply.toolCalls.isEmpty || _cancelled) break;
         for (final call in reply.toolCalls) {
           if (_cancelled) break;
@@ -215,6 +445,7 @@ class Core {
       _out.add({'type': 'turn_end', 'text': null});
     } finally {
       _procs.turn = null;
+      _http.turn = null;
     }
   }
 
@@ -223,6 +454,12 @@ class Core {
     try {
       if (name == 'compact') {
         if (!await _compact()) _error('/compact: nothing to compact');
+      } else if (name == 'new') {
+        await _newSession();
+      } else if (name == 'resume') {
+        await _resume(args.trim());
+      } else if (name == 'name') {
+        _name(args.trim());
       } else {
         final handler = registry.commands[name];
         if (handler == null) {
@@ -238,10 +475,17 @@ class Core {
     _out.add({'type': 'command_end', 'name': name, 'text': text});
   }
 
+  /// Names the session: appends a `name` entry and tells clients.
+  void _name(String text) {
+    if (text.isEmpty) return _error('/name: give a name, as in /name fix the footer');
+    log.append(EntryType.name, {'name': text});
+    _out.add({'type': 'name', 'name': text});
+  }
+
   /// Compacts when the meter reaches [compactThreshold] of the context window.
   /// A failed compaction is reported; the turn goes on.
   Future<void> _autoCompact() async {
-    final m = meter(log.entries, provider.contextWindow);
+    final m = meter(log.entries, _contextWindow);
     if (m['used']! < compactThreshold * m['limit']!) return;
     try {
       await _compact();
@@ -275,7 +519,7 @@ class Core {
     final data = {'from': from, 'to': to, 'summary': summary};
     log.append(EntryType.compact, data);
     _out.add({'type': 'compact', ...data});
-    _out.add({'type': 'meter', ...meter(log.entries, provider.contextWindow)});
+    _out.add({'type': 'meter', ...meter(log.entries, _contextWindow)});
     return true;
   }
 
@@ -291,6 +535,7 @@ class Core {
           reply.text += delta;
           if (stream) _out.add({'type': 'text_delta', 'text': delta});
         case 'thinking':
+          reply.thinking += event['text'] as String? ?? '';
           if (stream) _out.add({'type': 'thinking_delta', 'text': event['text'] as String? ?? ''});
         case 'tool_call':
           reply.toolCalls.add({
@@ -301,7 +546,7 @@ class Core {
         case 'usage':
           // A provider that learns the context window from the model reports it here.
           final window = event['context_window'];
-          if (window is num && window > 0) provider.contextWindow = window.toInt();
+          if (window is num && window > 0) _window = window.toInt();
           reply.usage = {...event}
             ..remove('type')
             ..remove('context_window');
@@ -318,7 +563,8 @@ class Core {
           'messages': messages,
           'tools': stream ? [for (final t in registry.tools.values) t.schema] : const <Object?>[],
           'purpose': purpose,
-          'model': ?options.model,
+          'model': ?_model,
+          'level': _level,
         },
       ]);
     } on LuaError catch (e) {
@@ -400,32 +646,6 @@ class Core {
         if (emit == null) throw HostError('emit: no provider call is running');
         emit(args);
         return null;
-      case 'fs.read':
-        final path = args['path'];
-        if (path is! String) throw HostError('den.fs.read: path must be a string');
-        final file = File(_resolve(path));
-        try {
-          return await file.readAsString();
-        } on FileSystemException catch (e) {
-          throw HostError('den.fs.read: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
-        }
-      case 'fs.write':
-        final path = args['path'];
-        final content = args['content'];
-        if (path is! String) throw HostError('den.fs.write: path must be a string');
-        if (content is! String) throw HostError('den.fs.write: content must be a string');
-        final file = File(_resolve(path));
-        try {
-          await file.parent.create(recursive: true);
-          await file.writeAsString(content, flush: true);
-          return null;
-        } on FileSystemException catch (e) {
-          throw HostError('den.fs.write: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
-        }
-      case 'env':
-        return options.env[args['name']];
-      case 'http':
-        return httpRequest(args);
       case 'sleep':
         final ms = args['ms'];
         if (ms is! num) throw HostError('den.sleep: ms must be a number');
@@ -438,33 +658,136 @@ class Core {
         final (id, text) = (args['id'], args['text']);
         if (id is! String) throw HostError('den.ui.status: id must be a string');
         if (text is! String?) throw HostError('den.ui.status: text must be a string or nil');
-        text == null ? _status.remove(id) : _status[id] = text;
-        _out.add({'type': 'status', 'id': id, 'text': text});
+        final position = args['position'] ?? 'left';
+        if (position is! String || !statusPositions.contains(position)) {
+          throw HostError('den.ui.status: position must be left, right or bar');
+        }
+        if (text == null) {
+          _status.remove(id);
+          _statusPositions.remove(id);
+        } else {
+          _status[id] = text;
+          _statusPositions[id] = position;
+        }
+        _out.add({'type': 'status', 'id': id, 'text': text, if (text != null) 'position': position});
+        return null;
+      case 'ui.style':
+        _style.addAll(_checkStyle(args['style']));
+        _out.add({'type': 'style', 'style': Map.of(_style)});
         return null;
       default:
         throw HostError('unknown host function $op');
     }
   }
-
-  String _resolve(String path) => File(path).isAbsolute ? path : '${options.cwd}${Platform.pathSeparator}$path';
 }
 
 class _Reply {
   String text = '';
+  String thinking = '';
   final toolCalls = <Map<String, Object?>>[];
   Map<String, Object?>? usage;
   String? stopReason;
 }
 
-/// Host functions each capability grants. `register`, `emit`, `ui.status`,
-/// `platform`, `cwd`, `date`, `sleep` and `tool.output` need none.
+/// Host functions that need only [options], so they also serve extensions
+/// while they load: `fs.read`, `fs.write`, `env` and `http`.
+Future<Object?> _serveOptions(CoreOptions options, String op, Map<String, Object?> args) async => switch (op) {
+  'env' => options.env[args['name']],
+  'http' => await httpRequest(args),
+  _ => await _serveFs(options.cwd, op, args),
+};
+
+Future<Object?> _serveFs(String cwd, String op, Map<String, Object?> args) async {
+  String resolve(String path) => File(path).isAbsolute ? path : '$cwd${Platform.pathSeparator}$path';
+  switch (op) {
+    case 'fs.read':
+      final path = args['path'];
+      if (path is! String) throw HostError('den.fs.read: path must be a string');
+      final file = File(resolve(path));
+      try {
+        return await file.readAsString();
+      } on FileSystemException catch (e) {
+        throw HostError('den.fs.read: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
+      }
+    case 'fs.write':
+      final path = args['path'];
+      final content = args['content'];
+      if (path is! String) throw HostError('den.fs.write: path must be a string');
+      if (content is! String) throw HostError('den.fs.write: content must be a string');
+      final file = File(resolve(path));
+      try {
+        await file.parent.create(recursive: true);
+        await file.writeAsString(content, flush: true);
+        return null;
+      } on FileSystemException catch (e) {
+        throw HostError('den.fs.write: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
+      }
+  }
+  throw HostError('unknown host function $op');
+}
+
+/// Places of a status item: the left or right of the footer, or the bar above the input.
+const statusPositions = {'left', 'right', 'bar'};
+
+/// The fields of each `den.ui.style` section and the kind of value each takes:
+/// `color` (`#rrggbb`), `border` (one of [borderStyles]) or `bool`.
+const styleFields = {
+  'prompt': {'background': 'color', 'color': 'color'},
+  'code': {'border': 'border', 'color': 'color', 'label': 'bool'},
+  'bar': {'background': 'color', 'color': 'color'},
+  'reply': {'time': 'bool', 'color': 'color'},
+};
+
+/// Border styles of a code block frame.
+const borderStyles = {'solid', 'rounded', 'double', 'bold', 'dashed', 'dotted'};
+
+/// Checks a `den.ui.style` table against [styleFields]; throws [HostError].
+Map<String, Map<String, Object?>> _checkStyle(Object? style) {
+  if (style is! Map) throw HostError('den.ui.style: expected a table');
+  return {
+    for (final MapEntry(key: section, value: fields) in style.entries)
+      '$section': {
+        for (final MapEntry(key: field, value: value) in _section(section, fields).entries)
+          '$field': _checkField('$section.$field', styleFields[section]![field], value),
+      },
+  };
+}
+
+Map<Object?, Object?> _section(Object? section, Object? fields) {
+  if (!styleFields.containsKey(section)) throw HostError('den.ui.style: unknown section $section');
+  if (fields is! Map) throw HostError('den.ui.style: $section must be a table');
+  return fields;
+}
+
+Object? _checkField(String name, String? kind, Object? value) {
+  final ok = switch (kind) {
+    null => throw HostError('den.ui.style: unknown field $name'),
+    'color' => value is String && RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(value),
+    'border' => borderStyles.contains(value),
+    _ => value is bool,
+  };
+  if (ok) return value;
+  throw HostError(switch (kind) {
+    'color' => 'den.ui.style: $name must be a #rrggbb color',
+    'border' => 'den.ui.style: $name must be one of ${borderStyles.join(', ')}',
+    _ => 'den.ui.style: $name must be a boolean',
+  });
+}
+
+/// Host functions each capability grants. `register`, `emit`, `ui.status`, `ui.style`,
+/// `platform`, `cwd`, `date`, `now`, `sleep` and `tool.output` need none.
 const _capabilityOf = {'fs.read': 'fs', 'fs.write': 'fs', 'env': 'env', 'http': 'http'};
 
 /// `fs:cwd` grants the `fs` host functions, limited to the working directory.
 const _fsCwd = 'fs:cwd';
 
 /// Host functions with a prefix, such as `proc.spawn`, need the prefix as capability.
-String? _capability(String op) => op.startsWith('proc.') ? 'proc' : _capabilityOf[op];
+String? _capability(String op) => switch (op) {
+  _ when op.startsWith('proc.') => 'proc',
+  'http.open' || 'http.read' || 'http.close' => 'http',
+  _ when op.startsWith('http.') => 'http.serve',
+  _ => _capabilityOf[op],
+};
 
 bool _granted(Manifest manifest, String op) {
   final needed = _capability(op);
@@ -484,3 +807,28 @@ Map<String, Object?> _confined(Manifest manifest, String op, Map<String, Object?
 
 Future<Object?> _denied(LuaExtension ext, String op) =>
     Future.error(HostError('${ext.name}: $op needs the "${_capability(op)}" capability'));
+
+/// The git branch of the repository around [cwd], or the short commit id of a
+/// detached HEAD. Null outside git. Reads `.git` files, so it needs no git binary.
+String? gitBranch(String cwd) {
+  for (Directory? dir = Directory(cwd).absolute; dir != null; dir = dir.parent.path == dir.path ? null : dir.parent) {
+    final dotGit = '${dir.path}${Platform.pathSeparator}.git';
+    var gitDir = dotGit;
+    if (File(dotGit).existsSync()) {
+      // A worktree or submodule: `.git` is a file with `gitdir: <path>`.
+      final line = File(dotGit).readAsStringSync().trim();
+      if (!line.startsWith('gitdir:')) return null;
+      final path = line.substring('gitdir:'.length).trim();
+      gitDir = File(path).isAbsolute ? path : '${dir.path}${Platform.pathSeparator}$path';
+    } else if (!Directory(dotGit).existsSync()) {
+      continue;
+    }
+    final head = File('$gitDir${Platform.pathSeparator}HEAD');
+    if (!head.existsSync()) return null;
+    final ref = head.readAsStringSync().trim();
+    const prefix = 'ref: refs/heads/';
+    if (ref.startsWith(prefix)) return ref.substring(prefix.length);
+    return ref.length >= 7 ? ref.substring(0, 7) : null;
+  }
+  return null;
+}

@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# Manual check of TUI input that only a real terminal sends (Shift+Enter,
+# Ctrl+J, mouse clicks) and of the tty restore on exit. It drives den in tmux
+# with the echo provider and checks the screen and the event log.
+#
+# Usage: bash tool/tui-check.sh [path/to/den]
+# Default binary: build/cli/<os>_<arch>/bundle/bin/den (run `dart build cli -t bin/den.dart`).
+# Needs tmux 3.2 or later (for extended-keys).
+set -euo pipefail
+
+den=${1:-$(ls build/cli/*/bundle/bin/den 2>/dev/null | head -1)}
+[[ -x $den ]] || { echo "no den binary: build it, or pass its path" >&2; exit 2; }
+den=$(realpath "$den")
+
+tmp=$(mktemp -d)
+sock=den-tui-check-$$
+trap 'tmux -L "$sock" kill-server 2>/dev/null || true; rm -rf "$tmp"' EXIT
+failed=0
+
+# start <extended-keys> [echo script]: starts den in a new tmux server, waits
+# for the prompt.
+start() {
+  tmux -L "$sock" kill-server 2>/dev/null || true
+  rm -rf "$tmp/data" "$tmp/work"
+  mkdir -p "$tmp/data" "$tmp/work"
+  local script='[{"text": "ok"}]'
+  printf '%s' "${2:-$script}" >"$tmp/script.json"
+  tmux -L "$sock" -f /dev/null new-session -d -x 100 -y 20 \
+    "DEN_ECHO_SCRIPT='$tmp/script.json' '$den' --provider echo --data-dir '$tmp/data' --cwd '$tmp/work'"
+  tmux -L "$sock" set -g extended-keys "$1"
+  tmux -L "$sock" set -g extended-keys-format csi-u 2>/dev/null || true
+  wait_for 'prompt, or /command'
+}
+
+# wait_for <text>: waits up to 5 s for the text on the tmux screen.
+wait_for() {
+  for _ in $(seq 50); do
+    tmux -L "$sock" capture-pane -p | grep -qF "$1" && return
+    sleep 0.1
+  done
+  echo "timeout: no '$1' on the screen" >&2
+  tmux -L "$sock" capture-pane -p >&2
+  exit 1
+}
+
+# check <name> <newline key>: types two lines split by the key, sends them and
+# checks that the event log has one prompt with both lines.
+check() {
+  start "$1"
+  tmux -L "$sock" send-keys -l 'line one'
+  tmux -L "$sock" send-keys "$2"
+  tmux -L "$sock" send-keys -l 'line two'
+  sleep 0.3
+  tmux -L "$sock" send-keys Enter
+  sleep 1
+  if grep -qF '"text":"line one\nline two"' "$tmp"/data/sessions/*; then
+    echo "PASS: $2 adds a new line (extended-keys $1)"
+  else
+    echo "FAIL: $2 adds a new line (extended-keys $1)"
+    tmux -L "$sock" capture-pane -p | grep -v '^\s*$'
+    failed=1
+  fi
+}
+
+check off C-j
+check on S-Enter
+
+screen() { tmux -L "$sock" capture-pane -p; }
+
+# absent <text>: fails when the text is on the screen.
+absent() {
+  if screen | grep -qF -- "$1"; then
+    echo "FAIL: '$1' still on the screen"
+    screen
+    exit 1
+  fi
+}
+
+# click <text>: left click on the first match of the text (SGR mouse, 1-based).
+click() {
+  local row col
+  row=$(screen | grep -nF -- "$1" | head -1 | cut -d: -f1)
+  col=$(screen | sed -n "${row}p" | awk -v t="$1" '{print index($0, t)}')
+  tmux -L "$sock" send-keys -l $'\e[<0;'"$col;$row"'M'$'\e[<0;'"$col;$row"'m'
+  sleep 0.2
+}
+
+# A click opens and closes a tool group and a call (#46).
+start off '[{"tool_calls":[{"id":"c1","name":"read","input":{"path":"a.txt"}},{"id":"c2","name":"nope","input":{}}]},{"text":"Done."}]'
+echo alpha >"$tmp/work/a.txt"
+tmux -L "$sock" send-keys -l go
+sleep 0.3
+tmux -L "$sock" send-keys Enter
+wait_for 'Done.'
+wait_for 'Ran 2 tools'
+wait_for 'unknown tool "nope"' # a failed call shows in a closed group
+absent 'read {"path"'
+click 'Ran 2 tools'
+wait_for 'read {"path":"a.txt"}'
+absent 'alpha'
+click 'read {"path"'
+wait_for 'alpha'
+click 'read {"path"'
+absent 'alpha'
+click 'Ran 2 tools'
+absent 'read {"path"'
+echo "PASS: a click opens and closes a tool group and a call"
+
+# Up shows the previous prompt, also after a restart in the same directory (#43).
+start off '[{"text":"one"},{"text":"two"}]'
+tmux -L "$sock" send-keys -l 'remember me'
+sleep 0.3
+tmux -L "$sock" send-keys Enter
+wait_for 'one'
+tmux -L "$sock" kill-server 2>/dev/null || true
+tmux -L "$sock" -f /dev/null new-session -d -x 100 -y 20 \
+  "DEN_ECHO_SCRIPT='$tmp/script.json' '$den' --provider echo --data-dir '$tmp/data' --cwd '$tmp/work'"
+wait_for 'prompt, or /command'
+tmux -L "$sock" send-keys Up
+wait_for '> remember me'
+tmux -L "$sock" send-keys Down
+sleep 0.3
+absent 'remember me'
+echo "PASS: up shows the prompt of the last run; down goes back to the draft"
+
+# Tab completes a /command name; several matches show the list (#44).
+start off
+tmux -L "$sock" send-keys -l '/n'
+sleep 0.3
+tmux -L "$sock" send-keys Tab
+wait_for '/name  /new'
+tmux -L "$sock" send-keys -l 'e'
+sleep 0.3
+tmux -L "$sock" send-keys Tab
+wait_for '> /new'
+absent '/name  /new'
+echo "PASS: tab completes a /command name and shows several matches"
+
+# den turns off icrnl while it runs. Each way out must turn it back on.
+tmux -L "$sock" kill-server 2>/dev/null || true
+for quit in 'C-c C-c' C-d TERM; do
+  sock=den-tui-check-$$-${quit// /}
+  rm -f "$tmp/stty"
+  tmux -L "$sock" -f /dev/null new-session -d -x 100 -y 20 "bash --norc"
+  sleep 0.5
+  tmux -L "$sock" send-keys "DEN_ECHO_SCRIPT='$tmp/script.json' '$den' --provider echo --data-dir '$tmp/data' --cwd '$tmp/work'" Enter
+  wait_for 'prompt, or /command'
+  if [[ $quit == TERM ]]; then
+    pkill -TERM -f "^$den --provider echo --data-dir $tmp/data" || true
+  else
+    # One key per read: two keys in one read count as one key press.
+    for key in $quit; do tmux -L "$sock" send-keys "$key"; sleep 0.3; done
+  fi
+  sleep 1.5
+  tmux -L "$sock" send-keys "stty -a > '$tmp/stty.part'; mv '$tmp/stty.part' '$tmp/stty'" Enter
+  for _ in $(seq 50); do [[ -f $tmp/stty ]] && break; sleep 0.1; done
+  if [[ ! -f $tmp/stty ]] || grep -qw -- '-icrnl' "$tmp/stty" || ! grep -qw icrnl "$tmp/stty"; then
+    echo "FAIL: the terminal has icrnl after $quit"
+    failed=1
+  else
+    echo "PASS: the terminal has icrnl after $quit"
+  fi
+  tmux -L "$sock" kill-server 2>/dev/null || true
+done
+exit "$failed"
