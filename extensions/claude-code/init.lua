@@ -1239,7 +1239,12 @@ end
 
 -- The Claude usage footer item: shown while claude-code is the current provider.
 local usage_text
-local function show_usage(text) den.ui.status("claude-usage", text, { position = "right" }) end
+local shown_usage
+local function show_usage(text)
+  if text == shown_usage then return end
+  shown_usage = text
+  den.ui.status("claude-usage", text, { position = "right" })
+end
 
 -- "5h 45% · 7d 90%" from the unifiedWindows of a rate_limit_event, or nil.
 local function format_usage(info)
@@ -1264,6 +1269,11 @@ den.on("model", function(e)
     show_usage(usage_text)
   end
 end)
+
+-- The model that answers with no --model. The core pins it as the session
+-- model after the first reply; a request for it then counts as no model, so
+-- the warm process and the tool handling stay as they were.
+local default_model
 
 -- Runs one request on a worker. Returns { tool_calls, text } for the commit.
 local function run_turn(w, request, lines, natives, last_user, continuation, emit, plan)
@@ -1457,17 +1467,25 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
     error("claude-code: " .. tostring(result.result or result.subtype), 0)
   end
   local usage = relay_usage or result.usage or {}
-  local window
-  for _, model_usage in pairs(result.modelUsage or {}) do window = model_usage.contextWindow or window end
+  -- modelUsage is keyed by model id; the model that wrote the most is the one that answered.
+  local window, answered, most = nil, nil, -1
+  for id, model_usage in pairs(result.modelUsage or {}) do
+    local out = type(model_usage) == "table" and tonumber(model_usage.outputTokens) or 0
+    if type(model_usage) == "table" and out > most then
+      answered, most, window = id, out, model_usage.contextWindow or window
+    end
+  end
   emit({ type = "usage", input = usage.input_tokens or 0, output = usage.output_tokens or 0,
     cache_read = usage.cache_read_input_tokens or 0, cache_write = usage.cache_creation_input_tokens or 0,
-    context_window = window })
+    context_window = window, model = answered })
+  if not request.model and answered then default_model = answered end
   stop = stop or (tool_calls > 0 and "tool_use" or "end_turn")
   emit({ type = "stop", reason = stop })
   return { tool_calls = tool_calls, stop = stop, text = reply_text, native = native }
 end
 
 local function stream_turn(request, emit)
+  if request.model and request.model == default_model then request.model = nil end
   check_billing()
   local upstream = upstream_url()
   local prepared, native_tools = prepare_tools(request.tools)

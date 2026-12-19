@@ -430,6 +430,7 @@ class Core {
           'stop_reason': reply.stopReason,
           'usage': reply.usage,
         });
+        await _pin(reply.model);
         _out.add({'type': 'meter', ...meter(log.entries, _contextWindow)});
         if (reply.toolCalls.isEmpty || _cancelled) break;
         for (final call in reply.toolCalls) {
@@ -451,6 +452,14 @@ class Core {
       _procs.turn = null;
       _http.turn = null;
     }
+  }
+
+  /// With no model set, takes [answered], the model that answered, as the
+  /// model of the session, so the bar names it and the next start uses it.
+  Future<void> _pin(String? answered) async {
+    if (_model != null || answered == null) return;
+    _model = answered;
+    await _fire('model', _modelChanged());
   }
 
   Future<void> _command(String name, String args) async {
@@ -551,9 +560,11 @@ class Core {
           // A provider that learns the context window from the model reports it here.
           final window = event['context_window'];
           if (window is num && window > 0) _window = window.toInt();
+          if (event['model'] case final String model when model.isNotEmpty) reply.model = model;
           reply.usage = {...event}
             ..remove('type')
-            ..remove('context_window');
+            ..remove('context_window')
+            ..remove('model');
         case 'stop':
           reply.stopReason = event['reason'] as String?;
         default:
@@ -691,6 +702,9 @@ class _Reply {
   final toolCalls = <Map<String, Object?>>[];
   Map<String, Object?>? usage;
   String? stopReason;
+
+  /// The model that answered, from the `usage` event, if the provider names it.
+  String? model;
 }
 
 /// Host functions that need only [options], so they also serve extensions

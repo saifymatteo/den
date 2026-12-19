@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:den/den.dart';
 import 'package:test/test.dart';
 
 import 'support/harness.dart';
@@ -45,5 +46,53 @@ void main() {
       h.core(provider: null),
       throwsA(isA<StateError>().having((e) => e.message, 'message', contains('unknown provider "first"'))),
     );
+  });
+
+  test('with no model set, the model that answered becomes the session model', () async {
+    final h = Harness.create()
+      ..script([
+        {
+          'text': 'one',
+          'usage': {'model': 'echo-big-5'},
+        },
+        {
+          'text': 'two',
+          'usage': {'model': 'echo-big-5'},
+        },
+      ]);
+    final core = await h.core();
+    final told = core.messages.firstWhere((m) => m['type'] == 'model');
+
+    for (final text in ['hi', 'again']) {
+      final end = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+      core.send({'type': 'prompt', 'text': text});
+      await end;
+    }
+
+    expect(await told, containsPair('model', 'echo-big-5'));
+    expect(core.info['model'], 'echo-big-5');
+    final types = [for (final e in h.entries) e['type']];
+    expect(types.where((t) => t == 'model'), hasLength(1), reason: 'pinned once');
+    expect(types.indexOf('model'), types.indexOf('assistant') + 1, reason: 'after the first reply');
+  });
+
+  test('a set model stays when another model answers', () async {
+    final h = Harness.create()
+      ..script([
+        {
+          'text': 'one',
+          'usage': {'model': 'echo-big-5'},
+        },
+      ]);
+    final core = await Core.start(
+      CoreOptions(dataDir: h.dataDir, cwd: h.workDir, provider: 'echo', model: 'echo-1', env: h.env),
+    );
+    addTearDown(core.close);
+    final end = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+    core.send({'type': 'prompt', 'text': 'hi'});
+    await end;
+
+    expect(core.info['model'], 'echo-1');
+    expect(h.entries.where((e) => e['type'] == 'model'), isEmpty);
   });
 }

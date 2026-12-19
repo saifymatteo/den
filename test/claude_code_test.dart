@@ -782,6 +782,9 @@ void main() {
       expect([for (final u in users) (u['message'] as Map)['content'].first['text']], ['one', 'two', 'three']);
       expect(users.every((u) => u['shouldQuery'] == null), isTrue);
       expect(lines(calls, all.single, 'assistant'), isEmpty);
+      // The model that answered is pinned, yet the launch keeps no --model (#61).
+      expect(core.info['model'], 'claude-haiku-5-5');
+      expect(_calls(calls).first['args'], isNot(contains('--model')));
       closed.add(core);
       await core.close();
       await gone(all.single);
