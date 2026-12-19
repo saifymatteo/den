@@ -222,9 +222,30 @@ void main() {
 
       final lines = tester.terminalState.getText().split('\n');
       final input = lines.indexWhere((l) => l.contains('prompt, or /command'));
-      expect(lines[input - 2].trim(), '● READY');
+      // Bar items sit in the rule above the input.
+      expect(lines[input - 1], startsWith('── ● READY ──'));
       expect(lines.last, startsWith('0 / 200000 tokens · memo: 3 memories'));
       expect(lines.last.trimRight(), endsWith('5h 45% • (echo) • medium'));
+    });
+  });
+  test('a status item keeps the color its extension gives; a bad color is an error (#66)', () async {
+    final h = Harness.create();
+    final ext = h.extension('look', '''
+      den.on("session_start", function()
+        den.ui.status("ready", "● READY", { position = "bar", color = "#5489a4" })
+        den.ui.status("usage", "5h 80%", { position = "right", color = "#cd9a22" })
+        local ok, err = pcall(den.ui.status, "bad", "x", { color = "red" })
+        den.ui.status("err", tostring(err))
+      end)
+    ''');
+    final core = await h.core(extensions: [ext]);
+    expect(core.info['status_colors'], {'ready': '#5489a4', 'usage': '#cd9a22'});
+    expect((core.info['status'] as Map)['err'], contains('color must be a #rrggbb color'));
+
+    await testNocterm('colors', (tester) async {
+      await pumpTui(tester, core);
+      final ready = tester.terminalState.findText('● READY').single;
+      expect(tester.terminalState.getCellAt(ready.x, ready.y)!.style.color, const Color(0x5489a4));
     });
   });
   test('a status item moves when its position changes and leaves when removed', () async {
@@ -1151,7 +1172,9 @@ void main() {
 
       await testNocterm('den-look', (tester) async {
         await pumpTui(tester, core);
-        expect(tester.terminalState, containsText('● READY › echo · medium'));
+        expect(tester.terminalState, containsText('── ● READY 〉 \u{eb08} echo · \u{f0eb} medium ─'));
+        final ready = tester.terminalState.findText('● READY').single;
+        expect(tester.terminalState.getCellAt(ready.x, ready.y)!.style.color, const Color(0x5489a4));
 
         await submit(tester, core, 'show code');
         final state = tester.terminalState;
@@ -1167,7 +1190,7 @@ void main() {
         );
         await high;
         await tester.pump();
-        expect(tester.terminalState, containsText('● READY › echo · high'));
+        expect(tester.terminalState, containsText('〉 \u{eb08} echo · \u{f0eb} high'));
       });
     });
   });

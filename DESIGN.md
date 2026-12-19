@@ -182,9 +182,9 @@ The keys follow pi's keymap.
 
 #### Look APIs
 
-- `den.ui.status(id, text, {position})`: `position` is `left` or `right` (footer), or `bar` (a status bar above the input). The default is `left`.
+- `den.ui.status(id, text, {position, color})`: `position` is `left` or `right` (footer), or `bar` (inside the rule above the input, as in pi). The default is `left`. `color` lets each extension color its own item; the TUI knows no item by name.
 - `den.ui.style(table)`: colors and borders for prompt bands, code block frames, tool group cards and the status bar.
-- A bundled extension, `den-look`, uses both APIs to give Matteo's pi look: prompt bands, framed code blocks, time and duration under each reply, and the `● READY › model · level` bar. Without it, den has the default look.
+- A bundled extension, `den-look`, uses both APIs to give Matteo's pi look: prompt bands, framed code blocks, time and duration under each reply, and pi's `● READY 〉 model · level` status in the rule above the input. Without it, den has the default look.
 - `claude-code` shows the Claude usage (`5h 45% · 7d 90%`) as a footer item, only while it is the current provider.
 - Later milestones: side panels, `den.ui.message`, custom renderers, `den.key`.
 
