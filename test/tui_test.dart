@@ -587,7 +587,8 @@ void main() {
       final end = core.messages.firstWhere((m) => m['type'] == 'turn_end');
       await tester.enterText('hi there');
       await tester.sendEnter();
-      expect(tester.terminalState, containsText('Working · esc to cancel'));
+      final working = tester.terminalState.findText('Working · esc to cancel').single;
+      expect(working.x, 3, reason: 'left-aligned: space, spinner, space');
       await end;
       await tester.pump();
       expect(tester.terminalState, isNot(containsText('Working')));

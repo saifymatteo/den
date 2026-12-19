@@ -468,8 +468,15 @@ class _DenTuiState extends State<DenTui> {
           ),
         ),
         // While a turn runs, as pi: the state shows here, not in the input (#23).
+        // Left-aligned: the outer column centres a line narrower than the screen.
         if (_busy)
-          Text(' ${_spinner[_frame % _spinner.length]} Working · esc to cancel', style: TextStyle(color: Colors.grey)),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              ' ${_spinner[_frame % _spinner.length]} Working · esc to cancel',
+              style: TextStyle(color: Colors.grey),
+            ),
+          ),
         if (_matches.isNotEmpty)
           Text(_matches.map((name) => '/$name').join('  '), style: TextStyle(color: Colors.grey)),
         _rule(),
