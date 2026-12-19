@@ -2,6 +2,7 @@
 -- list of replies; model call N plays reply N, where N counts the assistant
 -- messages already in the history (so a resumed session continues the script).
 -- Reply: {thinking = "...", text = "...", tool_calls = {{id, name, input}}, usage = {...}, stop = "..."}.
+-- usage.model names the model that answered; with no model set, the core pins it.
 -- A summary request (purpose "compact") does not use the script. Its answer is
 -- "[echo: R replies] Summary of N messages.", and R counts the summarized replies, so
 -- the script continues at the right reply after a compaction.
@@ -38,7 +39,7 @@ den.provider({
     end
     local usage = reply.usage or {}
     emit({ type = "usage", input = usage.input or 0, output = usage.output or 0,
-      cache_read = usage.cache_read or 0, cache_write = usage.cache_write or 0 })
+      cache_read = usage.cache_read or 0, cache_write = usage.cache_write or 0, model = usage.model })
     emit({ type = "stop", reason = reply.stop or (reply.tool_calls and "tool_use" or "end_turn") })
   end,
 })
