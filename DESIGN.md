@@ -128,7 +128,7 @@ Done when Matteo uses den instead of pi for one full working day, with no switch
 
 The default look is plain, as in pi and maki. A rich look comes from extensions ([ADR 0004](docs/adr/0004-rich-look-as-extensions.md)).
 
-- Replies render as markdown (Nocterm `MarkdownText`). Thinking text and tool output stay plain text.
+- Replies render as markdown, as pi renders it: headings without `#` up to h2, `- ` bullets, inline code and headings in pi's dark theme colors, one blank line between blocks, one column of left padding. den renders it itself (`lib/src/tui/markdown.dart`), because Nocterm's `MarkdownText` cannot change bullets or spacing. Thinking text and tool output stay plain text.
 - Thinking shows as one dim italic `Thinking...` line, as in pi. A click on it, or Ctrl+O, shows the text.
 - Tool calls in a row form one **tool group**: one line that counts the calls by kind, as pi-compact-tools does: `▸ Read 2 files, ran 1 command (ctrl+o to expand)`. Each call line shows its state (`✓`, `✗`, `…`), the tool and its main argument.
   - A mouse click on a group line opens or closes its call lines.

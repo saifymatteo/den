@@ -612,17 +612,21 @@ void main() {
       await ctrlO(tester);
 
       final screen = tester.terminalState.getText();
-      final heading = tester.terminalState.findText('Plan').single;
-      expect(tester.terminalState.getCellAt(heading.x, heading.y)!.style.fontWeight, FontWeight.bold);
-      // Nocterm keeps the `##` of a heading and styles the line.
-      final rawHeading = tester.terminalState.findText('# raw heading').single;
-      expect(tester.terminalState.getCellAt(rawHeading.x + 2, rawHeading.y)!.style.fontWeight, isNot(FontWeight.bold));
-      final code = tester.terminalState.findText('print(42)').single;
-      expect(tester.terminalState.getCellAt(code.x, code.y)!.style.backgroundColor, isNotNull);
-      expect(screen, contains('• first'));
-      expect(screen, isNot(contains('- first')));
-      expect(screen, contains('print(42)'));
-      expect(screen, isNot(contains('```')));
+      final state = tester.terminalState;
+      // Headings as in pi: no `## ` for h2, bold, in the heading color.
+      final heading = state.findText('Plan').single;
+      expect(state.getCellAt(heading.x, heading.y)!.style.fontWeight, FontWeight.bold);
+      expect(state.getCellAt(heading.x, heading.y)!.style.color, const Color(0xcd9a22));
+      expect(screen, isNot(contains('## Plan')));
+      // The read tool output keeps its `#`, unstyled.
+      final rawHeading = state.findText('# raw heading').single;
+      expect(state.getCellAt(rawHeading.x + 2, rawHeading.y)!.style.fontWeight, isNot(FontWeight.bold));
+      // Bullets are `- ` in the bullet color; fences stay as dim lines.
+      final bullet = state.findText('- first').single;
+      expect(state.getCellAt(bullet.x, bullet.y)!.style.color, const Color(0xa798d7));
+      final code = state.findText('print(42)').single;
+      expect(state.getCellAt(code.x, code.y)!.style.color, const Color(0x68b78d));
+      expect(screen, contains('```dart'));
       expect(screen, isNot(contains('**')));
       // The tool output keeps its markdown signs.
       expect(screen, contains('- raw item'));
@@ -637,6 +641,32 @@ void main() {
 
       expect(tester.terminalState, containsText('## not a heading'));
       expect(tester.terminalState, containsText('- not a list'));
+    });
+  });
+  test('markdown as pi: inline code in color, a blank line between blocks, left padding (#65)', () async {
+    final core = await Harness.create().core();
+    final messages = StreamController<Map<String, Object?>>.broadcast();
+
+    await testNocterm('spacing', (tester) async {
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: core.send, info: core.info));
+      messages.add({'type': 'text_delta', 'text': 'One `x` here.\n\n- a\n- b\n\nTwo [docs](https://example.com).'});
+      await Future<void>.delayed(Duration.zero);
+      await tester.pump();
+
+      final state = tester.terminalState;
+      final lines = state.getText().split('\n');
+      final one = lines.indexWhere((l) => l.contains('One'));
+      expect(lines[one], startsWith(' One'), reason: 'left padding of 1');
+      expect(lines[one + 1].trim(), '');
+      expect(lines[one + 2].trim(), '- a');
+      expect(lines[one + 3].trim(), '- b');
+      expect(lines[one + 4].trim(), '');
+      expect(lines[one + 5].trim(), 'Two docs (https://example.com).');
+      final code = state.findText('x here').single;
+      expect(state.getCellAt(code.x, code.y)!.style.color, const Color(0xa798d7));
+      expect(state.getCellAt(code.x + 2, code.y)!.style.color, isNot(const Color(0xa798d7)));
+      final link = state.findText('docs').single;
+      expect(state.getCellAt(link.x, link.y)!.style.color, const Color(0x69add0));
     });
   });
   test('a reply that streams in parts renders the same as one that arrives whole', () async {
@@ -1078,7 +1108,7 @@ void main() {
         expect(state.getText(), contains('╭'));
         final code = state.findText('print(42)').single;
         expect(state.getText().split('\n')[code.y].trimLeft(), startsWith('│'));
-        expect(state.getText(), contains('• first'));
+        expect(state.getText(), contains('- first'));
         final ready = state.findText('● READY').single;
         expect(state.getCellAt(ready.x, ready.y)!.style.color, const Color(0x8bd598));
         expect(state.getCellAt(ready.x, ready.y)!.style.backgroundColor, const Color(0x101010));

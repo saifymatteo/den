@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:nocterm/nocterm.dart';
 
+import 'markdown.dart';
 import 'picker.dart';
 import 'prompt_history.dart';
 
@@ -443,7 +444,11 @@ class _DenTuiState extends State<DenTui> {
           child: ListView.builder(
             controller: _scroll,
             itemCount: _blocks.length,
-            itemBuilder: (context, i) => _render(_blocks[i]),
+            // One column of left padding, as in pi; one blank line between blocks.
+            itemBuilder: (context, i) => Padding(
+              padding: EdgeInsets.only(left: 1, top: i == 0 ? 0 : 1),
+              child: _render(_blocks[i]),
+            ),
           ),
         ),
         if (_statusAt('bar').isNotEmpty) _band(_statusAt('bar').join(' · '), 'bar', Colors.grey),
@@ -544,35 +549,39 @@ class _DenTuiState extends State<DenTui> {
     _Thinking() => _renderThinking(block),
   };
 
-  /// Markdown, or with a `code` style, markdown parts between framed code
+  /// Markdown ([Markdown]), or with a `code` style, markdown parts between framed code
   /// blocks. A frame has the border and color of the style, and the language
   /// as its title when `label` is true. A fence still open while the reply
   /// streams frames the rest.
   Component _renderReply(String text) {
     final code = _style['code'];
-    if (code == null) return MarkdownText(text.trimRight());
+    if (code == null) return Markdown(text.trimRight());
     final color = _color('code', 'color') ?? Colors.grey;
     final border = BoxBorder.all(color: color, style: BoxBorderStyle.values.byName('${code['border'] ?? 'solid'}'));
+    final parts = [
+      for (final part in _splitFences(text))
+        if (part.lang == null)
+          if (part.body.trim().isNotEmpty) Markdown(part.body.trimRight()) else ...[]
+        else
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 1),
+            decoration: BoxDecoration(
+              border: border,
+              title: code['label'] == true && part.lang!.isNotEmpty
+                  ? BorderTitle(
+                      text: part.lang!,
+                      style: TextStyle(color: color),
+                    )
+                  : null,
+            ),
+            child: Text(part.body.trimRight(), style: TextStyle(color: const MarkdownColors().codeBlock)),
+          ),
+    ];
+    // One blank line between parts, as between markdown blocks.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final part in _splitFences(text))
-          if (part.lang == null)
-            if (part.body.trim().isNotEmpty) MarkdownText(part.body.trimRight()) else ...[]
-          else
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 1),
-              decoration: BoxDecoration(
-                border: border,
-                title: code['label'] == true && part.lang!.isNotEmpty
-                    ? BorderTitle(
-                        text: part.lang!,
-                        style: TextStyle(color: color),
-                      )
-                    : null,
-              ),
-              child: Text(part.body.trimRight()),
-            ),
+        for (final (i, part) in parts.indexed) ...[if (i > 0) const Text(''), part],
       ],
     );
   }
