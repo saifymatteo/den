@@ -129,6 +129,7 @@ Done when Matteo uses den instead of pi for one full working day, with no switch
 The default look is plain, as in pi and maki. A rich look comes from extensions ([ADR 0004](docs/adr/0004-rich-look-as-extensions.md)).
 
 - Replies render as markdown (Nocterm `MarkdownText`). Thinking text and tool output stay plain text.
+- Thinking shows as one dim italic `Thinking...` line, as in pi. A click on it, or Ctrl+O, shows the text.
 - Tool calls in a row form one **tool group**: one line that counts the calls by kind, as pi-compact-tools does: `▸ Read 2 files, ran 1 command (ctrl+o to expand)`. Each call line shows its state (`✓`, `✗`, `…`), the tool and its main argument.
   - A mouse click on a group line opens or closes its call lines.
   - A mouse click on a call line opens or closes the full output of that call.
