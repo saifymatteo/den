@@ -104,18 +104,18 @@ tmux -L "$sock" send-keys -l go
 sleep 0.3
 tmux -L "$sock" send-keys Enter
 wait_for 'Done.'
-wait_for 'Ran 2 tools'
+wait_for 'Read 1 file, called 1 tool'
 wait_for 'unknown tool "nope"' # a failed call shows in a closed group
-absent 'read {"path"'
-click 'Ran 2 tools'
-wait_for 'read {"path":"a.txt"}'
+absent 'read a.txt'
+click 'Read 1 file, called 1 tool'
+wait_for 'read a.txt'
 absent 'alpha'
-click 'read {"path"'
+click 'read a.txt'
 wait_for 'alpha'
-click 'read {"path"'
+click 'read a.txt'
 absent 'alpha'
-click 'Ran 2 tools'
-absent 'read {"path"'
+click 'Read 1 file, called 1 tool'
+absent 'read a.txt'
 echo "PASS: a click opens and closes a tool group and a call"
 
 # Up shows the previous prompt, also after a restart in the same directory (#43).

@@ -59,8 +59,8 @@ void main() {
       await pumpTui(tester, core);
       await submit(tester, core, 'read them');
 
-      expect(tester.terminalState, containsText('Ran 3 tools'));
-      expect(tester.terminalState, isNot(containsText('read {"path"')));
+      expect(tester.terminalState, containsText('Read 3 files'));
+      expect(tester.terminalState, isNot(containsText('✓ read')));
       expect(tester.terminalState, isNot(containsText('alpha')));
       expect(tester.terminalState, containsText('Done.'));
     });
@@ -334,10 +334,51 @@ void main() {
       await pumpTui(tester, core);
       await submit(tester, core, 'read them');
 
-      expect(tester.terminalState, containsText('Ran 2 tools'));
+      expect(tester.terminalState, containsText('Read 1 file, called 1 tool'));
       final call = tester.terminalState.findText('nope {}').single;
       expect(tester.terminalState.findText('unknown tool "nope"').single.y, call.y + 1);
-      expect(tester.terminalState, isNot(containsText('read {"path"')));
+      expect(tester.terminalState, isNot(containsText('✓ read')));
+    });
+  });
+  test('a group line counts its calls by kind, as pi-compact-tools does (#63)', () {
+    expect(groupSummary(['read', 'read', 'grep', 'bash']), 'Read 2 files, searched 1 pattern, ran 1 command');
+    expect(groupSummary(['edit', 'write', 'nope', 'other']), 'Edited 1 file, wrote 1 file, called 2 tools');
+    expect(callArgument('bash', {'command': 'ls\nwc -l'}), r'$ ls');
+    expect(callArgument('read', {'path': 'a.txt'}), 'a.txt');
+    expect(callArgument('nope', <String, Object?>{}), '{}');
+  });
+  test('a tool group has a frame only with a tool style (#63)', () async {
+    final h = Harness.create()
+      ..file('a.txt', 'alpha')
+      ..script([
+        {
+          'tool_calls': [readCall('c1', 'a.txt')],
+        },
+        {'text': 'Done.'},
+        {
+          'tool_calls': [readCall('c2', 'a.txt')],
+        },
+        {'text': 'Done.'},
+      ]);
+    final style = h.extension('card', '''
+      den.on("session_start", function() den.ui.style({ tool = { border = "rounded", color = "#d79921" } }) end)
+    ''');
+    final plain = await h.core();
+    await testNocterm('plain', (tester) async {
+      await pumpTui(tester, plain);
+      await submit(tester, plain, 'read it');
+      final line = tester.terminalState.getText().split('\n').firstWhere((l) => l.contains('Read 1 file'));
+      expect(line.trimLeft(), startsWith('▸ Read 1 file (ctrl+o to expand)'));
+      expect(tester.terminalState, isNot(containsText('╭')));
+    });
+    final card = await h.core(extensions: [style]);
+    await testNocterm('card', (tester) async {
+      await pumpTui(tester, card);
+      await submit(tester, card, 'read it');
+      final lines = tester.terminalState.getText().split('\n');
+      final at = lines.indexWhere((l) => l.contains('Read 1 file'));
+      expect(lines[at - 1].trimLeft(), startsWith('╭'));
+      expect(lines[at].trimLeft(), startsWith('│'));
     });
   });
   test('a click on the group line opens its calls; a click on a call line opens its output', () async {
@@ -355,19 +396,19 @@ void main() {
       await pumpTui(tester, core);
       await submit(tester, core, 'read them');
 
-      final group = tester.terminalState.findText('Ran 2 tools').single;
+      final group = tester.terminalState.findText('Read 2 files').single;
       await tester.tap(group.x, group.y);
-      expect(tester.terminalState.findText('read {"path":"a.txt"}'), hasLength(2));
+      expect(tester.terminalState.findText('read a.txt'), hasLength(2));
       expect(tester.terminalState, isNot(containsText('alpha')));
 
-      final call = tester.terminalState.findText('read {"path"').first;
+      final call = tester.terminalState.findText('read a.txt').first;
       await tester.tap(call.x, call.y);
       expect(tester.terminalState.findText('alpha'), hasLength(1));
       await tester.tap(call.x, call.y);
       expect(tester.terminalState, isNot(containsText('alpha')));
 
       await tester.tap(group.x, group.y);
-      expect(tester.terminalState, isNot(containsText('read {"path"')));
+      expect(tester.terminalState, isNot(containsText('✓ read')));
     });
   });
   test('text between tool calls starts a new group', () async {
@@ -389,9 +430,9 @@ void main() {
       await pumpTui(tester, core);
       await submit(tester, core, 'read them');
 
-      final first = tester.terminalState.findText('Ran 2 tools').single;
+      final first = tester.terminalState.findText('Read 2 files').single;
       final text = tester.terminalState.findText('Now the third.').single;
-      final second = tester.terminalState.findText('Ran 1 tool').single;
+      final second = tester.terminalState.findText('Read 1 file').single;
       expect(first.y, lessThan(text.y));
       expect(text.y, lessThan(second.y));
     });
@@ -417,14 +458,14 @@ void main() {
       expect(tester.terminalState, isNot(containsText('row 1')));
 
       await ctrlO(tester);
-      expect(tester.terminalState.findText('read {"path":"long.txt"}'), hasLength(2));
+      expect(tester.terminalState.findText('read long.txt'), hasLength(2));
       expect(tester.terminalState.findText('row 5'), hasLength(2));
       // The output sits right under its call.
-      final call = tester.terminalState.findText('read {"path"').first;
+      final call = tester.terminalState.findText('read long.txt').first;
       expect(tester.terminalState.findText('row 1').first.y, call.y + 1);
 
       await ctrlO(tester);
-      expect(tester.terminalState, isNot(containsText('read {"path"')));
+      expect(tester.terminalState, isNot(containsText('✓ read')));
       expect(tester.terminalState, isNot(containsText('row 1')));
       expect(tester.terminalState, containsText('Done.'));
     });
@@ -688,7 +729,7 @@ void main() {
       // The echo script starts again in the new session.
       await submit(tester, core, 'new prompt');
 
-      expect(tester.terminalState.findText('Ran 2 tools'), hasLength(1));
+      expect(tester.terminalState.findText('Read 2 files'), hasLength(1));
       expect(tester.terminalState, isNot(containsText('alpha')));
       expect(tester.terminalState, isNot(containsText('old prompt')));
     });
@@ -772,7 +813,7 @@ void main() {
         expect(screen, contains('✻ thinking'));
         expect(screen, contains('Let me look.'));
         expect(screen, contains('Reading.'));
-        expect(screen, contains('Ran 2 tools'));
+        expect(screen, contains('Read 2 files'));
         expect(screen, contains('Old answer.'));
         await ctrlO(tester);
         expect(tester.terminalState, containsText('alpha'));
