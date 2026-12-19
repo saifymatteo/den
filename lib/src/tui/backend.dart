@@ -1,15 +1,21 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:nocterm/nocterm.dart';
 
-/// The stdio backend, with one input fix for Ctrl+J. A terminal without
-/// extended keys (tmux by default) sends Ctrl+J as a bare line feed, and
-/// Nocterm 0.9.0 reads that byte as Enter.
+/// The stdio backend, with two input fixes.
+///
+/// Ctrl+J: a terminal without extended keys (tmux by default) sends Ctrl+J as
+/// a bare line feed, and Nocterm 0.9.0 reads that byte as Enter.
 ///
 /// 1. Raw mode also turns off `icrnl`, so Enter reaches den as a carriage
 ///    return and not as a line feed. Dart's `lineMode` leaves `icrnl` on.
 /// 2. A lone line feed is then Ctrl+J. This backend passes it on as the kitty
 ///    sequence of Ctrl+J, so Ctrl+J adds a line.
+///
+/// Enter after a burst (#62): Nocterm turns all keys of one read into one
+/// paste, Enter included, so `text` + Enter in one read added a line. Outside
+/// a bracketed paste, each carriage return becomes a read of its own.
 ///
 /// Windows input already gives a carriage return for Enter.
 class DenBackend implements TerminalBackend {
@@ -30,7 +36,39 @@ class DenBackend implements TerminalBackend {
   /// longer read, so its line feeds stay as they are.
   @override
   Stream<List<int>>? get inputStream =>
-      _inner.inputStream?.map((bytes) => bytes.length == 1 && bytes[0] == 0x0a ? _ctrlJ : bytes);
+      _inner.inputStream?.expand((bytes) => bytes.length == 1 && bytes[0] == 0x0a ? [_ctrlJ] : _splitEnter(bytes));
+
+  /// True between `ESC[200~` and `ESC[201~`: a carriage return there is text.
+  bool _inPaste = false;
+
+  static final _pasteStart = ascii.encode('\x1b[200~');
+  static final _pasteEnd = ascii.encode('\x1b[201~');
+
+  /// [bytes] as reads, with each carriage return outside a bracketed paste
+  /// in a read of its own, so Nocterm reads it as Enter. A CR byte is never
+  /// part of an escape sequence, so a split cannot cut one.
+  List<List<int>> _splitEnter(List<int> bytes) {
+    final reads = <List<int>>[];
+    var start = 0;
+    for (var i = 0; i < bytes.length; i++) {
+      if (_startsWith(bytes, i, _pasteStart)) _inPaste = true;
+      if (_startsWith(bytes, i, _pasteEnd)) _inPaste = false;
+      if (bytes[i] != 0x0d || _inPaste || bytes.length == 1) continue;
+      if (i > start) reads.add(bytes.sublist(start, i));
+      reads.add(const [0x0d]);
+      start = i + 1;
+    }
+    if (start < bytes.length) reads.add(start == 0 ? bytes : bytes.sublist(start));
+    return reads;
+  }
+
+  static bool _startsWith(List<int> bytes, int at, List<int> prefix) {
+    if (at + prefix.length > bytes.length) return false;
+    for (var j = 0; j < prefix.length; j++) {
+      if (bytes[at + j] != prefix[j]) return false;
+    }
+    return true;
+  }
 
   @override
   void writeRaw(String data) => _inner.writeRaw(data);
