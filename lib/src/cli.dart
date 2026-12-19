@@ -11,7 +11,11 @@ import 'tui/tui.dart';
 
 final _parser = ArgParser()
   ..addOption('print', abbr: 'p', help: 'Run one prompt headless and print the final answer.')
-  ..addOption('provider', help: 'Provider extension to use.', defaultsTo: Platform.environment['DEN_PROVIDER'])
+  ..addOption(
+    'provider',
+    help: 'Provider extension to use. Default: the last one used.',
+    defaultsTo: Platform.environment['DEN_PROVIDER'],
+  )
   ..addOption('model', help: 'Model for the provider.', defaultsTo: Platform.environment['DEN_MODEL'])
   ..addOption('cwd', help: 'Working directory of the session.')
   ..addOption('data-dir', help: 'Where den keeps sessions. Default: ~/.den')
@@ -34,7 +38,7 @@ Future<int> runCli(List<String> args, {Map<String, String>? env, StringSink? out
     return 64;
   }
   if (opts.flag('help')) {
-    out.writeln('Usage: den [-p "<prompt>"] --provider <name>\n${_parser.usage}');
+    out.writeln('Usage: den [-p "<prompt>"] [--provider <name>]\n${_parser.usage}');
     return 0;
   }
   final prompt = opts.option('print');

@@ -57,12 +57,12 @@ class Harness {
   }
 
   /// Starts a core with the echo provider. [env] adds to [Harness.env];
-  /// [cwd] replaces [workDir]. [disabled] bundled extensions do not load; by
+  /// [cwd] replaces [workDir]. A null [provider] lets den pick one. [disabled] bundled extensions do not load; by
   /// default `den-look` is off, so tests see the plain look.
   Future<Core> core({
     String? cwd,
     List<String> extensions = const [],
-    String provider = 'echo',
+    String? provider = 'echo',
     Map<String, String> env = const {},
     String? resume,
     Set<String> disabled = const {'den-look'},

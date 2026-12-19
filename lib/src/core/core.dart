@@ -170,21 +170,26 @@ class Core {
         registry.track(ext);
       }
       final resume = options.resume;
+      // Without --provider, a session continues on its own last model, and a
+      // new session on the last model of the newest session (as pi does).
+      final previous = resume == null && options.provider == null ? EventLog.lastModel(options.dataDir) : null;
       final log = resume == null ? EventLog.create(options.dataDir) : EventLog.open(options.dataDir, resume);
-      // A resumed session names its own provider; without one, the option must.
-      final name = options.provider ?? _lastModel(log)?['provider'];
+      final last = _lastModel(log) ?? previous;
+      final known = registry.providers.keys.join(', ');
+      final name = options.provider ?? last?['provider'];
       if (name == null) {
         log.close();
-        throw StateError('no provider selected; use --provider <name>');
+        throw StateError('no provider selected; use --provider <name> (known: $known)');
       }
       final provider = registry.providers[name];
       if (provider == null) {
         log.close();
-        throw StateError('unknown provider "$name"; known: ${registry.providers.keys.join(', ')}');
+        final from = options.provider == null ? ' (from the last session; use --provider <name>)' : '';
+        throw StateError('unknown provider "$name"$from; known: $known');
       }
       core = Core._(options, log, registry, provider, procs, streams);
       core._model = options.model;
-      core._restoreModel(log, keepModel: true);
+      core._restoreModel(last, log.warnings, keepModel: true);
     } catch (_) {
       await procs.kill();
       await streams.closeAll();
@@ -199,19 +204,18 @@ class Core {
   static Map<Object?, Object?>? _lastModel(EventLog log) =>
       log.entries.lastWhere((e) => e['type'] == EntryType.model, orElse: () => {})['data'] as Map?;
 
-  /// Continues on the provider, model and level of the last `model` entry of
-  /// [log], if any. With [keepModel], a model already set wins, and the
+  /// Continues on the provider, model and level of [last], the data of a
+  /// `model` entry, if any. With [keepModel], a model already set wins, and the
   /// provider stays with it. A provider that is no longer registered gives a
   /// warning; the current provider stays.
-  void _restoreModel(EventLog log, {bool keepModel = false}) {
-    final last = _lastModel(log);
+  void _restoreModel(Map<Object?, Object?>? last, List<String> warnings, {bool keepModel = false}) {
     if (last == null) return;
     if (thinkingLevels.contains(last['level'])) _level = last['level'] as String;
     if (keepModel && _model != null) return;
     final name = last['provider'];
     final next = registry.providers[name];
     if (name != null && next == null) {
-      log.warnings.add('provider "$name" of the last model is not loaded; staying on ${provider.name}');
+      warnings.add('provider "$name" of the last model is not loaded; staying on ${provider.name}');
       return;
     }
     if (next != null) _provider = next;
@@ -254,7 +258,7 @@ class Core {
     await Future.wait(List.of(_stops));
     _log.close();
     _log = next;
-    _restoreModel(next);
+    _restoreModel(_lastModel(next), next.warnings);
     await _startSession(resumed: true);
     _out.add({...info, 'transcript': next.entries});
   }

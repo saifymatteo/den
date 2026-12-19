@@ -1,0 +1,49 @@
+import 'dart:io';
+
+import 'package:test/test.dart';
+
+import 'support/harness.dart';
+
+/// Two providers that answer with their own name and the model.
+const _providers = r'''
+  for _, name in ipairs({ "first", "second" }) do
+    den.provider({ name = name, context_window = 1000, stream = function(request, emit)
+      emit({ type = "text", text = name .. " " .. tostring(request.model) })
+    end })
+  end
+''';
+
+void main() {
+  test('with no provider, a new session starts on the last model of the newest session', () async {
+    final h = Harness.create();
+    final ext = h.extension('two', _providers);
+    final old = await h.core(provider: 'first', extensions: [ext]);
+    final told = old.messages.firstWhere((m) => m['type'] == 'model');
+    old.send({'type': 'model', 'provider': 'second', 'model': 'big'});
+    await told;
+
+    final other = Directory('${h.root.path}/other')..createSync();
+    final core = await h.core(provider: null, cwd: other.path, extensions: [ext]);
+
+    expect(core.info, allOf(containsPair('provider', 'second'), containsPair('model', 'big')));
+  });
+
+  test('with no provider and no session, the error lists the known providers', () async {
+    final h = Harness.create();
+
+    await expectLater(
+      h.core(provider: null),
+      throwsA(isA<StateError>().having((e) => e.message, 'message', allOf(contains('--provider'), contains('echo')))),
+    );
+  });
+
+  test('a last provider that is no longer loaded gives a clear error', () async {
+    final h = Harness.create();
+    await h.core(provider: 'first', extensions: [h.extension('two', _providers)]);
+
+    await expectLater(
+      h.core(provider: null),
+      throwsA(isA<StateError>().having((e) => e.message, 'message', contains('unknown provider "first"'))),
+    );
+  });
+}

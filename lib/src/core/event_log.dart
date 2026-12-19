@@ -76,6 +76,24 @@ class EventLog {
     return null;
   }
 
+  /// The model of the newest session in [dataDir], any cwd: the data of its
+  /// last `model` entry, else `{provider}` of its `session_start` entry. Null
+  /// when no session names a provider.
+  static Map<Object?, Object?>? lastModel(String dataDir) {
+    for (final file in _files(dataDir)) {
+      final entries = file.readAsLinesSync().map(_decode).nonNulls;
+      Map<Object?, Object?>? found;
+      for (final e in entries) {
+        final data = e['data'];
+        if (data is! Map) continue;
+        if (e['type'] == EntryType.model) found = data;
+        if (e['type'] == EntryType.sessionStart && found == null) found = {'provider': data['provider']};
+      }
+      if (found?['provider'] is String) return found;
+    }
+    return null;
+  }
+
   /// One summary per session, newest start first: the id, the `cwd` of the
   /// first entry, the label (the latest name, else the first prompt, else
   /// null) and `ts` of the start. Cut lines are skipped.
