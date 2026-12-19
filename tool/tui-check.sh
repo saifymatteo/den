@@ -65,6 +65,18 @@ check() {
 check off C-j
 check on S-Enter
 
+# Text and Enter in one burst send the prompt, as after a paste (#62).
+start off
+tmux -L "$sock" send-keys 'burst' Enter
+sleep 1
+if grep -qF '"text":"burst"' "$tmp"/data/sessions/*; then
+  echo "PASS: text and Enter in one burst send the prompt"
+else
+  echo "FAIL: text and Enter in one burst send the prompt"
+  tmux -L "$sock" capture-pane -p | grep -v '^\s*$'
+  failed=1
+fi
+
 screen() { tmux -L "$sock" capture-pane -p; }
 
 # absent <text>: fails when the text is on the screen.
