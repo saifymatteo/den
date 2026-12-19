@@ -273,9 +273,11 @@ den.ui = {}
 
 --- Shows a status item. A later call with the same id replaces the item; text
 --- nil removes it. `opts.position`: "left" (default) or "right" in the footer,
---- "bar" in the status bar above the input. Needs no capability.
+--- "bar" in the status bar above the input. `opts.color`: "#rrggbb" for the text.
+--- Needs no capability.
 function den.ui.status(id, text, opts)
-  host("ui.status", { id = id, text = text, position = opts and opts.position })
+  opts = opts or {}
+  host("ui.status", { id = id, text = text, position = opts.position, color = opts.color })
 end
 
 --- Sets the look of the TUI. Each section of `style` replaces the same section of earlier calls:

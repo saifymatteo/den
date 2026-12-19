@@ -108,7 +108,7 @@ class _DenTuiState extends State<DenTui> {
   late final StreamSubscription<Map<String, Object?>> _sub;
 
   /// Status items by id: text and position (`left`, `right` or `bar`).
-  final _status = <String, ({String text, String position})>{};
+  final _status = <String, ({String text, String position, Color? color})>{};
   Map<String, Object?>? _meter;
 
   /// The look sections of `den.ui.style`, from each `session` and `style` message.
@@ -161,11 +161,12 @@ class _DenTuiState extends State<DenTui> {
     _tools.clear();
     _expanded = false;
     final positions = (info['status_positions'] as Map?) ?? {};
+    final colors = (info['status_colors'] as Map?) ?? {};
     _status
       ..clear()
       ..addAll({
         for (final MapEntry(:key, :value) in ((info['status'] as Map?) ?? {}).entries)
-          '$key': (text: '$value', position: '${positions[key] ?? 'left'}'),
+          '$key': (text: '$value', position: '${positions[key] ?? 'left'}', color: _hex(colors[key])),
       });
     _meter = (info['meter'] as Map?)?.cast<String, Object?>();
     _setStyle(info['style']);
@@ -278,7 +279,9 @@ class _DenTuiState extends State<DenTui> {
         _setStyle(m['style']);
       case 'status':
         final (id, text) = ('${m['id']}', m['text'] as String?);
-        text == null ? _status.remove(id) : _status[id] = (text: text, position: '${m['position'] ?? 'left'}');
+        text == null
+            ? _status.remove(id)
+            : _status[id] = (text: text, position: '${m['position'] ?? 'left'}', color: _hex(m['color']));
       case 'error':
         _blocks.add(_Note('error: ${m['message']}', Colors.red));
       case 'command_end':
@@ -301,10 +304,10 @@ class _DenTuiState extends State<DenTui> {
   };
 
   /// The color of [field] in the style [section], or null when unset.
-  Color? _color(String section, String field) {
-    final hex = _style[section]?[field];
-    return hex is String ? Color(int.parse(hex.substring(1), radix: 16)) : null;
-  }
+  Color? _color(String section, String field) => _hex(_style[section]?[field]);
+
+  /// A `#rrggbb` color, or null.
+  static Color? _hex(Object? hex) => hex is String ? Color(int.parse(hex.substring(1), radix: 16)) : null;
 
   void _submit(String line) {
     final text = line.trim();
@@ -451,10 +454,9 @@ class _DenTuiState extends State<DenTui> {
             ),
           ),
         ),
-        if (_statusAt('bar').isNotEmpty) _band(_statusAt('bar').join(' · '), 'bar', Colors.grey),
         if (_matches.isNotEmpty)
           Text(_matches.map((name) => '/$name').join('  '), style: TextStyle(color: Colors.grey)),
-        const Divider(),
+        _rule(),
         ?_picker,
         if (_picker == null)
           Row(
@@ -478,6 +480,39 @@ class _DenTuiState extends State<DenTui> {
           ),
         const Divider(),
         ..._footer(),
+      ],
+    );
+  }
+
+  /// The rule above the input. Bar status items sit in it, as in pi:
+  /// `── ● READY 〉 model · level ─────`, each item in its own color.
+  Component _rule() {
+    final items = [
+      for (final item in _status.values)
+        if (item.position == 'bar') item,
+    ];
+    if (items.isEmpty) return const Divider();
+    final rule = TextStyle(color: Colors.grey);
+    final fallback = _color('bar', 'color') ?? Colors.grey;
+    return Row(
+      children: [
+        RichText(
+          maxLines: 1,
+          text: TextSpan(
+            children: [
+              TextSpan(text: '── ', style: rule),
+              for (final (i, item) in items.indexed) ...[
+                if (i > 0) const TextSpan(text: ' '),
+                TextSpan(
+                  text: item.text,
+                  style: TextStyle(color: item.color ?? fallback, backgroundColor: _color('bar', 'background')),
+                ),
+              ],
+              const TextSpan(text: ' '),
+            ],
+          ),
+        ),
+        Expanded(child: Divider()),
       ],
     );
   }

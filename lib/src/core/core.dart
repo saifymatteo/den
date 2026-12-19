@@ -69,13 +69,14 @@ class CoreOptions {
 /// `{type: models}` (asks for the models of every provider), `{type: commands}`
 /// (asks for the command names).
 /// Core to client: `session` {id, log, provider, model, level, name, cwd, branch,
-/// status, status_positions, style, meter, warnings} (model, name and branch can be null;
+/// status, status_positions, status_colors, style, meter, warnings} (model, name and branch can be null;
 /// also after `/new`; after `/resume` with `transcript`, the entries of the old
 /// log), `sessions` {sessions: [{id, label, ts}]} (newest first), `models` {models: [{provider, model, name,
 /// context_window}]} (model null: a provider without a list, at its default; name and context_window only when
 /// known), `model` {provider, model, level, context_window} after a change of the provider, model or thinking
 /// level (context_window only when the model list gave one), `name` {name} after `/name`,
-/// `status` {id, text, position} (text null removes the item and has no position),
+/// `status` {id, text, position, color} (text null removes the item and has no position;
+/// color is `#rrggbb` when the extension gave one),
 /// `style` {style: {section: {field: value}}} (all sections set so far; `session` has `style` too),
 /// `text_delta` {text}, `thinking_delta` {text},
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
@@ -107,6 +108,7 @@ class Core {
 
   /// Position of each status item: `left`, `right` or `bar`.
   final _statusPositions = <String, String>{};
+  final _statusColors = <String, String>{};
 
   /// The look sections set with `den.ui.style`; a later call replaces a section.
   final _style = <String, Map<String, Object?>>{};
@@ -394,6 +396,7 @@ class Core {
     'branch': gitBranch(options.cwd),
     'status': Map.of(_status),
     'status_positions': Map.of(_statusPositions),
+    'status_colors': Map.of(_statusColors),
     'style': Map.of(_style),
     'meter': meter(log.entries, _contextWindow),
     'warnings': log.warnings,
@@ -677,14 +680,20 @@ class Core {
         if (position is! String || !statusPositions.contains(position)) {
           throw HostError('den.ui.status: position must be left, right or bar');
         }
+        final color = args['color'];
+        if (color != null && (color is! String || !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(color))) {
+          throw HostError('den.ui.status: color must be a #rrggbb color');
+        }
         if (text == null) {
           _status.remove(id);
           _statusPositions.remove(id);
+          _statusColors.remove(id);
         } else {
           _status[id] = text;
           _statusPositions[id] = position;
+          color == null ? _statusColors.remove(id) : _statusColors[id] = '$color';
         }
-        _out.add({'type': 'status', 'id': id, 'text': text, if (text != null) 'position': position});
+        _out.add({'type': 'status', 'id': id, 'text': text, if (text != null) 'position': position, 'color': ?color});
         return null;
       case 'ui.style':
         _style.addAll(_checkStyle(args['style']));
