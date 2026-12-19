@@ -585,54 +585,135 @@ class _DenTuiState extends State<DenTui> {
     );
   }
 
+  /// A group: its summary line, then the call lines that show. With a `tool`
+  /// style the group sits in a frame with the border and color of the style.
   Component _renderGroup(_ToolGroup group) {
-    final count = group.tools.length;
+    final accent = _color('tool', 'color') ?? Colors.magenta;
     // A closed group still shows the calls that run or failed.
     final shown = group.open ? group.tools : group.tools.where((t) => t.result == null || t.isError);
-    return Column(
+    final column = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         GestureDetector(
           onTap: () => setState(() => group.open = !group.open),
-          child: Text(
-            '${group.open ? '▾' : '▸'} Ran $count ${count == 1 ? 'tool' : 'tools'}',
-            style: TextStyle(color: Colors.magenta),
+          child: RichText(
+            text: TextSpan(
+              children: [
+                TextSpan(
+                  text: '${group.open ? '▾' : '▸'} ${groupSummary([for (final t in group.tools) t.name])}',
+                  style: TextStyle(color: accent, fontWeight: FontWeight.bold),
+                ),
+                TextSpan(
+                  text: ' (ctrl+o to ${group.open ? 'collapse' : 'expand'})',
+                  style: TextStyle(color: Colors.grey),
+                ),
+              ],
+            ),
           ),
         ),
         for (final tool in shown) _renderTool(tool),
       ],
     );
+    final border = _style['tool']?['border'];
+    if (border == null) return column;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 1),
+      decoration: BoxDecoration(
+        border: BoxBorder.all(color: accent, style: BoxBorderStyle.values.byName('$border')),
+      ),
+      child: column,
+    );
   }
 
-  /// A call line; under it the output: all of it when the call is open, the
-  /// first lines while it runs, the first error line when it failed.
+  /// A call line, `▸ ✓ read a.txt`; under it the output: all of it when the
+  /// call is open, the first lines while it runs, the first error line when
+  /// it failed.
   Component _renderTool(_Tool tool) {
-    final input = jsonEncode(tool.input);
     final result = tool.result;
     final body = result ?? '${tool.output}'.trimRight();
     final lines = body.isEmpty ? const <String>[] : body.split('\n');
     final limit = tool.open ? lines.length : (result == null ? shortResultLines : (tool.isError ? 1 : 0));
     final cut = lines.length > limit;
     final shown = cut ? lines.take(limit) : lines;
-    final color = tool.isError ? Colors.red : null;
+    final (mark, markColor) = switch ((result, tool.isError)) {
+      (null, _) => ('…', Colors.grey),
+      (_, true) => ('✗', Colors.red),
+      _ => ('✓', Colors.green),
+    };
+    final output = tool.isError ? Colors.red : Colors.grey;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         GestureDetector(
           onTap: () => setState(() => tool.open = !tool.open),
-          child: Text(
-            '  ● ${tool.name} $input',
-            style: TextStyle(color: color ?? Colors.magenta),
+          child: RichText(
+            text: TextSpan(
+              children: [
+                TextSpan(text: '  ${tool.open ? '▾' : '▸'} '),
+                TextSpan(
+                  text: '$mark ',
+                  style: TextStyle(color: markColor),
+                ),
+                TextSpan(
+                  text: tool.name,
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                TextSpan(
+                  text: ' ${callArgument(tool.name, tool.input)}',
+                  style: TextStyle(color: Colors.magenta),
+                ),
+              ],
+            ),
             maxLines: tool.open ? null : 1,
           ),
         ),
         if (result == null) Text('    running…', style: TextStyle(color: Colors.grey)),
-        for (final line in shown) Text('    $line', style: TextStyle(color: color)),
+        for (final line in shown) Text('    $line', style: TextStyle(color: output)),
         if (cut && limit > 0)
           Text('    … ${lines.length - limit} more lines (click to open)', style: TextStyle(color: Colors.grey)),
       ],
     );
   }
+}
+
+/// `[verb, one, many]` of the group summary, by tool name. Tools with the
+/// same verb and noun count together, as in pi-compact-tools.
+const _groupLabels = {
+  'read': ('read', 'file', 'files'),
+  'bash': ('ran', 'command', 'commands'),
+  'edit': ('edited', 'file', 'files'),
+  'write': ('wrote', 'file', 'files'),
+  'grep': ('searched', 'pattern', 'patterns'),
+  'find': ('searched', 'pattern', 'patterns'),
+  'ls': ('listed', 'directory', 'directories'),
+  'codemode': ('ran', 'script', 'scripts'),
+};
+
+/// The summary of a tool group with calls of [names], in first-seen order:
+/// `Read 2 files, searched 1 pattern, ran 1 command`.
+String groupSummary(List<String> names) {
+  final counts = <(String, String, String), int>{};
+  for (final name in names) {
+    final label = _groupLabels[name] ?? ('called', 'tool', 'tools');
+    counts[label] = (counts[label] ?? 0) + 1;
+  }
+  final text = [
+    for (final MapEntry(key: (verb, one, many), value: n) in counts.entries) '$verb $n ${n == 1 ? one : many}',
+  ].join(', ');
+  return text.isEmpty ? text : text[0].toUpperCase() + text.substring(1);
+}
+
+/// The main argument of a call, as the call line shows it: the path of a
+/// file tool, `$ command` for bash, the pattern of a search, else the input
+/// as JSON.
+String callArgument(String name, Object? input) {
+  final args = input is Map ? input : const {};
+  return switch ((name, args)) {
+    ('bash', {'command': final String command}) => '\$ ${command.split('\n').first}',
+    (_, {'path': final String path}) => path,
+    (_, {'pattern': final String pattern}) => pattern,
+    _ => jsonEncode(input),
+  };
 }
 
 /// Splits markdown [text] at its ``` fences: parts with a null `lang` are

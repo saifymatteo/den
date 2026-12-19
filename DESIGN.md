@@ -129,7 +129,7 @@ Done when Matteo uses den instead of pi for one full working day, with no switch
 The default look is plain, as in pi and maki. A rich look comes from extensions ([ADR 0004](docs/adr/0004-rich-look-as-extensions.md)).
 
 - Replies render as markdown (Nocterm `MarkdownText`). Thinking text and tool output stay plain text.
-- Tool calls in a row form one **tool group**: one line, such as `Ran 3 tools`.
+- Tool calls in a row form one **tool group**: one line that counts the calls by kind, as pi-compact-tools does: `▸ Read 2 files, ran 1 command (ctrl+o to expand)`. Each call line shows its state (`✓`, `✗`, `…`), the tool and its main argument.
   - A mouse click on a group line opens or closes its call lines.
   - A mouse click on a call line opens or closes the full output of that call.
   - Ctrl+O opens or closes all groups and calls.
@@ -182,7 +182,7 @@ The keys follow pi's keymap.
 #### Look APIs
 
 - `den.ui.status(id, text, {position})`: `position` is `left` or `right` (footer), or `bar` (a status bar above the input). The default is `left`.
-- `den.ui.style(table)`: colors and borders for prompt bands, code block frames and the status bar.
+- `den.ui.style(table)`: colors and borders for prompt bands, code block frames, tool group cards and the status bar.
 - A bundled extension, `den-look`, uses both APIs to give Matteo's pi look: prompt bands, framed code blocks, time and duration under each reply, and the `● READY › model · level` bar. Without it, den has the default look.
 - `claude-code` shows the Claude usage (`5h 45% · 7d 90%`) as a footer item, only while it is the current provider.
 - Later milestones: side panels, `den.ui.message`, custom renderers, `den.key`.

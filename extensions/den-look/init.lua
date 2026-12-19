@@ -1,6 +1,6 @@
 -- den-look: Matteo's pi look on top of the look APIs (ADR 0004): tinted
--- prompt bands, framed code blocks with a language label, time and duration
--- under each reply, and the `● READY › model · level` status bar.
+-- prompt bands, framed code blocks with a language label, tool groups as
+-- framed cards, time and duration under each reply, and the `● READY › model · level` status bar.
 -- Run den with `--disable den-look` for the plain default look.
 
 local state, model = "READY", {}
@@ -22,6 +22,7 @@ den.on("session_start", function(event)
     code = { border = "rounded", color = "#626875", label = true },
     bar = { color = "#8bd598" },
     reply = { time = true },
+    tool = { border = "rounded", color = "#d79921" },
   })
   state = "READY"
   follow(event)

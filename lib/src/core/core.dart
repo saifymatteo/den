@@ -754,6 +754,7 @@ const styleFields = {
   'code': {'border': 'border', 'color': 'color', 'label': 'bool'},
   'bar': {'background': 'color', 'color': 'color'},
   'reply': {'time': 'bool', 'color': 'color'},
+  'tool': {'border': 'border', 'color': 'color'},
 };
 
 /// Border styles of a code block frame.
