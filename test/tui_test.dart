@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:den/den.dart';
-import 'package:nocterm/nocterm.dart' show Color, Colors, FontWeight;
+import 'package:nocterm/nocterm.dart' show Color, Colors, FontStyle, FontWeight;
 import 'package:nocterm/nocterm_test.dart';
 import 'package:test/test.dart';
 
@@ -560,7 +560,7 @@ void main() {
       expect(tester.terminalState, containsText('prompt, or /command'));
     });
   });
-  test('thinking text shows dimmed in its own block, cut until ctrl+o', () async {
+  test('thinking shows as dim italic Thinking... until a click or ctrl+o opens it (#64)', () async {
     final core = await Harness.create().core();
     final messages = StreamController<Map<String, Object?>>.broadcast();
 
@@ -573,14 +573,19 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       await tester.pump();
 
-      expect(tester.terminalState, containsText('thinking'));
-      expect(tester.terminalState, containsText('idea 1'));
-      expect(tester.terminalState, isNot(containsText('idea 10')));
-      expect(tester.terminalState, containsText('more lines'));
+      final label = tester.terminalState.findText('Thinking...').single;
+      final cell = tester.terminalState.getCellAt(label.x, label.y)!.style;
+      expect(cell.fontStyle, FontStyle.italic);
+      expect(cell.color, Colors.grey);
+      expect(tester.terminalState, isNot(containsText('idea 1')));
       expect(tester.terminalState, containsText('Answer.'));
 
-      await tester.sendKeyEvent(KeyboardEvent(logicalKey: LogicalKey.keyO, modifiers: const ModifierKeys(ctrl: true)));
+      await ctrlO(tester);
       expect(tester.terminalState, containsText('idea 10'));
+      expect(tester.terminalState, isNot(containsText('Thinking...')));
+      await ctrlO(tester);
+      await tester.tap(label.x, label.y);
+      expect(tester.terminalState, containsText('idea 1'));
     });
   });
   test('a reply renders as markdown; thinking and tool output stay plain', () async {
@@ -628,6 +633,7 @@ void main() {
       messages.add({'type': 'thinking_delta', 'text': '## not a heading\n- not a list'});
       await Future<void>.delayed(Duration.zero);
       await tester.pump();
+      await ctrlO(tester);
 
       expect(tester.terminalState, containsText('## not a heading'));
       expect(tester.terminalState, containsText('- not a list'));
@@ -810,13 +816,13 @@ void main() {
 
         final screen = tester.terminalState.getText();
         expect(screen, contains('> fix the footer'));
-        expect(screen, contains('✻ thinking'));
-        expect(screen, contains('Let me look.'));
+        expect(screen, contains('Thinking...'));
         expect(screen, contains('Reading.'));
         expect(screen, contains('Read 2 files'));
         expect(screen, contains('Old answer.'));
         await ctrlO(tester);
         expect(tester.terminalState, containsText('alpha'));
+        expect(tester.terminalState, containsText('Let me look.'));
 
         await submit(tester, core, 'go on');
         expect(tester.terminalState, containsText('New answer.'));

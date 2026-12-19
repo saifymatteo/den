@@ -6,8 +6,7 @@ import 'package:nocterm/nocterm.dart';
 import 'picker.dart';
 import 'prompt_history.dart';
 
-/// Lines of thinking text, or of the output of a running tool, shown before
-/// they are cut.
+/// Lines of the output of a running tool shown before they are cut.
 const shortResultLines = 4;
 
 /// The terminal client. It knows the core only through the client protocol:
@@ -67,8 +66,13 @@ class _Reply extends _Block {
   final text = StringBuffer();
 }
 
+/// Thinking text. Closed, it shows as one `Thinking...` line, as in pi.
 class _Thinking extends _Block {
+  _Thinking({required this.open});
   final text = StringBuffer();
+
+  /// Whether the text shows. A click or Ctrl+O flips it.
+  bool open;
 }
 
 class _Tool {
@@ -248,7 +252,7 @@ class _DenTuiState extends State<DenTui> {
         if (_blocks.lastOrNull is! _Reply) _blocks.add(_Reply());
         (_blocks.last as _Reply).text.write(m['text']);
       case 'thinking_delta':
-        if (_blocks.lastOrNull is! _Thinking) _blocks.add(_Thinking());
+        if (_blocks.lastOrNull is! _Thinking) _blocks.add(_Thinking(open: _expanded));
         (_blocks.last as _Thinking).text.write(m['text']);
       case 'tool_call':
         final tool = _Tool('${m['name']}', m['input'])..open = _expanded;
@@ -420,6 +424,9 @@ class _DenTuiState extends State<DenTui> {
   /// Ctrl+O: opens or closes thinking text and every tool group and call.
   void _toggleAll() {
     _expanded = !_expanded;
+    for (final thinking in _blocks.whereType<_Thinking>()) {
+      thinking.open = _expanded;
+    }
     for (final group in _blocks.whereType<_ToolGroup>()) {
       group.open = _expanded;
       for (final tool in group.tools) {
@@ -570,18 +577,13 @@ class _DenTuiState extends State<DenTui> {
     );
   }
 
+  /// `Thinking...` in dim italic, as pi shows hidden thinking; open, the
+  /// whole text in the same style. A click opens or closes it.
   Component _renderThinking(_Thinking thinking) {
-    final lines = '${thinking.text}'.trimRight().split('\n');
-    final cut = !_expanded && lines.length > shortResultLines;
-    final shown = cut ? lines.take(shortResultLines) : lines;
     final style = TextStyle(color: Colors.grey, fontStyle: FontStyle.italic);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('✻ thinking', style: style),
-        for (final line in shown) Text('  $line', style: style),
-        if (cut) Text('  … ${lines.length - shortResultLines} more lines (ctrl+o to expand)', style: style),
-      ],
+    return GestureDetector(
+      onTap: () => setState(() => thinking.open = !thinking.open),
+      child: Text(thinking.open ? '${thinking.text}'.trimRight() : 'Thinking...', style: style),
     );
   }
 
