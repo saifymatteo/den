@@ -670,6 +670,21 @@ void main() {
     expect((core.info['status'] as Map)['hindsight'], contains('failed'));
   });
 
+  test('/new keeps the tools and the chip, with no error', () async {
+    final server = await FakeHttp.start(pagesRoutes());
+    final h = Harness.create();
+    final core = await h.core(env: hindsightHome(h, selfHosted(server)));
+    final errors = <Object?>[];
+    core.messages.where((m) => m['type'] == 'error').listen((m) => errors.add(m['message']));
+    final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+
+    core.send({'type': 'command', 'name': 'new', 'args': ''});
+    await done;
+
+    expect(errors, isEmpty);
+    expect(core.info['status'], {'hindsight': '● Hindsight'});
+  });
+
   test('without a Hindsight config the extension stays silent and sends nothing', () async {
     final h = Harness.create()
       ..script([
