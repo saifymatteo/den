@@ -32,7 +32,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
    claude-code  provider: `claude -p` through a loopback relay
    http-providers  providers: the endpoints of ~/.den/providers.json
    hindsight    memory: autoInject, retain on stop, hindsight_* tools
-   den-look     look: den.ui.style and the `● READY 〉 model · level` status in the rule
+   den-look     look: den.ui.style and the `● READY > model · level` status in the rule
 ```
 
 Extra extensions load after the bundled ones from each `--extension <dir>`. `--disable <name>` (repeatable; `CoreOptions.disabled`) keeps a bundled extension from loading; an unknown name stops the start.
@@ -182,10 +182,10 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 The TUI draws a plain look; extensions change it with look APIs (ADR 0004). The core only checks and forwards the data; the TUI renders it.
 
 - `den.ui.status(id, text, {position, color})`: `left` and `right` sit on footer line 2, `bar` inside the rule above the input (`── item item ───`). `color` (`#rrggbb`) colors the item; without it a bar item takes the `bar` style. The `session` message has the colors as `status_colors`.
-- `den.ui.style(table)`: sections `prompt` {background, color} (the band of each sent prompt), `code` {border, color, label} (a frame around each code block of a reply, with the language as title), `bar` {background, color} `reply` {time, color} (a `HH:MM · 1.2s` line after each turn) and `tool` {border, color} (a frame around each tool group, in the color of its summary line). Colors are `#rrggbb`; borders are `solid`, `rounded`, `double`, `bold`, `dashed` or `dotted`. Each call replaces the sections it names. The core refuses unknown sections, fields and values with an error.
+- `den.ui.style(table)`: sections `prompt` {background, color} (each sent prompt; with a background it is a padded box without the `>`), `code` {border, color, label} (a frame around each code block of a reply, with the language as title), `bar` {background, color} `reply` {time, color} (a `HH:MM · 1.2s` line after each turn) and `tool` {border, color} (a frame around each tool group, in the color of its summary line). Colors are `#rrggbb`; borders are `solid`, `rounded`, `double`, `bold`, `dashed` or `dotted`. Each call replaces the sections it names. The core refuses unknown sections, fields and values with an error.
 - The core sends `style` `{style}` with every section set so far; the `session` message has `style` too. A section that was never set keeps the plain look.
 - While an extension loads, only `den.env`, `den.fs`, `den.http`, `den.proc` and `den.http.open` serve it (capabilities still apply); the others wait for the core, so a look extension calls `den.ui.style` in `session_start`. The `session_start` payload has `provider`, `model` and `level`.
-- [extensions/den-look/init.lua](extensions/den-look/init.lua) sets Matteo's pi style and keeps the bar item `● READY|WORKING › model · level` current through `session_start`, `before_turn`, `stop` and `model`. It loads by default; `--disable den-look` gives the plain look.
+- [extensions/den-look/init.lua](extensions/den-look/init.lua) sets Matteo's pi style and keeps the bar items `● READY > model · level` current (a random phrase replaces READY while a turn runs; the colors are pi-atelier's) through `session_start`, `before_turn`, `stop` and `model`. It loads by default; `--disable den-look` gives the plain look.
 - `den -p` prints `left` and `right` status items to stderr, never `bar` items.
 
 ## Build and bundling

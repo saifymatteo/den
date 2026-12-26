@@ -281,7 +281,7 @@ function den.ui.status(id, text, opts)
 end
 
 --- Sets the look of the TUI. Each section of `style` replaces the same section of earlier calls:
---- prompt = {background, color} (the band of each sent prompt), code = {border, color, label}
+--- prompt = {background, color} (each sent prompt, a padded box when it has a background), code = {border, color, label}
 --- (a frame around code blocks; border solid|rounded|double|bold|dashed|dotted; label shows the
 --- language), bar = {background, color} (the status bar), reply = {time, color} (time and duration
 --- under each reply). Colors are "#rrggbb". Needs no capability.

@@ -135,7 +135,7 @@ The default look is plain, as in pi and maki. A rich look comes from extensions 
   - A mouse click on a call line opens or closes the full output of that call.
   - Ctrl+O opens or closes all groups and calls.
   - A failed call always shows its line, also in a closed group.
-- The input line sits between two rules, as in pi: no prompt sign, no placeholder. While a turn runs, a spinner line `⠋ Working · esc to cancel` shows above the rule.
+- The input line sits between two rules, as in pi: no prompt sign, no placeholder. While a turn runs, a spinner line `⠋ Working` shows above the rule; Esc cancels.
 - The footer has 2 lines:
   1. `cwd (branch) • session name`
   2. The meter on the left, `(provider) model • level` on the right.
@@ -184,7 +184,7 @@ The keys follow pi's keymap.
 
 - `den.ui.status(id, text, {position, color})`: `position` is `left` or `right` (footer), or `bar` (inside the rule above the input, as in pi). The default is `left`. `color` lets each extension color its own item; the TUI knows no item by name.
 - `den.ui.style(table)`: colors and borders for prompt bands, code block frames, tool group cards and the status bar.
-- A bundled extension, `den-look`, uses both APIs to give Matteo's pi look: prompt bands, framed code blocks, time and duration under each reply, and pi's `● READY 〉 model · level` status in the rule above the input. Without it, den has the default look.
+- A bundled extension, `den-look`, uses both APIs to give Matteo's pi look: prompt boxes, framed code blocks, time and duration under each reply, and pi's `● READY > model · level` status in the rule above the input. Without it, den has the default look.
 - `claude-code` shows the Claude usage (`5h 45% · 7d 90%`) as a footer item, only while it is the current provider.
 - Later milestones: side panels, `den.ui.message`, custom renderers, `den.key`.
 
