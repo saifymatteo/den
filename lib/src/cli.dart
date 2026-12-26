@@ -159,11 +159,11 @@ Future<int> _headless(Core core, String prompt, StringSink out, StringSink err, 
 
 /// The command names the core knows, from the `commands` message; none when
 /// [prompt] does not start with `/`.
-Future<List<Object?>> _commands(Core core, String prompt) async {
-  if (!prompt.startsWith('/')) return const [];
+Future<Set<Object?>> _commands(Core core, String prompt) async {
+  if (!prompt.startsWith('/')) return const {};
   final reply = core.messages.firstWhere((m) => m['type'] == 'commands');
   core.send({'type': 'commands'});
-  return (await reply)['commands'] as List<Object?>;
+  return {for (final command in (await reply)['commands'] as List) (command as Map)['name']};
 }
 
 String? _home(Map<String, String> env) => env['HOME'] ?? env['USERPROFILE'];

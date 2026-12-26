@@ -149,7 +149,7 @@ The keys follow pi's keymap.
 | Enter | Send the prompt |
 | Shift+Enter, Ctrl+J | New line (Ctrl+J also works in tmux without `extended-keys`) |
 | Up, Down | Earlier and later prompts, at the top and bottom line of the input |
-| Tab | Complete a `/command` name |
+| `/` | Open a popup of the commands under the input: Up and Down move, Tab completes, Enter runs, Esc closes |
 | Esc | Cancel the running turn |
 | Ctrl+C | Clear the input; a second Ctrl+C exits |
 | Ctrl+D | Exit, when the input is empty |

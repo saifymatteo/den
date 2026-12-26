@@ -1065,7 +1065,7 @@ den.command("claude-code-status", function()
   local status = auth_status(path, child_environment())
   if not status.logged_in then return status.message end
   return "Claude Code is installed and logged in" .. (status.plan and (" (" .. status.plan .. ")") or "")
-end)
+end, { description = "Show if Claude Code is installed and logged in" })
 
 -- Asks Claude Code for the selectable models: a control `initialize` on a probe process (claude-cli.ts:317-413).
 local function discover_models(path, env)
@@ -1127,7 +1127,7 @@ den.command("claude-code-models", function()
     rows[#rows + 1] = m.value .. "  " .. m.displayName .. "  " .. model_window(m) .. " tokens"
   end
   return table.concat(rows, "\n")
-end)
+end, { description = "List the models of Claude Code" })
 
 -- The model list of the provider (`/model`): the selectable models of Claude Code.
 local function list_models()

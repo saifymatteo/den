@@ -1062,78 +1062,104 @@ void main() {
     });
   });
 
-  group('Tab completion', () {
-    /// Types [text] after the input, presses Tab and waits for the command list.
-    Future<void> tab(NoctermTester tester, Core core, String text) async {
+  group('completion popup (#69)', () {
+    /// Types [text] into the input and waits for the command list.
+    Future<void> type(NoctermTester tester, Core core, String text) async {
       final listed = core.messages.firstWhere((m) => m['type'] == 'commands');
       await tester.enterText(text);
-      await tester.sendKeyEvent(KeyboardEvent(logicalKey: LogicalKey.tab));
       await listed;
       await tester.pump();
     }
 
-    test('one match completes the command name', () async {
+    Future<void> key(NoctermTester tester, LogicalKey key) => tester.sendKeyEvent(KeyboardEvent(logicalKey: key));
+
+    test('a / opens it under the input with names and descriptions; typing filters', () async {
       final core = await Harness.create().core();
 
-      await testNocterm('one', (tester) async {
+      await testNocterm('open', (tester) async {
         await pumpTui(tester, core);
-        await tab(tester, core, '/res');
+        await type(tester, core, '/');
+        final lines = tester.terminalState.getText().split('\n');
+        final rule = lines.lastIndexWhere((l) => l.startsWith('─'));
+        expect(lines[rule + 1], matches(RegExp(r'^ → claude-code-models +List the models')));
+        expect(tester.terminalState, containsText('Switch the model'), reason: '/model runs in the TUI');
 
-        expect(inputLine(tester), '/resume');
+        await tester.enterText('re');
+        expect(tester.terminalState, containsText('→ resume'));
+        expect(tester.terminalState, isNot(containsText('Switch the model')));
+
+        await key(tester, LogicalKey.escape);
+        expect(tester.terminalState, isNot(containsText('→')));
+        expect(inputLine(tester), '/re');
+      });
+    });
+
+    test('Down marks the next match, Tab completes it, a space closes the popup', () async {
+      final core = await Harness.create().core();
+
+      await testNocterm('tab', (tester) async {
+        await pumpTui(tester, core);
+        await type(tester, core, '/n');
+        expect(tester.terminalState, containsText('→ name'));
+        await key(tester, LogicalKey.arrowDown);
+        expect(tester.terminalState, containsText('→ new'));
+        await key(tester, LogicalKey.arrowUp);
+        await key(tester, LogicalKey.tab);
+
+        expect(inputLine(tester), '/name');
+        expect(tester.terminalState, isNot(containsText('→')));
+        await tester.enterText('fo');
+        expect(inputLine(tester), '/name fo');
         expect(core.info['level'], 'medium', reason: 'plain Tab is not Shift+Tab');
       });
     });
 
-    test('several matches show the list and complete their common part', () async {
+    test('Enter runs the marked command', () async {
       final h = Harness.create();
-      final ext = h.extension('nav', '''
-        den.command("navigate", function() return "" end)
-        den.command("nap", function() return "" end)
-      ''');
+      final ext = h.extension('hello', 'den.command("hello", function() return "hi from hello" end)');
       final core = await h.core(extensions: [ext]);
 
-      await testNocterm('several', (tester) async {
+      await testNocterm('enter', (tester) async {
         await pumpTui(tester, core);
-        await tab(tester, core, '/n');
-
-        expect(tester.terminalState, containsText('/name  /nap  /navigate  /new'));
-        expect(inputLine(tester), '/n');
-
-        await tab(tester, core, 'a');
-        expect(inputLine(tester), '/na', reason: 'the common part of name, nap, navigate');
-
-        await tab(tester, core, 'v');
-        expect(inputLine(tester), '/navigate');
-      });
-    });
-
-    test('an extension command completes and runs', () async {
-      final h = Harness.create();
-      final ext = h.extension('hello', 'den.command("hello", function(args) return "hello " .. args end)');
-      final core = await h.core(extensions: [ext]);
-
-      await testNocterm('extension', (tester) async {
-        await pumpTui(tester, core);
-        await tab(tester, core, '/hel');
-        expect(inputLine(tester), '/hello');
-
+        await type(tester, core, '/hel');
         final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
-        await tester.enterText('you');
         await tester.sendEnter();
         await done;
         await tester.pump();
-        expect(tester.terminalState, containsText('hello you'));
+
+        expect(tester.terminalState, containsText('hi from hello'));
+        expect(inputLine(tester), '');
       });
     });
 
-    test('Tab after a space or outside a /command leaves the input alone', () async {
+    test('more than 10 matches show 10 rows and scroll', () async {
+      final h = Harness.create();
+      final ext = h.extension('many', '''
+        for i = 10, 24 do den.command("zz" .. i, function() return "" end) end
+      ''');
+      final core = await h.core(extensions: [ext]);
+
+      await testNocterm('many', (tester) async {
+        await pumpTui(tester, core);
+        await type(tester, core, '/zz');
+        int rows() => RegExp(r'zz\d\d').allMatches(tester.terminalState.getText()).length;
+        expect(rows(), 10);
+        expect(tester.terminalState, containsText('(1/15)'));
+
+        await key(tester, LogicalKey.arrowUp);
+        expect(tester.terminalState, containsText('→ zz24'));
+        expect(tester.terminalState, containsText('(15/15)'));
+        expect(rows(), 10);
+      });
+    });
+
+    test('Tab after a space leaves the input alone', () async {
       final core = await Harness.create().core();
 
       await testNocterm('none', (tester) async {
         await pumpTui(tester, core);
         await tester.enterText('/name fo');
-        await tester.sendKeyEvent(KeyboardEvent(logicalKey: LogicalKey.tab));
-        await tester.pump();
+        await key(tester, LogicalKey.tab);
         expect(inputLine(tester), '/name fo');
       });
     });

@@ -73,7 +73,12 @@ class Provider {
 const events = {'session_start', 'before_turn', 'tool_call', 'tool_result', 'compact', 'stop', 'model'};
 
 /// Commands the core runs itself. Extensions cannot register these names.
-const coreCommands = {'compact', 'name', 'new', 'resume'};
+const coreCommands = {
+  'compact': 'Compact the session context now',
+  'name': '<text> — Name the session',
+  'new': 'Start a new session',
+  'resume': 'Continue another session of this directory',
+};
 
 /// Everything the loaded extensions registered.
 class Registry {
@@ -81,6 +86,9 @@ class Registry {
   final providers = <String, Provider>{};
   final handlers = <String, List<Handler>>{};
   final commands = <String, Handler>{};
+
+  /// The descriptions of [commands] that gave one.
+  final commandDescriptions = <String, String>{};
   final List<LuaExtension> _loaded = [];
 
   /// Serves the `register` host request of [ext].
@@ -104,10 +112,13 @@ class Registry {
         );
       case 'command':
         if (name == null || name.isEmpty) throw HostError('den.command: name is required');
-        if (commands.containsKey(name) || coreCommands.contains(name)) {
+        if (commands.containsKey(name) || coreCommands.containsKey(name)) {
           throw HostError('den.command: command "$name" already exists');
         }
+        final description = args['description'];
+        if (description is! String?) throw HostError('den.command: description must be a string');
         commands[name] = handler;
+        if (description != null) commandDescriptions[name] = description;
       case 'event':
         final event = args['event'] as String;
         if (!events.contains(event)) throw HostError('den.on: unknown event "$event"');

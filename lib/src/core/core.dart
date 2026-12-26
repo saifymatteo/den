@@ -298,9 +298,13 @@ class Core {
       case 'models':
         _sendModels();
       case 'commands':
+        final names = [...coreCommands.keys, ...registry.commands.keys]..sort();
         _out.add({
           'type': 'commands',
-          'commands': [...coreCommands, ...registry.commands.keys]..sort(),
+          'commands': [
+            for (final name in names)
+              {'name': name, 'description': ?(coreCommands[name] ?? registry.commandDescriptions[name])},
+          ],
         });
       case 'cancel':
         final running = _procs.turn;
