@@ -500,7 +500,7 @@ class _DenTuiState extends State<DenTui> {
             onKeyEvent: _onKey,
           ),
         const Divider(),
-        ..._footer(),
+        _footer(),
       ],
     );
   }
@@ -538,12 +538,6 @@ class _DenTuiState extends State<DenTui> {
     );
   }
 
-  /// Texts of the status items at [position], in the order they were added.
-  List<String> _statusAt(String position) => [
-    for (final item in _status.values)
-      if (item.position == position) item.text,
-  ];
-
   /// The first line of the screen: `den ~/project · branch · session name`.
   Component _header() {
     final place = ['den ${_tilde('${_session['cwd']}')}', ?_session['branch'], ?_name].join(' · ');
@@ -565,31 +559,78 @@ class _DenTuiState extends State<DenTui> {
     return rest.isEmpty || rest.startsWith('/') || rest.startsWith(r'\') ? '~$rest' : path;
   }
 
-  /// One line: the meter and `id: text`
-  /// of the left status items on the left; the right status items and
-  /// `(provider) model • level` on the right.
-  List<Component> _footer() {
-    final meter = _meter;
-    final left = [
-      if (meter != null) '${meter['used']} / ${meter['limit']} tokens',
-      for (final MapEntry(:key, :value) in _status.entries)
-        if (value.position == 'left') '$key: ${value.text}',
-    ].join(' · ');
+  /// One row of chips, wrapped when the screen is narrow: the left status
+  /// items, the context meter; at the right end the right status items and
+  /// `(provider) model • level`. Each item has the color its extension gave.
+  Component _footer() {
+    final grey = TextStyle(color: Colors.grey);
+    List<InlineSpan> chips(String position) => [
+      for (final item in _status.values)
+        if (item.position == position)
+          TextSpan(
+            text: item.text,
+            style: TextStyle(color: item.color ?? Colors.grey),
+          ),
+    ];
+    final separator = TextSpan(text: ' ${_style['footer']?['separator'] ?? '·'} ', style: grey);
+    List<InlineSpan> join(List<InlineSpan> chips) => [
+      for (final (i, chip) in chips.indexed) ...[if (i > 0) separator, chip],
+    ];
     final (model, level) = (_model['model'], _model['level']);
     final right = [
-      ..._statusAt('right'),
-      '(${_model['provider']})${model == null ? '' : ' $model'}',
-      if (level != null) '$level',
-    ].join(' • ');
-    final style = TextStyle(color: Colors.grey);
-    return [
-      Row(
-        children: [
-          Expanded(child: Text(left, style: style, maxLines: 1)),
-          Text(' $right', style: style),
-        ],
-      ),
+      ...chips('right'),
+      if (_style['footer']?['model'] != false)
+        TextSpan(text: ['(${_model['provider']})${model == null ? '' : ' $model'}', ?level].join(' • '), style: grey),
     ];
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: RichText(text: TextSpan(children: join([...chips('left'), ?_meterChip()]))),
+        ),
+        if (right.isNotEmpty)
+          RichText(
+            text: TextSpan(
+              children: [
+                const TextSpan(text: ' '),
+                ...join(right),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// The context use as a bar and numbers, `█▌       15.9% of 1.0M`, in the
+  /// colors and with the 50% and 70% limits of pi-atelier; null with no limit.
+  InlineSpan? _meterChip() {
+    final (used, limit) = (_meter?['used'], _meter?['limit']);
+    if (used is! num || limit is! num || limit <= 0) return null;
+    final percent = used / limit * 100;
+    final color = percent >= 70
+        ? const Color(0xff5d73)
+        : percent >= 50
+        ? const Color(0xff9f43)
+        : const Color(0x6ea8fe);
+    const cells = 8;
+    final eighths = (percent.clamp(0, 100) / 100 * cells * 8).round();
+    final bar = '█' * (eighths ~/ 8) + const ['', '▏', '▎', '▍', '▌', '▋', '▊', '▉'][eighths % 8];
+    return TextSpan(
+      children: [
+        TextSpan(
+          text: bar.padRight(cells),
+          style: TextStyle(color: color, backgroundColor: const Color(0x3a3d42)),
+        ),
+        TextSpan(
+          text: ' ${percent.toStringAsFixed(1)}%',
+          style: TextStyle(color: color),
+        ),
+        TextSpan(
+          text: ' of ${formatTokens(limit.toInt())}',
+          style: TextStyle(color: Colors.grey),
+        ),
+      ],
+    );
   }
 
   /// Whether [block] draws a box from the left edge of the screen, as in pi;
@@ -770,6 +811,14 @@ class _DenTuiState extends State<DenTui> {
     );
   }
 }
+
+/// [tokens] in short form, as pi: `950`, `8.6k`, `159k`, `1.0M`.
+String formatTokens(int tokens) => switch (tokens) {
+  < 1000 => '$tokens',
+  < 10000 => '${(tokens / 1000).toStringAsFixed(1)}k',
+  < 1000000 => '${(tokens / 1000).round()}k',
+  _ => '${(tokens / 1000000).toStringAsFixed(1)}M',
+};
 
 /// `[verb, one, many]` of the group summary, by tool name. Tools with the
 /// same verb and noun count together, as in pi-compact-tools.

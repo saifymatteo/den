@@ -40,6 +40,8 @@ den.on("session_start", function(event)
     code = { border = "rounded", color = "#626875", label = true },
     reply = { time = true },
     tool = { border = "rounded", color = "#d79921" },
+    -- The bar shows the model already.
+    footer = { model = false, separator = "\u{e0b1}" },
   })
   state, label = "READY", "READY"
   follow(event)

@@ -728,7 +728,8 @@ void daemonTests() {
 
     expect(log.readAsLinesSync(), ['hindsight-embed@latest daemon --profile coding-agent start']);
     expect(server.received.last.path, '/health');
-    expect(core.info['status'], isEmpty);
+    expect(core.info['status'], {'hindsight': '● Hindsight'});
+    expect(core.info['status_colors'], {'hindsight': '#4ade80'});
   });
 
   test('daemon mode without uvx: a status item says so and the session continues without memory', () async {

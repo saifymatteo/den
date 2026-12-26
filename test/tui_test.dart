@@ -83,7 +83,7 @@ void main() {
       expect(lines[input].trim(), '', reason: 'no prompt sign, no placeholder (#68)');
       expect(lines[input - 1].trim(), matches(RegExp(r'^─+$')));
       expect(lines[input + 1].trim(), matches(RegExp(r'^─+$')));
-      expect(lines[input + 2], startsWith('0 / 200000 tokens'));
+      expect(lines[input + 2], contains(' 0.0% of 200k'));
       expect(lines[input + 2].trimRight(), endsWith('(echo) • medium'));
       expect(lines, hasLength(input + 3));
       expect(lines.first.trim(), 'den ~/work · main');
@@ -93,7 +93,14 @@ void main() {
   test('the header shows no branch outside git; the footer shows the model when one is set', () async {
     final h = Harness.create();
     final core = await Core.start(
-      CoreOptions(dataDir: h.dataDir, cwd: h.workDir, provider: 'echo', model: 'echo-1', env: h.env),
+      CoreOptions(
+        dataDir: h.dataDir,
+        cwd: h.workDir,
+        provider: 'echo',
+        model: 'echo-1',
+        env: h.env,
+        disabled: {'den-look'},
+      ),
     );
     addTearDown(core.close);
 
@@ -213,7 +220,7 @@ void main() {
       await pumpTui(tester, core);
 
       final footer = tester.terminalState.getText().split('\n').last;
-      expect(footer, contains('memo: 3 memories'));
+      expect(footer, contains('3 memories'));
     });
   });
   test('each status position renders in its place; an item without a position stays left', () async {
@@ -234,8 +241,29 @@ void main() {
       // Bar items sit in the rule above the input; the empty input, the
       // second rule and the footer follow.
       expect(lines[lines.length - 4], startsWith('── ● READY ──'));
-      expect(lines.last, startsWith('0 / 200000 tokens · memo: 3 memories'));
-      expect(lines.last.trimRight(), endsWith('5h 45% • (echo) • medium'));
+      expect(lines.last, startsWith('3 memories · '));
+      expect(lines.last, contains(' 0.0% of 200k'));
+      expect(lines.last.trimRight(), endsWith('5h 45% · (echo) • medium'));
+    });
+  });
+  test('the context meter is a bar that changes color at 50% and 70% (#67)', () async {
+    expect([950, 8622, 159000, 1000000].map(formatTokens), ['950', '8.6k', '159k', '1.0M']);
+    final core = await Harness.create().core();
+    final messages = StreamController<Map<String, Object?>>.broadcast();
+
+    await testNocterm('meter', (tester) async {
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: core.send, info: core.info));
+      for (final (used, bar, color) in [
+        (25, '██       25.0% of 100', const Color(0x6ea8fe)),
+        (50, '████     50.0% of 100', const Color(0xff9f43)),
+        (75, '██████   75.0% of 100', const Color(0xff5d73)),
+      ]) {
+        messages.add({'type': 'meter', 'used': used, 'limit': 100});
+        await Future<void>.delayed(Duration.zero);
+        await tester.pump();
+        final at = tester.terminalState.findText(bar).single;
+        expect(tester.terminalState.getCellAt(at.x, at.y)!.style.color, color);
+      }
     });
   });
   test('a status item keeps the color its extension gives; a bad color is an error (#66)', () async {
@@ -280,7 +308,7 @@ void main() {
       final lines = tester.terminalState.getText().split('\n');
       final input = lines.lastIndexWhere((l) => l.startsWith('─')) - 1;
       expect(lines[input - 1].trim(), matches(RegExp(r'^─+$')));
-      expect(lines.last.trimRight(), endsWith('5h 46% • (echo) • medium'));
+      expect(lines.last.trimRight(), endsWith('5h 46% · (echo) • medium'));
       expect(tester.terminalState.getText(), isNot(contains('gone')));
     });
   });
@@ -863,7 +891,7 @@ void main() {
 
         await tester.sendEscape();
         expect(tester.terminalState, isNot(containsText('fix the footer')));
-        expect(tester.terminalState, containsText('tokens'), reason: 'the picker closed');
+        expect(tester.terminalState, containsText('% of 200k'), reason: 'the picker closed');
       });
     });
 
@@ -934,7 +962,7 @@ void main() {
 
       final lines = tester.terminalState.getText().split('\n');
       expect(lines.last.trimRight(), endsWith('(beta) b-small • medium'));
-      expect(lines.last, startsWith('0 / 500 tokens'));
+      expect(lines.last, contains(' 0.0% of 500'));
       expect(core.info['provider'], 'beta');
     });
   });
@@ -1210,6 +1238,7 @@ void main() {
         await high;
         await tester.pump();
         expect(tester.terminalState, containsText('\u{eb08} echo · \u{f0eb} high'));
+        expect(tester.terminalState, isNot(containsText('(echo)')), reason: 'the bar shows the model');
       });
     });
   });
