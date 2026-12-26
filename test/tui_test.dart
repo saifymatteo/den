@@ -174,6 +174,27 @@ void main() {
       expect(tester.terminalState, containsText('no login'));
     });
   });
+  test('a tool call cut by a crash shows as interrupted, not as running', () async {
+    final core = await Harness.create().core();
+    final info = {
+      ...core.info,
+      'transcript': [
+        {
+          'type': 'assistant',
+          'data': {'text': ''},
+        },
+        {'type': 'tool_call', 'data': readCall('c1', 'a.txt')},
+      ],
+    };
+
+    await testNocterm('interrupted', (tester) async {
+      await tester.pumpComponent(DenTui(messages: core.messages, send: core.send, info: info));
+
+      expect(tester.terminalState, containsText('✗ read a.txt'));
+      expect(tester.terminalState, containsText('interrupted'));
+      expect(tester.terminalState, isNot(containsText('running…')));
+    });
+  });
   test('a resumed named session shows its name in the header', () async {
     final h = Harness.create();
     final first = await h.core();

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:den/den.dart';
 import 'package:test/test.dart';
 
 import 'support/harness.dart';
@@ -20,6 +21,38 @@ Map<String, Object?> _text(String role, String text) => {
 };
 
 void main() {
+  test('a tool call cut by a crash gets an error result, so the session can continue', () {
+    Map<String, Object?> entry(int id, String type, Map<String, Object?> data) => {
+      'id': '$id',
+      'parent': id == 0 ? null : '${id - 1}',
+      'type': type,
+      'data': data,
+    };
+    final messages = deriveHistory([
+      entry(0, 'user', {'text': 'go'}),
+      entry(1, 'assistant', {'text': ''}),
+      entry(2, 'tool_call', {'id': 'a', 'name': 'read', 'input': {}}),
+      entry(3, 'tool_call', {'id': 'b', 'name': 'bash', 'input': {}}),
+      entry(4, 'tool_result', {'id': 'a', 'content': 'ok'}),
+      // den crashed here; a later run sent the next prompt.
+      entry(5, 'user', {'text': 'go on'}),
+      entry(6, 'assistant', {'text': ''}),
+      entry(7, 'tool_call', {'id': 'c', 'name': 'bash', 'input': {}}),
+    ]);
+
+    expect([for (final m in messages) m['role']], ['user', 'assistant', 'tool', 'user', 'assistant', 'tool']);
+    List<Object?> results(int i) => [
+      for (final r in (messages[i]['content'] as List).cast<Map>()) [r['id'], r['is_error']],
+    ];
+    expect(results(2), [
+      ['a', false],
+      ['b', true],
+    ]);
+    expect(results(5), [
+      ['c', true],
+    ]);
+  });
+
   test('--continue sends the full derived history and appends to the same log', () async {
     final h = Harness.create();
     final ext = h.extension('mirror', _mirror);
