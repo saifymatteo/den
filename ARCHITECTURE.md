@@ -71,7 +71,7 @@ Extra extensions load after the bundled ones from each `--extension <dir>`. `--d
 4. The core checks the meter. At 80 % of the context window it compacts first (see step 11).
 5. The core derives the history from the event log and calls the provider's `stream` handler. The request holds `system`, `messages`, `tools`, `purpose`, `model` and the thinking `level` (`off` to `xhigh`, default `medium`).
 6. The provider emits `text`, `thinking`, `tool_call`, `usage` and `stop` events. The core sends deltas to the client. A `usage` event may name the `model` that answered; when the session has no model, the core pins that one after the `assistant` entry (a `model` entry and message), so the bar names it and the next start uses it. `claude-code` reports its default (`modelUsage`) and, for a pinned default, still launches without `--model`.
-7. The core appends an `assistant` entry with text, thinking (when the reply had any), stop reason and usage. The derived history ignores the thinking; `/resume` shows it. It sends a `meter` message.
+7. The core appends an `assistant` entry with text, thinking (when the reply had any), stop reason and usage. The derived history ignores the thinking and gives a tool call with no result (den stopped while it ran) an error result, because providers refuse an unanswered call; `/resume` shows it. It sends a `meter` message.
 8. For each tool call, the core:
    1. appends a `tool_call` entry and fires `tool_call`. A `{block = reason}` answer stops the call; the first block wins.
    2. runs the tool, or makes an error result for a blocked or unknown tool.

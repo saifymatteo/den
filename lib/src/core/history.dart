@@ -11,6 +11,9 @@ typedef Message = Map<String, Object?>;
 /// Starts the user message that holds a compaction summary.
 const summaryPrefix = 'Summary of the earlier conversation:\n\n';
 
+/// The result of a tool call that den did not finish.
+const interruptedResult = 'interrupted: den stopped before this call finished; it may have run in part';
+
 /// Builds the model history from the event log: the path from the last entry
 /// to the root, in order, with each `compact` entry in place of its range.
 /// Pure: same entries in, same messages out.
@@ -65,7 +68,27 @@ List<Message> messagesOf(List<Entry> path) {
         });
     }
   }
+  _closeInterruptedCalls(messages);
   return messages;
+}
+
+/// Gives an error result to each tool call that has none, because den stopped
+/// while it ran. Providers refuse a history with an unanswered call.
+void _closeInterruptedCalls(List<Message> messages) {
+  for (var i = 0; i < messages.length; i++) {
+    if (messages[i]['role'] != 'assistant') continue;
+    final next = i + 1 < messages.length && messages[i + 1]['role'] == 'tool' ? messages[i + 1] : null;
+    final results = next?['content'] as List<Object?>? ?? [];
+    final answered = {for (final result in results.cast<Map>()) result['id']};
+    final missing = [
+      for (final block in (messages[i]['content'] as List).cast<Map>())
+        if (block['type'] == 'tool_call' && !answered.contains(block['id']))
+          {'type': 'tool_result', 'id': block['id'], 'content': interruptedResult, 'is_error': true},
+    ];
+    if (missing.isEmpty) continue;
+    results.addAll(missing);
+    if (next == null) messages.insert(i + 1, {'role': 'tool', 'content': results});
+  }
 }
 
 /// The path from the root to the last entry, where each `compact` entry

@@ -225,6 +225,13 @@ class _DenTuiState extends State<DenTui> {
     for (final entry in (info['transcript'] as List?) ?? const []) {
       _replay((entry as Map).cast<String, Object?>());
     }
+    // A call with no result in the log does not run any more.
+    for (final tool in _tools.values) {
+      tool
+        ..result = 'interrupted'
+        ..isError = true;
+    }
+    _tools.clear();
   }
 
   /// Shows one entry of a resumed log as the live messages showed it.
