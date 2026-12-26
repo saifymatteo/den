@@ -1059,6 +1059,62 @@ void main() {
     });
   });
 
+  group('editor keys, as in pi', () {
+    KeyboardEvent alt(LogicalKey key) => KeyboardEvent(logicalKey: key, modifiers: const ModifierKeys(alt: true));
+
+    /// Types [text], presses [keys], types `|` and returns the input line.
+    Future<String> after(NoctermTester tester, String text, List<KeyboardEvent> keys) async {
+      await tester.enterText(text);
+      for (final key in keys) {
+        await tester.sendKeyEvent(key);
+      }
+      await tester.enterText('|');
+      await tester.pump();
+      final line = inputLine(tester);
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyC));
+      return line;
+    }
+
+    test('Ctrl+arrows, Alt+arrows and Alt+B/F move by word', () async {
+      final core = await Harness.create().core();
+      await testNocterm('word moves', (tester) async {
+        await pumpTui(tester, core);
+        expect(await after(tester, 'one two.three', [ctrl(LogicalKey.arrowLeft)]), 'one two.|three');
+        expect(await after(tester, 'one two', [alt(LogicalKey.arrowLeft), alt(LogicalKey.arrowLeft)]), '|one two');
+        expect(await after(tester, 'one two', [alt(LogicalKey.keyB)]), 'one |two');
+        final home = [ctrl(LogicalKey.keyA)];
+        expect(await after(tester, 'one two', [...home, ctrl(LogicalKey.arrowRight)]), 'one| two');
+        expect(await after(tester, 'one two', [...home, alt(LogicalKey.arrowRight)]), 'one| two');
+        expect(await after(tester, 'one two', [...home, alt(LogicalKey.keyF), alt(LogicalKey.keyF)]), 'one two|');
+      });
+    });
+
+    test('Ctrl+A and Ctrl+E go to the line start and end', () async {
+      final core = await Harness.create().core();
+      await testNocterm('line moves', (tester) async {
+        await pumpTui(tester, core);
+        expect(await after(tester, 'one two', [ctrl(LogicalKey.keyA)]), '|one two');
+        expect(await after(tester, 'one two', [ctrl(LogicalKey.keyA), ctrl(LogicalKey.keyE)]), 'one two|');
+      });
+    });
+
+    test(
+      'Ctrl+W, Alt+Backspace, Ctrl+Backspace and Alt+D delete a word; Ctrl+U and Ctrl+K delete to the line ends',
+      () async {
+        final core = await Harness.create().core();
+        await testNocterm('deletes', (tester) async {
+          await pumpTui(tester, core);
+          expect(await after(tester, 'one two', [ctrl(LogicalKey.keyW)]), 'one |');
+          expect(await after(tester, 'one two  ', [alt(LogicalKey.backspace)]), 'one |');
+          expect(await after(tester, 'one two', [ctrl(LogicalKey.backspace)]), 'one |');
+          expect(await after(tester, 'one two', [ctrl(LogicalKey.keyA), alt(LogicalKey.keyD)]), '| two');
+          expect(await after(tester, 'one two', [alt(LogicalKey.arrowLeft), ctrl(LogicalKey.keyU)]), '|two');
+          expect(await after(tester, 'one two', [alt(LogicalKey.arrowLeft), ctrl(LogicalKey.keyK)]), 'one |');
+        });
+      },
+    );
+  });
+
   group('prompt history', () {
     test('up shows earlier prompts, down goes back to later ones and the draft', () async {
       final h = Harness.create()
