@@ -32,6 +32,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
    claude-code  provider: `claude -p` through a loopback relay
    http-providers  providers: the endpoints of ~/.den/providers.json
    hindsight    memory: autoInject, retain on stop, hindsight_* tools
+   redact       tool_output, tool_result: masks secrets in tool output
    den-look     look: den.ui.style and the `● READY > model · level` status in the rule
 ```
 
@@ -74,7 +75,7 @@ Extra extensions load after the bundled ones from each `--extension <dir>`. `--d
 7. The core appends an `assistant` entry with text, thinking (when the reply had any), stop reason and usage. The derived history ignores the thinking and gives a tool call with no result (den stopped while it ran) an error result, because providers refuse an unanswered call; `/resume` shows it. It sends a `meter` message.
 8. For each tool call, the core:
    1. appends a `tool_call` entry and fires `tool_call`. A `{block = reason}` answer stops the call; the first block wins.
-   2. runs the tool, or makes an error result for a blocked or unknown tool.
+   2. runs the tool, or makes an error result for a blocked or unknown tool. Each piece of output the tool streams (`call.output`) fires `tool_output` first: a string answer replaces the text, and an empty one sends nothing. Handlers of the tool's own extension do not run.
    3. fires `tool_result`. A table answer replaces the result; later handlers see the new one.
    4. appends a `tool_result` entry and sends it to the client.
 9. If the reply had tool calls, the loop goes back to step 4.
@@ -101,13 +102,13 @@ Each extension declares capabilities in `extension.json`. The gate in [core.dart
 |---|---|
 | `fs` | `den.fs.read`, `den.fs.write` (any path) |
 | `fs:cwd` | `den.fs.read`, `den.fs.write`, only inside the working directory (symlinks resolved) |
-| `env` | `den.env` (the environment of den, plus `<data dir>/.env`) |
+| `env` | `den.env` (the environment of den, plus `<data dir>/.env`; without a name, all of it as a table) |
 | `proc` | `den.proc.spawn`, `den.proc.which`, process methods |
 | `http` | `den.http`, `den.http.open` and its response methods |
 | `http.serve` | `den.http.serve` and its request methods |
 | none | `den.tool`, `den.provider`, `den.on`, `den.command`, `den.ui.status`, `den.ui.style`, `den.platform`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, tool output, provider `emit` |
 
-Bundled grants: `bash` proc; `read`, `edit`, `write` fs; `context` fs:cwd; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` env, fs, http, proc; `hindsight` env, fs, http, proc; `den-look` none.
+Bundled grants: `bash` proc; `read`, `edit`, `write` fs; `context` fs:cwd; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env; `den-look` none.
 
 ## Event log and sessions
 

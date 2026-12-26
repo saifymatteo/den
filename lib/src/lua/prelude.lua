@@ -252,11 +252,13 @@ function den.provider(spec)
     handler = handler(run), models = spec.models and handler(spec.models) or nil })
 end
 
---- Registers an event handler for session_start, before_turn, tool_call, tool_result, compact, stop or model.
+--- Registers an event handler for session_start, before_turn, tool_call, tool_output, tool_result, compact, stop or model.
 --- A model handler gets {provider, model, level} after a change of any of them (model nil: the default).
 --- A compact handler gets {summary, messages, from, to}; a string it returns replaces the summary.
 --- A tool_call handler gets {id, name, input}; returning {block = "reason"} stops the call: the tool does
 --- not run and the model gets an error result with the reason.
+--- A tool_output handler gets {id, text} for each piece of output a tool streams; a string it returns
+--- replaces the text ("" sends none). It does not run for tools of its own extension.
 --- A tool_result handler gets {id, name, content, is_error}; returning a table {content, is_error}
 --- replaces the result (the log and the model see the new one).
 function den.on(event, fn)
@@ -350,7 +352,8 @@ function den.now() return host("now") end
 --- Waits `ms` milliseconds; other tasks run meanwhile. Needs no capability.
 function den.sleep(ms) host("sleep", { ms = ms }) end
 
---- Reads an environment variable, or nil. Needs the `env` capability.
+--- Reads an environment variable, or nil. Without a name: a table of every variable, the
+--- data dir's .env included. Needs the `env` capability.
 function den.env(name) return host("env", { name = name }) end
 
 --- Sends an HTTP request: {method = "GET", url, headers = {}, body, timeout = ms}.
