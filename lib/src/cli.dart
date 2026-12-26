@@ -79,12 +79,13 @@ Future<int> runCli(List<String> args, {Map<String, String>? env, StringSink? out
     err.writeln('den: $e');
     return 1;
   }
-  if (prompt == null) return _tui(core, PromptHistory.open(dataDir, cwd));
+  if (prompt == null) return _tui(core, PromptHistory.open(dataDir, cwd), _home(env ?? Platform.environment));
   return _headless(core, prompt, out, err, showMeter: opts.flag('meter'));
 }
 
 /// Terminal client: runs [DenTui] until the user quits, then closes [core].
-Future<int> _tui(Core core, PromptHistory history) async {
+/// [home] shows as `~` in the header.
+Future<int> _tui(Core core, PromptHistory history, String? home) async {
   Future<void>? closing;
   Future<void> close() => closing ??= core.close();
   // shutdownApp exits the process, so the core closes before it.
@@ -92,7 +93,7 @@ Future<int> _tui(Core core, PromptHistory history) async {
   // SIGTERM exits at once; Windows has no SIGTERM watch.
   final term = Platform.isWindows ? null : ProcessSignal.sigterm.watch().listen((_) => quit());
   await runApp(
-    DenTui(messages: core.messages, send: core.send, info: core.info, onQuit: quit, history: history),
+    DenTui(messages: core.messages, send: core.send, info: core.info, onQuit: quit, history: history, home: home),
     enableHotReload: false,
     backend: DenBackend(),
   );
@@ -165,7 +166,8 @@ Future<List<Object?>> _commands(Core core, String prompt) async {
   return (await reply)['commands'] as List<Object?>;
 }
 
+String? _home(Map<String, String> env) => env['HOME'] ?? env['USERPROFILE'];
+
 String _defaultDataDir(Map<String, String> env) {
-  final home = env['HOME'] ?? env['USERPROFILE'] ?? '.';
-  return '$home${Platform.pathSeparator}.den';
+  return '${_home(env) ?? '.'}${Platform.pathSeparator}.den';
 }

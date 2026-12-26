@@ -24,7 +24,15 @@ const shortResultLines = 4;
 /// closes it. `/resume` opens a [Picker] of the sessions to continue;
 /// `/model` opens one of the models of every provider.
 class DenTui extends StatefulComponent {
-  const DenTui({super.key, required this.messages, required this.send, required this.info, this.onQuit, this.history});
+  const DenTui({
+    super.key,
+    required this.messages,
+    required this.send,
+    required this.info,
+    this.onQuit,
+    this.history,
+    this.home,
+  });
 
   final Stream<Map<String, Object?>> messages;
   final void Function(Map<String, Object?> message) send;
@@ -36,6 +44,9 @@ class DenTui extends StatefulComponent {
 
   /// The prompts of the working directory. Default: a history in memory.
   final PromptHistory? history;
+
+  /// The home directory, which the header shows as `~`; null shows full paths.
+  final String? home;
 
   @override
   State<DenTui> createState() => _DenTuiState();
@@ -166,7 +177,7 @@ class _DenTuiState extends State<DenTui> {
 
   /// Starts the transcript of the session in [info] (a `session` message):
   /// clears the old one and its tool groups (closed again), then shows the
-  /// header and the warnings. The footer reads [info] too.
+  /// warnings. The header and the footer read [info] too.
   void _showSession(Map<String, Object?> info) {
     _session = info;
     _blocks.clear();
@@ -186,7 +197,6 @@ class _DenTuiState extends State<DenTui> {
     _model = {
       for (final key in ['provider', 'model', 'level']) key: info[key],
     };
-    _blocks.add(_Note('den · ${info['provider']} · session ${info['id']}', Colors.grey));
     for (final warning in (info['warnings'] as List?) ?? const []) {
       _blocks.add(_Note('warning: $warning', Colors.yellow));
     }
@@ -456,13 +466,14 @@ class _DenTuiState extends State<DenTui> {
   Component build(BuildContext context) {
     return Column(
       children: [
+        _header(),
         Expanded(
           child: ListView.builder(
             controller: _scroll,
             itemCount: _blocks.length,
             // One column of left padding, as in pi; one blank line between blocks.
             itemBuilder: (context, i) => Padding(
-              padding: EdgeInsets.only(left: _hasOwnEdge(_blocks[i]) ? 0 : 1, top: i == 0 ? 0 : 1),
+              padding: EdgeInsets.only(left: _hasOwnEdge(_blocks[i]) ? 0 : 1, top: 1),
               child: _render(_blocks[i]),
             ),
           ),
@@ -533,13 +544,31 @@ class _DenTuiState extends State<DenTui> {
       if (item.position == position) item.text,
   ];
 
-  /// Line 1: `cwd (branch) • session name`. Line 2: the meter and `id: text`
+  /// The first line of the screen: `den ~/project · branch · session name`.
+  Component _header() {
+    final place = ['den ${_tilde('${_session['cwd']}')}', ?_session['branch'], ?_name].join(' · ');
+    return Row(
+      children: [
+        Expanded(
+          child: Text(' $place', style: TextStyle(color: Colors.grey), maxLines: 1),
+        ),
+      ],
+    );
+  }
+
+  /// [path] with the home directory as `~`.
+  String _tilde(String path) {
+    final home = component.home;
+    if (home == null || home.isEmpty || !path.startsWith(home)) return path;
+    final rest = path.substring(home.length);
+    // `/home/me2` is not inside `/home/me`.
+    return rest.isEmpty || rest.startsWith('/') || rest.startsWith(r'\') ? '~$rest' : path;
+  }
+
+  /// One line: the meter and `id: text`
   /// of the left status items on the left; the right status items and
   /// `(provider) model • level` on the right.
   List<Component> _footer() {
-    final info = _session;
-    final (branch, name) = (info['branch'], _name);
-    final place = ['${info['cwd']}${branch == null ? '' : ' ($branch)'}', ?name].join(' • ');
     final meter = _meter;
     final left = [
       if (meter != null) '${meter['used']} / ${meter['limit']} tokens',
@@ -554,9 +583,6 @@ class _DenTuiState extends State<DenTui> {
     ].join(' • ');
     final style = TextStyle(color: Colors.grey);
     return [
-      Row(
-        children: [Expanded(child: Text(place, style: style, maxLines: 1))],
-      ),
       Row(
         children: [
           Expanded(child: Text(left, style: style, maxLines: 1)),

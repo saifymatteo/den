@@ -136,9 +136,8 @@ The default look is plain, as in pi and maki. A rich look comes from extensions 
   - Ctrl+O opens or closes all groups and calls.
   - A failed call always shows its line, also in a closed group.
 - The input line sits between two rules, as in pi: no prompt sign, no placeholder. While a turn runs, a spinner line `⠋ Working` shows above the rule; Esc cancels.
-- The footer has 2 lines:
-  1. `cwd (branch) • session name`
-  2. The meter on the left, `(provider) model • level` on the right.
+- The first line is a dim header: `den ~/project · branch · session name`. It stays while the transcript scrolls.
+- The footer has one line: the meter on the left, `(provider) model • level` on the right.
 - Nocterm bugs, such as #23, get a workaround in den code. An upstream report or a fork is the last resort.
 
 #### Input
