@@ -128,6 +128,35 @@ class Upstream {
 }
 
 void main() {
+  test('a closed server frees what its handler refers to', () async {
+    final h = Harness.create()
+      ..script([
+        {
+          'tool_calls': [call('s1', 'servers')],
+        },
+        {'text': 'Done.'},
+      ]);
+    // 100 handlers of 1 MB each do not fit in the 64 MB of an extension.
+    final ext = h.extension(
+      'servers',
+      '''
+      den.tool({ name = "servers", description = "", run = function()
+        for i = 1, 100 do
+          local history = string.rep("x", 1024 * 1024) .. i
+          den.http.serve({ handler = function() return history end }):close()
+        end
+        return "ok"
+      end })
+    ''',
+      capabilities: ['http.serve'],
+    );
+    final core = await h.core(extensions: [ext]);
+
+    await prompt(core, 'go');
+
+    expect(toolResults(h).single, {'id': 's1', 'content': 'ok', 'is_error': false});
+  });
+
   test('an extension without http.serve gets the capability error; http alone does not grant it', () async {
     final h = Harness.create()
       ..script([
