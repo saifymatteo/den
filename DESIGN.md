@@ -154,6 +154,8 @@ The keys follow pi's keymap.
 | Ctrl+C | Clear the input; a second Ctrl+C exits |
 | Ctrl+D | Exit, when the input is empty |
 | Shift+Tab | Next thinking level |
+| PageUp, PageDown | Scroll the transcript |
+| Ctrl+End | Go to the newest text; a label shows the key while the view is scrolled up |
 | Ctrl+O | Open or close all tool groups and calls |
 
 - den keeps the prompt history per working directory in the data dir.

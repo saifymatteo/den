@@ -147,6 +147,21 @@ wait_for '/new'
 absent '→'
 echo "PASS: the command popup opens, moves and completes"
 
+# After a scroll up a label shows; Ctrl+End goes back to the end (#70).
+lines=$(printf 'line %s\\n\\n' $(seq 30))
+start off "[{\"text\":\"${lines}the end\"}]"
+tmux -L "$sock" send-keys -l go
+sleep 0.3
+tmux -L "$sock" send-keys Enter
+wait_for 'the end'
+tmux -L "$sock" send-keys PageUp
+wait_for 'Jump to latest message'
+absent 'the end'
+tmux -L "$sock" send-keys C-End
+wait_for 'the end'
+absent 'Jump to latest message'
+echo "PASS: ctrl+end goes back to the newest text"
+
 # den turns off icrnl while it runs. Each way out must turn it back on.
 tmux -L "$sock" kill-server 2>/dev/null || true
 for quit in 'C-c C-c' C-d TERM; do

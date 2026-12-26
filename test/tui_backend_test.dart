@@ -31,6 +31,17 @@ void main() {
     expect(await reads, ['\x1b[106;5u', '\r', 'pasted\nlines']);
   });
 
+  test('Ctrl+End reads as a key Nocterm can parse (#70)', () async {
+    final fake = _Input();
+    final reads = DenBackend(fake).inputStream!.map(utf8.decode).toList();
+    fake.input
+      ..add(utf8.encode('\x1b[1;5F'))
+      ..add(utf8.encode('\x1b[F'));
+    await fake.input.close();
+
+    expect(await reads, ['\x1b[57424;5u', '\x1b[F']);
+  });
+
   test('text and Enter in one read (a fast burst) give the text, then Enter on its own (#62)', () async {
     final fake = _Input();
     final reads = DenBackend(fake).inputStream!.map(utf8.decode).toList();

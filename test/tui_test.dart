@@ -246,6 +246,56 @@ void main() {
       expect(lines.last.trimRight(), endsWith('5h 45% · (echo) • medium'));
     });
   });
+  test('a scroll up shows a jump label; Ctrl+End, a click or a prompt goes back to the end (#70)', () async {
+    final core = await Harness.create().core();
+    final messages = StreamController<Map<String, Object?>>.broadcast();
+
+    await testNocterm('jump', (tester) async {
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info));
+      Future<void> stream(String text) async {
+        messages.add({'type': 'text_delta', 'text': text});
+        await Future<void>.delayed(Duration.zero);
+        await tester.pump();
+        await tester.pump();
+      }
+
+      Future<void> up() async {
+        await tester.sendKeyEvent(KeyboardEvent(logicalKey: LogicalKey.pageUp));
+        await tester.pump();
+      }
+
+      final label = containsText('↓ Jump to latest message · Ctrl+End');
+      for (var i = 0; i < 60; i++) {
+        await stream('line $i\n\n');
+      }
+      expect(tester.terminalState, containsText('line 59'), reason: 'the view follows the output');
+      expect(tester.terminalState, isNot(label));
+
+      await up();
+      expect(tester.terminalState, label);
+      await stream('newest\n\n');
+      expect(tester.terminalState, isNot(containsText('newest')), reason: 'the view stays');
+
+      await tester.sendKeyEvent(ctrl(LogicalKey.end));
+      await tester.pump();
+      expect(tester.terminalState, containsText('newest'));
+      expect(tester.terminalState, isNot(label));
+
+      await up();
+      final at = tester.terminalState.findText('↓ Jump to latest').single;
+      await tester.tap(at.x, at.y);
+      await tester.pump();
+      expect(tester.terminalState, isNot(label));
+
+      await up();
+      await tester.enterText('my prompt');
+      await tester.sendEnter();
+      await tester.pump();
+      await tester.pump();
+      expect(tester.terminalState, containsText('> my prompt'));
+      expect(tester.terminalState, isNot(label));
+    });
+  });
   test('the context meter is a bar that changes color at 50% and 70% (#67)', () async {
     expect([950, 8622, 159000, 1000000].map(formatTokens), ['950', '8.6k', '159k', '1.0M']);
     final core = await Harness.create().core();

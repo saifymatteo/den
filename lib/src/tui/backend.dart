@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:nocterm/nocterm.dart';
 
-/// The stdio backend, with two input fixes.
+/// The stdio backend, with three input fixes.
 ///
 /// Ctrl+J: a terminal without extended keys (tmux by default) sends Ctrl+J as
 /// a bare line feed, and Nocterm 0.9.0 reads that byte as Enter.
@@ -16,6 +16,9 @@ import 'package:nocterm/nocterm.dart';
 /// Enter after a burst (#62): Nocterm turns all keys of one read into one
 /// paste, Enter included, so `text` + Enter in one read added a line. Outside
 /// a bracketed paste, each carriage return becomes a read of its own.
+///
+/// Ctrl+End (#70): Nocterm does not know its sequence, so this backend passes
+/// it on as the kitty sequence of the keypad End key ([ctrlEnd]).
 ///
 /// Windows input already gives a carriage return for Enter.
 class DenBackend implements TerminalBackend {
@@ -32,11 +35,22 @@ class DenBackend implements TerminalBackend {
   /// Ctrl+J as a kitty keyboard sequence: key 106 (`j`), modifier 5 (Ctrl).
   static const _ctrlJ = [0x1b, 0x5b, 0x31, 0x30, 0x36, 0x3b, 0x35, 0x75];
 
+  /// Ctrl+End as terminals send it, and as a kitty sequence: key 57424
+  /// (keypad End), modifier 5 (Ctrl).
+  static final _ctrlEndIn = ascii.encode('\x1b[1;5F');
+  static final _ctrlEndOut = ascii.encode('\x1b[57424;5u');
+
+  /// The key Nocterm reports for Ctrl+End.
+  static const ctrlEnd = LogicalKey(57424, 'end');
+
   /// A read of exactly one line feed is a key press. A paste comes as one
   /// longer read, so its line feeds stay as they are.
   @override
-  Stream<List<int>>? get inputStream =>
-      _inner.inputStream?.expand((bytes) => bytes.length == 1 && bytes[0] == 0x0a ? [_ctrlJ] : _splitEnter(bytes));
+  Stream<List<int>>? get inputStream => _inner.inputStream?.expand((bytes) {
+    if (bytes.length == 1 && bytes[0] == 0x0a) return [_ctrlJ];
+    if (bytes.length == _ctrlEndIn.length && _startsWith(bytes, 0, _ctrlEndIn)) return [_ctrlEndOut];
+    return _splitEnter(bytes);
+  });
 
   /// True between `ESC[200~` and `ESC[201~`: a carriage return there is text.
   bool _inPaste = false;

@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:nocterm/nocterm.dart';
 
+import 'backend.dart';
 import 'markdown.dart';
 import 'picker.dart';
 import 'prompt_history.dart';
@@ -18,7 +19,7 @@ const shortResultLines = 4;
 /// turn, Ctrl+C clears the input and a second Ctrl+C in a row quits,
 /// Ctrl+D on an empty input quits, Ctrl+O opens or closes thinking text and
 /// all tool groups and calls, Shift+Tab sets the next thinking level,
-/// PageUp/PageDown scroll, Up on the top line of the input shows the
+/// PageUp/PageDown scroll, Ctrl+End jumps to the newest text, Up on the top line of the input shows the
 /// previous prompt of [history] and Down on the bottom line the next one,
 /// then the draft. A click on a group line or a call line opens or
 /// closes it. A `/` opens a popup of the commands: Up and Down move the mark,
@@ -122,6 +123,10 @@ class _DenTuiState extends State<DenTui> {
   final _scroll = AutoScrollController();
   late final StreamSubscription<Map<String, Object?>> _sub;
 
+  /// Whether the transcript follows new output: true at its end, false after
+  /// a scroll up.
+  bool _following = true;
+
   /// Status items by id: text and position (`left`, `right` or `bar`).
   final _status = <String, ({String text, String position, Color? color})>{};
   Map<String, Object?>? _meter;
@@ -183,6 +188,10 @@ class _DenTuiState extends State<DenTui> {
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(() {
+      if (_scroll.isAutoScrollEnabled == _following) return;
+      setState(() => _following = _scroll.isAutoScrollEnabled);
+    });
     _showSession(component.info);
     _sub = component.messages.listen((m) => setState(() => _receive(m)));
   }
@@ -192,6 +201,7 @@ class _DenTuiState extends State<DenTui> {
   /// warnings. The header and the footer read [info] too.
   void _showSession(Map<String, Object?> info) {
     _session = info;
+    _scroll.scrollToBottom();
     _blocks.clear();
     _tools.clear();
     _expanded = false;
@@ -356,6 +366,8 @@ class _DenTuiState extends State<DenTui> {
     _setInput('');
     _shown = null;
     _history.add(text);
+    // The reply shows also after a scroll up.
+    _scroll.scrollToBottom();
     setState(() {
       _blocks.add(_Prompt(text));
       if (text == '/resume') {
@@ -469,6 +481,10 @@ class _DenTuiState extends State<DenTui> {
       setState(_toggleAll);
       return true;
     }
+    if (event.isControlPressed && (event.logicalKey == LogicalKey.end || event.logicalKey == DenBackend.ctrlEnd)) {
+      _scroll.scrollToBottom();
+      return true;
+    }
     if (event.logicalKey == LogicalKey.pageUp) {
       _scroll.pageUp();
       return true;
@@ -517,14 +533,20 @@ class _DenTuiState extends State<DenTui> {
       children: [
         _header(),
         Expanded(
-          child: ListView.builder(
-            controller: _scroll,
-            itemCount: _blocks.length,
-            // One column of left padding, as in pi; one blank line between blocks.
-            itemBuilder: (context, i) => Padding(
-              padding: EdgeInsets.only(left: _hasOwnEdge(_blocks[i]) ? 0 : 1, top: 1),
-              child: _render(_blocks[i]),
-            ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              ListView.builder(
+                controller: _scroll,
+                itemCount: _blocks.length,
+                // One column of left padding, as in pi; one blank line between blocks.
+                itemBuilder: (context, i) => Padding(
+                  padding: EdgeInsets.only(left: _hasOwnEdge(_blocks[i]) ? 0 : 1, top: 1),
+                  child: _render(_blocks[i]),
+                ),
+              ),
+              if (!_following) _jumpLabel(),
+            ],
           ),
         ),
         // While a turn runs, as pi: the state shows here, not in the input (#23).
@@ -590,6 +612,27 @@ class _DenTuiState extends State<DenTui> {
           children: [Expanded(child: Text('   (${_marked + 1}/${matches.length})', style: grey))],
         ),
     ];
+  }
+
+  /// The label over the last row of the transcript while it does not follow
+  /// new output, as in pi. A click on it, or Ctrl+End, goes to the end.
+  Component _jumpLabel() {
+    // selectedBg and text of pi's dark theme.
+    const style = TextStyle(color: Color(0xdee0e1), backgroundColor: Color(0x213b49));
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 0,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          GestureDetector(
+            onTap: _scroll.scrollToBottom,
+            child: const Text(' ↓ Jump to latest message · Ctrl+End ', style: style),
+          ),
+        ],
+      ),
+    );
   }
 
   /// The rule above the input. Bar status items sit in it, as in pi:
