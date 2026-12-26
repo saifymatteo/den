@@ -21,7 +21,8 @@ const shortResultLines = 4;
 /// PageUp/PageDown scroll, Up on the top line of the input shows the
 /// previous prompt of [history] and Down on the bottom line the next one,
 /// then the draft. A click on a group line or a call line opens or
-/// closes it. `/resume` opens a [Picker] of the sessions to continue;
+/// closes it. A `/` opens a popup of the commands: Up and Down move the mark,
+/// Tab completes, Enter runs, Esc closes. `/resume` opens a [Picker] of the sessions to continue;
 /// `/model` opens one of the models of every provider.
 class DenTui extends StatefulComponent {
   const DenTui({
@@ -51,6 +52,9 @@ class DenTui extends StatefulComponent {
   @override
   State<DenTui> createState() => _DenTuiState();
 }
+
+/// A command the popup can complete.
+typedef _Command = ({String name, String? description});
 
 sealed class _Block {}
 
@@ -153,13 +157,21 @@ class _DenTuiState extends State<DenTui> {
   /// The open picker, which takes the keys; null when none shows.
   Picker? _picker;
 
-  /// The `/command` text that Tab asked to complete; null when no `commands`
-  /// answer is due.
-  String? _completing;
+  /// The `/command` text the completion popup matches; null while it is closed.
+  String? _query;
 
-  /// The command names that match the last Tab, shown above the input; empty
-  /// when none shows. Any other key hides them.
-  List<String> _matches = const [];
+  /// The commands of the last `commands` message, and `/model`, which the TUI
+  /// runs itself.
+  List<_Command> _commands = const [];
+
+  /// The marked row of the popup.
+  int _marked = 0;
+
+  /// Tab was pressed before the `commands` answer came; the answer completes.
+  bool _tabDue = false;
+
+  /// The input text of the last change, to tell an edit from a cursor move.
+  String _lastText = '';
 
   late final _history = component.history ?? PromptHistory.memory();
 
@@ -272,7 +284,13 @@ class _DenTuiState extends State<DenTui> {
       case 'models':
         _pickModel(m['models'] as List? ?? const []);
       case 'commands':
-        _complete([for (final name in m['commands'] as List? ?? const []) '$name']);
+        _commands = [
+          (name: 'model', description: 'Switch the model'),
+          for (final c in (m['commands'] as List? ?? const []).cast<Map>())
+            (name: '${c['name']}', description: c['description'] as String?),
+        ]..sort((a, b) => a.name.compareTo(b.name));
+        if (_tabDue && _matches.isNotEmpty) _setInput('/${_matches.first.name} ');
+        _tabDue = false;
       case 'text_delta':
         if (_blocks.lastOrNull is! _Reply) _blocks.add(_Reply());
         (_blocks.last as _Reply).text.write(m['text']);
@@ -335,7 +353,7 @@ class _DenTuiState extends State<DenTui> {
   void _submit(String line) {
     final text = line.trim();
     if (text.isEmpty) return;
-    _input.clear();
+    _setInput('');
     _shown = null;
     _history.add(text);
     setState(() {
@@ -357,38 +375,70 @@ class _DenTuiState extends State<DenTui> {
     });
   }
 
-  /// Completes the `/command` name of [_completing] from [names]: one match
-  /// completes with a space after it; several extend the input to their
-  /// common start and show in [_matches].
-  void _complete(List<String> names) {
-    final typed = _completing;
-    _completing = null;
-    // The answer is stale when the input changed after Tab.
-    if (typed == null || _input.text != typed) return;
-    final matches = [
-      for (final name in names)
-        if (name.startsWith(typed.substring(1))) name,
+  /// Called on each change of the input. An edit that leaves a `/command`
+  /// name without arguments opens the popup, as in pi; any other closes it.
+  void _onEdit(String text) {
+    if (text == _lastText) return;
+    _lastText = text;
+    if (_query == null && !_isCommandName(text)) return;
+    setState(() => _isCommandName(text) ? _openPopup(text) : _query = null);
+  }
+
+  static bool _isCommandName(String text) => text.startsWith('/') && !text.contains(RegExp(r'\s'));
+
+  void _openPopup(String text) {
+    if (_query == null) component.send({'type': 'commands'});
+    _query = text;
+    _marked = 0;
+  }
+
+  /// Replaces the input from code, which closes the popup.
+  void _setInput(String text) {
+    _lastText = text;
+    _query = null;
+    _input.text = text;
+  }
+
+  /// The commands that match [_query]: first the names that start with it,
+  /// then those that contain it.
+  List<_Command> get _matches {
+    final typed = _query?.substring(1).toLowerCase();
+    if (typed == null) return const [];
+    return [
+      ..._commands.where((c) => c.name.startsWith(typed)),
+      ..._commands.where((c) => !c.name.startsWith(typed) && c.name.contains(typed)),
     ];
-    if (matches.isEmpty) return;
-    var common = matches.first;
-    for (final name in matches) {
-      while (!name.startsWith(common)) {
-        common = common.substring(0, common.length - 1);
-      }
+  }
+
+  /// Handles [event] while the popup shows [matches]; false when the input
+  /// gets the key. Enter completes and runs the command, as in pi.
+  bool _onPopupKey(KeyboardEvent event, List<_Command> matches) {
+    switch (event.logicalKey) {
+      case LogicalKey.arrowUp:
+        setState(() => _marked = (_marked - 1) % matches.length);
+      case LogicalKey.arrowDown:
+        setState(() => _marked = (_marked + 1) % matches.length);
+      case LogicalKey.escape:
+        setState(() => _query = null);
+      case LogicalKey.tab when !event.isShiftPressed:
+        setState(() => _setInput('/${matches[_marked].name} '));
+      case LogicalKey.enter when !event.isShiftPressed:
+        _submit('/${matches[_marked].name}');
+      default:
+        return false;
     }
-    _input.text = matches.length == 1 ? '/$common ' : '/$common';
-    _matches = matches.length == 1 ? const [] : matches;
+    return true;
   }
 
   bool _onKey(KeyboardEvent event) {
-    if (_matches.isNotEmpty) setState(() => _matches = const []);
     final ctrlCBefore = _ctrlC;
     _ctrlC = event.matches(LogicalKey.keyC, ctrl: true);
     if (_ctrlC) {
-      ctrlCBefore ? (component.onQuit ?? shutdownApp)() : _input.clear();
+      ctrlCBefore ? (component.onQuit ?? shutdownApp)() : setState(() => _setInput(''));
       _shown = null;
       return true;
     }
+    if (_matches case final matches when matches.isNotEmpty && _onPopupKey(event, matches)) return true;
     if (event.matches(LogicalKey.arrowUp, shift: false)) return _browse(-1);
     if (event.matches(LogicalKey.arrowDown, shift: false)) return _browse(1);
     if (event.matches(LogicalKey.keyD, ctrl: true)) {
@@ -409,10 +459,9 @@ class _DenTuiState extends State<DenTui> {
     }
     if (event.matches(LogicalKey.tab)) {
       // Only a `/command` name without its arguments completes.
-      final text = _input.text;
-      if (text.startsWith('/') && !text.contains(RegExp(r'\s'))) {
-        _completing = text;
-        component.send({'type': 'commands'});
+      if (_isCommandName(_input.text)) {
+        _tabDue = true;
+        setState(() => _openPopup(_input.text));
       }
       return true;
     }
@@ -444,7 +493,7 @@ class _DenTuiState extends State<DenTui> {
     if (next == current) return true;
     if (_shown == null) _draft = text;
     _shown = next == prompts.length ? null : next;
-    setState(() => _input.text = _shown == null ? _draft : prompts[next]);
+    setState(() => _setInput(_shown == null ? _draft : prompts[next]));
     return true;
   }
 
@@ -486,8 +535,6 @@ class _DenTuiState extends State<DenTui> {
             alignment: Alignment.centerLeft,
             child: Text('\n ${_spinner[_frame % _spinner.length]} Working\n', style: TextStyle(color: Colors.grey)),
           ),
-        if (_matches.isNotEmpty)
-          Text(_matches.map((name) => '/$name').join('  '), style: TextStyle(color: Colors.grey)),
         _rule(),
         ?_picker,
         if (_picker == null)
@@ -496,13 +543,53 @@ class _DenTuiState extends State<DenTui> {
             focused: _picker == null,
             // No line limit: the input grows to show every line.
             maxLines: null,
+            onChanged: _onEdit,
             onSubmitted: _submit,
             onKeyEvent: _onKey,
           ),
         const Divider(),
+        if (_picker == null) ..._popup(),
         _footer(),
       ],
     );
+  }
+
+  /// The completion popup under the input, as in pi: at most [Picker.rows]
+  /// commands around the marked one, then `(marked/all)` when more match.
+  List<Component> _popup() {
+    final matches = _matches;
+    if (matches.isEmpty) return const [];
+    final last = (matches.length - Picker.rows).clamp(0, matches.length);
+    final first = (_marked - Picker.rows ~/ 2).clamp(0, last);
+    final grey = TextStyle(color: Colors.grey);
+    final accent = TextStyle(color: const MarkdownColors().bullet);
+    // The description column of pi.
+    const nameWidth = 32;
+    return [
+      for (final (i, command) in matches.indexed.skip(first).take(Picker.rows))
+        Row(
+          children: [
+            Expanded(
+              child: RichText(
+                maxLines: 1,
+                text: TextSpan(
+                  children: [
+                    TextSpan(
+                      text: ' ${i == _marked ? '→' : ' '} ${command.name.padRight(nameWidth)}',
+                      style: i == _marked ? accent : null,
+                    ),
+                    TextSpan(text: command.description ?? '', style: i == _marked ? accent : grey),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      if (matches.length > Picker.rows)
+        Row(
+          children: [Expanded(child: Text('   (${_marked + 1}/${matches.length})', style: grey))],
+        ),
+    ];
   }
 
   /// The rule above the input. Bar status items sit in it, as in pi:

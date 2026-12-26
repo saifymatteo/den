@@ -135,18 +135,17 @@ sleep 0.3
 absent 'remember me'
 echo "PASS: up shows the prompt of the last run; down goes back to the draft"
 
-# Tab completes a /command name; several matches show the list (#44).
+# A / opens the command popup; Tab completes the marked name (#44, #69).
 start off
 tmux -L "$sock" send-keys -l '/n'
 sleep 0.3
-tmux -L "$sock" send-keys Tab
-wait_for '/name  /new'
-tmux -L "$sock" send-keys -l 'e'
-sleep 0.3
+wait_for '→ name'
+tmux -L "$sock" send-keys Down
+wait_for '→ new'
 tmux -L "$sock" send-keys Tab
 wait_for '/new'
-absent '/name  /new'
-echo "PASS: tab completes a /command name and shows several matches"
+absent '→'
+echo "PASS: the command popup opens, moves and completes"
 
 # den turns off icrnl while it runs. Each way out must turn it back on.
 tmux -L "$sock" kill-server 2>/dev/null || true

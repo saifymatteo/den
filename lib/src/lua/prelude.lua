@@ -265,8 +265,9 @@ end
 
 --- Registers a command the user runs as `/name args`. `fn(args)` gets the
 --- text after the name; a string it returns goes to the client.
-function den.command(name, fn)
-  host("register", { kind = "command", name = name, handler = handler(fn) })
+--- `opts.description`: one line for the completion popup.
+function den.command(name, fn, opts)
+  host("register", { kind = "command", name = name, handler = handler(fn), description = opts and opts.description })
 end
 
 den.ui = {}
