@@ -29,6 +29,34 @@ void main() {
     expect(core.info, allOf(containsPair('provider', 'second'), containsPair('model', 'big')));
   });
 
+  test('the last model survives a session that never changed it', () async {
+    final h = Harness.create();
+    final ext = h.extension('two', _providers);
+    final old = await h.core(provider: 'first', extensions: [ext]);
+    final told = old.messages.firstWhere((m) => m['type'] == 'model');
+    old.send({'type': 'model', 'provider': 'second', 'model': 'big'});
+    await told;
+
+    for (var start = 0; start < 3; start++) {
+      final core = await h.core(provider: null, extensions: [ext]);
+      expect(
+        core.info,
+        allOf(containsPair('provider', 'second'), containsPair('model', 'big')),
+        reason: 'start $start',
+      );
+    }
+  });
+
+  test('a session that never set a model resumes on its provider', () async {
+    final h = Harness.create();
+    final ext = h.extension('two', _providers);
+    final old = await h.core(provider: 'second', extensions: [ext]);
+
+    final core = await h.core(provider: null, resume: old.log.sessionId, extensions: [ext]);
+
+    expect(core.info, containsPair('provider', 'second'));
+  });
+
   test('with no provider and no session, the error lists the known providers', () async {
     final h = Harness.create();
 
@@ -93,6 +121,10 @@ void main() {
     await end;
 
     expect(core.info['model'], 'echo-1');
-    expect(h.entries.where((e) => e['type'] == 'model'), isEmpty);
+    final models = [
+      for (final e in h.entries)
+        if (e['type'] == 'model') (e['data'] as Map)['model'],
+    ];
+    expect(models, ['echo-1'], reason: 'the start logs the set model; the answer adds none');
   });
 }

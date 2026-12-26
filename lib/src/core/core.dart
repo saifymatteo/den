@@ -178,7 +178,9 @@ class Core {
       final log = resume == null ? EventLog.create(options.dataDir) : EventLog.open(options.dataDir, resume);
       final last = _lastModel(log) ?? previous;
       final known = registry.providers.keys.join(', ');
-      final name = options.provider ?? last?['provider'];
+      // A session that never set a model still names its provider at its start.
+      final started = log.entries.firstOrNull?['data'];
+      final name = options.provider ?? last?['provider'] ?? (started is Map ? started['provider'] : null);
       if (name == null) {
         log.close();
         throw StateError('no provider selected; use --provider <name> (known: $known)');
@@ -226,9 +228,19 @@ class Core {
     _window = window is int && window > 0 ? window : null;
   }
 
-  /// Appends the `session_start` entry and fires the `session_start` hooks.
+  /// The data of a `model` entry for the current model.
+  Map<String, Object?> get _modelData => {
+    'provider': provider.name,
+    'model': _model,
+    'level': _level,
+    'context_window': ?_window,
+  };
+
+  /// Appends the `session_start` entry and fires the `session_start` hooks. A
+  /// new session on a known model logs it too, so the next start finds it.
   Future<void> _startSession({required bool resumed}) async {
     log.append(EntryType.sessionStart, {'cwd': options.cwd, 'provider': provider.name, if (resumed) 'resumed': true});
+    if (!resumed && _model != null) log.append(EntryType.model, _modelData);
     await _fire('session_start', {
       'session_id': log.sessionId,
       'cwd': options.cwd,
@@ -380,7 +392,7 @@ class Core {
   /// Records the provider, model and level in a `model` entry and tells the
   /// client. Returns the payload for the `model` hooks.
   Map<String, Object?> _modelChanged() {
-    final data = {'provider': provider.name, 'model': _model, 'level': _level, 'context_window': ?_window};
+    final data = _modelData;
     log.append(EntryType.model, data);
     _out.add({'type': 'model', ...data});
     return data;
