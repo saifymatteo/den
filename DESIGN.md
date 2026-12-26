@@ -153,6 +153,10 @@ The keys follow pi's keymap.
 | Esc | Cancel the running turn |
 | Ctrl+C | Clear the input; a second Ctrl+C exits |
 | Ctrl+D | Exit, when the input is empty |
+| Ctrl+Left/Right, Alt+Left/Right, Alt+B/F | Move by word |
+| Ctrl+A, Ctrl+E | Go to the start and end of the line |
+| Ctrl+W, Alt+Backspace, Ctrl+Backspace, Alt+D | Delete the word before or after the cursor |
+| Ctrl+U, Ctrl+K | Delete to the start or end of the line |
 | Shift+Tab | Next thinking level |
 | PageUp, PageDown | Scroll the transcript |
 | Ctrl+End | Go to the newest text; a label shows the key while the view is scrolled up |

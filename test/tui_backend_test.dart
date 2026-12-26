@@ -42,6 +42,17 @@ void main() {
     expect(await reads, ['\x1b[57424;5u', '\x1b[F']);
   });
 
+  test('Alt+Backspace without extended keys (ESC DEL) reads as a key Nocterm can parse', () async {
+    final fake = _Input();
+    final reads = DenBackend(fake).inputStream!.map(utf8.decode).toList();
+    fake.input
+      ..add([0x1b, 0x7f])
+      ..add([0x7f]);
+    await fake.input.close();
+
+    expect(await reads, ['\x1b[127;3u', '\x7f']);
+  });
+
   test('text and Enter in one read (a fast burst) give the text, then Enter on its own (#62)', () async {
     final fake = _Input();
     final reads = DenBackend(fake).inputStream!.map(utf8.decode).toList();

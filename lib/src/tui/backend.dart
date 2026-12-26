@@ -20,6 +20,9 @@ import 'package:nocterm/nocterm.dart';
 /// Ctrl+End (#70): Nocterm does not know its sequence, so this backend passes
 /// it on as the kitty sequence of the keypad End key ([ctrlEnd]).
 ///
+/// Alt+Backspace: terminals without extended keys send ESC DEL, which
+/// Nocterm reads as Escape. This backend passes it on as the kitty sequence.
+///
 /// Windows input already gives a carriage return for Enter.
 class DenBackend implements TerminalBackend {
   /// [stty] runs `stty <args>` on the terminal and returns its output, or
@@ -40,6 +43,11 @@ class DenBackend implements TerminalBackend {
   static final _ctrlEndIn = ascii.encode('\x1b[1;5F');
   static final _ctrlEndOut = ascii.encode('\x1b[57424;5u');
 
+  /// Alt+Backspace as old terminals send it, and as a kitty sequence: key
+  /// 127, modifier 3 (Alt).
+  static const _altBackspaceIn = [0x1b, 0x7f];
+  static final _altBackspaceOut = ascii.encode('\x1b[127;3u');
+
   /// The key Nocterm reports for Ctrl+End.
   static const ctrlEnd = LogicalKey(57424, 'end');
 
@@ -49,6 +57,7 @@ class DenBackend implements TerminalBackend {
   Stream<List<int>>? get inputStream => _inner.inputStream?.expand((bytes) {
     if (bytes.length == 1 && bytes[0] == 0x0a) return [_ctrlJ];
     if (bytes.length == _ctrlEndIn.length && _startsWith(bytes, 0, _ctrlEndIn)) return [_ctrlEndOut];
+    if (bytes.length == 2 && _startsWith(bytes, 0, _altBackspaceIn)) return [_altBackspaceOut];
     return _splitEnter(bytes);
   });
 

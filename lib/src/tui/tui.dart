@@ -451,6 +451,7 @@ class _DenTuiState extends State<DenTui> {
       return true;
     }
     if (_matches case final matches when matches.isNotEmpty && _onPopupKey(event, matches)) return true;
+    if (_editKey(event)) return true;
     if (event.matches(LogicalKey.arrowUp, shift: false)) return _browse(-1);
     if (event.matches(LogicalKey.arrowDown, shift: false)) return _browse(1);
     if (event.matches(LogicalKey.keyD, ctrl: true)) {
@@ -495,6 +496,81 @@ class _DenTuiState extends State<DenTui> {
     }
     return false;
   }
+
+  /// pi's editor keys for words and lines; false when [event] is none of
+  /// them. Nocterm's text field moves by word on Ctrl+arrows only, and its
+  /// Ctrl+Backspace never runs, so den handles them all here.
+  bool _editKey(KeyboardEvent event) {
+    final (text, at) = (_input.text, _input.selection.extentOffset);
+    final key = event.logicalKey;
+    final word = event.isAltPressed || event.isControlPressed;
+    final lineStart = text.lastIndexOf('\n', at == 0 ? 0 : at - 1) + 1;
+    final lineEnd = text.indexOf('\n', at) < 0 ? text.length : text.indexOf('\n', at);
+    final (int, int)? range = switch (key) {
+      LogicalKey.arrowLeft when word && !event.isShiftPressed => (_wordStart(text, at), at),
+      LogicalKey.arrowRight when word && !event.isShiftPressed => (at, _wordEnd(text, at)),
+      LogicalKey.keyB when event.matches(key, alt: true, ctrl: false) => (_wordStart(text, at), at),
+      LogicalKey.keyF when event.matches(key, alt: true, ctrl: false) => (at, _wordEnd(text, at)),
+      LogicalKey.keyA when event.matches(key, ctrl: true, alt: false) => (lineStart, at),
+      LogicalKey.keyE when event.matches(key, ctrl: true, alt: false) => (at, lineEnd),
+      LogicalKey.keyW when event.matches(key, ctrl: true, alt: false) => (_wordStart(text, at), at),
+      LogicalKey.backspace when word => (_wordStart(text, at), at),
+      LogicalKey.keyD when event.matches(key, alt: true, ctrl: false) => (at, _wordEnd(text, at)),
+      LogicalKey.keyU when event.matches(key, ctrl: true, alt: false) => (lineStart, at),
+      LogicalKey.keyK when event.matches(key, ctrl: true, alt: false) => (at, lineEnd),
+      _ => null,
+    };
+    if (range == null) return false;
+    final (start, end) = range;
+    final moves = switch (key) {
+      LogicalKey.arrowLeft || LogicalKey.arrowRight || LogicalKey.keyB || LogicalKey.keyF => true,
+      LogicalKey.keyA || LogicalKey.keyE => true,
+      _ => false,
+    };
+    if (moves) {
+      final to = start == at ? end : start;
+      setState(() => _input.selection = TextSelection.collapsed(offset: to));
+      return true;
+    }
+    if (start == end) return true;
+    final edited = text.replaceRange(start, end, '');
+    setState(() {
+      _input.text = edited;
+      _input.selection = TextSelection.collapsed(offset: start);
+    });
+    _onEdit(edited);
+    return true;
+  }
+
+  /// The start of the word before [at]: spaces, then a run of word
+  /// characters or of other signs, as in pi.
+  static int _wordStart(String text, int at) {
+    var i = at;
+    while (i > 0 && _isSpace(text[i - 1])) {
+      i--;
+    }
+    final kind = i > 0 && _isWord(text[i - 1]);
+    while (i > 0 && !_isSpace(text[i - 1]) && _isWord(text[i - 1]) == kind) {
+      i--;
+    }
+    return i;
+  }
+
+  /// The end of the word after [at], the mirror of [_wordStart].
+  static int _wordEnd(String text, int at) {
+    var i = at;
+    while (i < text.length && _isSpace(text[i])) {
+      i++;
+    }
+    final kind = i < text.length && _isWord(text[i]);
+    while (i < text.length && !_isSpace(text[i]) && _isWord(text[i]) == kind) {
+      i++;
+    }
+    return i;
+  }
+
+  static bool _isSpace(String c) => c.trim().isEmpty;
+  static bool _isWord(String c) => RegExp(r'[\p{L}\p{N}_]', unicode: true).hasMatch(c);
 
   /// Up ([step] -1) on the top line of the input shows the previous prompt;
   /// Down (1) on the bottom line shows the next one, and after the newest the
