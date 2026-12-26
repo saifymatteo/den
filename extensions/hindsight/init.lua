@@ -230,6 +230,8 @@ local function start_daemon()
 end
 
 local register_tools
+-- /new and /resume fire session_start again; the tools stay registered.
+local registered = false
 
 den.on("session_start", function(event)
   config = read_config()
@@ -247,7 +249,8 @@ den.on("session_start", function(event)
   session.bank = bank_id(event.cwd)
   session.turns = 0
   session.attempts = 0
-  register_tools()
+  if not registered then register_tools() end
+  registered = true
   status()
 end)
 

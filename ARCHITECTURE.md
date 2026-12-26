@@ -101,7 +101,7 @@ Each extension declares capabilities in `extension.json`. The gate in [core.dart
 |---|---|
 | `fs` | `den.fs.read`, `den.fs.write` (any path) |
 | `fs:cwd` | `den.fs.read`, `den.fs.write`, only inside the working directory (symlinks resolved) |
-| `env` | `den.env` |
+| `env` | `den.env` (the environment of den, plus `<data dir>/.env`) |
 | `proc` | `den.proc.spawn`, `den.proc.which`, process methods |
 | `http` | `den.http`, `den.http.open` and its response methods |
 | `http.serve` | `den.http.serve` and its request methods |
