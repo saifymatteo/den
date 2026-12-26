@@ -760,6 +760,40 @@ local function slug60(s)
   return slug ~= "" and slug or "initiative"
 end
 
+-- The cron fields and their ranges: minute, hour, day of month, month, day of week.
+local CRON_RANGES = { { 0, 59 }, { 0, 23 }, { 1, 31 }, { 1, 12 }, { 0, 6 } }
+
+-- FNV-1a, 32 bits: a stable number for `s`.
+local function fnv1a(s)
+  local h = 2166136261
+  for i = 1, #s do
+    h = ((h ~ s:byte(i)) * 16777619) & 0xffffffff
+  end
+  return h
+end
+
+--- `cron` with each `H` or `H(lo-hi)` field replaced by a value hashed from `seed`, as the Hindsight
+--- coding-agent client does: Jenkins' syntax that spreads page refreshes, which the API rejects.
+--- A malformed `H` field leaves `cron` as it is.
+local function expand_cron(cron, seed)
+  local fields = {}
+  for field in cron:gmatch("%S+") do fields[#fields + 1] = field end
+  if #fields ~= #CRON_RANGES then return cron end
+  for i, field in ipairs(fields) do
+    if field:sub(1, 1) == "H" then
+      local lo, hi = CRON_RANGES[i][1], CRON_RANGES[i][2]
+      if field ~= "H" then
+        local a, b = field:match("^H%((%d+)%-(%d+)%)$")
+        a, b = tonumber(a), tonumber(b)
+        if not a or a > b or a < lo or b > hi then return cron end
+        lo, hi = a, b
+      end
+      fields[i] = tostring(lo + fnv1a(seed .. "\0" .. (i - 1)) % (hi - lo + 1))
+    end
+  end
+  return table.concat(fields, " ")
+end
+
 local function capture_initiative(input)
   local title, summary = input.title, input.summary
   if type(title) ~= "string" or type(summary) ~= "string" then return nil, "title and summary are required" end
@@ -784,7 +818,11 @@ local function capture_initiative(input)
       parent_id = folder_id,
       tags = { "knowledge:feature-work" },
       max_tokens = 4096,
-      trigger = { fact_types = { "world", "experience", "observation" }, tags_match = "all", refresh_cron = "H * * * *" },
+      trigger = {
+        fact_types = { "world", "experience", "observation" },
+        tags_match = "all",
+        refresh_cron = expand_cron(config.pageTriggerCron or "H * * * *", session.bank .. "\0" .. title),
+      },
     }, TOOL_TIMEOUT)
     if not made then return nil, err end
     page_id = made.page_id or made.id or ("initiative-" .. slug60(title))

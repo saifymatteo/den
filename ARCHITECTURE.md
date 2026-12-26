@@ -175,6 +175,7 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 - `before_turn`: autoInject (`pages`, `recall`, `reflect` or `none`) once per session, plus the page roster on a cadence. The text stays the same bytes across turns, so the prompt cache holds.
 - `stop`: retains the whole session as one document (`document_id` = session id).
 - Tools: `hindsight_search_pages`, `hindsight_list_pages`, `hindsight_read_page`, `hindsight_reflect`, and the write tools `hindsight_capture_initiative` and `hindsight_ingest_document`.
+- A new initiative page refreshes on `pageTriggerCron` (default `H * * * *`). The API rejects Jenkins' `H`, so each `H` or `H(lo-hi)` field becomes a number hashed from the bank and page name, as the coding-agent client does (with FNV-1a, not its SHA-256).
 - A failure shows in the status item `hindsight`. Memory never blocks a turn.
 
 ## The look

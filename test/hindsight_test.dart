@@ -419,11 +419,33 @@ void main() {
       expect(page['name'], 'Newsletter chat');
       expect(page['parent_id'], 'folder-1');
       expect(page['tags'], ['knowledge:feature-work']);
+      // The API rejects Jenkins' `H`: the minute is hashed per page.
+      expect((page['trigger'] as Map)['refresh_cron'], matches(RegExp(r'^([0-9]|[1-5][0-9]) \* \* \* \*$')));
       final marker = ((jsonDecode(server.received.last.body) as Map)['items'] as List).single as Map;
       expect(marker['document_id'], 'initiative-marker-kp-9');
       expect(marker['context'], 'initiative marker for [[page:kp-9]]');
       expect(marker['content'], startsWith('New initiative: Newsletter chat.'));
     });
+
+    test(
+      'hindsight_capture_initiative: pageTriggerCron from the config, with H(lo-hi), becomes a plain cron',
+      () async {
+        final server = await FakeHttp.start({
+          '$_bankPath/pages/tree': answer({'roots': []}),
+          '$_bankPath/pages/folders': answer({'id': 'folder-1'}),
+          '$_bankPath/pages': answer({'page_id': 'kp-9'}),
+          '$_bankPath/memories': answer({'operation_id': 'op'}),
+        });
+        final h = Harness.create();
+        final env = hindsightHome(h, selfHosted(server, {..._quiet, 'pageTriggerCron': 'H H(0-5) * * 1'}));
+        await toolRun(h, env, 'hindsight_capture_initiative', {'title': 'Newsletter chat', 'summary': 'We build it.'});
+        final page = jsonDecode(server.received.singleWhere((r) => r.path == '$_bankPath/pages').body) as Map;
+        final fields = ((page['trigger'] as Map)['refresh_cron'] as String).split(' ');
+        expect(fields.sublist(2), ['*', '*', '1']);
+        expect(int.parse(fields[0]), inInclusiveRange(0, 59));
+        expect(int.parse(fields[1]), inInclusiveRange(0, 5));
+      },
+    );
 
     test('hindsight_capture_initiative: a page with that title under Initiatives is updated', () async {
       final server = await FakeHttp.start({
