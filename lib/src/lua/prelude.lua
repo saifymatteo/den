@@ -398,7 +398,12 @@ function den.http.serve(spec)
   if type(spec) ~= "table" then error("den.http.serve: expected a table", 2) end
   local id = handler(function(req) return spec.handler(setmetatable(req, Request)) end)
   local server = host("http.serve", { handler = id })
-  server.close = function(self) host("http.server_close", { id = self.id }) end
+  server.close = function(self)
+    -- A closed server gets no more requests. Without this its handler, and all
+    -- that the handler refers to, stays in memory until den exits.
+    handlers[id] = nil
+    host("http.server_close", { id = self.id })
+  end
   return server
 end
 
