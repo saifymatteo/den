@@ -141,10 +141,11 @@ void main() {
     });
   });
   test('/name shows the session name in the header', () async {
-    final core = await Harness.create().core();
+    final h = Harness.create();
+    final core = await h.core();
 
     await testNocterm('name', (tester) async {
-      await pumpTui(tester, core);
+      await pumpTui(tester, core, home: h.root.path);
       final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
       await tester.enterText('/name fix the footer');
       await tester.sendEnter();
@@ -163,7 +164,7 @@ void main() {
     final core = await h.core(resume: first.log.sessionId);
 
     await testNocterm('resume name', (tester) async {
-      await pumpTui(tester, core);
+      await pumpTui(tester, core, home: h.root.path);
 
       expect(tester.terminalState, containsText('· old work'));
     });
@@ -837,10 +838,11 @@ void main() {
     });
   });
   test('/new clears the session name in the header', () async {
-    final core = await Harness.create().core();
+    final h = Harness.create();
+    final core = await h.core();
 
     await testNocterm('new name', (tester) async {
-      await pumpTui(tester, core);
+      await pumpTui(tester, core, home: h.root.path);
       final named = core.messages.firstWhere((m) => m['type'] == 'command_end');
       await tester.enterText('/name old work');
       await tester.sendEnter();
