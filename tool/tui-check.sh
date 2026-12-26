@@ -29,7 +29,7 @@ start() {
     "DEN_ECHO_SCRIPT='$tmp/script.json' '$den' --provider echo --data-dir '$tmp/data' --cwd '$tmp/work'"
   tmux -L "$sock" set -g extended-keys "$1"
   tmux -L "$sock" set -g extended-keys-format csi-u 2>/dev/null || true
-  wait_for 'prompt, or /command'
+  wait_for '% of 200k'
 }
 
 # wait_for <text>: waits up to 5 s for the text on the tmux screen.
@@ -65,6 +65,18 @@ check() {
 check off C-j
 check on S-Enter
 
+# Text and Enter in one burst send the prompt, as after a paste (#62).
+start off
+tmux -L "$sock" send-keys 'burst' Enter
+sleep 1
+if grep -qF '"text":"burst"' "$tmp"/data/sessions/*; then
+  echo "PASS: text and Enter in one burst send the prompt"
+else
+  echo "FAIL: text and Enter in one burst send the prompt"
+  tmux -L "$sock" capture-pane -p | grep -v '^\s*$'
+  failed=1
+fi
+
 screen() { tmux -L "$sock" capture-pane -p; }
 
 # absent <text>: fails when the text is on the screen.
@@ -92,18 +104,18 @@ tmux -L "$sock" send-keys -l go
 sleep 0.3
 tmux -L "$sock" send-keys Enter
 wait_for 'Done.'
-wait_for 'Ran 2 tools'
+wait_for 'Read 1 file, called 1 tool'
 wait_for 'unknown tool "nope"' # a failed call shows in a closed group
-absent 'read {"path"'
-click 'Ran 2 tools'
-wait_for 'read {"path":"a.txt"}'
+absent 'read a.txt'
+click 'Read 1 file, called 1 tool'
+wait_for 'read a.txt'
 absent 'alpha'
-click 'read {"path"'
+click 'read a.txt'
 wait_for 'alpha'
-click 'read {"path"'
+click 'read a.txt'
 absent 'alpha'
-click 'Ran 2 tools'
-absent 'read {"path"'
+click 'Read 1 file, called 1 tool'
+absent 'read a.txt'
 echo "PASS: a click opens and closes a tool group and a call"
 
 # Up shows the previous prompt, also after a restart in the same directory (#43).
@@ -115,26 +127,40 @@ wait_for 'one'
 tmux -L "$sock" kill-server 2>/dev/null || true
 tmux -L "$sock" -f /dev/null new-session -d -x 100 -y 20 \
   "DEN_ECHO_SCRIPT='$tmp/script.json' '$den' --provider echo --data-dir '$tmp/data' --cwd '$tmp/work'"
-wait_for 'prompt, or /command'
+wait_for '% of 200k'
 tmux -L "$sock" send-keys Up
-wait_for '> remember me'
+wait_for 'remember me'
 tmux -L "$sock" send-keys Down
 sleep 0.3
 absent 'remember me'
 echo "PASS: up shows the prompt of the last run; down goes back to the draft"
 
-# Tab completes a /command name; several matches show the list (#44).
+# A / opens the command popup; Tab completes the marked name (#44, #69).
 start off
 tmux -L "$sock" send-keys -l '/n'
 sleep 0.3
+wait_for '→ name'
+tmux -L "$sock" send-keys Down
+wait_for '→ new'
 tmux -L "$sock" send-keys Tab
-wait_for '/name  /new'
-tmux -L "$sock" send-keys -l 'e'
+wait_for '/new'
+absent '→'
+echo "PASS: the command popup opens, moves and completes"
+
+# After a scroll up a label shows; Ctrl+End goes back to the end (#70).
+lines=$(printf 'line %s\\n\\n' $(seq 30))
+start off "[{\"text\":\"${lines}the end\"}]"
+tmux -L "$sock" send-keys -l go
 sleep 0.3
-tmux -L "$sock" send-keys Tab
-wait_for '> /new'
-absent '/name  /new'
-echo "PASS: tab completes a /command name and shows several matches"
+tmux -L "$sock" send-keys Enter
+wait_for 'the end'
+tmux -L "$sock" send-keys PageUp
+wait_for 'Jump to latest message'
+absent 'the end'
+tmux -L "$sock" send-keys C-End
+wait_for 'the end'
+absent 'Jump to latest message'
+echo "PASS: ctrl+end goes back to the newest text"
 
 # den turns off icrnl while it runs. Each way out must turn it back on.
 tmux -L "$sock" kill-server 2>/dev/null || true
@@ -144,7 +170,7 @@ for quit in 'C-c C-c' C-d TERM; do
   tmux -L "$sock" -f /dev/null new-session -d -x 100 -y 20 "bash --norc"
   sleep 0.5
   tmux -L "$sock" send-keys "DEN_ECHO_SCRIPT='$tmp/script.json' '$den' --provider echo --data-dir '$tmp/data' --cwd '$tmp/work'" Enter
-  wait_for 'prompt, or /command'
+  wait_for '% of 200k'
   if [[ $quit == TERM ]]; then
     pkill -TERM -f "^$den --provider echo --data-dir $tmp/data" || true
   else

@@ -32,7 +32,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
    claude-code  provider: `claude -p` through a loopback relay
    http-providers  providers: the endpoints of ~/.den/providers.json
    hindsight    memory: autoInject, retain on stop, hindsight_* tools
-   den-look     look: den.ui.style and the `● READY › model · level` bar
+   den-look     look: den.ui.style and the `● READY > model · level` status in the rule
 ```
 
 Extra extensions load after the bundled ones from each `--extension <dir>`. `--disable <name>` (repeatable; `CoreOptions.disabled`) keeps a bundled extension from loading; an unknown name stops the start.
@@ -46,7 +46,8 @@ Extra extensions load after the bundled ones from each `--extension <dir>`. `--d
 | [lib/src/tui/tui.dart](lib/src/tui/tui.dart) | Terminal client (Nocterm). Knows the core only through the client protocol. |
 | [lib/src/tui/picker.dart](lib/src/tui/picker.dart) | Picker: a filtered list of items `(id, label, detail)` to choose one from. `/resume` and `/model` use it. |
 | [lib/src/tui/prompt_history.dart](lib/src/tui/prompt_history.dart) | Prompt history of the TUI: `<data-dir>/prompts/<key>.jsonl` per working directory, one JSON string per line. The key is a 64-bit FNV-1a hash of the absolute path (on Windows with `/` and in lower case). Not part of the event log. |
-| [lib/src/tui/backend.dart](lib/src/tui/backend.dart) | Nocterm stdio backend for the TUI: turns off `icrnl` so Ctrl+J differs from Enter, and restores the saved tty settings on exit. |
+| [lib/src/tui/markdown.dart](lib/src/tui/markdown.dart) | Markdown replies as pi renders them, on the `markdown` package; colors from pi's dark theme. |
+| [lib/src/tui/backend.dart](lib/src/tui/backend.dart) | Nocterm stdio backend for the TUI: turns off `icrnl` so Ctrl+J differs from Enter, gives each Enter outside a bracketed paste a read of its own (Nocterm reads one read as one paste), translates Ctrl+End and old-style Alt+Backspace (Nocterm reads neither), and restores the saved tty settings on exit. |
 | [lib/src/core/core.dart](lib/src/core/core.dart) | Agent loop, client protocol, host functions, capability gate. |
 | [lib/src/core/extensions.dart](lib/src/core/extensions.dart) | Manifests, extension sources, registry, event names. |
 | [lib/src/core/event_log.dart](lib/src/core/event_log.dart) | Append-only JSONL event log. |
@@ -69,8 +70,8 @@ Extra extensions load after the bundled ones from each `--extension <dir>`. `--d
 3. The core fires `before_turn`. Each string a handler returns joins the system prompt.
 4. The core checks the meter. At 80 % of the context window it compacts first (see step 11).
 5. The core derives the history from the event log and calls the provider's `stream` handler. The request holds `system`, `messages`, `tools`, `purpose`, `model` and the thinking `level` (`off` to `xhigh`, default `medium`).
-6. The provider emits `text`, `thinking`, `tool_call`, `usage` and `stop` events. The core sends deltas to the client.
-7. The core appends an `assistant` entry with text, thinking (when the reply had any), stop reason and usage. The derived history ignores the thinking; `/resume` shows it. It sends a `meter` message.
+6. The provider emits `text`, `thinking`, `tool_call`, `usage` and `stop` events. The core sends deltas to the client. A `usage` event may name the `model` that answered; when the session has no model, the core pins that one after the `assistant` entry (a `model` entry and message), so the bar names it and the next start uses it. `claude-code` reports its default (`modelUsage`) and, for a pinned default, still launches without `--model`.
+7. The core appends an `assistant` entry with text, thinking (when the reply had any), stop reason and usage. The derived history ignores the thinking and gives a tool call with no result (den stopped while it ran) an error result, because providers refuse an unanswered call; `/resume` shows it. It sends a `meter` message.
 8. For each tool call, the core:
    1. appends a `tool_call` entry and fires `tool_call`. A `{block = reason}` answer stops the call; the first block wins.
    2. runs the tool, or makes an error result for a blocked or unknown tool.
@@ -100,7 +101,7 @@ Each extension declares capabilities in `extension.json`. The gate in [core.dart
 |---|---|
 | `fs` | `den.fs.read`, `den.fs.write` (any path) |
 | `fs:cwd` | `den.fs.read`, `den.fs.write`, only inside the working directory (symlinks resolved) |
-| `env` | `den.env` |
+| `env` | `den.env` (the environment of den, plus `<data dir>/.env`) |
 | `proc` | `den.proc.spawn`, `den.proc.which`, process methods |
 | `http` | `den.http`, `den.http.open` and its response methods |
 | `http.serve` | `den.http.serve` and its request methods |
@@ -113,19 +114,19 @@ Bundled grants: `bash` proc; `read`, `edit`, `write` fs; `context` fs:cwd; `echo
 - One session is one file: `<data-dir>/sessions/<UTC start time>-<random id>.jsonl`. The default data dir is `~/.den`.
 - Each line is one entry: `{id, parent, type, ts, data}`. `ts` is UTC ISO 8601.
 - Entry types: `session_start`, `user`, `assistant`, `tool_call`, `tool_result`, `compact`, `error`, `name`, `model`.
-- The `level` client message sets the thinking level from the next provider call. The core appends a `model` entry `{provider, model, level, context_window}` and sends a `model` client message. A resumed session continues on the provider, model and level of its last `model` entry; the derived history ignores it. A provider that is not loaded gives a warning, and the chosen provider stays. `--model` keeps the chosen provider.
+- The `level` client message sets the thinking level from the next provider call. The core appends a `model` entry `{provider, model, level, context_window}` and sends a `model` client message. A resumed session continues on the provider, model and level of its last `model` entry; the derived history ignores it. A provider that is not loaded gives a warning, and the chosen provider stays. `--model` keeps the chosen provider. A new session without `--provider` starts on the last model of the newest session in the data dir, any working directory ([`EventLog.lastModel`](lib/src/core/event_log.dart)); with no session, den asks for `--provider`. A new session on a known model appends a `model` entry at its start, so the next start finds it.
 - The `models` client message asks for the models of every provider. The core answers `models` `{models: [{provider, model, name, context_window}]}`. A provider registers an optional `models` function; it runs once per core, and its list is kept. A provider without a list shows once with model null.
 - The `model` client message `{provider, model}` switches both from the next turn (model null: the provider's default). It also appends a `model` entry and sends a `model` client message. After each change of provider, model or level the core fires the `model` hooks with `{provider, model, level}`.
 - The context window of the meter is the window of the current model: the model list gives it at a switch, a `usage` event with `context_window` replaces it, and else the provider's registered window holds. A switch sends a `meter` message. When the history no longer fits the new window, the next turn compacts first (step 4 below). The derived history is neutral, so a switch needs no conversion (ADR 0005).
 - `/name <text>` is a core command. It appends a `name` entry `{name}` and sends a `name` client message. The latest entry wins; the derived history ignores it.
 - The core appends and flushes each entry. It never rewrites the file.
 - `/new` closes the log and starts a new session in the same working directory: a new file, a `session_start` entry, the `session_start` hooks, then a new `session` message to the client.
-- `/resume <id>` is a core command: it closes the log, opens session `<id>`, continues on its last `model` entry, appends `session_start` (`resumed: true`) and fires the `session_start` hooks. Its `session` message also holds `transcript`: the entries of the old log, which the TUI replays. An unknown id is an `error`; the session stays.
+- `/resume <id>` is a core command: it closes the log, opens session `<id>`, continues on its last `model` entry, appends `session_start` (`resumed: true`) and fires the `session_start` hooks. Its `session` message (`Core.info`) also holds `transcript`: the entries of the log, which the TUI replays. A start with `--continue` or `--resume` gives the same. An unknown id is an `error`; the session stays.
 - The `sessions` client message asks for the sessions of the working directory. The core answers `sessions` `{sessions: [{id, label, ts}]}`, newest first, without the current session. The label is the session name, else the first prompt; a session with neither is left out. The TUI `/resume` shows them in a [Picker](lib/src/tui/picker.dart). The TUI `/model` sends `models` and shows `provider/model` items in a Picker; a selection sends `model`.
-- The `commands` client message asks for the command names. The core answers `commands` `{commands: [name]}`: the core commands and the `den.command` names, sorted, without the `/`. Tab in the TUI sends it when the input is a `/command` name with no space: one match completes it with a space after it; several extend the input to their common start and show in a grey line above the input until the next key.
+- The `commands` client message asks for the commands. The core answers `commands` `{commands: [{name, description}]}`: the core commands and the `den.command` ones, sorted by name, without the `/`; a command with no description has no such field. The TUI sends it when the input becomes a `/command` name with no space and shows the matches in a popup under the input.
 - `--resume <id|path>` opens a session; `--continue` opens the newest session of the working directory. A cut line is skipped with a warning.
 - [history.dart](lib/src/core/history.dart) derives the model history: the path from the root to the last entry, with each `compact` entry in place of its range. Compactions nest.
-- The `session` client message (`Core.info`) gives a client the `cwd`, the git `branch` (null outside git), the `model`, the thinking `level`, the `levels` in Shift+Tab order and the session `name` (null until `/name`). The core reads the branch from `.git/HEAD`, also through the `gitdir:` file of a worktree, so it needs no git binary. The TUI footer shows them.
+- The `session` client message (`Core.info`) gives a client the `cwd`, the git `branch` (null outside git), the `model`, the thinking `level`, the `levels` in Shift+Tab order and the session `name` (null until `/name`). The core reads the branch from `.git/HEAD`, also through the `gitdir:` file of a worktree, so it needs no git binary. The TUI header shows the place and the name, the footer the rest.
 - The prompt history is TUI state, not core state: the TUI appends each sent prompt or command to [prompt_history.dart](lib/src/tui/prompt_history.dart). Up on the top line of the input shows the previous prompt, Down on the bottom line the next one, then the draft.
 - [meter.dart](lib/src/core/meter.dart) takes the usage of the last reply and adds about one token per 4 characters for later entries.
 
@@ -180,11 +181,11 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 
 The TUI draws a plain look; extensions change it with look APIs (ADR 0004). The core only checks and forwards the data; the TUI renders it.
 
-- `den.ui.status(id, text, {position})`: `left` and `right` sit on footer line 2, `bar` on one line above the input.
-- `den.ui.style(table)`: sections `prompt` {background, color} (the band of each sent prompt), `code` {border, color, label} (a frame around each code block of a reply, with the language as title), `bar` {background, color} and `reply` {time, color} (a `HH:MM · 1.2s` line after each turn). Colors are `#rrggbb`; borders are `solid`, `rounded`, `double`, `bold`, `dashed` or `dotted`. Each call replaces the sections it names. The core refuses unknown sections, fields and values with an error.
+- `den.ui.status(id, text, {position, color})`: `left` and `right` sit in the footer, without the id, so the text names itself, `bar` inside the rule above the input (`── item item ───`). `color` (`#rrggbb`) colors the item; without it a bar item takes the `bar` style. The `session` message has the colors as `status_colors`.
+- `den.ui.style(table)`: sections `prompt` {background, color} (each sent prompt; with a background it is a padded box without the `>`), `code` {border, color, label} (a frame around each code block of a reply, with the language as title), `bar` {background, color} `reply` {time, color} (a `HH:MM · 1.2s` line after each turn), `tool` {border, color} (a frame around each tool group, in the color of its summary line) and `footer` {model, separator} (`model = false` hides the model and level, for an extension that shows them itself; `separator` goes between the chips). Colors are `#rrggbb`; borders are `solid`, `rounded`, `double`, `bold`, `dashed` or `dotted`. Each call replaces the sections it names. The core refuses unknown sections, fields and values with an error.
 - The core sends `style` `{style}` with every section set so far; the `session` message has `style` too. A section that was never set keeps the plain look.
 - While an extension loads, only `den.env`, `den.fs`, `den.http`, `den.proc` and `den.http.open` serve it (capabilities still apply); the others wait for the core, so a look extension calls `den.ui.style` in `session_start`. The `session_start` payload has `provider`, `model` and `level`.
-- [extensions/den-look/init.lua](extensions/den-look/init.lua) sets Matteo's pi style and keeps the bar item `● READY|WORKING › model · level` current through `session_start`, `before_turn`, `stop` and `model`. It loads by default; `--disable den-look` gives the plain look.
+- [extensions/den-look/init.lua](extensions/den-look/init.lua) sets Matteo's pi style and keeps the bar items `● READY > model · level` current (a random phrase replaces READY while a turn runs; the colors are pi-atelier's) through `session_start`, `before_turn`, `stop` and `model`. It loads by default; `--disable den-look` gives the plain look.
 - `den -p` prints `left` and `right` status items to stderr, never `bar` items.
 
 ## Build and bundling

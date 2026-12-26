@@ -10,6 +10,10 @@ import '../lua/host.dart';
 /// "stderr", data}`, then one `{exit, killed, timed_out}`, which every later
 /// `read` repeats. stdin stays writable while output streams.
 class Processes {
+  /// [dotenv] adds variables to the environment of every process.
+  Processes([this._dotenv = const {}]);
+  final Map<String, String> _dotenv;
+
   final _procs = <int, _Proc>{};
   var _next = 0;
 
@@ -53,7 +57,7 @@ class Processes {
     if (cmd is! String || cmd.isEmpty) throw HostError('den.proc.spawn: cmd is required');
     final argv = [for (final a in args['args'] as List? ?? const []) '$a'];
     final dir = args['cwd'] is String ? _resolve(args['cwd'] as String, cwd) : cwd;
-    final env = _environment(args['env']);
+    final env = _environment(args['env'], _dotenv);
     final timeout = args['timeout'];
     final Process process;
     try {
@@ -82,10 +86,10 @@ class Processes {
   }
 }
 
-/// The parent environment with [overrides] applied; a null value
+/// The parent environment plus [dotenv], with [overrides] applied; a null value
 /// (`den.json.null` in Lua) removes a variable.
-Map<String, String> _environment(Object? overrides) {
-  final env = Map.of(Platform.environment);
+Map<String, String> _environment(Object? overrides, Map<String, String> dotenv) {
+  final env = {...dotenv, ...Platform.environment};
   if (overrides is! Map) return env;
   for (final MapEntry(:key, :value) in overrides.entries) {
     // Windows compares names without case.

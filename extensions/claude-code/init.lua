@@ -940,7 +940,8 @@ end
 ---------------------------------------------------------------- setup checks
 local INSTALL_HINT = "Claude Code is not installed. Install it with `npm install -g @anthropic-ai/claude-code` "
   .. "or set DEN_CLAUDE_BIN to the executable."
-local LOGIN_HINT = "Claude Code is installed but not logged in. Run `claude auth login` and try again."
+local LOGIN_HINT = "Claude Code is installed but not logged in. Run `claude auth login`, or put "
+  .. "CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) in ~/.den/.env, and start den again."
 
 -- The environment of every `claude` child (src/claude-cli.ts:147-165).
 local function child_environment()
@@ -1065,7 +1066,7 @@ den.command("claude-code-status", function()
   local status = auth_status(path, child_environment())
   if not status.logged_in then return status.message end
   return "Claude Code is installed and logged in" .. (status.plan and (" (" .. status.plan .. ")") or "")
-end)
+end, { description = "Show if Claude Code is installed and logged in" })
 
 -- Asks Claude Code for the selectable models: a control `initialize` on a probe process (claude-cli.ts:317-413).
 local function discover_models(path, env)
@@ -1127,7 +1128,7 @@ den.command("claude-code-models", function()
     rows[#rows + 1] = m.value .. "  " .. m.displayName .. "  " .. model_window(m) .. " tokens"
   end
   return table.concat(rows, "\n")
-end)
+end, { description = "List the models of Claude Code" })
 
 -- The model list of the provider (`/model`): the selectable models of Claude Code.
 local function list_models()
@@ -1238,19 +1239,52 @@ local function acquire(session, request, upstream, fingerprint, hashes, last_use
 end
 
 -- The Claude usage footer item: shown while claude-code is the current provider.
-local usage_text
-local function show_usage(text) den.ui.status("claude-usage", text, { position = "right" }) end
+local usage_info
+local shown_usage
 
--- "5h 45% · 7d 90%" from the unifiedWindows of a rate_limit_event, or nil.
+-- "2h18m", "3d4h" or "5m" until `resets_at` (epoch seconds), as pi-claude-usage.
+local function time_left(resets_at)
+  local minutes = math.max(0, math.ceil((resets_at * 1000 - den.now()) / 60000))
+  local d, h, m = minutes // 1440, minutes % 1440 // 60, minutes % 60
+  if d > 0 then return string.format("%dd%dh", d, h) end
+  if h > 0 then return string.format("%dh%02dm", h, m) end
+  return m .. "m"
+end
+
+-- "Claude 5h 45% ↻2h18m · 7d 90% ↻3d4h" from a rate_limit_info, and its color:
+-- red from 90% or when a limit stops the account, orange from 75%. Nil without
+-- windows. A window whose reset passed counts as 0%.
 local function format_usage(info)
   local windows = info and info.unifiedWindows
   if type(windows) ~= "table" then return nil end
-  local parts = {}
+  local parts, peak = {}, 0
   for _, w in ipairs({ { "five_hour", "5h" }, { "seven_day", "7d" } }) do
-    local u = type(windows[w[1]]) == "table" and windows[w[1]].utilization
-    if type(u) == "number" then parts[#parts + 1] = string.format("%s %d%%", w[2], math.floor(u * 100 + 0.5)) end
+    local window = type(windows[w[1]]) == "table" and windows[w[1]] or {}
+    local percent, resets_at = tonumber(window.utilization), tonumber(window.resetsAt)
+    if percent then
+      percent = math.floor(percent * 100 + 0.5)
+      local left = ""
+      if resets_at and resets_at * 1000 <= den.now() then
+        percent = 0
+      elseif resets_at then
+        left = " ↻" .. time_left(resets_at)
+      end
+      peak = math.max(peak, percent)
+      parts[#parts + 1] = string.format("%s %d%%%s", w[2], percent, left)
+    end
   end
-  return #parts > 0 and table.concat(parts, " · ") or nil
+  if #parts == 0 then return nil end
+  local stopped = info.status == "rejected" or info.isUsingOverage
+  local color = (stopped or peak >= 90) and "#ff5d73" or peak >= 75 and "#ff9f43" or "#f472b6"
+  return "Claude " .. table.concat(parts, " · "), color
+end
+
+-- Shows the usage of `info`; nil removes the item. The same text shows once.
+local function show_usage(info)
+  local text, color = format_usage(info)
+  if text == shown_usage then return end
+  shown_usage = text
+  den.ui.status("claude-usage", text, { color = color })
 end
 
 -- Another provider hides the item; a switch back shows the last usage again.
@@ -1260,10 +1294,15 @@ den.on("model", function(e)
     -- tool and prompt tracking starts again too.
     carriers[session_id], tracks[session_id] = nil, nil
     show_usage(nil)
-  elseif usage_text then
-    show_usage(usage_text)
+  elseif usage_info then
+    show_usage(usage_info)
   end
 end)
+
+-- The model that answers with no --model. The core pins it as the session
+-- model after the first reply; a request for it then counts as no model, so
+-- the warm process and the tool handling stay as they were.
+local default_model
 
 -- Runs one request on a worker. Returns { tool_calls, text } for the commit.
 local function run_turn(w, request, lines, natives, last_user, continuation, emit, plan)
@@ -1441,10 +1480,9 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
     record_carrier(session_id, request.model, native)
   end
 
-  local usage_now = format_usage(rate_limit)
-  if usage_now then
-    usage_text = usage_now
-    show_usage(usage_now)
+  if format_usage(rate_limit) then
+    usage_info = rate_limit
+    show_usage(rate_limit)
   end
 
   if rate_limit and rate_limit.isUsingOverage and not flag_on(den.env("DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS")) then
@@ -1457,17 +1495,25 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
     error("claude-code: " .. tostring(result.result or result.subtype), 0)
   end
   local usage = relay_usage or result.usage or {}
-  local window
-  for _, model_usage in pairs(result.modelUsage or {}) do window = model_usage.contextWindow or window end
+  -- modelUsage is keyed by model id; the model that wrote the most is the one that answered.
+  local window, answered, most = nil, nil, -1
+  for id, model_usage in pairs(result.modelUsage or {}) do
+    local out = type(model_usage) == "table" and tonumber(model_usage.outputTokens) or 0
+    if type(model_usage) == "table" and out > most then
+      answered, most, window = id, out, model_usage.contextWindow or window
+    end
+  end
   emit({ type = "usage", input = usage.input_tokens or 0, output = usage.output_tokens or 0,
     cache_read = usage.cache_read_input_tokens or 0, cache_write = usage.cache_creation_input_tokens or 0,
-    context_window = window })
+    context_window = window, model = answered })
+  if not request.model and answered then default_model = answered end
   stop = stop or (tool_calls > 0 and "tool_use" or "end_turn")
   emit({ type = "stop", reason = stop })
   return { tool_calls = tool_calls, stop = stop, text = reply_text, native = native }
 end
 
 local function stream_turn(request, emit)
+  if request.model and request.model == default_model then request.model = nil end
   check_billing()
   local upstream = upstream_url()
   local prepared, native_tools = prepare_tools(request.tools)

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import '../lua/host.dart';
 import 'confine.dart';
+import 'dotenv.dart';
 import 'event_log.dart';
 import 'extensions.dart';
 import 'history.dart';
@@ -33,7 +34,8 @@ class CoreOptions {
   /// Directories of extra extensions, loaded after the bundled ones.
   final List<String> extensionDirs;
 
-  /// Environment visible to extensions through `den.env`.
+  /// Environment visible to extensions through `den.env`; the `.env` file of
+  /// [dataDir] adds the variables it does not set.
   final Map<String, String> env;
 
   /// Session id or log path to continue. Null starts a new session.
@@ -69,13 +71,14 @@ class CoreOptions {
 /// `{type: models}` (asks for the models of every provider), `{type: commands}`
 /// (asks for the command names).
 /// Core to client: `session` {id, log, provider, model, level, name, cwd, branch,
-/// status, status_positions, style, meter, warnings} (model, name and branch can be null;
+/// status, status_positions, status_colors, style, meter, warnings} (model, name and branch can be null;
 /// also after `/new`; after `/resume` with `transcript`, the entries of the old
 /// log), `sessions` {sessions: [{id, label, ts}]} (newest first), `models` {models: [{provider, model, name,
 /// context_window}]} (model null: a provider without a list, at its default; name and context_window only when
 /// known), `model` {provider, model, level, context_window} after a change of the provider, model or thinking
 /// level (context_window only when the model list gave one), `name` {name} after `/name`,
-/// `status` {id, text, position} (text null removes the item and has no position),
+/// `status` {id, text, position, color} (text null removes the item and has no position;
+/// color is `#rrggbb` when the extension gave one),
 /// `style` {style: {section: {field: value}}} (all sections set so far; `session` has `style` too),
 /// `text_delta` {text}, `thinking_delta` {text},
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
@@ -107,6 +110,7 @@ class Core {
 
   /// Position of each status item: `left`, `right` or `bar`.
   final _statusPositions = <String, String>{};
+  final _statusColors = <String, String>{};
 
   /// The look sections set with `den.ui.style`; a later call replaces a section.
   final _style = <String, Map<String, Object?>>{};
@@ -120,6 +124,10 @@ class Core {
   /// last `usage` event. Null: the provider's registered window.
   int? _window;
   int get _contextWindow => _window ?? provider.contextWindow;
+
+  /// Whether the current session continues an old log, by `--continue`,
+  /// `--resume` or `/resume`; [info] then holds the transcript.
+  bool _resumed = false;
 
   /// The model list of each provider, once it was asked for.
   final _lists = <String, List<Map<String, Object?>>>{};
@@ -135,7 +143,8 @@ class Core {
   static Future<Core> start(CoreOptions options) async {
     final registry = Registry();
     late Core core;
-    final procs = Processes();
+    final dotenv = readDotEnv(options.dataDir, options.env);
+    final procs = Processes(dotenv);
     final streams = HttpStreams();
     // `platform` and `proc.*` also serve extensions while they load, before the core exists.
     Future<Object?> host(LuaExtension ext, String op, Map<String, Object?> args) async => switch (op) {
@@ -145,7 +154,8 @@ class Core {
       'date' => DateTime.now().toIso8601String().substring(0, 10),
       _ when op.startsWith('proc.') => procs.serve(ext, op, args, options.cwd),
       _ when op.startsWith('http.') => streams.serve(ext, op, args),
-      'fs.read' || 'fs.write' || 'env' || 'http' => _serveOptions(options, op, args),
+      'env' => options.env[args['name']] ?? dotenv[args['name']],
+      'fs.read' || 'fs.write' || 'http' => _serveOptions(options, op, args),
       _ => core._serveHost(ext, op, args, registry),
     };
 
@@ -170,21 +180,28 @@ class Core {
         registry.track(ext);
       }
       final resume = options.resume;
+      // Without --provider, a session continues on its own last model, and a
+      // new session on the last model of the newest session (as pi does).
+      final previous = resume == null && options.provider == null ? EventLog.lastModel(options.dataDir) : null;
       final log = resume == null ? EventLog.create(options.dataDir) : EventLog.open(options.dataDir, resume);
-      // A resumed session names its own provider; without one, the option must.
-      final name = options.provider ?? _lastModel(log)?['provider'];
+      final last = _lastModel(log) ?? previous;
+      final known = registry.providers.keys.join(', ');
+      // A session that never set a model still names its provider at its start.
+      final started = log.entries.firstOrNull?['data'];
+      final name = options.provider ?? last?['provider'] ?? (started is Map ? started['provider'] : null);
       if (name == null) {
         log.close();
-        throw StateError('no provider selected; use --provider <name>');
+        throw StateError('no provider selected; use --provider <name> (known: $known)');
       }
       final provider = registry.providers[name];
       if (provider == null) {
         log.close();
-        throw StateError('unknown provider "$name"; known: ${registry.providers.keys.join(', ')}');
+        final from = options.provider == null ? ' (from the last session; use --provider <name>)' : '';
+        throw StateError('unknown provider "$name"$from; known: $known');
       }
       core = Core._(options, log, registry, provider, procs, streams);
       core._model = options.model;
-      core._restoreModel(log, keepModel: true);
+      core._restoreModel(last, log.warnings, keepModel: true);
     } catch (_) {
       await procs.kill();
       await streams.closeAll();
@@ -199,19 +216,18 @@ class Core {
   static Map<Object?, Object?>? _lastModel(EventLog log) =>
       log.entries.lastWhere((e) => e['type'] == EntryType.model, orElse: () => {})['data'] as Map?;
 
-  /// Continues on the provider, model and level of the last `model` entry of
-  /// [log], if any. With [keepModel], a model already set wins, and the
+  /// Continues on the provider, model and level of [last], the data of a
+  /// `model` entry, if any. With [keepModel], a model already set wins, and the
   /// provider stays with it. A provider that is no longer registered gives a
   /// warning; the current provider stays.
-  void _restoreModel(EventLog log, {bool keepModel = false}) {
-    final last = _lastModel(log);
+  void _restoreModel(Map<Object?, Object?>? last, List<String> warnings, {bool keepModel = false}) {
     if (last == null) return;
     if (thinkingLevels.contains(last['level'])) _level = last['level'] as String;
     if (keepModel && _model != null) return;
     final name = last['provider'];
     final next = registry.providers[name];
     if (name != null && next == null) {
-      log.warnings.add('provider "$name" of the last model is not loaded; staying on ${provider.name}');
+      warnings.add('provider "$name" of the last model is not loaded; staying on ${provider.name}');
       return;
     }
     if (next != null) _provider = next;
@@ -220,9 +236,20 @@ class Core {
     _window = window is int && window > 0 ? window : null;
   }
 
-  /// Appends the `session_start` entry and fires the `session_start` hooks.
+  /// The data of a `model` entry for the current model.
+  Map<String, Object?> get _modelData => {
+    'provider': provider.name,
+    'model': _model,
+    'level': _level,
+    'context_window': ?_window,
+  };
+
+  /// Appends the `session_start` entry and fires the `session_start` hooks. A
+  /// new session on a known model logs it too, so the next start finds it.
   Future<void> _startSession({required bool resumed}) async {
+    _resumed = resumed;
     log.append(EntryType.sessionStart, {'cwd': options.cwd, 'provider': provider.name, if (resumed) 'resumed': true});
+    if (!resumed && _model != null) log.append(EntryType.model, _modelData);
     await _fire('session_start', {
       'session_id': log.sessionId,
       'cwd': options.cwd,
@@ -254,9 +281,9 @@ class Core {
     await Future.wait(List.of(_stops));
     _log.close();
     _log = next;
-    _restoreModel(next);
+    _restoreModel(_lastModel(next), next.warnings);
     await _startSession(resumed: true);
-    _out.add({...info, 'transcript': next.entries});
+    _out.add(info);
   }
 
   /// The sessions of the working directory, newest first, without the
@@ -292,9 +319,13 @@ class Core {
       case 'models':
         _sendModels();
       case 'commands':
+        final names = [...coreCommands.keys, ...registry.commands.keys]..sort();
         _out.add({
           'type': 'commands',
-          'commands': [...coreCommands, ...registry.commands.keys]..sort(),
+          'commands': [
+            for (final name in names)
+              {'name': name, 'description': ?(coreCommands[name] ?? registry.commandDescriptions[name])},
+          ],
         });
       case 'cancel':
         final running = _procs.turn;
@@ -370,7 +401,7 @@ class Core {
   /// Records the provider, model and level in a `model` entry and tells the
   /// client. Returns the payload for the `model` hooks.
   Map<String, Object?> _modelChanged() {
-    final data = {'provider': provider.name, 'model': _model, 'level': _level, 'context_window': ?_window};
+    final data = _modelData;
     log.append(EntryType.model, data);
     _out.add({'type': 'model', ...data});
     return data;
@@ -390,8 +421,10 @@ class Core {
     'branch': gitBranch(options.cwd),
     'status': Map.of(_status),
     'status_positions': Map.of(_statusPositions),
+    'status_colors': Map.of(_statusColors),
     'style': Map.of(_style),
     'meter': meter(log.entries, _contextWindow),
+    if (_resumed) 'transcript': log.entries,
     'warnings': log.warnings,
   };
 
@@ -426,6 +459,7 @@ class Core {
           'stop_reason': reply.stopReason,
           'usage': reply.usage,
         });
+        await _pin(reply.model);
         _out.add({'type': 'meter', ...meter(log.entries, _contextWindow)});
         if (reply.toolCalls.isEmpty || _cancelled) break;
         for (final call in reply.toolCalls) {
@@ -447,6 +481,14 @@ class Core {
       _procs.turn = null;
       _http.turn = null;
     }
+  }
+
+  /// With no model set, takes [answered], the model that answered, as the
+  /// model of the session, so the bar names it and the next start uses it.
+  Future<void> _pin(String? answered) async {
+    if (_model != null || answered == null) return;
+    _model = answered;
+    await _fire('model', _modelChanged());
   }
 
   Future<void> _command(String name, String args) async {
@@ -547,9 +589,11 @@ class Core {
           // A provider that learns the context window from the model reports it here.
           final window = event['context_window'];
           if (window is num && window > 0) _window = window.toInt();
+          if (event['model'] case final String model when model.isNotEmpty) reply.model = model;
           reply.usage = {...event}
             ..remove('type')
-            ..remove('context_window');
+            ..remove('context_window')
+            ..remove('model');
         case 'stop':
           reply.stopReason = event['reason'] as String?;
         default:
@@ -662,14 +706,20 @@ class Core {
         if (position is! String || !statusPositions.contains(position)) {
           throw HostError('den.ui.status: position must be left, right or bar');
         }
+        final color = args['color'];
+        if (color != null && (color is! String || !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(color))) {
+          throw HostError('den.ui.status: color must be a #rrggbb color');
+        }
         if (text == null) {
           _status.remove(id);
           _statusPositions.remove(id);
+          _statusColors.remove(id);
         } else {
           _status[id] = text;
           _statusPositions[id] = position;
+          color == null ? _statusColors.remove(id) : _statusColors[id] = '$color';
         }
-        _out.add({'type': 'status', 'id': id, 'text': text, if (text != null) 'position': position});
+        _out.add({'type': 'status', 'id': id, 'text': text, if (text != null) 'position': position, 'color': ?color});
         return null;
       case 'ui.style':
         _style.addAll(_checkStyle(args['style']));
@@ -687,12 +737,14 @@ class _Reply {
   final toolCalls = <Map<String, Object?>>[];
   Map<String, Object?>? usage;
   String? stopReason;
+
+  /// The model that answered, from the `usage` event, if the provider names it.
+  String? model;
 }
 
 /// Host functions that need only [options], so they also serve extensions
-/// while they load: `fs.read`, `fs.write`, `env` and `http`.
+/// while they load: `fs.read`, `fs.write` and `http`.
 Future<Object?> _serveOptions(CoreOptions options, String op, Map<String, Object?> args) async => switch (op) {
-  'env' => options.env[args['name']],
   'http' => await httpRequest(args),
   _ => await _serveFs(options.cwd, op, args),
 };
@@ -730,12 +782,14 @@ Future<Object?> _serveFs(String cwd, String op, Map<String, Object?> args) async
 const statusPositions = {'left', 'right', 'bar'};
 
 /// The fields of each `den.ui.style` section and the kind of value each takes:
-/// `color` (`#rrggbb`), `border` (one of [borderStyles]) or `bool`.
+/// `color` (`#rrggbb`), `border` (one of [borderStyles]), `text` or `bool`.
 const styleFields = {
   'prompt': {'background': 'color', 'color': 'color'},
   'code': {'border': 'border', 'color': 'color', 'label': 'bool'},
   'bar': {'background': 'color', 'color': 'color'},
   'reply': {'time': 'bool', 'color': 'color'},
+  'tool': {'border': 'border', 'color': 'color'},
+  'footer': {'model': 'bool', 'separator': 'text'},
 };
 
 /// Border styles of a code block frame.
@@ -764,12 +818,14 @@ Object? _checkField(String name, String? kind, Object? value) {
     null => throw HostError('den.ui.style: unknown field $name'),
     'color' => value is String && RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(value),
     'border' => borderStyles.contains(value),
+    'text' => value is String,
     _ => value is bool,
   };
   if (ok) return value;
   throw HostError(switch (kind) {
     'color' => 'den.ui.style: $name must be a #rrggbb color',
     'border' => 'den.ui.style: $name must be one of ${borderStyles.join(', ')}',
+    'text' => 'den.ui.style: $name must be a string',
     _ => 'den.ui.style: $name must be a boolean',
   });
 }

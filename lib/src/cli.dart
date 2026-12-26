@@ -11,7 +11,11 @@ import 'tui/tui.dart';
 
 final _parser = ArgParser()
   ..addOption('print', abbr: 'p', help: 'Run one prompt headless and print the final answer.')
-  ..addOption('provider', help: 'Provider extension to use.', defaultsTo: Platform.environment['DEN_PROVIDER'])
+  ..addOption(
+    'provider',
+    help: 'Provider extension to use. Default: the last one used.',
+    defaultsTo: Platform.environment['DEN_PROVIDER'],
+  )
   ..addOption('model', help: 'Model for the provider.', defaultsTo: Platform.environment['DEN_MODEL'])
   ..addOption('cwd', help: 'Working directory of the session.')
   ..addOption('data-dir', help: 'Where den keeps sessions. Default: ~/.den')
@@ -34,7 +38,7 @@ Future<int> runCli(List<String> args, {Map<String, String>? env, StringSink? out
     return 64;
   }
   if (opts.flag('help')) {
-    out.writeln('Usage: den [-p "<prompt>"] --provider <name>\n${_parser.usage}');
+    out.writeln('Usage: den [-p "<prompt>"] [--provider <name>]\n${_parser.usage}');
     return 0;
   }
   final prompt = opts.option('print');
@@ -75,12 +79,13 @@ Future<int> runCli(List<String> args, {Map<String, String>? env, StringSink? out
     err.writeln('den: $e');
     return 1;
   }
-  if (prompt == null) return _tui(core, PromptHistory.open(dataDir, cwd));
+  if (prompt == null) return _tui(core, PromptHistory.open(dataDir, cwd), _home(env ?? Platform.environment));
   return _headless(core, prompt, out, err, showMeter: opts.flag('meter'));
 }
 
 /// Terminal client: runs [DenTui] until the user quits, then closes [core].
-Future<int> _tui(Core core, PromptHistory history) async {
+/// [home] shows as `~` in the header.
+Future<int> _tui(Core core, PromptHistory history, String? home) async {
   Future<void>? closing;
   Future<void> close() => closing ??= core.close();
   // shutdownApp exits the process, so the core closes before it.
@@ -88,7 +93,7 @@ Future<int> _tui(Core core, PromptHistory history) async {
   // SIGTERM exits at once; Windows has no SIGTERM watch.
   final term = Platform.isWindows ? null : ProcessSignal.sigterm.watch().listen((_) => quit());
   await runApp(
-    DenTui(messages: core.messages, send: core.send, info: core.info, onQuit: quit, history: history),
+    DenTui(messages: core.messages, send: core.send, info: core.info, onQuit: quit, history: history, home: home),
     enableHotReload: false,
     backend: DenBackend(),
   );
@@ -154,14 +159,15 @@ Future<int> _headless(Core core, String prompt, StringSink out, StringSink err, 
 
 /// The command names the core knows, from the `commands` message; none when
 /// [prompt] does not start with `/`.
-Future<List<Object?>> _commands(Core core, String prompt) async {
-  if (!prompt.startsWith('/')) return const [];
+Future<Set<Object?>> _commands(Core core, String prompt) async {
+  if (!prompt.startsWith('/')) return const {};
   final reply = core.messages.firstWhere((m) => m['type'] == 'commands');
   core.send({'type': 'commands'});
-  return (await reply)['commands'] as List<Object?>;
+  return {for (final command in (await reply)['commands'] as List) (command as Map)['name']};
 }
 
+String? _home(Map<String, String> env) => env['HOME'] ?? env['USERPROFILE'];
+
 String _defaultDataDir(Map<String, String> env) {
-  final home = env['HOME'] ?? env['USERPROFILE'] ?? '.';
-  return '$home${Platform.pathSeparator}.den';
+  return '${_home(env) ?? '.'}${Platform.pathSeparator}.den';
 }

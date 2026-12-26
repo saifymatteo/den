@@ -128,16 +128,16 @@ Done when Matteo uses den instead of pi for one full working day, with no switch
 
 The default look is plain, as in pi and maki. A rich look comes from extensions ([ADR 0004](docs/adr/0004-rich-look-as-extensions.md)).
 
-- Replies render as markdown (Nocterm `MarkdownText`). Thinking text and tool output stay plain text.
-- Tool calls in a row form one **tool group**: one line, such as `Ran 3 tools`.
+- Replies render as markdown, as pi renders it: headings without `#` up to h2, `- ` bullets, inline code and headings in pi's dark theme colors, one blank line between blocks, one column of left padding. den renders it itself (`lib/src/tui/markdown.dart`), because Nocterm's `MarkdownText` cannot change bullets or spacing. Thinking text and tool output stay plain text.
+- Thinking shows as one dim italic `Thinking...` line, as in pi. A click on it, or Ctrl+O, shows the text.
+- Tool calls in a row form one **tool group**: one line that counts the calls by kind, as pi-compact-tools does: `▸ Read 2 files, ran 1 command (ctrl+o to expand)`. Each call line shows its state (`✓`, `✗`, `…`), the tool and its main argument.
   - A mouse click on a group line opens or closes its call lines.
   - A mouse click on a call line opens or closes the full output of that call.
   - Ctrl+O opens or closes all groups and calls.
   - A failed call always shows its line, also in a closed group.
-- The input line sits between two rules.
-- The footer has 2 lines:
-  1. `cwd (branch) • session name`
-  2. The meter on the left, `(provider) model • level` on the right.
+- The input line sits between two rules, as in pi: no prompt sign, no placeholder. While a turn runs, a spinner line `⠋ Working` shows above the rule; Esc cancels.
+- The first line is a dim header: `den ~/project · branch · session name`. It stays while the transcript scrolls.
+- The footer is one row of chips, each in the color its extension gives: the status items and the context meter (a bar, orange from 50%, red from 70%) on the left, `(provider) model • level` on the right.
 - Nocterm bugs, such as #23, get a workaround in den code. An upstream report or a fork is the last resort.
 
 #### Input
@@ -149,11 +149,17 @@ The keys follow pi's keymap.
 | Enter | Send the prompt |
 | Shift+Enter, Ctrl+J | New line (Ctrl+J also works in tmux without `extended-keys`) |
 | Up, Down | Earlier and later prompts, at the top and bottom line of the input |
-| Tab | Complete a `/command` name |
+| `/` | Open a popup of the commands under the input: Up and Down move, Tab completes, Enter runs, Esc closes |
 | Esc | Cancel the running turn |
 | Ctrl+C | Clear the input; a second Ctrl+C exits |
 | Ctrl+D | Exit, when the input is empty |
+| Ctrl+Left/Right, Alt+Left/Right, Alt+B/F | Move by word |
+| Ctrl+A, Ctrl+E | Go to the start and end of the line |
+| Ctrl+W, Alt+Backspace, Ctrl+Backspace, Alt+D | Delete the word before or after the cursor |
+| Ctrl+U, Ctrl+K | Delete to the start or end of the line |
 | Shift+Tab | Next thinking level |
+| PageUp, PageDown | Scroll the transcript |
+| Ctrl+End | Go to the newest text; a label shows the key while the view is scrolled up |
 | Ctrl+O | Open or close all tool groups and calls |
 
 - den keeps the prompt history per working directory in the data dir.
@@ -170,6 +176,7 @@ The keys follow pi's keymap.
 - `/model` opens one picker with the models of every provider, as `provider/model`. Typing filters the list.
 - A switch applies from the next turn. It can change the provider in the middle of a session ([ADR 0005](docs/adr/0005-provider-switch-mid-session.md)). The event log records the switch, so `/resume` continues on the last model.
 - **Thinking level:** `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, as in pi. Each provider maps the level to its own API. The default is `medium`.
+- den reads `~/.den/.env` at the start (`.env` in the data dir), in the format of pi's `.env`. The variables reach extensions and every child process, bash calls included; a variable already set in the environment wins. `CLAUDE_CODE_OAUTH_TOKEN` there logs `claude-code` in without `claude auth login`. `DEN_PROVIDER` and `DEN_MODEL` work only from the real environment.
 - `claude-code` stays its own extension. Its models show in `/model`.
 - A new bundled extension, `http-providers`, reads `~/.den/providers.json`:
   - The format is a subset of pi's `models.json`: `providers.<name>` with `api`, `baseUrl`, `apiKey`, `headers` and `models`. An entry copied from pi works in den.
@@ -181,10 +188,10 @@ The keys follow pi's keymap.
 
 #### Look APIs
 
-- `den.ui.status(id, text, {position})`: `position` is `left` or `right` (footer), or `bar` (a status bar above the input). The default is `left`.
-- `den.ui.style(table)`: colors and borders for prompt bands, code block frames and the status bar.
-- A bundled extension, `den-look`, uses both APIs to give Matteo's pi look: prompt bands, framed code blocks, time and duration under each reply, and the `● READY › model · level` bar. Without it, den has the default look.
-- `claude-code` shows the Claude usage (`5h 45% · 7d 90%`) as a footer item, only while it is the current provider.
+- `den.ui.status(id, text, {position, color})`: `position` is `left` or `right` (footer), or `bar` (inside the rule above the input, as in pi). The default is `left`. `color` lets each extension color its own item; the TUI knows no item by name.
+- `den.ui.style(table)`: colors and borders for prompt bands, code block frames, tool group cards, the status bar and the footer.
+- A bundled extension, `den-look`, uses both APIs to give Matteo's pi look: prompt boxes, framed code blocks, time and duration under each reply, and pi's `● READY > model · level` status in the rule above the input. Without it, den has the default look.
+- `claude-code` shows the Claude usage (`Claude 5h 45% ↻2h18m · 7d 90% ↻3d4h`, with the time to each reset; orange from 75%, red from 90%) as a footer item, only while it is the current provider.
 - Later milestones: side panels, `den.ui.message`, custom renderers, `den.key`.
 
 #### Tests and order

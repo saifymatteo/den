@@ -265,24 +265,29 @@ end
 
 --- Registers a command the user runs as `/name args`. `fn(args)` gets the
 --- text after the name; a string it returns goes to the client.
-function den.command(name, fn)
-  host("register", { kind = "command", name = name, handler = handler(fn) })
+--- `opts.description`: one line for the completion popup.
+function den.command(name, fn, opts)
+  host("register", { kind = "command", name = name, handler = handler(fn), description = opts and opts.description })
 end
 
 den.ui = {}
 
 --- Shows a status item. A later call with the same id replaces the item; text
 --- nil removes it. `opts.position`: "left" (default) or "right" in the footer,
---- "bar" in the status bar above the input. Needs no capability.
+--- "bar" in the status bar above the input. `opts.color`: "#rrggbb" for the text.
+--- Needs no capability.
 function den.ui.status(id, text, opts)
-  host("ui.status", { id = id, text = text, position = opts and opts.position })
+  opts = opts or {}
+  host("ui.status", { id = id, text = text, position = opts.position, color = opts.color })
 end
 
 --- Sets the look of the TUI. Each section of `style` replaces the same section of earlier calls:
---- prompt = {background, color} (the band of each sent prompt), code = {border, color, label}
+--- prompt = {background, color} (each sent prompt, a padded box when it has a background), code = {border, color, label}
 --- (a frame around code blocks; border solid|rounded|double|bold|dashed|dotted; label shows the
 --- language), bar = {background, color} (the status bar), reply = {time, color} (time and duration
---- under each reply). Colors are "#rrggbb". Needs no capability.
+--- under each reply), tool = {border, color} (a frame around each tool group), footer =
+--- {model, separator} (model = false hides the model and level; separator goes between the
+--- chips). Colors are "#rrggbb". Needs no capability.
 function den.ui.style(style)
   host("ui.style", { style = style })
 end
