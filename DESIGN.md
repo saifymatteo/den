@@ -172,6 +172,7 @@ The keys follow pi's keymap.
 - `/model` opens one picker with the models of every provider, as `provider/model`. Typing filters the list.
 - A switch applies from the next turn. It can change the provider in the middle of a session ([ADR 0005](docs/adr/0005-provider-switch-mid-session.md)). The event log records the switch, so `/resume` continues on the last model.
 - **Thinking level:** `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, as in pi. Each provider maps the level to its own API. The default is `medium`.
+- den reads `~/.den/.env` at the start (`.env` in the data dir), in the format of pi's `.env`. The variables reach extensions and every child process, bash calls included; a variable already set in the environment wins. `CLAUDE_CODE_OAUTH_TOKEN` there logs `claude-code` in without `claude auth login`. `DEN_PROVIDER` and `DEN_MODEL` work only from the real environment.
 - `claude-code` stays its own extension. Its models show in `/model`.
 - A new bundled extension, `http-providers`, reads `~/.den/providers.json`:
   - The format is a subset of pi's `models.json`: `providers.<name>` with `api`, `baseUrl`, `apiKey`, `headers` and `models`. An entry copied from pi works in den.

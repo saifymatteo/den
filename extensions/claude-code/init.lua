@@ -940,7 +940,8 @@ end
 ---------------------------------------------------------------- setup checks
 local INSTALL_HINT = "Claude Code is not installed. Install it with `npm install -g @anthropic-ai/claude-code` "
   .. "or set DEN_CLAUDE_BIN to the executable."
-local LOGIN_HINT = "Claude Code is installed but not logged in. Run `claude auth login` and try again."
+local LOGIN_HINT = "Claude Code is installed but not logged in. Run `claude auth login`, or put "
+  .. "CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) in ~/.den/.env, and start den again."
 
 -- The environment of every `claude` child (src/claude-cli.ts:147-165).
 local function child_environment()

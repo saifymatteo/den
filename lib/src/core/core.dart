@@ -3,6 +3,7 @@ import 'dart:io';
 
 import '../lua/host.dart';
 import 'confine.dart';
+import 'dotenv.dart';
 import 'event_log.dart';
 import 'extensions.dart';
 import 'history.dart';
@@ -33,7 +34,8 @@ class CoreOptions {
   /// Directories of extra extensions, loaded after the bundled ones.
   final List<String> extensionDirs;
 
-  /// Environment visible to extensions through `den.env`.
+  /// Environment visible to extensions through `den.env`; the `.env` file of
+  /// [dataDir] adds the variables it does not set.
   final Map<String, String> env;
 
   /// Session id or log path to continue. Null starts a new session.
@@ -137,7 +139,8 @@ class Core {
   static Future<Core> start(CoreOptions options) async {
     final registry = Registry();
     late Core core;
-    final procs = Processes();
+    final dotenv = readDotEnv(options.dataDir, options.env);
+    final procs = Processes(dotenv);
     final streams = HttpStreams();
     // `platform` and `proc.*` also serve extensions while they load, before the core exists.
     Future<Object?> host(LuaExtension ext, String op, Map<String, Object?> args) async => switch (op) {
@@ -147,7 +150,8 @@ class Core {
       'date' => DateTime.now().toIso8601String().substring(0, 10),
       _ when op.startsWith('proc.') => procs.serve(ext, op, args, options.cwd),
       _ when op.startsWith('http.') => streams.serve(ext, op, args),
-      'fs.read' || 'fs.write' || 'env' || 'http' => _serveOptions(options, op, args),
+      'env' => options.env[args['name']] ?? dotenv[args['name']],
+      'fs.read' || 'fs.write' || 'http' => _serveOptions(options, op, args),
       _ => core._serveHost(ext, op, args, registry),
     };
 
@@ -733,9 +737,8 @@ class _Reply {
 }
 
 /// Host functions that need only [options], so they also serve extensions
-/// while they load: `fs.read`, `fs.write`, `env` and `http`.
+/// while they load: `fs.read`, `fs.write` and `http`.
 Future<Object?> _serveOptions(CoreOptions options, String op, Map<String, Object?> args) async => switch (op) {
-  'env' => options.env[args['name']],
   'http' => await httpRequest(args),
   _ => await _serveFs(options.cwd, op, args),
 };
