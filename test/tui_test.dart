@@ -587,7 +587,7 @@ void main() {
       final end = core.messages.firstWhere((m) => m['type'] == 'turn_end');
       await tester.enterText('hi there');
       await tester.sendEnter();
-      final working = tester.terminalState.findText('Working · esc to cancel').single;
+      final working = tester.terminalState.findText('Working').single;
       expect(working.x, 3, reason: 'left-aligned: space, spinner, space');
       await end;
       await tester.pump();
@@ -1132,10 +1132,12 @@ void main() {
         await submit(tester, core, 'show code');
 
         final state = tester.terminalState;
-        final band = state.findText('> show code').single;
-        expect(state.getCellAt(band.x, band.y)!.style.backgroundColor, const Color(0x2a2f3a));
-        // The band fills the whole line.
-        expect(state.getCellAt(79, band.y)!.style.backgroundColor, const Color(0x2a2f3a));
+        final band = state.findText('show code').single;
+        expect(band.x, 1, reason: 'one column of padding, no `>`');
+        // The box fills the whole line and the rows above and below.
+        for (final (x, y) in [(0, band.y), (79, band.y), (0, band.y - 1), (0, band.y + 1)]) {
+          expect(state.getCellAt(x, y)!.style.backgroundColor, const Color(0x2a2f3a));
+        }
         final label = state.findText(' dart ').single;
         expect(state.getTextAt(label.x - 1, label.y, length: 1), '─');
         expect(state.getCellAt(label.x - 1, label.y)!.style.color, const Color(0x626875));
@@ -1185,16 +1187,16 @@ void main() {
 
       await testNocterm('den-look', (tester) async {
         await pumpTui(tester, core);
-        expect(tester.terminalState, containsText('── ● READY 〉 \u{eb08} echo · \u{f0eb} medium ─'));
+        expect(tester.terminalState, containsText('── ● READY \u{e0b1} \u{eb08} echo · \u{f0eb} medium ─'));
         final ready = tester.terminalState.findText('● READY').single;
-        expect(tester.terminalState.getCellAt(ready.x, ready.y)!.style.color, const Color(0x5489a4));
+        expect(tester.terminalState.getCellAt(ready.x, ready.y)!.style.color, const Color(0x6ea8fe));
 
         await submit(tester, core, 'show code');
         final state = tester.terminalState;
         expect(state.getText(), contains('╭'));
         expect(state.findText(' dart '), hasLength(1));
         expect(state.getText(), matches(stamp));
-        final band = state.findText('> show code').single;
+        final band = state.findText('show code').single;
         expect(state.getCellAt(79, band.y)!.style.backgroundColor, isNotNull);
 
         final high = core.messages.firstWhere((m) => m['type'] == 'status' && '${m['text']}'.endsWith('high'));
@@ -1203,7 +1205,7 @@ void main() {
         );
         await high;
         await tester.pump();
-        expect(tester.terminalState, containsText('〉 \u{eb08} echo · \u{f0eb} high'));
+        expect(tester.terminalState, containsText('\u{eb08} echo · \u{f0eb} high'));
       });
     });
   });

@@ -49,7 +49,7 @@ class _Note extends _Block {
   final Color color;
 }
 
-/// A prompt or command the user sent. A `prompt` style tints its line as a band.
+/// A prompt or command the user sent.
 class _Prompt extends _Block {
   _Prompt(this.text);
   final String text;
@@ -200,7 +200,7 @@ class _DenTuiState extends State<DenTui> {
     final data = (entry['data'] as Map?)?.cast<String, Object?>() ?? {};
     switch (entry['type']) {
       case 'user':
-        _blocks.add(_Prompt('> ${data['text']}'));
+        _blocks.add(_Prompt('${data['text']}'));
       case 'assistant':
         if (data['thinking'] case final String thinking) _receive({'type': 'thinking_delta', 'text': thinking});
         if (data['text'] case final String text when text.isNotEmpty) _receive({'type': 'text_delta', 'text': text});
@@ -329,7 +329,7 @@ class _DenTuiState extends State<DenTui> {
     _shown = null;
     _history.add(text);
     setState(() {
-      _blocks.add(_Prompt('> $text'));
+      _blocks.add(_Prompt(text));
       if (text == '/resume') {
         component.send({'type': 'sessions'});
       } else if (text == '/model') {
@@ -462,20 +462,18 @@ class _DenTuiState extends State<DenTui> {
             itemCount: _blocks.length,
             // One column of left padding, as in pi; one blank line between blocks.
             itemBuilder: (context, i) => Padding(
-              padding: EdgeInsets.only(left: 1, top: i == 0 ? 0 : 1),
+              padding: EdgeInsets.only(left: _hasOwnEdge(_blocks[i]) ? 0 : 1, top: i == 0 ? 0 : 1),
               child: _render(_blocks[i]),
             ),
           ),
         ),
         // While a turn runs, as pi: the state shows here, not in the input (#23).
         // Left-aligned: the outer column centres a line narrower than the screen.
+        // One blank row around it.
         if (_busy)
           Align(
             alignment: Alignment.centerLeft,
-            child: Text(
-              ' ${_spinner[_frame % _spinner.length]} Working · esc to cancel',
-              style: TextStyle(color: Colors.grey),
-            ),
+            child: Text('\n ${_spinner[_frame % _spinner.length]} Working\n', style: TextStyle(color: Colors.grey)),
           ),
         if (_matches.isNotEmpty)
           Text(_matches.map((name) => '/$name').join('  '), style: TextStyle(color: Colors.grey)),
@@ -568,16 +566,29 @@ class _DenTuiState extends State<DenTui> {
     ];
   }
 
-  /// One full-width line of [text] in the colors of the style [section].
-  Component _band(String text, String section, Color fallback) {
-    final background = _color(section, 'background');
-    final style = TextStyle(color: _color(section, 'color') ?? fallback, backgroundColor: background);
-    final line = Text(text, style: style, maxLines: section == 'bar' ? 1 : null);
-    // Expanded: the line starts at the left edge, and a background fills it.
+  /// Whether [block] draws a box from the left edge of the screen, as in pi;
+  /// the box pads its text itself.
+  bool _hasOwnEdge(_Block block) => switch (block) {
+    _Prompt() => _color('prompt', 'background') != null,
+    _ToolGroup() => _style['tool']?['border'] != null,
+    _ => false,
+  };
+
+  /// A sent prompt: `> text`, or with a `prompt` background a tinted box
+  /// with one row and one column of padding and no `>`, as in pi.
+  Component _renderPrompt(String text) {
+    final background = _color('prompt', 'background');
+    final style = TextStyle(color: _color('prompt', 'color') ?? Colors.cyan, backgroundColor: background);
+    if (background == null) return Text('> $text', style: style);
+    // The row makes the box as wide as the screen.
     return Row(
       children: [
         Expanded(
-          child: Container(color: background, child: line),
+          child: Container(
+            color: background,
+            padding: const EdgeInsets.all(1),
+            child: Text(text, style: style),
+          ),
         ),
       ],
     );
@@ -585,7 +596,7 @@ class _DenTuiState extends State<DenTui> {
 
   Component _render(_Block block) => switch (block) {
     _Note(:final text, :final color) => Text(text, style: TextStyle(color: color)),
-    _Prompt(:final text) => _band(text, 'prompt', Colors.cyan),
+    _Prompt(:final text) => _renderPrompt(text),
     _Stamp(:final at, :final took) => Text(
       '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')} · '
       '${(took.inMilliseconds / 1000).toStringAsFixed(1)}s',
