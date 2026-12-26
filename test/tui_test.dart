@@ -20,12 +20,13 @@ Future<void> submit(NoctermTester tester, Core core, String text) async {
 
 KeyboardEvent ctrl(LogicalKey key) => KeyboardEvent(logicalKey: key, modifiers: const ModifierKeys(ctrl: true));
 
-Future<void> pumpTui(NoctermTester tester, Core core, {PromptHistory? history}) =>
-    tester.pumpComponent(DenTui(messages: core.messages, send: core.send, info: core.info, history: history));
+Future<void> pumpTui(NoctermTester tester, Core core, {PromptHistory? history, String? home}) => tester.pumpComponent(
+  DenTui(messages: core.messages, send: core.send, info: core.info, history: history, home: home),
+);
 
 /// The text of the input line.
 String inputLine(NoctermTester tester) {
-  // The input sits right above the last rule, which has the two footer lines under it.
+  // The input sits right above the last rule, which has the footer under it.
   final lines = tester.terminalState.getText().split('\n');
   return lines[lines.lastIndexWhere((l) => l.startsWith('─')) - 1].trim();
 }
@@ -68,26 +69,28 @@ void main() {
       expect(tester.terminalState, containsText('Done.'));
     });
   });
-  test('the input sits between two rules, above a 2-line footer', () async {
+  test('the input sits between two rules, above a 1-line footer; the header names the place (#71)', () async {
     final h = Harness.create();
     Directory('${h.workDir}/.git').createSync();
     h.file('.git/HEAD', 'ref: refs/heads/main\n');
     final core = await h.core();
 
     await testNocterm('look', (tester) async {
-      await pumpTui(tester, core);
+      await pumpTui(tester, core, home: h.root.path);
 
       final lines = tester.terminalState.getText().split('\n');
       final input = lines.lastIndexWhere((l) => l.startsWith('─')) - 1;
       expect(lines[input].trim(), '', reason: 'no prompt sign, no placeholder (#68)');
       expect(lines[input - 1].trim(), matches(RegExp(r'^─+$')));
       expect(lines[input + 1].trim(), matches(RegExp(r'^─+$')));
-      expect(lines[input + 2], startsWith('${core.info['cwd']} (main)'));
-      expect(lines[input + 3], startsWith('0 / 200000 tokens'));
-      expect(lines[input + 3].trimRight(), endsWith('(echo) • medium'));
+      expect(lines[input + 2], startsWith('0 / 200000 tokens'));
+      expect(lines[input + 2].trimRight(), endsWith('(echo) • medium'));
+      expect(lines, hasLength(input + 3));
+      expect(lines.first.trim(), 'den ~/work · main');
+      expect(lines.join(), isNot(contains(core.log.sessionId)));
     });
   });
-  test('the footer shows no branch outside git, and the model when one is set', () async {
+  test('the header shows no branch outside git; the footer shows the model when one is set', () async {
     final h = Harness.create();
     final core = await Core.start(
       CoreOptions(dataDir: h.dataDir, cwd: h.workDir, provider: 'echo', model: 'echo-1', env: h.env),
@@ -98,22 +101,25 @@ void main() {
       await pumpTui(tester, core);
 
       final screen = tester.terminalState.getText();
-      expect(screen, isNot(contains('(main)')));
-      expect(tester.terminalState.findText('${core.info['cwd']}').single, isNotNull);
+      expect(screen.split('\n').first.trim(), startsWith('den '));
+      expect(screen.split('\n').first, isNot(contains(' · ')));
       expect(screen, contains('(echo) echo-1'));
     });
   });
-  test('a Windows cwd shows as it is in the footer', () async {
+  test('the header shortens a Windows home, and only a whole directory name', () async {
     final core = await Harness.create().core();
     final info = {...core.info, 'cwd': r'C:\Users\me\den', 'branch': 'main'};
 
     await testNocterm('windows', (tester) async {
-      await tester.pumpComponent(DenTui(messages: core.messages, send: core.send, info: info));
-
-      expect(tester.terminalState, containsText(r'C:\Users\me\den (main)'));
+      Future<void> pump(String home) =>
+          tester.pumpComponent(DenTui(messages: core.messages, send: core.send, info: info, home: home));
+      await pump(r'C:\Users\me');
+      expect(tester.terminalState, containsText(r'den ~\den · main'));
+      await pump(r'C:\Users\m');
+      expect(tester.terminalState, containsText(r'den C:\Users\me\den · main'));
     });
   });
-  test('a new session message updates the footer', () async {
+  test('a new session message updates the header and the footer', () async {
     final core = await Harness.create().core();
     final messages = StreamController<Map<String, Object?>>.broadcast();
 
@@ -123,11 +129,11 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       await tester.pump();
 
-      expect(tester.terminalState, containsText('/new/place (feature)'));
+      expect(tester.terminalState, containsText('den /new/place · feature'));
       expect(tester.terminalState, containsText('other-model'));
     });
   });
-  test('/name shows the session name in the footer', () async {
+  test('/name shows the session name in the header', () async {
     final core = await Harness.create().core();
 
     await testNocterm('name', (tester) async {
@@ -138,10 +144,10 @@ void main() {
       await done;
       await tester.pump();
 
-      expect(tester.terminalState, containsText('${core.info['cwd']} • fix the footer'));
+      expect(tester.terminalState.getText().split('\n').first.trimRight(), endsWith(' · fix the footer'));
     });
   });
-  test('a resumed named session shows its name in the footer', () async {
+  test('a resumed named session shows its name in the header', () async {
     final h = Harness.create();
     final first = await h.core();
     final done = first.messages.firstWhere((m) => m['type'] == 'command_end');
@@ -152,7 +158,7 @@ void main() {
     await testNocterm('resume name', (tester) async {
       await pumpTui(tester, core);
 
-      expect(tester.terminalState, containsText('• old work'));
+      expect(tester.terminalState, containsText('· old work'));
     });
   });
   test('Shift+Tab cycles the thinking level and the footer shows it', () async {
@@ -226,8 +232,8 @@ void main() {
 
       final lines = tester.terminalState.getText().split('\n');
       // Bar items sit in the rule above the input; the empty input, the
-      // second rule and the two footer lines follow.
-      expect(lines[lines.length - 5], startsWith('── ● READY ──'));
+      // second rule and the footer follow.
+      expect(lines[lines.length - 4], startsWith('── ● READY ──'));
       expect(lines.last, startsWith('0 / 200000 tokens · memo: 3 memories'));
       expect(lines.last.trimRight(), endsWith('5h 45% • (echo) • medium'));
     });
@@ -579,10 +585,10 @@ void main() {
     await testNocterm('input', (tester) async {
       await pumpTui(tester, core);
       final lines = tester.terminalState.getText().split('\n');
-      // Rule, empty input, rule, two footer lines: no prompt sign, no placeholder.
-      expect(lines[lines.length - 5], startsWith('─'));
-      expect(lines[lines.length - 4].trim(), '');
-      expect(lines[lines.length - 3], startsWith('─'));
+      // Rule, empty input, rule, the footer: no prompt sign, no placeholder.
+      expect(lines[lines.length - 4], startsWith('─'));
+      expect(lines[lines.length - 3].trim(), '');
+      expect(lines[lines.length - 2], startsWith('─'));
 
       final end = core.messages.firstWhere((m) => m['type'] == 'turn_end');
       await tester.enterText('hi there');
@@ -728,7 +734,7 @@ void main() {
     expect(await render(parts), whole);
     expect(whole, contains('print(42)'));
   });
-  test('/new clears the transcript and shows the new session header', () async {
+  test('/new clears the transcript and starts a new session', () async {
     final h = Harness.create()
       ..script([
         {'text': 'Old reply.'},
@@ -743,18 +749,16 @@ void main() {
       final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
       await tester.enterText('/new');
       await tester.sendEnter();
-      final newId = (await session)['id'];
+      expect((await session)['id'], isNot(oldId));
       await done;
       await tester.pump();
 
       final screen = tester.terminalState.getText();
-      expect(screen, contains('session $newId'));
-      expect(screen, isNot(contains('session $oldId')));
       expect(screen, isNot(contains('Old reply.')));
       expect(screen, isNot(contains('old prompt')));
     });
   });
-  test('/new clears the session name in the footer', () async {
+  test('/new clears the session name in the header', () async {
     final core = await Harness.create().core();
 
     await testNocterm('new name', (tester) async {
@@ -764,7 +768,7 @@ void main() {
       await tester.sendEnter();
       await named;
       await tester.pump();
-      expect(tester.terminalState, containsText('• old work'));
+      expect(tester.terminalState, containsText('· old work'));
 
       final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
       await tester.enterText('/new');
