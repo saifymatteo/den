@@ -125,6 +125,10 @@ class Core {
   int? _window;
   int get _contextWindow => _window ?? provider.contextWindow;
 
+  /// Whether the current session continues an old log, by `--continue`,
+  /// `--resume` or `/resume`; [info] then holds the transcript.
+  bool _resumed = false;
+
   /// The model list of each provider, once it was asked for.
   final _lists = <String, List<Map<String, Object?>>>{};
 
@@ -243,6 +247,7 @@ class Core {
   /// Appends the `session_start` entry and fires the `session_start` hooks. A
   /// new session on a known model logs it too, so the next start finds it.
   Future<void> _startSession({required bool resumed}) async {
+    _resumed = resumed;
     log.append(EntryType.sessionStart, {'cwd': options.cwd, 'provider': provider.name, if (resumed) 'resumed': true});
     if (!resumed && _model != null) log.append(EntryType.model, _modelData);
     await _fire('session_start', {
@@ -278,7 +283,7 @@ class Core {
     _log = next;
     _restoreModel(_lastModel(next), next.warnings);
     await _startSession(resumed: true);
-    _out.add({...info, 'transcript': next.entries});
+    _out.add(info);
   }
 
   /// The sessions of the working directory, newest first, without the
@@ -419,6 +424,7 @@ class Core {
     'status_colors': Map.of(_statusColors),
     'style': Map.of(_style),
     'meter': meter(log.entries, _contextWindow),
+    if (_resumed) 'transcript': log.entries,
     'warnings': log.warnings,
   };
 

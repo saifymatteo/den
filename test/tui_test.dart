@@ -155,6 +155,25 @@ void main() {
       expect(tester.terminalState.getText().split('\n').first.trimRight(), endsWith(' · fix the footer'));
     });
   });
+  test('a start on an old session shows its history, also when its only turn failed', () async {
+    final h = Harness.create();
+    final ext = h.extension('down', '''
+      den.provider({ name = "down", context_window = 1000, stream = function() error("no login", 0) end })
+    ''');
+    final first = await h.core(provider: 'down', extensions: [ext]);
+    final end = first.messages.firstWhere((m) => m['type'] == 'turn_end');
+    first.send({'type': 'prompt', 'text': 'my long prompt'});
+    await end;
+
+    final core = await h.core(provider: null, resume: first.log.sessionId, extensions: [ext]);
+
+    await testNocterm('history', (tester) async {
+      await pumpTui(tester, core);
+
+      expect(tester.terminalState, containsText('> my long prompt'));
+      expect(tester.terminalState, containsText('no login'));
+    });
+  });
   test('a resumed named session shows its name in the header', () async {
     final h = Harness.create();
     final first = await h.core();
