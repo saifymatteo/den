@@ -757,13 +757,14 @@ Future<Object?> _serveFs(String cwd, String op, Map<String, Object?> args) async
 const statusPositions = {'left', 'right', 'bar'};
 
 /// The fields of each `den.ui.style` section and the kind of value each takes:
-/// `color` (`#rrggbb`), `border` (one of [borderStyles]) or `bool`.
+/// `color` (`#rrggbb`), `border` (one of [borderStyles]), `text` or `bool`.
 const styleFields = {
   'prompt': {'background': 'color', 'color': 'color'},
   'code': {'border': 'border', 'color': 'color', 'label': 'bool'},
   'bar': {'background': 'color', 'color': 'color'},
   'reply': {'time': 'bool', 'color': 'color'},
   'tool': {'border': 'border', 'color': 'color'},
+  'footer': {'model': 'bool', 'separator': 'text'},
 };
 
 /// Border styles of a code block frame.
@@ -792,12 +793,14 @@ Object? _checkField(String name, String? kind, Object? value) {
     null => throw HostError('den.ui.style: unknown field $name'),
     'color' => value is String && RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(value),
     'border' => borderStyles.contains(value),
+    'text' => value is String,
     _ => value is bool,
   };
   if (ok) return value;
   throw HostError(switch (kind) {
     'color' => 'den.ui.style: $name must be a #rrggbb color',
     'border' => 'den.ui.style: $name must be one of ${borderStyles.join(', ')}',
+    'text' => 'den.ui.style: $name must be a string',
     _ => 'den.ui.style: $name must be a boolean',
   });
 }

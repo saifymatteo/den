@@ -137,7 +137,7 @@ The default look is plain, as in pi and maki. A rich look comes from extensions 
   - A failed call always shows its line, also in a closed group.
 - The input line sits between two rules, as in pi: no prompt sign, no placeholder. While a turn runs, a spinner line `⠋ Working` shows above the rule; Esc cancels.
 - The first line is a dim header: `den ~/project · branch · session name`. It stays while the transcript scrolls.
-- The footer has one line: the meter on the left, `(provider) model • level` on the right.
+- The footer is one row of chips, each in the color its extension gives: the status items and the context meter (a bar, orange from 50%, red from 70%) on the left, `(provider) model • level` on the right.
 - Nocterm bugs, such as #23, get a workaround in den code. An upstream report or a fork is the last resort.
 
 #### Input
@@ -182,9 +182,9 @@ The keys follow pi's keymap.
 #### Look APIs
 
 - `den.ui.status(id, text, {position, color})`: `position` is `left` or `right` (footer), or `bar` (inside the rule above the input, as in pi). The default is `left`. `color` lets each extension color its own item; the TUI knows no item by name.
-- `den.ui.style(table)`: colors and borders for prompt bands, code block frames, tool group cards and the status bar.
+- `den.ui.style(table)`: colors and borders for prompt bands, code block frames, tool group cards, the status bar and the footer.
 - A bundled extension, `den-look`, uses both APIs to give Matteo's pi look: prompt boxes, framed code blocks, time and duration under each reply, and pi's `● READY > model · level` status in the rule above the input. Without it, den has the default look.
-- `claude-code` shows the Claude usage (`5h 45% · 7d 90%`) as a footer item, only while it is the current provider.
+- `claude-code` shows the Claude usage (`Claude 5h 45% ↻2h18m · 7d 90% ↻3d4h`, with the time to each reset; orange from 75%, red from 90%) as a footer item, only while it is the current provider.
 - Later milestones: side panels, `den.ui.message`, custom renderers, `den.key`.
 
 #### Tests and order

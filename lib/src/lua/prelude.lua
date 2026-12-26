@@ -284,7 +284,9 @@ end
 --- prompt = {background, color} (each sent prompt, a padded box when it has a background), code = {border, color, label}
 --- (a frame around code blocks; border solid|rounded|double|bold|dashed|dotted; label shows the
 --- language), bar = {background, color} (the status bar), reply = {time, color} (time and duration
---- under each reply). Colors are "#rrggbb". Needs no capability.
+--- under each reply), tool = {border, color} (a frame around each tool group), footer =
+--- {model, separator} (model = false hides the model and level; separator goes between the
+--- chips). Colors are "#rrggbb". Needs no capability.
 function den.ui.style(style)
   host("ui.style", { style = style })
 end

@@ -132,7 +132,7 @@ void main() {
 
     expect(code, 0, reason: err);
     expect(out, 'Hello there!\n');
-    expect(err, 'den: claude-usage: 5h 23% · 7d 27%\nmeter: 965 / 1000000 tokens\n');
+    expect(err, 'den: claude-usage: Claude 5h 0% · 7d 0%\nmeter: 965 / 1000000 tokens\n');
     final call = _calls(calls).single;
     final args = call['args'] as List;
     expect(args.sublist(0, 3), ['-p', '--model', 'haiku']);
@@ -147,7 +147,7 @@ void main() {
     expect(usage['usage'], {'input': 2, 'output': 7, 'cache_read': 956, 'cache_write': 0});
   });
 
-  test('the Claude usage shows on the right while claude-code is the provider', () async {
+  test('the Claude usage shows while claude-code is the provider', () async {
     final h = Harness.create();
     _fakeClaude(h, ['plain.jsonl']);
     final core = await h.core(provider: 'claude-code');
@@ -156,7 +156,13 @@ void main() {
 
     core.send({'type': 'prompt', 'text': 'Say hi in two words.'});
 
-    expect(await shown, {'type': 'status', 'id': 'claude-usage', 'text': '5h 23% · 7d 27%', 'position': 'right'});
+    expect(await shown, {
+      'type': 'status',
+      'id': 'claude-usage',
+      'text': 'Claude 5h 0% · 7d 0%',
+      'position': 'left',
+      'color': '#f472b6',
+    });
     final cleared = usage.first;
     core.send({'type': 'model', 'provider': 'echo'});
     expect((await cleared)['text'], isNull);
@@ -164,7 +170,34 @@ void main() {
 
     final back = usage.first;
     core.send({'type': 'model', 'provider': 'claude-code'});
-    expect((await back)['text'], '5h 23% · 7d 27%');
+    expect((await back)['text'], 'Claude 5h 0% · 7d 0%');
+  });
+
+  test('the Claude usage shows the time to each reset; it turns orange at 75% and red at 90% (#67)', () async {
+    // 30 s of slack, so a slow run still rounds up to the same minute.
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 30;
+    for (final (used, color) in [('0.8', '#ff9f43'), ('0.9', '#ff5d73')]) {
+      final h = Harness.create();
+      final reply = File('${h.root.path}/usage.jsonl')
+        ..writeAsStringSync(
+          File('$_fixtures/plain.jsonl')
+              .readAsStringSync()
+              .replaceAll(
+                '"utilization":0.23,"resetsAt":1797007800',
+                '"utilization":$used,"resetsAt":${now + 2 * 3600 + 300}',
+              )
+              .replaceAll('"resetsAt":1797350400', '"resetsAt":${now + 3 * 86400 + 4 * 3600}'),
+        );
+      _fakeClaude(h, [reply.path.replaceAll(r'\', '/')]);
+      final core = await h.core(provider: 'claude-code');
+      final shown = core.messages.firstWhere((m) => m['type'] == 'status' && m['id'] == 'claude-usage');
+
+      core.send({'type': 'prompt', 'text': 'Say hi in two words.'});
+
+      final percent = (double.parse(used) * 100).round();
+      expect(await shown, containsPair('text', 'Claude 5h $percent% ↻2h06m · 7d 27% ↻3d4h'));
+      expect((core.info['status_colors'] as Map)['claude-usage'], color);
+    }
   });
 
   test('a session switches from claude-code to an endpoint and continues there', () async {
@@ -341,7 +374,7 @@ void main() {
       final (code, out, err) = await h.cli(['--provider', 'claude-code', '--meter', '-p', 'Say hi in two words.']);
       expect(code, 0, reason: err);
       expect(out, 'Hello there!\n');
-      expect(err, 'den: claude-usage: 5h 23% · 7d 27%\nmeter: 965 / 1000000 tokens\n');
+      expect(err, 'den: claude-usage: Claude 5h 0% · 7d 0%\nmeter: 965 / 1000000 tokens\n');
       final usage = h.entries.singleWhere((e) => e['type'] == 'assistant')['data'] as Map;
       expect(usage['usage'], {'input': 2, 'output': 7, 'cache_read': 956, 'cache_write': 0});
     });

@@ -31,7 +31,7 @@ void main() {
 
     expect(code, 0);
     expect(out, 'Done.\n');
-    expect(err, contains('den: hindsight: recall failed: HTTP 404'));
+    expect(err, contains('den: hindsight: ● Hindsight · recall failed: HTTP 404'));
     expect(err, isNot(contains('hindsight: hindsight:')));
   });
 

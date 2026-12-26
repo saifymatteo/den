@@ -90,7 +90,14 @@ Report what this bank's history genuinely bears on that goal. Rendering rules, s
 - Report DECISIONS and their rationale, never the current implementation: the developer can already read the code, and the code may BE the bug under investigation. When memory of a discussion or decision conflicts with memory derived from the code, the decision wins. If the only relevant memory describes what the code does, do not present it as established policy — say the bank holds no decision on the matter.
 - Do not connect unrelated episodes into one narrative; if two facts are not explicitly linked in the record, report them separately or leave the weaker one out.
 - If the bank holds nothing that bears on the goal, say so in one line.]===]
-local function status(text) den.ui.status("hindsight", text) end
+-- The footer chip: green while memory works, red with the last problem.
+local function status(problem)
+  if problem then
+    den.ui.status("hindsight", "● Hindsight · " .. problem, { color = "#ff5d73" })
+  else
+    den.ui.status("hindsight", "● Hindsight", { color = "#4ade80" })
+  end
+end
 
 local function try_read(path)
   local ok, text = pcall(den.fs.read, path)
@@ -241,6 +248,7 @@ den.on("session_start", function(event)
   session.turns = 0
   session.attempts = 0
   register_tools()
+  status()
 end)
 
 ---------------------------------------------------------------- autoInject
