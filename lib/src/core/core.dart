@@ -154,6 +154,7 @@ class Core {
       'date' => DateTime.now().toIso8601String().substring(0, 10),
       _ when op.startsWith('proc.') => procs.serve(ext, op, args, options.cwd),
       _ when op.startsWith('http.') => streams.serve(ext, op, args),
+      'env' when args['name'] == null => {...dotenv, ...options.env},
       'env' => options.env[args['name']] ?? dotenv[args['name']],
       'fs.read' || 'fs.write' || 'http' => _serveOptions(options, op, args),
       _ => core._serveHost(ext, op, args, registry),
@@ -696,7 +697,21 @@ class Core {
         await Future<void>.delayed(Duration(milliseconds: ms.toInt()));
         return null;
       case 'tool.output':
-        _out.add({'type': 'tool_output', 'id': args['id'], 'text': '${args['text'] ?? ''}'});
+        var text = '${args['text'] ?? ''}';
+        // A tool_output handler returning a string replaces the text. Handlers of the tool's own
+        // extension are skipped: its Lua state is busy running the tool.
+        for (final handler in registry.handlers['tool_output'] ?? const <Handler>[]) {
+          if (handler.extension == ext) continue;
+          try {
+            final answer = await handler.call([
+              {'id': args['id'], 'text': text},
+            ]);
+            if (answer is String) text = answer;
+          } on LuaError catch (e) {
+            _error('${handler.extension.name}: tool_output handler failed: $e');
+          }
+        }
+        if (text.isNotEmpty) _out.add({'type': 'tool_output', 'id': args['id'], 'text': text});
         return null;
       case 'ui.status':
         final (id, text) = (args['id'], args['text']);
