@@ -25,10 +25,24 @@ jobs:
       - run: dart format --output=none --set-exit-if-changed .
       - run: dart analyze --fatal-infos
       - run: dart test
-      - run: dart build cli -t bin/den.dart
-      - name: Smoke test the built binary
+      - run: bash tool/package.sh
+      - name: Install the package (Linux)
+        if: runner.os == 'Linux'
+        run: DEN_ARCHIVE=$(ls dist/*.tar.gz) sh install.sh
+      - name: Install the package twice, the second time over a den.exe in use (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
         run: |
-          bin=$(find build/cli -path '*/bundle/bin/den*' -type f | head -1)
+          $env:DEN_ARCHIVE = (Get-Item dist/*.zip).FullName
+          Get-Content install.ps1 -Raw | Invoke-Expression
+          $lock = [IO.File]::Open("$env:LOCALAPPDATA\den\bin\den.exe", 'Open', 'Read', 'Read, Delete')
+          Get-Content install.ps1 -Raw | Invoke-Expression
+          $lock.Close()
+          $path = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';'
+          if (@($path -eq "$env:LOCALAPPDATA\den\bin").Count -ne 1) { throw "den is not on the user PATH once: $path" }
+      - name: Smoke test the installed binary
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then bin=$LOCALAPPDATA/den/bin/den.exe; else bin=$HOME/.local/bin/den; fi
           echo '[{"text":"Hello from echo."}]' > "$RUNNER_TEMP/script.json"
           out=$(DEN_ECHO_SCRIPT="$RUNNER_TEMP/script.json" "$bin" --data-dir "$RUNNER_TEMP/den" --provider echo -p hi)
           test "$(echo "$out" | tr -d '\r')" = "Hello from echo."
