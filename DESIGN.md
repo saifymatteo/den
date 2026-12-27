@@ -72,6 +72,7 @@ Both transports use the same extension API.
 - `bash`, `read`, `edit`, `write`: Lua scripts on top of the host functions. If `edit` is hard to write in Lua, the API is wrong.
 - `context`: adds the working directory, platform, date and the project's `AGENTS.md` (or `CLAUDE.md`) to the system prompt before each turn.
 - `herdr`: inside a [herdr](https://herdr.dev) pane, reports den's state (`idle`, `working`), its resume command and its exit, so herdr shows den in its sidebar and reopens the session after a restart.
+- `herdr-gui`: in a tab of the Herdr GUI, records the session on the terminal, so the shell profile reopens it after a restart, as for pi.
 - `redact`: masks secrets in tool output (secret-named variables, the data dir's `.env`, known token formats) before the model, the log and the screen get it. It is a safety net, not a sandbox.
 - `den-look`: Matteo's pi look on top of `den.ui.style` and `den.ui.status` (ADR 0004). `--disable den-look` turns it off.
 
@@ -197,6 +198,10 @@ The keys follow pi's keymap.
 - A bundled extension, `den-look`, uses both APIs to give Matteo's pi look: prompt boxes, framed code blocks, time and duration under each reply, and pi's `● READY > model · level` status in the rule above the input. Without it, den has the default look.
 - `claude-code` shows the Claude usage (`Claude 5h 45% ↻2h18m · 7d 90% ↻3d4h`, with the time to each reset; orange from 75%, red from 90%) as a footer item, only while it is the current provider.
 - Later milestones: side panels, `den.ui.message`, custom renderers, `den.key`.
+
+#### Terminal status
+
+- The TUI tells the terminal its title, its state (OSC 7501) and the command that reopens the session (OSC 7577), as pi does. The Herdr GUI then lists den as an agent and reopens the session after a restart.
 
 #### Tests and order
 
