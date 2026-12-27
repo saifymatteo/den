@@ -185,7 +185,7 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 
 [extensions/herdr/init.lua](extensions/herdr/init.lua) reports den to [herdr](https://herdr.dev) through `"$HERDR_BIN_PATH" pane report-agent` and `release-agent`, as herdr's "add herdr support" guide describes. It runs only with `HERDR_ENV=1`, `HERDR_PANE_ID` and `HERDR_BIN_PATH` set, and only in the TUI (`session_start` has `interactive`; `den -p` reports nothing).
 
-- `session_start`: `idle` with `--agent-session-id <id> -- den -r <id>`, so herdr reopens the session after a restart. `/new` and `/resume` report the new session.
+- `session_start`: `idle` with `--agent-session-id <id> -- den [--data-dir <dir>] -r <id>`, so herdr reopens the session after a restart. `--data-dir` is there when it is not `~/.den` (`session_start` has `data_dir`). The first word is `den`, so the restored pane runs the `den` on its PATH. `/new` and `/resume` report the new session.
 - `before_turn`: `working`; `stop`: `idle`, after a failed turn too.
 - `shutdown`: `release-agent`, waited for. The core gives `shutdown` handlers 3 s (`shutdownTimeout`).
 - `--seq` is a millisecond timestamp, bumped when two reports share one. Reports run in the background; failures are ignored.

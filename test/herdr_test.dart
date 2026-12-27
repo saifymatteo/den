@@ -65,7 +65,10 @@ void main() {
         {'text': 'Hi.'},
       ]);
     final calls = _herdr(h);
-    final core = await h.core(interactive: true);
+    // The default data dir: the resume command needs no --data-dir.
+    final home = '${h.root.path}/home';
+    h.vars['HOME'] = h.vars['USERPROFILE'] = home;
+    final core = await h.core(interactive: true, dataDir: '$home${Platform.pathSeparator}.den');
     final id = core.info['id'] as String;
 
     await _calls(calls, 1);
@@ -82,6 +85,18 @@ void main() {
     final seqs = [for (final c in all) int.parse(_flag(c, '--seq')!)];
     expect(seqs, orderedEquals([...seqs]..sort()));
     expect(seqs.toSet(), hasLength(3), reason: 'each report has a higher seq');
+  });
+
+  test('a data dir other than ~/.den goes into the resume command', () async {
+    final h = Harness.create();
+    final calls = _herdr(h);
+    h.vars['HOME'] = '${h.root.path}/home';
+    final core = await h.core(interactive: true);
+    final id = core.info['id'] as String;
+
+    final first = (await _calls(calls, 1)).first;
+
+    expect(first.sublist(first.indexOf('--') + 1), ['den', '--data-dir', Directory(h.dataDir).absolute.path, '-r', id]);
   });
 
   test('a failed turn reports idle, not working forever', () async {
