@@ -28,7 +28,7 @@ Learned on milestone 1. Each rule has its reason after the dash.
 ## Commands
 
 - Test: `dart test` (CI also runs `dart format --set-exit-if-changed .` and `dart analyze --fatal-infos`).
-- Test on macOS: `bash tool/mac-test.sh` runs `dart test` over SSH on `$DEN_MAC_HOST` (default `mac`). CI runs the tests on macOS too.
+- Test on macOS: `bash tool/mac-test.sh` runs `dart test` over SSH on `$DEN_MAC_HOST` (default `mac`); CI does not test on macOS, only the release build runs there.
 - Build: `dart build cli -t bin/den.dart`; the binary is in `build/cli/<os>_<arch>/bundle/bin/`.
 - Install: `bash tool/install.sh` builds den and replaces the `den` on PATH. Never `cp` over an installed den: that rewrites `libden_lua.so` inside every running den, you included, and kills it with SIGBUS.
 - Try: `DEN_ECHO_SCRIPT=script.json den --provider echo -p "hi"`, where `script.json` is `[{"text": "Hello."}]`.

@@ -11,7 +11,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # No macOS: its runners are often not available. Run tool/mac-test.sh instead.
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -26,8 +27,8 @@ jobs:
       - run: dart analyze --fatal-infos
       - run: dart test
       - run: bash tool/package.sh
-      - name: Install the package (Linux, macOS)
-        if: runner.os != 'Windows'
+      - name: Install the package (Linux)
+        if: runner.os == 'Linux'
         run: DEN_ARCHIVE=$(ls dist/*.tar.gz) sh install.sh
       - name: Install the package twice, the second time over a den.exe in use (Windows)
         if: runner.os == 'Windows'
