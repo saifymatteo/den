@@ -1406,42 +1406,6 @@ void main() {
       expect(await command(g, 'claude-code-status'), contains('not installed'));
     });
 
-    test('/claude-code-models lists the models of a recorded initialize response', () async {
-      final h = Harness.create();
-      _fakeClaude(
-        h,
-        ['plain.jsonl'],
-        extra: {
-          'models': [
-            {'value': 'default', 'displayName': 'Default (recommended)', 'description': 'Opus 4.7 with 1M context'},
-            {'value': 'haiku', 'displayName': 'Haiku', 'description': 'Fastest', 'resolvedModel': 'claude-haiku-4-5'},
-            {'value': 7},
-          ],
-        },
-      );
-      final text = await command(h, 'claude-code-models');
-      expect(text.split('\n'), ['default  Default (recommended)  1000000 tokens', 'haiku  Haiku  200000 tokens']);
-    });
-
-    test('/claude-code-models gives a [1m] model value a 1,000,000 token window', () async {
-      final h = Harness.create();
-      _fakeClaude(
-        h,
-        ['plain.jsonl'],
-        extra: {
-          'models': [
-            {'value': 'claude-fable-5-2[1m]', 'displayName': 'Fable 1M', 'description': 'Fable'},
-            {'value': 'claude-fable-5-2', 'displayName': 'Fable', 'description': 'Fable'},
-          ],
-        },
-      );
-      final text = await command(h, 'claude-code-models');
-      expect(text.split('\n'), [
-        'claude-fable-5-2[1m]  Fable 1M  1000000 tokens',
-        'claude-fable-5-2  Fable  200000 tokens',
-      ]);
-    });
-
     test('the provider lists the models of the initialize response, with their windows', () async {
       final h = Harness.create();
       _fakeClaude(
@@ -1449,8 +1413,21 @@ void main() {
         ['plain.jsonl'],
         extra: {
           'models': [
-            {'value': 'default', 'displayName': 'Default (recommended)', 'description': 'Opus with 1M context'},
-            {'value': 'haiku', 'displayName': 'Haiku', 'description': 'Fastest'},
+            {
+              'value': 'default',
+              'resolvedModel': 'claude-opus-5-6',
+              'displayName': 'Default (recommended)',
+              'description': 'Opus 5.6',
+            },
+            {
+              'value': 'claude-haiku-4-5-20251001',
+              'resolvedModel': 'claude-haiku-4-5-20251001',
+              'displayName': 'Haiku 4.5',
+              'description': 'Fastest',
+            },
+            {'value': 'claude-new-9[1m]', 'displayName': 'New 1M', 'description': ''},
+            {'value': 'claude-new-9', 'displayName': 'New', 'description': ''},
+            {'value': 7},
           ],
         },
       );
@@ -1460,7 +1437,14 @@ void main() {
       final models = (await reply)['models'] as List;
       expect(models.where((m) => (m as Map)['provider'] == 'claude-code'), [
         {'provider': 'claude-code', 'model': 'default', 'name': 'Default (recommended)', 'context_window': 1000000},
-        {'provider': 'claude-code', 'model': 'haiku', 'name': 'Haiku', 'context_window': 200000},
+        {
+          'provider': 'claude-code',
+          'model': 'claude-haiku-4-5-20251001',
+          'name': 'Haiku 4.5',
+          'context_window': 200000,
+        },
+        {'provider': 'claude-code', 'model': 'claude-new-9[1m]', 'name': 'New 1M', 'context_window': 1000000},
+        {'provider': 'claude-code', 'model': 'claude-new-9', 'name': 'New', 'context_window': 200000},
       ]);
     });
 
@@ -1476,7 +1460,10 @@ void main() {
         },
       );
       h.vars['DEN_CLAUDE_CONFIG_DIR'] = '${h.root.path}/cfg';
-      await command(h, 'claude-code-models');
+      final core = await h.core(provider: 'claude-code');
+      final reply = core.messages.firstWhere((m) => m['type'] == 'models');
+      core.send({'type': 'models'});
+      await reply;
       final probe = jsonDecode(File('${calls.path.replaceFirst('.calls.jsonl', '')}.probe').readAsStringSync()) as Map;
       expect(probe['env'], '${h.root.path}/cfg');
     });

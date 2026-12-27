@@ -1229,7 +1229,7 @@ void main() {
         await type(tester, core, '/');
         final lines = tester.terminalState.getText().split('\n');
         final rule = lines.lastIndexWhere((l) => l.startsWith('─'));
-        expect(lines[rule + 1], matches(RegExp(r'^ → claude-code-models +List the models')));
+        expect(lines[rule + 1], matches(RegExp(r'^ → claude-code-status +Show if Claude Code')));
         expect(tester.terminalState, containsText('Switch the model'), reason: '/model runs in the TUI');
 
         await tester.enterText('res');

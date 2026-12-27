@@ -23,7 +23,7 @@
 -- DEN_CLAUDE_CONFIG_DIR sets CLAUDE_CONFIG_DIR for the child.
 -- Setup checks (ADR 0003, ported from src/claude-cli.ts, src/index.ts): `claude auth
 -- status` runs before the first spawn (a good result is cached for 60 s);
--- /claude-code-status and /claude-code-models.
+-- /claude-code-status.
 
 local json = den.json
 local prefix = "mcp__den__"
@@ -1113,23 +1113,21 @@ local function discover_models(path, env)
   return models
 end
 
--- model-catalog.ts:113: the description names a 1M window, else 200k.
-local function model_window(m)
-  local big = m.description:lower():find("%f[%w]1m context%f[%W]") or m.value:match("%[1m%]$")
-  return big and 1000000 or 200000
-end
+-- `initialize` gives no window, so den keeps them by resolved model id (Anthropic's models overview, 2026-12-27).
+-- A model that is not here counts as 200k until its first reply reports the real window.
+local model_windows = {
+  ["claude-fable-5"] = 1000000, ["claude-fable-5-1"] = 1000000, ["claude-fable-5-2"] = 1000000,
+  ["claude-haiku-5-5"] = 1000000,
+  ["claude-opus-4-6"] = 1000000, ["claude-opus-4-7"] = 1000000, ["claude-opus-4-8"] = 1000000,
+  ["claude-opus-5"] = 1000000, ["claude-opus-5-5"] = 1000000, ["claude-opus-5-6"] = 1000000,
+  ["claude-sonnet-4-6"] = 1000000, ["claude-sonnet-5"] = 1000000, ["claude-sonnet-5-5"] = 1000000,
+  ["claude-sonnet-5-6"] = 1000000,
+}
 
-den.command("claude-code-models", function()
-  local path = claude_path()
-  if not path then return INSTALL_HINT end
-  local ok, models = pcall(discover_models, path, child_environment())
-  if not ok then return tostring(models) end
-  local rows = {}
-  for _, m in ipairs(models) do
-    rows[#rows + 1] = m.value .. "  " .. m.displayName .. "  " .. model_window(m) .. " tokens"
-  end
-  return table.concat(rows, "\n")
-end, { description = "List the models of Claude Code" })
+local function model_window(m)
+  if m.value:match("%[1m%]$") then return 1000000 end
+  return model_windows[m.resolvedModel or m.value] or 200000
+end
 
 -- The model list of the provider (`/model`): the selectable models of Claude Code.
 local function list_models()
