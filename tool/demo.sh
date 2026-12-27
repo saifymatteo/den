@@ -6,6 +6,8 @@
 # Default binary: build/cli/<os>_<arch>/bundle/bin/den (run `dart build cli -t bin/den.dart`).
 # Needs vhs (https://github.com/charmbracelet/vhs) with ttyd and ffmpeg, git, python3 and the font CaskaydiaCove Nerd Font Mono.
 set -euo pipefail
+# These reach the real memory and terminal of the caller, past the temporary HOME.
+unset HINDSIGHT_CONFIG HERDR_ENV HERDR_PANE_ID HC_SCOPE HC_TERMINAL_ID HC_TERMINAL_SOCKET
 cd "$(dirname "$0")/.."
 docs=$PWD/docs
 den=$(realpath "${1:-$(ls build/cli/*/bundle/bin/den | head -1)}")
