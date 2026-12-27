@@ -32,11 +32,25 @@ local function text_or_nil(value) return type(value) == "string" and value ~= ""
 local base = text_or_nil(den.env("ROUTER_API_BASE")) or text_or_nil(pi_file("extensions", "9router.json").baseUrl)
 base = base and base:gsub("/+$", "")
 
--- Read for each call: pi's /login can change it.
+-- Read for each call: pi's /login can change it. The order is that of http-providers (ADR 0006).
 local function api_key()
   local login = pi_file("auth.json")["9router"]
   if type(login) ~= "table" then login = {} end
-  return text_or_nil(den.env("ROUTER_API_KEY")) or text_or_nil(login.access) or text_or_nil(login.key)
+  local expired = math.type(login.expires) and login.expires <= den.now()
+  return text_or_nil(den.env("ROUTER_API_KEY")) or text_or_nil(login.key)
+    or not expired and text_or_nil(login.access) or nil
+end
+
+-- `text` without the key: a server may echo it in an error.
+local function without_key(text, key)
+  local at = 1
+  while key do
+    local i, j = text:find(key, at, true)
+    if not i then break end
+    text = text:sub(1, i - 1) .. "[redacted]" .. text:sub(j + 1)
+    at = i + 10
+  end
+  return text
 end
 
 -- Sends a request and reads the whole body. Uses den.http.open, which a cancel closes.
@@ -61,7 +75,9 @@ local function router(path, body)
   local key = api_key()
   if key then headers.authorization = "Bearer " .. key end
   local response, text = send({ method = "POST", url = base .. path, headers = headers, body = json.encode(body) })
-  if response.status ~= 200 then error("status " .. response.status .. ": " .. text:sub(1, 300), 0) end
+  if response.status ~= 200 then
+    error("status " .. response.status .. ": " .. without_key(text, key):sub(1, 300), 0)
+  end
   local ok, value = pcall(json.decode, text)
   if not ok or type(value) ~= "table" then error("the answer is not JSON", 0) end
   return value

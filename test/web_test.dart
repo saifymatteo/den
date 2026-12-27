@@ -105,4 +105,14 @@ void main() {
     );
     expect((jsonDecode(up.received.single.body) as Map)['max_results'], 10);
   });
+
+  test('a server that echoes the key does not bring it into the result', () async {
+    final up = await FakeHttp.start({'/v1/search': answer('bad key k-secret-1', status: 401)});
+    final h = Harness.create()..vars.addAll({'ROUTER_API_BASE': '${up.url}/v1', 'ROUTER_API_KEY': 'k-secret-1'});
+
+    final result = await _run(h, 'search', {'query': 'den'});
+
+    // `redact` masks variables too; the extension's own mark shows that it came first.
+    expect(result['content'], 'search: status 401: bad key [redacted]');
+  });
 }
