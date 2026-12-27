@@ -255,7 +255,7 @@ end
 --- Registers an event handler for session_start, before_turn, tool_call, tool_output, tool_result, compact, stop,
 --- shutdown or model. session_start gets {session_id, cwd, data_dir, interactive, resumed, provider, model, level, history};
 --- interactive is false for `den -p`. stop gets {text} after each turn, and {error} after a failed one.
---- shutdown runs once when den exits; den waits for it a few seconds at most.
+--- shutdown gets {reason}: "quit", "signal" (SIGTERM) or "reload"; den waits for it a few seconds at most.
 --- A model handler gets {provider, model, level} after a change of any of them (model nil: the default).
 --- A compact handler gets {summary, messages, from, to}; a string it returns replaces the summary.
 --- A tool_call handler gets {id, name, input}; returning {block = "reason"} stops the call: the tool does

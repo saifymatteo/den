@@ -257,7 +257,7 @@ class Core {
       throw StateError('provider "${provider.name}" is gone; the old extensions stay');
     }
     await Future.wait(List.of(_stops));
-    await _fireShutdown();
+    await _fireShutdown('reload');
     final old = _loaded;
     _loaded = next..core = this;
     _provider = nextProvider;
@@ -439,21 +439,23 @@ class Core {
     'warnings': log.warnings,
   };
 
-  /// Closes the core once; a later call waits for the first.
-  Future<void> close() => _closing ??= _close();
+  /// Closes the core once; a later call waits for the first. `shutdown`
+  /// handlers get [reason]: `quit`, or `signal` when the system ends den.
+  Future<void> close({String reason = 'quit'}) => _closing ??= _close(reason);
   Future<void>? _closing;
 
-  Future<void> _close() async {
+  Future<void> _close(String reason) async {
     await _queue;
     await Future.wait(List.of(_stops));
-    await _fireShutdown();
+    await _fireShutdown(reason);
     await _loaded.close();
     log.close();
     await _out.close();
   }
 
   /// `shutdown` handlers get a short time; a hung one must not keep den open.
-  Future<void> _fireShutdown() => _fire('shutdown', {}).timeout(shutdownTimeout, onTimeout: () => const []);
+  Future<void> _fireShutdown(String reason) =>
+      _fire('shutdown', {'reason': reason}).timeout(shutdownTimeout, onTimeout: () => const []);
 
   Future<void> _turn(String prompt) async {
     _cancelled = false;
