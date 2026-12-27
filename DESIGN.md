@@ -59,9 +59,10 @@ Both transports use the same extension API.
 | `den.ui.status(...)` | status items | new |
 | `den.ui.style(...)` | themes, look extensions | new |
 | `den.ui.message(...)` (planned) | `registerMessageRenderer` | 5 |
-| `den.key(...)` (planned) | `registerShortcut` | 9 |
+| `den.key(...)` | `registerShortcut` | 9 |
+| `den.ui.insert(...)` | `ctx.ui.pasteToEditor` | new |
 
-- Events: `session_start`, `before_turn`, `steer` (a prompt joined the running turn), `tool_call`, `tool_result`, `compact`, `stop` (the agent stops; for example retain to memory).
+- Events: `session_start`, `prompt` (changes the text the model gets), `before_turn`, `steer` (a prompt joined the running turn), `tool_call`, `tool_result`, `compact`, `stop` (the agent stops; for example retain to memory).
   - A `tool_call` handler that returns `{block = "reason"}` blocks the call: the tool does not run and the model gets an error result with the reason. The first block wins.
   - A `tool_result` handler that returns a table `{content, is_error}` replaces the result, but keeps its images; later handlers see the replacement.
 - Host functions: `den.proc` (start a process, stream its output), `den.fs` (with `den.fs.list` and `den.fs.image`), `den.http`, `den.task` (work that goes on after a call returns). [ADR 0007](docs/adr/0007-host-functions-for-daily-extensions.md) gives the reasons for the newer ones.
@@ -74,7 +75,7 @@ Both transports use the same extension API.
 - `context`: adds the working directory, platform, date and the instructions to the system prompt before each turn: the global `AGENTS.md` (or `CLAUDE.md`) of `~/.den`, else of pi, then those of the parent directories and of the working directory.
 - `skills`: lists [Agent Skills](https://agentskills.io) in the system prompt and adds `/skill:<name>` for each. It reads the places pi reads.
 - `web`: the `fetch` and `search` tools, through the 9router server set up for pi.
-- `clipboard`: `/paste [request]` sends the image on the clipboard.
+- `clipboard`: Alt+V puts the image on the clipboard into the prompt as `[Image #1]`, as often as needed.
 - `herdr`: inside a [herdr](https://herdr.dev) pane, reports den's state (`idle`, `working`), its resume command and its exit, so herdr shows den in its sidebar and reopens the session after a restart.
 - `herdr-gui`: in a tab of the Herdr GUI, records the session on the terminal, so the shell profile reopens it after a restart, as for pi.
 - `redact`: masks secrets in tool output (secret-named variables, the data dir's `.env`, known token formats) before the model, the log and the screen get it. It is a safety net, not a sandbox.
@@ -164,13 +165,14 @@ The keys follow pi's keymap.
 | Ctrl+A, Ctrl+E | Go to the start and end of the line |
 | Ctrl+W, Alt+Backspace, Ctrl+Backspace, Alt+D | Delete the word before or after the cursor |
 | Ctrl+U, Ctrl+K | Delete to the start or end of the line |
+| Alt+V | Put the image on the clipboard into the prompt (the `clipboard` extension) |
 | Shift+Tab | Next thinking level |
 | PageUp, PageDown | Scroll the transcript |
 | Ctrl+End | Go to the newest text; a label shows the key while the view is scrolled up |
 | Ctrl+O | Open or close all tool groups and calls |
 
 - den keeps the prompt history per working directory in the data dir.
-- Out of milestone 2: external editor, draft save, session finder. `/paste` pastes an image; a key for it waits for `den.key`.
+- Out of milestone 2: external editor, draft save, session finder.
 
 #### Sessions
 
@@ -201,7 +203,7 @@ The keys follow pi's keymap.
 - `den.ui.style(table)`: colors and borders for prompt bands, code block frames, tool group cards, the status bar and the footer.
 - A bundled extension, `den-look`, uses both APIs to give Matteo's pi look: prompt boxes, framed code blocks, time and duration under each reply, and pi's `● READY > model · level` status in the rule above the input. Without it, den has the default look.
 - `claude-code` shows the Claude usage (`Claude 5h 45% ↻2h18m · 7d 90% ↻3d4h`, with the time to each reset; orange from 75%, red from 90%) as a footer item, only while it is the current provider.
-- Later milestones: side panels, `den.ui.message`, custom renderers, `den.key`.
+- Later milestones: side panels, `den.ui.message`, custom renderers.
 
 #### Terminal status
 

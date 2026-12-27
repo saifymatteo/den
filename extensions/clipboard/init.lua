@@ -1,6 +1,7 @@
--- Bundled `clipboard` extension: /paste [request] sends the image on the clipboard.
--- It saves the image as a PNG file in the data dir and sends a prompt with its path; the model
--- sees the image with the read tool. The bytes go from the clipboard program to the file and never
+-- Bundled `clipboard` extension: Alt+V puts the image on the clipboard into the prompt.
+-- It saves the image as a PNG file in the data dir and inserts "[Image #1] " at the cursor, as in pi.
+-- A sent prompt gets the path of each image it still names; the model sees them with the read
+-- tool. A deleted mark drops its image. The bytes go from the clipboard program to the file and never
 -- through Lua. Programs: wl-paste or xclip on Linux, osascript on macOS, PowerShell on Windows.
 -- DEN_WL_PASTE replaces wl-paste.
 
@@ -34,16 +35,35 @@ local function writer()
   error("install wl-clipboard (Wayland) or xclip (X11) to paste images", 0)
 end
 
-den.command("paste", function(args)
+-- Files of the pasted images, by number. The numbers go on after /new, so a prompt from the
+-- history still finds its images.
+local images, saved = {}, 0
+
+den.key("alt+v", function()
   local cmd, argv = writer()
   local sep = den.platform() == "windows" and "\\" or "/"
-  local path = table.concat({ dir, "clipboard", den.now() .. ".png" }, sep)
+  saved = saved + 1
+  local path = table.concat({ dir, "clipboard", den.now() .. "-" .. saved .. ".png" }, sep)
   den.fs.write(path, "") -- makes the directory
-  local proc = den.proc.spawn({ cmd = cmd, args = argv, env = { DEN_PASTE_FILE = path }, timeout = 10000 })
+  local proc = den.proc.spawn({ cmd = cmd, args = argv, env = { DEN_PASTE_FILE = path }, timeout = 10000,
+    background = true })
   proc:close_stdin()
   local _, _, exit = proc:collect()
   if exit.exit ~= 0 or not den.fs.image(path) then error("the clipboard has no image", 0) end
-  local request = args ~= "" and args or "Look at this image."
-  den.prompt(request .. "\n\nThe image is in " .. path .. ". See it with the read tool.",
-    { label = request .. " [pasted image]" })
-end, { description = "[request] — Send the image on the clipboard" })
+  images[#images + 1] = path
+  den.ui.insert("[Image #" .. #images .. "] ")
+end)
+
+den.on("prompt", function(event)
+  local lines, seen = {}, {}
+  for n in event.text:gmatch("%[Image #(%d+)%]") do
+    n = tonumber(n)
+    if images[n] and not seen[n] then
+      seen[n] = true
+      lines[#lines + 1] = "Image #" .. n .. ": " .. images[n]
+    end
+  end
+  if #lines == 0 then return nil end
+  return event.text .. "\n\nThe user pasted these images. See them with the read tool, all in one step:\n"
+    .. table.concat(lines, "\n")
+end)

@@ -74,13 +74,14 @@ class CoreOptions {
 /// Client to core: `{type: prompt, text}`, `{type: command, name, args}`
 /// (`/compact`, `/new`, `/name`, `/reload` and `/resume <id>` are core commands; extensions add others with
 /// `den.command`), `{type: cancel}` (stops the running turn and kills its processes),
+/// `{type: key, key}` (runs the handler of a key from the `keys` list),
 /// `{type: level, level}` (sets the thinking level from the next provider call),
 /// `{type: model, provider, model}` (switches both from the next turn; model null:
 /// the provider's default), `{type: sessions}` (asks for the sessions to resume),
 /// `{type: models}` (asks for the models of every provider), `{type: commands}`
 /// (asks for the command names).
 /// Core to client: `session` {id, log, provider, model, level, name, cwd, branch,
-/// status, status_positions, status_colors, style, meter, warnings} (model, name and branch can be null;
+/// status, status_positions, status_colors, style, keys, meter, warnings} (model, name and branch can be null;
 /// also after `/new`; after `/resume` with `transcript`, the entries of the old
 /// log), `sessions` {sessions: [{id, label, ts}]} (newest first), `models` {models: [{provider, model, name,
 /// context_window}]} (model null: a provider without a list, at its default; name and context_window only when
@@ -89,6 +90,8 @@ class CoreOptions {
 /// `status` {id, text, position, color} (text null removes the item and has no position;
 /// color is `#rrggbb` when the extension gave one),
 /// `style` {style: {section: {field: value}}} (all sections set so far; `session` has `style` too),
+/// `keys` {keys: [name]} after `/reload`: the keys that extensions take, such as `alt+v` (`session` has them too),
+/// `insert` {text} (text to put into the input at the cursor),
 /// `prompt` {text, label, from, steered} when a prompt enters the history (label: what to show for a long text;
 /// from: the extension that sent it; steered: the running turn took it, so it has no `turn_end` of its own),
 /// `text_delta` {text}, `thinking_delta` {text},
@@ -283,6 +286,7 @@ class Core {
     }
     _style.clear();
     _out.add({'type': 'style', 'style': <String, Object?>{}});
+    _out.add({'type': 'keys', 'keys': registry.keys.keys.toList()});
     await _fireSessionStart(resumed: true);
     return 'Reloaded ${next.registry.count} extensions.';
   }
@@ -329,6 +333,8 @@ class Core {
         _prompt(_Prompt(message['text'] as String));
       case 'command':
         _enqueue(() => _command(message['name'] as String, message['args'] as String? ?? ''));
+      case 'key':
+        _key(message['key']);
       case 'level':
         final level = message['level'];
         if (!thinkingLevels.contains(level)) return _error('unknown thinking level $level');
@@ -360,6 +366,17 @@ class Core {
         _http.cancel();
       default:
         _error('unknown client message ${message['type']}');
+    }
+  }
+
+  /// Runs the handler of [key] at once, also during a turn: the user is typing.
+  Future<void> _key(Object? key) async {
+    final handler = registry.keys[key];
+    if (handler == null) return _error('no extension has the key $key');
+    try {
+      await handler.call(const []);
+    } on LuaError catch (e) {
+      if (_closing == null) _error('$key: $e');
     }
   }
 
@@ -395,10 +412,26 @@ class Core {
   /// after the tool calls of a reply, where a provider accepts a user message.
   Future<void> _steer() async {
     while (_waiting.isNotEmpty) {
-      final prompt = _waiting.removeAt(0)..taken = true;
+      final prompt = await _rewritten(_waiting.removeAt(0)..taken = true);
       _logPrompt(prompt, steered: true);
       await _fire('steer', {'prompt': prompt.text});
     }
+  }
+
+  /// [prompt] after the `prompt` handlers. Clients go on showing what was sent.
+  Future<_Prompt> _rewritten(_Prompt prompt) async {
+    var text = prompt.text;
+    for (final handler in registry.handlers['prompt'] ?? const <Handler>[]) {
+      try {
+        final answer = await handler.call([
+          {'text': text},
+        ]);
+        if (answer is String) text = answer;
+      } on LuaError catch (e) {
+        _error('${handler.extension.name}: prompt handler failed: $e');
+      }
+    }
+    return text == prompt.text ? prompt : _Prompt(text, label: prompt.label ?? prompt.text, from: prompt.from);
   }
 
   void _logPrompt(_Prompt prompt, {required bool steered}) {
@@ -492,6 +525,7 @@ class Core {
     'status_positions': Map.of(_statusPositions),
     'status_colors': Map.of(_statusColors),
     'style': Map.of(_style),
+    'keys': registry.keys.keys.toList(),
     'meter': meter(log.entries, _contextWindow),
     if (_resumed) 'transcript': log.entries,
     'warnings': log.warnings,
@@ -515,11 +549,12 @@ class Core {
   Future<void> _fireShutdown(String reason) =>
       _fire('shutdown', {'reason': reason}).timeout(shutdownTimeout, onTimeout: () => const []);
 
-  Future<void> _turn(_Prompt prompt) async {
+  Future<void> _turn(_Prompt sent) async {
     _cancelled = false;
     _procs.turn = {};
     _http.turn = {};
     try {
+      final prompt = await _rewritten(sent);
       _logPrompt(prompt, steered: false);
       final context = await _fire('before_turn', {'prompt': prompt.text});
       var text = '';
@@ -853,6 +888,11 @@ class Core {
         }
         _setStatus(id, text, position: position, color: color as String?);
         return null;
+      case 'ui.insert':
+        final text = args['text'];
+        if (text is! String) throw HostError('den.ui.insert: text must be a string');
+        _out.add({'type': 'insert', 'text': text});
+        return null;
       case 'ui.style':
         _style.addAll(_checkStyle(args['style']));
         _out.add({'type': 'style', 'style': Map.of(_style)});
@@ -1079,7 +1119,7 @@ Object? _checkField(String name, String? kind, Object? value) {
   });
 }
 
-/// Host functions each capability grants. `register`, `emit`, `ui.status`, `ui.style`,
+/// Host functions each capability grants. `register`, `emit`, `ui.status`, `ui.style`, `ui.insert`,
 /// `platform`, `cwd`, `date`, `now`, `sleep`, `task` and `tool.output` need none.
 const _capabilityOf = {
   'fs.read': 'fs',

@@ -72,6 +72,7 @@ class Provider {
 /// Events an extension can handle with `den.on`.
 const events = {
   'session_start',
+  'prompt',
   'before_turn',
   'steer',
   'tool_call',
@@ -82,6 +83,9 @@ const events = {
   'shutdown',
   'model',
 };
+
+/// A key an extension can take: without a modifier it would take typed text.
+final _keyName = RegExp(r'^(ctrl\+alt\+|ctrl\+|alt\+)[a-z0-9]$');
 
 /// Commands the core runs itself. Extensions cannot register these names.
 const coreCommands = {
@@ -98,6 +102,9 @@ class Registry {
   final providers = <String, Provider>{};
   final handlers = <String, List<Handler>>{};
   final commands = <String, Handler>{};
+
+  /// Handlers by key, such as `alt+v`.
+  final keys = <String, Handler>{};
 
   /// The descriptions of [commands] that gave one.
   final commandDescriptions = <String, String>{};
@@ -131,6 +138,12 @@ class Registry {
         if (description is! String?) throw HostError('den.command: description must be a string');
         commands[name] = handler;
         if (description != null) commandDescriptions[name] = description;
+      case 'key':
+        if (name == null || !_keyName.hasMatch(name)) {
+          throw HostError('den.key: "$name" is no key; use ctrl+, alt+ or both, then a letter or a digit');
+        }
+        if (keys.containsKey(name)) throw HostError('den.key: key "$name" already exists');
+        keys[name] = handler;
       case 'event':
         final event = args['event'] as String;
         if (!events.contains(event)) throw HostError('den.on: unknown event "$event"');

@@ -153,6 +153,9 @@ class _DenTuiState extends State<DenTui> {
     _spin = busy ? Timer.periodic(const Duration(milliseconds: 80), (_) => setState(() => _frame++)) : null;
   }
 
+  /// The keys that extensions take, such as `alt+v`.
+  Set<Object?> _keys = const {};
+
   /// The last key was Ctrl+C: a second one in a row exits.
   bool _ctrlC = false;
 
@@ -215,6 +218,7 @@ class _DenTuiState extends State<DenTui> {
       });
     _meter = (info['meter'] as Map?)?.cast<String, Object?>();
     _setStyle(info['style']);
+    _keys = {...?info['keys'] as List?};
     _name = info['name'] as String?;
     _model = {
       for (final key in ['provider', 'model', 'level']) key: info[key],
@@ -339,6 +343,10 @@ class _DenTuiState extends State<DenTui> {
         _model = {..._model, ...m}..remove('type');
       case 'name':
         _name = m['name'] as String?;
+      case 'keys':
+        _keys = {...?m['keys'] as List?};
+      case 'insert':
+        _insert('${m['text']}');
       case 'style':
         _setStyle(m['style']);
       case 'status':
@@ -509,7 +517,28 @@ class _DenTuiState extends State<DenTui> {
       _scroll.pageDown();
       return true;
     }
-    return false;
+    // Last, so an extension cannot take a key of den.
+    final key = _keyName(event);
+    if (key == null || !_keys.contains(key)) return false;
+    component.send({'type': 'key', 'key': key});
+    return true;
+  }
+
+  /// [event] as `den.key` names it, such as `ctrl+alt+x`; null for a key it cannot name.
+  static String? _keyName(KeyboardEvent event) {
+    // The id of a letter or a digit is its character code; arrows and such have larger ids.
+    final id = event.logicalKey.keyId;
+    if (id > 0x7f) return null;
+    return [if (event.isControlPressed) 'ctrl', if (event.isAltPressed) 'alt', String.fromCharCode(id)].join('+');
+  }
+
+  /// Puts [text] into the input at the cursor, in place of a selection.
+  void _insert(String text) {
+    final selection = _input.selection;
+    final edited = _input.text.replaceRange(selection.start, selection.end, text);
+    _input.text = edited;
+    _input.selection = TextSelection.collapsed(offset: selection.start + text.length);
+    _onEdit(edited);
   }
 
   /// pi's editor keys for words and lines; false when [event] is none of

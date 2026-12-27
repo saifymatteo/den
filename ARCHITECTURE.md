@@ -30,7 +30,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
    context      before_turn: cwd, platform, date, global, parent and project AGENTS.md or CLAUDE.md
    skills       before_turn: the list of Agent Skills; a /skill:<name> command for each
    web          tools: fetch and search, through a 9router server
-   clipboard    /paste: sends the image on the clipboard
+   clipboard    Alt+V: puts the image on the clipboard into the prompt
    echo         provider: plays a scripted reply list (tests, smoke runs)
    claude-code  provider: `claude -p` through a loopback relay
    http-providers  providers: the endpoints of ~/.den/providers.json
@@ -94,11 +94,18 @@ A `cancel` message kills the processes and closes the HTTP streams that the runn
 ## Prompts and steering
 
 - A prompt comes from a client (`prompt` message) or from an extension (`den.prompt`). Its `user` entry is `{text, label, from}`: `label` is what clients show for a long text, `from` the extension. The derived history has only the text.
+- `prompt` handlers run before a prompt enters the history, steered or not. A string they return is what the model gets; what was sent becomes the `label`.
 - A prompt that arrives during a turn waits in `_waiting`. After the tool calls of a reply, `_steer` appends each one as a `user` entry and fires `steer`; `before_turn` does not run for it. Without a further tool call, it starts the next turn. After a cancel too.
 - A prompt behind a queued command (`/new`, `/model`) never joins the running turn: it waits for the command.
 - The `prompt` client message `{text, label, from, steered}` marks each prompt that enters the history. A steered one has no `turn_end` of its own.
 - `command_end` has `prompted: true` when the command sent a prompt, so `den -p "/skill:x"` waits for the turn.
 - A prompt of an extension is dropped when den closes, when `/new` or `/resume` replaced its session, or when `/reload` replaced the extension.
+
+## Keys of extensions
+
+- `den.key(key, fn)` takes a letter or a digit with Ctrl, Alt or both. The `session` message has the `keys`; `/reload` sends a new `keys` message.
+- The TUI checks its own keys first, then sends `{type: key, key}`. The core runs the handler at once, also during a turn.
+- `den.ui.insert(text)` sends `insert`; the TUI puts the text into the input at the cursor. A headless client ignores it.
 
 ## Images
 
@@ -134,9 +141,9 @@ Each extension declares capabilities in `extension.json`. The gate in [core.dart
 | `http` | `den.http`, `den.http.open` and its response methods |
 | `http.serve` | `den.http.serve` and its request methods |
 | `prompt` | `den.prompt` |
-| none | `den.tool`, `den.provider`, `den.on`, `den.command`, `den.ui.status`, `den.ui.style`, `den.platform`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, `den.task`, tool output, provider `emit` |
+| none | `den.tool`, `den.provider`, `den.on`, `den.command`, `den.key`, `den.ui.status`, `den.ui.style`, `den.ui.insert`, `den.platform`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, `den.task`, tool output, provider `emit` |
 
-Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, fs; `skills` env, fs, prompt; `web` env, fs, http; `clipboard` env, fs, proc, prompt; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env; `herdr` and `herdr-gui` env, proc; `den-look` none.
+Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, fs; `skills` env, fs, prompt; `web` env, fs, http; `clipboard` env, fs, proc; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env; `herdr` and `herdr-gui` env, proc; `den-look` none.
 
 ## Event log and sessions
 
@@ -214,7 +221,7 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 - **bash jobs** ([extensions/bash/init.lua](extensions/bash/init.lua)): `background` starts the process outside the turn, so a cancel does not kill it; `/reload` and the exit do. A `den.task` collects the output. The end of a job sends a prompt with the job number and the exit code, but no output: only tool results pass through `redact`. The output of a running job stops at its last complete line, so `redact` never gets half a secret. After `/new` a job runs on, without that prompt. `den -p` refuses background jobs, because it exits at the end of the turn.
 - **skills** ([extensions/skills/init.lua](extensions/skills/init.lua)): reads each `<place>/<name>/SKILL.md` once per load. Places in order, the first skill of a name wins: `.agents/skills` from the working directory up to the repository root, `~/.den/skills`, `skills` in pi's agent directory, `~/.agents/skills`. A `-<path>` entry in `skills` of pi's `settings.json` turns off the global skill at that path, never one of the project.
 - **web** ([extensions/web/init.lua](extensions/web/init.lua)): the server is `$ROUTER_API_BASE`, else the one in pi's `extensions/9router.json`; the key is `$ROUTER_API_KEY`, else the one in pi's `auth.json`. Without a server there is no `search`, and `fetch` reads pages directly.
-- **clipboard** ([extensions/clipboard/init.lua](extensions/clipboard/init.lua)): a clipboard program writes a PNG to `<data-dir>/clipboard/`; the prompt names the path, and the model uses `read`.
+- **clipboard** ([extensions/clipboard/init.lua](extensions/clipboard/init.lua)): on Alt+V a clipboard program writes a PNG to `<data-dir>/clipboard/`, and `[Image #<n>] ` goes into the input. A `prompt` handler adds the path of each image the prompt still names, and the model uses `read`. The numbers live until `/reload` or the exit.
 
 ## The herdr extension
 

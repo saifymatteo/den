@@ -472,6 +472,62 @@ void main() {
       expect(tester.terminalState.findText('hello world'), hasLength(2));
     });
   });
+  test('a key of an extension inserts text at the cursor, also during a turn; keys of den stay', () async {
+    final h = Harness.create()
+      ..script([
+        {
+          'tool_calls': [
+            {
+              'id': 'b1',
+              'name': 'bash',
+              'input': {'command': 'sleep 0.5'},
+            },
+          ],
+        },
+        {'text': 'Done.'},
+      ]);
+    final mark = h.extension('mark', r"""
+      den.key("alt+m", function() den.ui.insert("[mark] ") end)
+      den.key("ctrl+u", function() den.ui.insert("taken") end)
+    """);
+    final core = await h.core(extensions: [mark]);
+
+    await testNocterm('key', (tester) async {
+      await pumpTui(tester, core);
+      final done = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+      final running = core.messages.firstWhere((m) => m['type'] == 'tool_call');
+      await tester.enterText('go');
+      await tester.sendEnter();
+      await running;
+      await tester.enterText('ab');
+      await tester.sendKeyEvent(const KeyboardEvent(logicalKey: LogicalKey.arrowLeft));
+      final inserted = core.messages.firstWhere((m) => m['type'] == 'insert');
+      await tester.sendKeyEvent(const KeyboardEvent(logicalKey: LogicalKey.keyM, modifiers: ModifierKeys(alt: true)));
+      await inserted;
+      await tester.pump();
+      expect(inputLine(tester), 'a[mark] b');
+
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyU));
+      await tester.pump();
+      expect(inputLine(tester), 'b');
+      await done;
+    });
+  });
+  test('den.key refuses a key that would take typed text', () async {
+    final h = Harness.create();
+
+    final (code, _, err) = await h.cli([
+      '--provider',
+      'echo',
+      '-e',
+      h.extension('k', 'den.key("v", print)'),
+      '-p',
+      'x',
+    ]);
+
+    expect(code, 1);
+    expect(err, contains('"v" is no key'));
+  });
   test('a prompt streams the reply into the transcript', () async {
     final h = Harness.create()
       ..script([

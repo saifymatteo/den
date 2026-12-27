@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:den/den.dart';
 import 'package:image/image.dart' as img;
 import 'package:test/test.dart';
 
@@ -13,34 +14,54 @@ void _wlPaste(Harness h, List<int>? image) {
   h.vars.addAll({'WAYLAND_DISPLAY': 'test', 'DEN_WL_PASTE': script.path});
 }
 
+/// Presses Alt+V and waits for the message that answers it.
+Future<Map<String, Object?>> _paste(Core core) {
+  final answer = core.messages.firstWhere((m) => m['type'] == 'insert' || m['type'] == 'error');
+  core.send({'type': 'key', 'key': 'alt+v'});
+  return answer;
+}
+
+Future<Map> _send(Harness h, Core core, String text) async {
+  final done = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+  core.send({'type': 'prompt', 'text': text});
+  await done;
+  return core.log.entries.lastWhere((e) => e['type'] == 'user')['data'] as Map;
+}
+
 void main() {
-  test('/paste saves the clipboard image and sends its path with the request', () async {
+  test('each Alt+V adds an image; the prompt gets the paths of the images it still names', () async {
     final h = Harness.create()
       ..script([
-        {'text': 'A cat.'},
+        {'text': 'Seen.'},
+        {'text': 'Seen again.'},
+        {'text': 'No image.'},
       ]);
-    final image = img.encodePng(img.Image(width: 8, height: 8));
+    final shots = [
+      for (final size in [8, 9, 10]) img.encodePng(img.Image(width: size, height: size)),
+    ];
+    _wlPaste(h, shots.first);
+    final core = await h.core();
+    for (final (i, shot) in shots.indexed) {
+      _wlPaste(h, shot);
+      expect(await _paste(core), {'type': 'insert', 'text': '[Image #${i + 1}] '});
+    }
 
-    _wlPaste(h, image);
+    const text = 'Compare [Image #1] with [Image #3]';
+    final sent = await _send(h, core, text);
 
-    final (code, out, err) = await h.cli(['--provider', 'echo', '-p', '/paste what is this?']);
-
-    expect((code, out, err), (0, 'A cat.\n', ''));
-    final sent = h.entries.singleWhere((e) => e['type'] == 'user')['data'] as Map;
-    expect(sent['label'], 'what is this? [pasted image]');
-    final path = RegExp(r'The image is in (.*\.png)\.').firstMatch(sent['text'] as String)![1]!;
-    expect(File(path).readAsBytesSync(), image);
+    expect(sent['label'], text);
+    final paths = RegExp(r'^Image #\d: (.*)$', multiLine: true).allMatches('${sent['text']}').map((m) => m[1]!);
+    expect(paths.map((p) => File(p).readAsBytesSync()), [shots[0], shots[2]]);
+    // From the prompt history, also after /new.
+    core.send({'type': 'command', 'name': 'new'});
+    expect((await _send(h, core, 'Again [Image #2]'))['text'], contains('Image #2: '));
+    expect(await _send(h, core, 'About [Image #9]'), {'text': 'About [Image #9]'});
   }, testOn: 'linux');
 
-  test('/paste without an image on the clipboard says so and sends nothing', () async {
-    final h = Harness.create()..script([]);
-
+  test('Alt+V without an image on the clipboard says so and inserts nothing', () async {
+    final h = Harness.create();
     _wlPaste(h, null);
 
-    final (code, _, err) = await h.cli(['--provider', 'echo', '-p', '/paste']);
-
-    expect(code, 1);
-    expect(err, contains('the clipboard has no image'));
-    expect(h.entries.where((e) => e['type'] == 'user'), isEmpty);
+    expect((await _paste(await h.core()))['message'], contains('the clipboard has no image'));
   }, testOn: 'linux');
 }

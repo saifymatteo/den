@@ -1,1 +1,1 @@
-{"name": "clipboard", "capabilities": ["env", "fs", "proc", "prompt"]}
+{"name": "clipboard", "capabilities": ["env", "fs", "proc"]}
