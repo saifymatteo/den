@@ -98,4 +98,32 @@ void main() {
     expect(sent['text'], allOf(startsWith('<skill name="grill"'), contains('Ask me.'), endsWith('\n\nthe plan')));
     expect(sent['label'], '/skill:grill the plan');
   });
+
+  test('a path in the pi settings turns off the global skill only, not the one of the project', () async {
+    final h = _harness();
+    _skill(h, 'home/.agents/skills', 'tdd', '---\nname: tdd\ndescription: Global.\n---\n');
+    _skill(h, 'work/.agents/skills', 'tdd', '---\nname: tdd\ndescription: Project.\n---\n');
+    Directory('${h.root.path}/home/.pi/agent').createSync(recursive: true);
+    File('${h.root.path}/home/.pi/agent/settings.json').writeAsStringSync('{"skills": ["-skills/tdd/SKILL.md"]}');
+
+    expect(await _system(h), contains('Project.'));
+    Directory('${h.workDir}/.agents').deleteSync(recursive: true);
+    expect(await _system(h), isNot(contains('Global.')));
+  });
+
+  test('a comment in the frontmatter is no part of a value; without a name the directory names the skill', () async {
+    final h = _harness();
+    _skill(
+      h,
+      'home/.agents/skills',
+      'quiet',
+      '---\ndescription: Quiet one.\ndisable-model-invocation: true # only by hand\n---\n',
+    );
+    _skill(h, 'home/.agents/skills', 'plain', '---\ndescription: Plain one.\n---\n');
+
+    final system = await _system(h);
+
+    expect(system, contains('<name>plain</name>'));
+    expect(system, isNot(contains('Quiet one.')));
+  });
 }
