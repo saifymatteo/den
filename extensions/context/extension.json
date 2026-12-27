@@ -1,1 +1,1 @@
-{"name": "context", "capabilities": ["fs:cwd"]}
+{"name": "context", "capabilities": ["env", "fs"]}

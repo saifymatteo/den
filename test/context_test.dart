@@ -47,4 +47,34 @@ void main() {
     expectBasics(system, h);
     expect(system, isNot(contains('Project instructions')));
   });
+
+  test('global and parent instructions come before those of the working directory', () async {
+    final h = Harness.create()..file('AGENTS.md', 'Nearest rule.');
+    Directory('${h.root.path}/home/.pi/agent').createSync(recursive: true);
+    File('${h.root.path}/home/.pi/agent/AGENTS.md').writeAsStringSync('Global rule.');
+    File('${h.root.path}/AGENTS.md').writeAsStringSync('Parent rule.');
+    h.vars['HOME'] = '${h.root.path}/home';
+
+    final system = await _system(h);
+
+    final found = [
+      for (final rule in ['Global rule.', 'Parent rule.', 'Nearest rule.']) system.indexOf(rule),
+    ];
+    expect(found, everyElement(greaterThan(0)));
+    expect(found, orderedEquals([...found]..sort()));
+  });
+
+  test("den's own global file replaces the one of pi", () async {
+    final h = Harness.create();
+    for (final (dir, text) in [('.pi/agent', 'From pi.'), ('.den', 'From den.')]) {
+      Directory('${h.root.path}/home/$dir').createSync(recursive: true);
+      File('${h.root.path}/home/$dir/AGENTS.md').writeAsStringSync(text);
+    }
+    h.vars['HOME'] = '${h.root.path}/home';
+
+    final system = await _system(h);
+
+    expect(system, contains('From den.'));
+    expect(system, isNot(contains('From pi.')));
+  });
 }
