@@ -71,7 +71,7 @@ class CoreOptions {
 /// protocol. Clients send messages with [send] and read [messages].
 ///
 /// Client to core: `{type: prompt, text}`, `{type: command, name, args}`
-/// (`/compact`, `/new`, `/name` and `/resume <id>` are core commands; extensions add others with
+/// (`/compact`, `/new`, `/name`, `/reload` and `/resume <id>` are core commands; extensions add others with
 /// `den.command`), `{type: cancel}` (stops the running turn and kills its processes),
 /// `{type: level, level}` (sets the thinking level from the next provider call),
 /// `{type: model, provider, model}` (switches both from the next turn; model null:
@@ -101,14 +101,17 @@ class Core {
   /// The log of the current session. `/new` replaces it.
   EventLog get log => _log;
   EventLog _log;
-  final Registry registry;
+
+  /// The loaded extensions. `/reload` replaces them.
+  _Loaded _loaded;
+  Registry get registry => _loaded.registry;
+  Processes get _procs => _loaded.procs;
+  HttpStreams get _http => _loaded.http;
 
   /// The provider of the next call. A `model` client message switches it.
   Provider get provider => _provider;
   Provider _provider;
   final _out = StreamController<Map<String, Object?>>.broadcast();
-  final Processes _procs;
-  final HttpStreams _http;
   Future<void> _queue = Future.value();
   var _cancelled = false;
   final _stops = <Future<void>>[];
@@ -143,51 +146,16 @@ class Core {
   /// Collects the events of the provider call that is running.
   void Function(Map<String, Object?> event)? _emit;
 
-  Core._(this.options, this._log, this.registry, this._provider, this._procs, this._http);
+  Core._(this.options, this._log, this._loaded, this._provider);
 
   /// Loads the bundled and extra extensions, selects the provider and opens a
   /// session, or continues [CoreOptions.resume]. Throws [StateError] when the
   /// provider or the session is missing.
   static Future<Core> start(CoreOptions options) async {
-    final registry = Registry();
-    late Core core;
-    final dotenv = readDotEnv(options.dataDir, options.env);
-    final procs = Processes(dotenv);
-    final streams = HttpStreams();
-    // `platform` and `proc.*` also serve extensions while they load, before the core exists.
-    Future<Object?> host(LuaExtension ext, String op, Map<String, Object?> args) async => switch (op) {
-      'platform' => Platform.operatingSystem,
-      'cwd' => Directory(options.cwd).absolute.path,
-      'now' => DateTime.now().millisecondsSinceEpoch,
-      'date' => DateTime.now().toIso8601String().substring(0, 10),
-      _ when op.startsWith('proc.') => procs.serve(ext, op, args, options.cwd),
-      _ when op.startsWith('http.') => streams.serve(ext, op, args),
-      'env' when args['name'] == null => {...dotenv, ...options.env},
-      'env' => options.env[args['name']] ?? dotenv[args['name']],
-      'fs.read' || 'fs.write' || 'http' => _serveOptions(options, op, args),
-      _ => core._serveHost(ext, op, args, registry),
-    };
-
-    final bundled = ExtensionSource.bundled();
-    final unknown = options.disabled.difference({for (final src in bundled) src.manifest.name});
-    if (unknown.isNotEmpty) throw StateError('cannot disable "${unknown.join('", "')}": no such bundled extension');
-    final sources = [
-      for (final src in bundled)
-        if (!options.disabled.contains(src.manifest.name)) src,
-      ...options.extensionDirs.map(ExtensionSource.fromDir),
-    ];
-    final manifests = <LuaExtension, Manifest>{};
+    final loaded = await _Loaded.load(options);
+    final registry = loaded.registry;
+    final Core core;
     try {
-      for (final src in sources) {
-        final ext = await LuaExtension.load(src.manifest.name, src.source, (e, op, args) {
-          if (op == 'register') return Future.sync(() => registry.register(e, args));
-          final manifest = manifests[e] ?? src.manifest;
-          if (!_granted(manifest, op)) return _denied(e, op);
-          return host(e, op, _confined(manifest, op, args, options.cwd));
-        });
-        manifests[ext] = src.manifest;
-        registry.track(ext);
-      }
       final resume = options.resume;
       // Without --provider, a session continues on its own last model, and a
       // new session on the last model of the newest session (as pi does).
@@ -208,13 +176,11 @@ class Core {
         final from = options.provider == null ? ' (from the last session; use --provider <name>)' : '';
         throw StateError('unknown provider "$name"$from; known: $known');
       }
-      core = Core._(options, log, registry, provider, procs, streams);
+      core = loaded.core = Core._(options, log, loaded, provider);
       core._model = options.model;
       core._restoreModel(last, log.warnings, keepModel: true);
     } catch (_) {
-      await procs.kill();
-      await streams.closeAll();
-      registry.close();
+      await loaded.close();
       rethrow;
     }
     await core._startSession(resumed: options.resume != null);
@@ -259,18 +225,52 @@ class Core {
     _resumed = resumed;
     log.append(EntryType.sessionStart, {'cwd': options.cwd, 'provider': provider.name, if (resumed) 'resumed': true});
     if (!resumed && _model != null) log.append(EntryType.model, _modelData);
-    await _fire('session_start', {
-      'session_id': log.sessionId,
-      'cwd': options.cwd,
-      'interactive': options.interactive,
-      'data_dir': Directory(options.dataDir).absolute.path,
-      'resumed': resumed,
-      'provider': provider.name,
-      'model': _model,
-      'level': _level,
-      // The derived history of a resumed session; empty for a new one.
-      'history': resumed ? deriveHistory(log.entries) : <Object?>[],
-    });
+    await _fireSessionStart(resumed: resumed);
+  }
+
+  Future<void> _fireSessionStart({required bool resumed}) => _fire('session_start', {
+    'session_id': log.sessionId,
+    'cwd': options.cwd,
+    'interactive': options.interactive,
+    'data_dir': Directory(options.dataDir).absolute.path,
+    'resumed': resumed,
+    'provider': provider.name,
+    'model': _model,
+    'level': _level,
+    // The derived history of a resumed session; empty for a new one.
+    'history': resumed ? deriveHistory(log.entries) : <Object?>[],
+  });
+
+  /// `/reload`: loads every extension and the `.env` file again; the session
+  /// goes on. The new set loads before the old one stops, so a broken
+  /// extension throws here and changes nothing. Returns a line for the client.
+  Future<String> _reload() async {
+    final _Loaded next;
+    try {
+      next = await _Loaded.load(options);
+    } catch (e) {
+      throw StateError('$e; the old extensions stay');
+    }
+    final nextProvider = next.registry.providers[provider.name];
+    if (nextProvider == null) {
+      await next.close();
+      throw StateError('provider "${provider.name}" is gone; the old extensions stay');
+    }
+    await Future.wait(List.of(_stops));
+    await _fireShutdown();
+    final old = _loaded;
+    _loaded = next..core = this;
+    _provider = nextProvider;
+    await old.close();
+    // What the old extensions showed goes; `session_start` shows the new.
+    _lists.clear();
+    for (final id in _status.keys.toList()) {
+      _setStatus(id, null);
+    }
+    _style.clear();
+    _out.add({'type': 'style', 'style': <String, Object?>{}});
+    await _fireSessionStart(resumed: true);
+    return 'Reloaded ${next.registry.count} extensions.';
   }
 
   /// `/new`: closes the current log and starts a new session in the same
@@ -446,14 +446,14 @@ class Core {
   Future<void> _close() async {
     await _queue;
     await Future.wait(List.of(_stops));
-    // `shutdown` handlers get a short time; a hung one must not keep den open.
-    await _fire('shutdown', {}).timeout(shutdownTimeout, onTimeout: () => const []);
-    await _procs.kill();
-    await _http.closeAll();
+    await _fireShutdown();
+    await _loaded.close();
     log.close();
-    registry.close();
     await _out.close();
   }
+
+  /// `shutdown` handlers get a short time; a hung one must not keep den open.
+  Future<void> _fireShutdown() => _fire('shutdown', {}).timeout(shutdownTimeout, onTimeout: () => const []);
 
   Future<void> _turn(String prompt) async {
     _cancelled = false;
@@ -525,6 +525,8 @@ class Core {
         await _resume(args.trim());
       } else if (name == 'name') {
         _name(args.trim());
+      } else if (name == 'reload') {
+        text = await _reload();
       } else {
         final handler = registry.commands[name];
         if (handler == null) {
@@ -706,6 +708,20 @@ class Core {
     _out.add({'type': 'error', 'message': message});
   }
 
+  /// Sets the status item [id], or removes it when [text] is null.
+  void _setStatus(String id, String? text, {String position = 'left', String? color}) {
+    if (text == null) {
+      _status.remove(id);
+      _statusPositions.remove(id);
+      _statusColors.remove(id);
+    } else {
+      _status[id] = text;
+      _statusPositions[id] = position;
+      color == null ? _statusColors.remove(id) : _statusColors[id] = color;
+    }
+    _out.add({'type': 'status', 'id': id, 'text': text, if (text != null) 'position': position, 'color': ?color});
+  }
+
   Future<Object?> _serveHost(LuaExtension ext, String op, Map<String, Object?> args, Registry registry) async {
     switch (op) {
       case 'emit':
@@ -747,16 +763,7 @@ class Core {
         if (color != null && (color is! String || !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(color))) {
           throw HostError('den.ui.status: color must be a #rrggbb color');
         }
-        if (text == null) {
-          _status.remove(id);
-          _statusPositions.remove(id);
-          _statusColors.remove(id);
-        } else {
-          _status[id] = text;
-          _statusPositions[id] = position;
-          color == null ? _statusColors.remove(id) : _statusColors[id] = '$color';
-        }
-        _out.add({'type': 'status', 'id': id, 'text': text, if (text != null) 'position': position, 'color': ?color});
+        _setStatus(id, text, position: position, color: color as String?);
         return null;
       case 'ui.style':
         _style.addAll(_checkStyle(args['style']));
@@ -765,6 +772,77 @@ class Core {
       default:
         throw HostError('unknown host function $op');
     }
+  }
+}
+
+/// One loaded set of extensions, with the processes and the HTTP streams they
+/// started. `/reload` replaces the whole set.
+class _Loaded {
+  final registry = Registry();
+  final http = HttpStreams();
+  final Processes procs;
+
+  /// The core the extensions talk to. Null while they load.
+  Core? core;
+
+  _Loaded._(this.procs);
+
+  /// Loads the bundled extensions, then those of [CoreOptions.extensionDirs].
+  /// An extra extension replaces a bundled one of the same name.
+  static Future<_Loaded> load(CoreOptions options) async {
+    final dotenv = readDotEnv(options.dataDir, options.env);
+    final loaded = _Loaded._(Processes(dotenv));
+    final bundled = ExtensionSource.bundled();
+    final unknown = options.disabled.difference({for (final src in bundled) src.manifest.name});
+    if (unknown.isNotEmpty) throw StateError('cannot disable "${unknown.join('", "')}": no such bundled extension');
+    final extra = options.extensionDirs.map(ExtensionSource.fromDir).toList();
+    final skipped = {...options.disabled, for (final src in extra) src.manifest.name};
+    final sources = [
+      for (final src in bundled)
+        if (!skipped.contains(src.manifest.name)) src,
+      ...extra,
+    ];
+    try {
+      for (final src in sources) {
+        final ext = await LuaExtension.load(src.manifest.name, src.source, (e, op, args) {
+          if (op == 'register') return Future.sync(() => loaded.registry.register(e, args));
+          if (!_granted(src.manifest, op)) return _denied(e, op);
+          return loaded._serve(options, dotenv, e, op, _confined(src.manifest, op, args, options.cwd));
+        });
+        loaded.registry.track(ext);
+      }
+    } catch (_) {
+      await loaded.close();
+      rethrow;
+    }
+    return loaded;
+  }
+
+  /// Serves a host function. Those that need the [core] fail while the extensions load.
+  Future<Object?> _serve(
+    CoreOptions options,
+    Map<String, String> dotenv,
+    LuaExtension ext,
+    String op,
+    Map<String, Object?> args,
+  ) async => switch (op) {
+    'platform' => Platform.operatingSystem,
+    'cwd' => Directory(options.cwd).absolute.path,
+    'now' => DateTime.now().millisecondsSinceEpoch,
+    'date' => DateTime.now().toIso8601String().substring(0, 10),
+    _ when op.startsWith('proc.') => procs.serve(ext, op, args, options.cwd),
+    _ when op.startsWith('http.') => http.serve(ext, op, args),
+    'env' when args['name'] == null => {...dotenv, ...options.env},
+    'env' => options.env[args['name']] ?? dotenv[args['name']],
+    'fs.read' || 'fs.write' || 'http' => _serveOptions(options, op, args),
+    _ => (core ?? (throw HostError('$op does not work while an extension loads')))._serveHost(ext, op, args, registry),
+  };
+
+  /// Kills the processes, closes the streams and closes the Lua states.
+  Future<void> close() async {
+    await procs.kill();
+    await http.closeAll();
+    registry.close();
   }
 }
 

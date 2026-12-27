@@ -1232,13 +1232,13 @@ void main() {
         expect(lines[rule + 1], matches(RegExp(r'^ → claude-code-models +List the models')));
         expect(tester.terminalState, containsText('Switch the model'), reason: '/model runs in the TUI');
 
-        await tester.enterText('re');
+        await tester.enterText('res');
         expect(tester.terminalState, containsText('→ resume'));
         expect(tester.terminalState, isNot(containsText('Switch the model')));
 
         await key(tester, LogicalKey.escape);
         expect(tester.terminalState, isNot(containsText('→')));
-        expect(inputLine(tester), '/re');
+        expect(inputLine(tester), '/res');
       });
     });
 
