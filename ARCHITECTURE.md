@@ -33,6 +33,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
    http-providers  providers: the endpoints of ~/.den/providers.json
    hindsight    memory: autoInject, retain on stop, hindsight_* tools
    redact       tool_output, tool_result: masks secrets in tool output
+   herdr        reports idle/working, the resume command and release to a herdr pane
    den-look     look: den.ui.style and the `● READY > model · level` status in the rule
 ```
 
@@ -79,7 +80,7 @@ Extra extensions load after the bundled ones from each `--extension <dir>`. `--d
    3. fires `tool_result`. A table answer replaces the result; later handlers see the new one.
    4. appends a `tool_result` entry and sends it to the client.
 9. If the reply had tool calls, the loop goes back to step 4.
-10. The core sends `turn_end`. Then it fires `stop` in the background, so slow work (memory retain) does not hold the next prompt.
+10. The core sends `turn_end`. Then it fires `stop` in the background, so slow work (memory retain) does not hold the next prompt. A failed turn fires `stop` too, with `error`.
 11. Compaction ([`_compact`](lib/src/core/core.dart)): the provider summarizes everything before the last user prompt (`purpose: compact`, no tools). The `compact` hook can replace the summary. The core appends one `compact` entry `{from, to, summary}`. `/compact` runs the same code.
 
 A `cancel` message kills the processes and closes the HTTP streams that the running turn started. Handler errors become `error` messages; the other handlers still run.
@@ -108,7 +109,7 @@ Each extension declares capabilities in `extension.json`. The gate in [core.dart
 | `http.serve` | `den.http.serve` and its request methods |
 | none | `den.tool`, `den.provider`, `den.on`, `den.command`, `den.ui.status`, `den.ui.style`, `den.platform`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, tool output, provider `emit` |
 
-Bundled grants: `bash` proc; `read`, `edit`, `write` fs; `context` fs:cwd; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env; `den-look` none.
+Bundled grants: `bash` proc; `read`, `edit`, `write` fs; `context` fs:cwd; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env; `herdr` env, proc; `den-look` none.
 
 ## Event log and sessions
 
@@ -179,6 +180,15 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 - Tools: `hindsight_search_pages`, `hindsight_list_pages`, `hindsight_read_page`, `hindsight_reflect`, and the write tools `hindsight_capture_initiative` and `hindsight_ingest_document`.
 - A new initiative page refreshes on `pageTriggerCron` (default `H * * * *`). The API rejects Jenkins' `H`, so each `H` or `H(lo-hi)` field becomes a number hashed from the bank and page name, as the coding-agent client does (with FNV-1a, not its SHA-256).
 - A failure shows in the status item `hindsight`. Memory never blocks a turn.
+
+## The herdr extension
+
+[extensions/herdr/init.lua](extensions/herdr/init.lua) reports den to [herdr](https://herdr.dev) through `"$HERDR_BIN_PATH" pane report-agent` and `release-agent`, as herdr's "add herdr support" guide describes. It runs only with `HERDR_ENV=1`, `HERDR_PANE_ID` and `HERDR_BIN_PATH` set, and only in the TUI (`session_start` has `interactive`; `den -p` reports nothing).
+
+- `session_start`: `idle` with `--agent-session-id <id> -- den -r <id>`, so herdr reopens the session after a restart. `/new` and `/resume` report the new session.
+- `before_turn`: `working`; `stop`: `idle`, after a failed turn too.
+- `shutdown`: `release-agent`, waited for. The core gives `shutdown` handlers 3 s (`shutdownTimeout`).
+- `--seq` is a millisecond timestamp, bumped when two reports share one. Reports run in the background; failures are ignored.
 
 ## The look
 
