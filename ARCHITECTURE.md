@@ -37,7 +37,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
    den-look     look: den.ui.style and the `● READY > model · level` status in the rule
 ```
 
-Extra extensions load after the bundled ones from each `--extension <dir>`. `--disable <name>` (repeatable; `CoreOptions.disabled`) keeps a bundled extension from loading; an unknown name stops the start.
+Extra extensions load after the bundled ones from each `--extension <dir>`; one with the name of a bundled extension replaces it. `--disable <name>` (repeatable; `CoreOptions.disabled`) keeps a bundled extension from loading; an unknown name stops the start.
 
 ## Files
 
@@ -123,6 +123,7 @@ Bundled grants: `bash` proc; `read`, `edit`, `write` fs; `context` fs:cwd; `echo
 - `/name <text>` is a core command. It appends a `name` entry `{name}` and sends a `name` client message. The latest entry wins; the derived history ignores it.
 - The core appends and flushes each entry. It never rewrites the file.
 - `/new` closes the log and starts a new session in the same working directory: a new file, a `session_start` entry, the `session_start` hooks, then a new `session` message to the client.
+- `/reload` is a core command: it loads every extension and `<data dir>/.env` again, and the session goes on (same log, model and level). The core loads the new set (`_Loaded` in [core.dart](lib/src/core/core.dart)) before it stops the old one. A set that fails to load, or that lacks the current provider, is an `error`, and the old set stays. Then the core waits for `stop` work, fires `shutdown` on the old set, kills its processes, closes its servers and Lua states, removes its status items and style, and fires `session_start` (`resumed: true`, with the history) on the new one. The extensions lose what they kept in memory, so `claude-code` replays the history on a fresh worker, without signed thinking. Bundled extensions come from the binary: to work on one, start den with `--extension extensions/<name>`.
 - `/resume <id>` is a core command: it closes the log, opens session `<id>`, continues on its last `model` entry, appends `session_start` (`resumed: true`) and fires the `session_start` hooks. Its `session` message (`Core.info`) also holds `transcript`: the entries of the log, which the TUI replays. A start with `--continue` or `--resume` gives the same. An unknown id is an `error`; the session stays.
 - The `sessions` client message asks for the sessions of the working directory. The core answers `sessions` `{sessions: [{id, label, ts}]}`, newest first, without the current session. The label is the session name, else the first prompt; a session with neither is left out. The TUI `/resume` shows them in a [Picker](lib/src/tui/picker.dart). The TUI `/model` sends `models` and shows `provider/model` items in a Picker; a selection sends `model`.
 - The `commands` client message asks for the commands. The core answers `commands` `{commands: [{name, description}]}`: the core commands and the `den.command` ones, sorted by name, without the `/`; a command with no description has no such field. The TUI sends it when the input becomes a `/command` name with no space and shows the matches in a popup under the input.

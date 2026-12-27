@@ -3,7 +3,7 @@
 - **Core**: the den process that runs the agent loop, the event log, the meter, compaction and the extension host. It has no provider and no tools.
 - **Room**: the environment the core gives the agent. Extensions furnish it.
 - **Extension**: any unit that adds tools, providers, hooks, commands or UI points. Bundled tools are extensions too.
-- **Bundled extension**: an extension in `extensions/` that the binary embeds through `lib/src/bundled.g.dart`. It loads before any `--extension` directory.
+- **Bundled extension**: an extension in `extensions/` that the binary embeds through `lib/src/bundled.g.dart`. It loads before any `--extension` directory; a directory extension of the same name replaces it.
 - **Provider**: an extension handler, registered with `den.provider`, that sends the derived history to a model and emits text, tool calls and usage.
 - **Prelude**: the Lua file `lib/src/lua/prelude.lua` that runs first in each extension state. It defines the `den` API and `den.json`.
 - **Hook**: a handler that an extension registers with `den.on` for a core event, such as `before_turn` or `stop`.

@@ -87,6 +87,7 @@ const coreCommands = {
   'compact': 'Compact the session context now',
   'name': '<text> — Name the session',
   'new': 'Start a new session',
+  'reload': 'Load the extensions and the .env file again',
   'resume': 'Continue another session of this directory',
 };
 
@@ -137,6 +138,9 @@ class Registry {
         throw HostError('unknown registration ${args['kind']}');
     }
   }
+
+  /// How many extensions are loaded.
+  int get count => _loaded.length;
 
   void track(LuaExtension ext) => _loaded.add(ext);
 
