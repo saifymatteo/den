@@ -164,4 +164,91 @@ void main() {
 
     expect(calls.existsSync(), isFalse);
   });
+
+  group('herdr-gui', () {
+    /// A fake herdr-core whose terminal has [labels]. Returns the file of its calls.
+    File gui(Harness h, {Map<String, String> labels = const {'herdr.space': 's', 'herdr.tab': 't'}}) {
+      final exe = '${h.root.path}/herdr-core';
+      File(_fakeExe).copySync(exe);
+      File('$exe.reply').writeAsStringSync(jsonEncode({'keep': true, 'labels': labels}));
+      h.vars.addAll({
+        'HC_TERMINAL_ID': 't1',
+        'HC_TERMINAL_SOCKET': '/x.sock',
+        'HC_SCOPE': 'scope-1',
+        'DEN_HERDR_CORE_BIN': exe,
+      });
+      return File('$exe.calls.jsonl');
+    }
+
+    List<String> written(File calls) => [
+      if (calls.existsSync())
+        for (final line in calls.readAsLinesSync())
+          if ((jsonDecode(line) as Map)['args'] case ['label', 't1', final String label, '--json'])
+            label.substring('settings.pi-resume='.length),
+    ];
+
+    test('records the session; /new replaces it and a quit removes it', () async {
+      final h = Harness.create();
+      final calls = gui(h);
+      final core = await h.core(interactive: true);
+      final first = core.info;
+      final started = core.messages.firstWhere((m) => m['type'] == 'session');
+      core.send({'type': 'command', 'name': 'new', 'args': ''});
+      final second = await started;
+
+      final records = written(calls);
+      expect(jsonDecode(records.first), {
+        'version': 1,
+        'agent': 'den',
+        'scope': 'scope-1',
+        'session': first['id'],
+        'file': File(first['log'] as String).absolute.path,
+        'cwd': first['cwd'],
+        'owner': 'den',
+      });
+      expect((jsonDecode(records.last) as Map)['session'], second['id']);
+
+      gui(h, labels: {'settings.pi-resume': records.last});
+      await core.close();
+      expect(written(calls), [...records, '']);
+    });
+
+    test('a signal and /reload keep the record', () async {
+      final h = Harness.create();
+      final calls = gui(h);
+      final core = await h.core(interactive: true);
+      gui(h, labels: {'herdr.space': 's', 'herdr.tab': 't', 'settings.pi-resume': written(calls).single});
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      core.send({'type': 'command', 'name': 'reload', 'args': ''});
+      await done;
+      await core.close(reason: 'signal');
+
+      expect(written(calls), isNot(contains('')));
+    });
+
+    test('a quit leaves the record of another program', () async {
+      final h = Harness.create();
+      final calls = gui(h);
+      final core = await h.core(interactive: true);
+      gui(h, labels: {'settings.pi-resume': '{"agent":"claude"}'});
+      await core.close();
+
+      expect(written(calls), hasLength(1));
+    });
+
+    test('no record outside a GUI tab, in tmux, in pi or without the TUI', () async {
+      for (final (vars, labels, interactive) in [
+        (const <String, String>{}, const <String, String>{}, true),
+        (const {'TMUX': 'x'}, null, true),
+        (const {'PI_SESSION_ID': 'x'}, null, true),
+        (const <String, String>{}, null, false),
+      ]) {
+        final h = Harness.create();
+        final calls = labels == null ? gui(h) : gui(h, labels: labels);
+        h.vars.addAll(vars);
+        await (await h.core(interactive: interactive)).close();
+        expect(written(calls), isEmpty, reason: '$vars $labels $interactive');
+      }
+    });
+  }, skip: Platform.isWindows ? 'the label is for the Linux and macOS shell profile' : false);
 }

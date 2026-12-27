@@ -27,6 +27,8 @@
 - **Look**: how the TUI draws the session. The default look is plain; extensions change it through look APIs such as `den.ui.status` and `den.ui.style`.
 - **Style**: the look sections an extension sets with `den.ui.style`: `prompt` bands, `code` frames, the status `bar` and `reply` stamps. The core forwards them to the client.
 - **herdr**: a terminal workspace manager for coding agents. The bundled `herdr` extension reports den's state to the pane den runs in.
+- **Herdr GUI**: a desktop app for terminals and agents (`herdr-app` with `herdr-core`), separate from herdr. It reads the program status of den.
+- **Program status**: the title, state and resume command the TUI sends to the terminal as escape sequences (OSC 2, 7501 and 7577).
 - **redact**: the bundled extension that masks secrets in tool output with `[redacted:<variable or format>]`. It holds streamed output until a line ends, so a secret split across two reads never shows.
 - **den-look**: the bundled extension that rebuilds Matteo's pi look with the look APIs. It loads by default; `--disable den-look` gives the plain look.
 - **Disabled extension**: a bundled extension that `--disable <name>` keeps from loading.

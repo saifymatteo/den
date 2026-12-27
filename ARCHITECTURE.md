@@ -34,6 +34,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
    hindsight    memory: autoInject, retain on stop, hindsight_* tools
    redact       tool_output, tool_result: masks secrets in tool output
    herdr        reports idle/working, the resume command and release to a herdr pane
+   herdr-gui    keeps the session in a Herdr GUI terminal label, for the shell profile to reopen
    den-look     look: den.ui.style and the `● READY > model · level` status in the rule
 ```
 
@@ -50,6 +51,7 @@ Extra extensions load after the bundled ones from each `--extension <dir>`; one 
 | [lib/src/tui/prompt_history.dart](lib/src/tui/prompt_history.dart) | Prompt history of the TUI: `<data-dir>/prompts/<key>.jsonl` per working directory, one JSON string per line. The key is a 64-bit FNV-1a hash of the absolute path (on Windows with `/` and in lower case). Not part of the event log. |
 | [lib/src/tui/markdown.dart](lib/src/tui/markdown.dart) | Markdown replies as pi renders them, on the `markdown` package; colors from pi's dark theme. |
 | [lib/src/tui/backend.dart](lib/src/tui/backend.dart) | Nocterm stdio backend for the TUI: turns off `icrnl` so Ctrl+J differs from Enter, gives each Enter outside a bracketed paste a read of its own (Nocterm reads one read as one paste), translates Ctrl+End and old-style Alt+Backspace (Nocterm reads neither), and restores the saved tty settings on exit. |
+| [lib/src/tui/program_status.dart](lib/src/tui/program_status.dart) | Window title, state (OSC 7501) and resume command (OSC 7577) for the terminal. See "Program status". |
 | [lib/src/core/core.dart](lib/src/core/core.dart) | Agent loop, client protocol, host functions, capability gate. |
 | [lib/src/core/extensions.dart](lib/src/core/extensions.dart) | Manifests, extension sources, registry, event names. |
 | [lib/src/core/event_log.dart](lib/src/core/event_log.dart) | Append-only JSONL event log. |
@@ -109,7 +111,7 @@ Each extension declares capabilities in `extension.json`. The gate in [core.dart
 | `http.serve` | `den.http.serve` and its request methods |
 | none | `den.tool`, `den.provider`, `den.on`, `den.command`, `den.ui.status`, `den.ui.style`, `den.platform`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, tool output, provider `emit` |
 
-Bundled grants: `bash` proc; `read`, `edit`, `write` fs; `context` fs:cwd; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env; `herdr` env, proc; `den-look` none.
+Bundled grants: `bash` proc; `read`, `edit`, `write` fs; `context` fs:cwd; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env; `herdr` and `herdr-gui` env, proc; `den-look` none.
 
 ## Event log and sessions
 
@@ -191,6 +193,17 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 - `shutdown`: `release-agent`, waited for. The core gives `shutdown` handlers 3 s (`shutdownTimeout`).
 - `--seq` is a millisecond timestamp, bumped when two reports share one. Reports run in the background; failures are ignored.
 
+## Program status
+
+[program_status.dart](lib/src/tui/program_status.dart) tells the terminal what den does. It uses open escape sequences, so any terminal app can read them; the Herdr GUI (`herdr-app` with `herdr-core`, a different program from the herdr above) does. Only the TUI sends them. It is part of the TUI and not an extension, because the TUI owns the terminal.
+
+- Title (OSC 2): `den - <session name> - <folder>`.
+- State ([OSC 7501](https://www.superlogical.com/rex/docs/build/program-status)), `app=den`: `idle` at the start and after a cancel, `working` during a turn or `/compact`, `done` after a turn, `error` after a failed one. The message is the session name or the first line of the error, never a prompt or a reply. den sends it without asking for support: a terminal must ignore an unknown sequence.
+- Resume command ([OSC 7577](https://control-codes.page/proposals/osc-7577/)): `den [--data-dir <dir>] [-e <dir>] [--disable <name>] -r <id>`, signed with `OSC7577_TOKEN`; without that variable den sends none. `/new` and `/resume` replace it.
+- A quit clears all three. SIGTERM and SIGHUP do not, so the terminal can reopen the session after a reboot.
+- A shell profile that replaces the shell (Lig) loses the resume command. So [extensions/herdr-gui/init.lua](extensions/herdr-gui/init.lua) also writes `{version, agent: "den", scope, session, file, cwd, owner}` to the label `settings.pi-resume` of the terminal, with `herdr-core label` (`DEN_HERDR_CORE_BIN` replaces the binary). Matteo's shell profile reads it, as it does for pi and Claude Code. It runs only in the TUI, in a kept terminal in a GUI tab, on Linux and macOS, and not in tmux or under pi. The `shutdown` event has a `reason`: only `quit` removes the record; `signal` and `reload` keep it.
+- `den.proc` removes `OSC7577_TOKEN` from the environment of every child process.
+
 ## The look
 
 The TUI draws a plain look; extensions change it with look APIs (ADR 0004). The core only checks and forwards the data; the TUI renders it.
@@ -224,6 +237,7 @@ A change must keep all of these true.
 - Clients know the core only through the client protocol.
 - `den.http.serve` binds only to 127.0.0.1 and uses a random path prefix.
 - Tokens and auth headers never reach the event log, a status item, an error or a file.
+- No child process gets `OSC7577_TOKEN`; with it, a command could register what the terminal runs after a restart.
 - A cancel kills every process the turn started, with its children.
 - `lib/src/bundled.g.dart` matches `prelude.lua` and `extensions/`.
 - Linux, macOS and Windows all work.

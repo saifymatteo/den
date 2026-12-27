@@ -5,7 +5,9 @@ import 'package:nocterm/nocterm.dart' show runApp, shutdownApp;
 
 import 'core/core.dart';
 import 'core/event_log.dart';
+import 'core/proc.dart' show resumeTokenVariable;
 import 'tui/backend.dart';
+import 'tui/program_status.dart';
 import 'tui/prompt_history.dart';
 import 'tui/tui.dart';
 
@@ -84,25 +86,89 @@ Future<int> runCli(List<String> args, {Map<String, String>? env, StringSink? out
     err.writeln('den: $e');
     return 1;
   }
-  if (prompt == null) return _tui(core, PromptHistory.open(dataDir, cwd), _home(env ?? Platform.environment));
+  if (prompt == null) {
+    final vars = env ?? Platform.environment;
+    return _tui(
+      core,
+      PromptHistory.open(dataDir, cwd),
+      _home(vars),
+      resumeToken: vars[resumeTokenVariable],
+      resumeCommand: (id) => resumeCommand(
+        id,
+        dataDir: dataDir == _defaultDataDir(vars) ? null : dataDir,
+        extensions: opts.multiOption('extension'),
+        disabled: opts.multiOption('disable'),
+      ),
+    );
+  }
   return _headless(core, prompt, out, err, showMeter: opts.flag('meter'));
 }
 
+/// The command that reopens session [id] in its working directory. The
+/// terminal runs it without den's environment, so it names a [dataDir] other
+/// than the default. It repeats the extension flags: a resumed session must
+/// not run with other extensions than it had. The model is in the event log.
+List<String> resumeCommand(
+  String id, {
+  String? dataDir,
+  List<String> extensions = const [],
+  List<String> disabled = const [],
+}) => [
+  'den',
+  if (dataDir != null) ...['--data-dir', Directory(dataDir).absolute.path],
+  for (final dir in extensions) ...['-e', Directory(dir).absolute.path],
+  for (final name in disabled) ...['--disable', name],
+  '-r',
+  id,
+];
+
 /// Terminal client: runs [DenTui] until the user quits, then closes [core].
-/// [home] shows as `~` in the header.
-Future<int> _tui(Core core, PromptHistory history, String? home) async {
+/// [home] shows as `~` in the header. [resumeToken] and [resumeCommand] go
+/// to [ProgramStatus].
+Future<int> _tui(
+  Core core,
+  PromptHistory history,
+  String? home, {
+  required String? resumeToken,
+  required List<String> Function(String id) resumeCommand,
+}) async {
+  final backend = DenBackend();
+  final status = ProgramStatus(
+    write: backend.writeRaw,
+    info: core.info,
+    resumeCommand: resumeCommand,
+    pid: pid,
+    token: resumeToken,
+  );
+  final reports = core.messages.listen(status.received);
+  void send(Map<String, Object?> message) {
+    status.sent(message);
+    core.send(message);
+  }
+
   Future<void>? closing;
-  Future<void> close() => closing ??= core.close();
+  Future<void> close({String reason = 'quit'}) => closing ??= core.close(reason: reason);
   // shutdownApp exits the process, so the core closes before it.
-  void quit() => close().whenComplete(shutdownApp);
+  void quit({String reason = 'quit'}) => close(reason: reason).whenComplete(shutdownApp);
   // SIGTERM exits at once; Windows has no SIGTERM watch.
-  final term = Platform.isWindows ? null : ProcessSignal.sigterm.watch().listen((_) => quit());
+  final term = Platform.isWindows ? null : ProcessSignal.sigterm.watch().listen((_) => quit(reason: 'signal'));
   await runApp(
-    DenTui(messages: core.messages, send: core.send, info: core.info, onQuit: quit, history: history, home: home),
+    DenTui(
+      messages: core.messages,
+      send: send,
+      info: core.info,
+      onQuit: () {
+        status.quit();
+        quit();
+      },
+      history: history,
+      home: home,
+    ),
     enableHotReload: false,
-    backend: DenBackend(),
+    backend: backend,
   );
   await term?.cancel();
+  await reports.cancel();
   await close();
   return 0;
 }

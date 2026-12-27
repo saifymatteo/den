@@ -65,4 +65,28 @@ not a variable
 
     expect((await done)['text'], 'abc|from shell|abc');
   });
+
+  test('a child process never gets the resume token of the terminal (OSC 7577)', () async {
+    final h = Harness.create();
+    write(h, 'OSC7577_TOKEN=hidden\nDEN_TEST_SET=shown\n');
+    final ext = h.extension(
+      'env',
+      """
+      den.command("show", function()
+        local windows = den.platform() == "windows"
+        local proc = den.proc.spawn({ cmd = windows and "cmd.exe" or "sh", args = { windows and "/c" or "-c", windows and "set" or "env" } })
+        return (proc:collect())
+      end)
+    """,
+      capabilities: ['proc'],
+    );
+    final core = await h.core(extensions: [ext]);
+    final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+
+    core.send({'type': 'command', 'name': 'show', 'args': ''});
+
+    final text = (await done)['text'];
+    expect(text, contains('DEN_TEST_SET=shown'));
+    expect(text, isNot(contains('OSC7577_TOKEN')));
+  });
 }
