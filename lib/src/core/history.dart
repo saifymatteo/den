@@ -6,7 +6,7 @@ import 'event_log.dart';
 /// - `user`: `{type: text, text}`
 /// - `assistant`: `{type: text, text}`, `{type: tool_call, id, name, input}`
 /// - `tool`: `{type: tool_result, id, content, is_error, images}`; `images` only when
-///   there are any: `[{id, media_type}]`
+///   there are any: `[{id, media_type, bytes}]`
 typedef Message = Map<String, Object?>;
 
 /// Starts the user message that holds a compaction summary.
@@ -71,7 +71,39 @@ List<Message> messagesOf(List<Entry> path) {
     }
   }
   _closeInterruptedCalls(messages);
+  _dropOldImages(messages);
   return messages;
+}
+
+/// A request holds at most 32 MB and 100 images at the strictest API; base64 adds a third.
+const _maxImageBytes = 20 * 1024 * 1024;
+const _maxImages = 80;
+
+/// Leaves out old images that would make the request too large. All images
+/// so far go at once, so the history before a new image rarely changes and the
+/// prompt cache holds. The event log and the files keep them.
+void _dropOldImages(List<Message> messages) {
+  final kept = <Map<Object?, Object?>>[];
+  var (bytes, count) = (0, 0);
+  for (final message in messages.where((m) => m['role'] == 'tool')) {
+    for (final result in (message['content'] as List).cast<Map<Object?, Object?>>()) {
+      final images = result['images'];
+      if (images is! List) continue;
+      final size = images.fold(0, (sum, image) => sum + ((image as Map)['bytes'] as int? ?? 0));
+      if (bytes + size > _maxImageBytes || count + images.length > _maxImages) {
+        for (final old in kept) {
+          old
+            ..remove('images')
+            ..['content'] = '${old['content']}\n[this image is no longer in the context; read it again if needed]';
+        }
+        kept.clear();
+        (bytes, count) = (0, 0);
+      }
+      kept.add(result);
+      bytes += size;
+      count += images.length;
+    }
+  }
 }
 
 /// Gives an error result to each tool call that has none, because den stopped

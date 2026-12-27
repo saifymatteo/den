@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:den/den.dart';
 import 'package:image/image.dart' as img;
 import 'package:test/test.dart';
 
@@ -206,5 +207,55 @@ void main() {
     expect(code, 0, reason: err);
     final messages = (up.chats.single.body as Map)['messages'] as List;
     expect((messages.last as Map)['content'], 'What is "den-image:$id" for?');
+  });
+
+  test('a cut JPEG is written anew, so an API gets a whole file', () async {
+    final h = Harness.create();
+    final noise = img.Image(width: 200, height: 200);
+    for (final pixel in noise) {
+      pixel.setRgb(pixel.x * 7 % 256, pixel.y * 13 % 256, pixel.x * pixel.y % 256);
+    }
+    final whole = img.encodeJpg(noise);
+    File('${h.workDir}/shot.png').writeAsBytesSync(whole.sublist(0, whole.length ~/ 2));
+
+    final result = await _read(h);
+
+    final id = ((result['images'] as List).single as Map)['id'];
+    final stored = File('${h.dataDir}/images/$id').readAsBytesSync();
+    expect(id, endsWith('.png'));
+    expect(img.decodePng(stored)!.width, 200);
+  });
+
+  test('images that would make the request too large leave the history, oldest first', () {
+    const megabyte = 1024 * 1024;
+    Entry entry(int n, String type, Map<String, Object?> data) => {
+      'id': 'e$n',
+      'parent': n == 0 ? null : 'e${n - 1}',
+      'type': type,
+      'data': data,
+    };
+    final entries = [
+      entry(0, 'user', {'text': 'go'}),
+      for (var i = 0; i < 4; i++) ...[
+        entry(3 * i + 1, 'assistant', {'text': 'look'}),
+        entry(3 * i + 2, 'tool_call', {'id': 'c$i', 'name': 'read', 'input': <String, Object?>{}}),
+        entry(3 * i + 3, 'tool_result', {
+          'id': 'c$i',
+          'content': 'image $i',
+          'images': [
+            {'id': 'x', 'media_type': 'image/png', 'bytes': 9 * megabyte},
+          ],
+        }),
+      ],
+    ];
+
+    final results = [
+      for (final m in deriveHistory(entries))
+        if (m['role'] == 'tool') (m['content'] as List).single as Map,
+    ];
+
+    expect([for (final r in results) r.containsKey('images')], [false, false, true, true]);
+    expect(results.first['content'], contains('no longer in the context'));
+    expect((entries[3]['data'] as Map).containsKey('images'), isTrue);
   });
 }

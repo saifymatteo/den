@@ -22,7 +22,7 @@ final _id = RegExp(r'^[0-9a-f]{64}\.(png|jpg|gif|webp)$');
 final _marker = RegExp(r'(?<="|;base64,)den-image:([0-9a-f]{64}\.(?:png|jpg|gif|webp))(?=")');
 
 /// Images of sessions: copies in `<dataDir>/images/`, named by their content.
-/// The event log and Lua hold references `{id, media_type}` only.
+/// The event log and Lua hold references `{id, media_type, bytes}` only.
 class ImageStore {
   final String _dir;
   ImageStore(String dataDir) : _dir = '$dataDir${Platform.pathSeparator}images';
@@ -48,7 +48,7 @@ class ImageStore {
       await part.writeAsBytes(bytes, flush: true);
       await part.rename(copy.path);
     }
-    return {'id': id, 'media_type': _mediaType(kind), 'width': width, 'height': height};
+    return {'id': id, 'media_type': _mediaType(kind), 'bytes': bytes.length, 'width': width, 'height': height};
   }
 
   /// [body], a JSON text, with each `den-image:<id>` replaced by the base64 bytes of that image.
@@ -73,7 +73,11 @@ List<Map<String, Object?>> imageReferences(Object? value) => [
   if (value is List)
     for (final image in value)
       if (image is Map && image['id'] is String && _id.hasMatch(image['id'] as String))
-        {'id': image['id'], 'media_type': _mediaType((image['id'] as String).split('.').last)},
+        {
+          'id': image['id'],
+          'media_type': _mediaType((image['id'] as String).split('.').last),
+          if (image['bytes'] case final int bytes) 'bytes': bytes,
+        },
 ];
 
 String _mediaType(String kind) => 'image/${kind == 'jpg' ? 'jpeg' : kind}';
@@ -108,8 +112,11 @@ String? _kind(Uint8List head) {
     return null; // The decoders throw many types on a broken file.
   }
   if (image == null) return null;
-  if (image.width <= _maxSide && image.height <= _maxSide && source.length <= _maxBytes) {
-    return (source, _kind(source)!, image.width, image.height);
+  final kind = _kind(source)!;
+  // The decoder fills in the missing part of a cut JPEG; an API may refuse it. So it is written anew.
+  final cut = kind == 'jpg' && !(source[source.length - 2] == 0xff && source.last == 0xd9);
+  if (image.width <= _maxSide && image.height <= _maxSide && source.length <= _maxBytes && !cut) {
+    return (source, kind, image.width, image.height);
   }
   final upright = img.bakeOrientation(image.frames.first);
   for (var side = _maxSide; ; side = side * 3 ~/ 4) {
