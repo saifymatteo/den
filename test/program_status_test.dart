@@ -1,0 +1,151 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:den/den.dart';
+import 'package:den/src/cli.dart' show resumeCommand;
+import 'package:den/src/tui/program_status.dart';
+import 'package:test/test.dart';
+
+import 'support/harness.dart';
+
+const _token = 'dummy-token-replace-me';
+
+/// Watches [core] the way the TUI does. Returns the status and the bodies of
+/// the sequences it writes.
+(ProgramStatus, List<String>) _watch(Core core, {String? token}) {
+  final sequences = <String>[];
+  final status = ProgramStatus(
+    write: (data) {
+      expect(data, allOf(startsWith('\x1b]'), endsWith('\x1b\\')));
+      sequences.add(data.substring(2, data.length - 2));
+    },
+    info: core.info,
+    resumeCommand: resumeCommand,
+    pid: 42,
+    token: token,
+  );
+  core.messages.listen(status.received);
+  return (status, sequences);
+}
+
+/// Sends [message] to [core] as the TUI does and waits for the message [end].
+Future<void> _send(Core core, ProgramStatus status, Map<String, Object?> message, String end) async {
+  final done = core.messages.firstWhere((m) => m['type'] == end);
+  status.sent(message);
+  core.send(message);
+  await done;
+  await pumpEventQueue();
+}
+
+Map<String, String> _pairs(String body) => {
+  for (final pair in body.substring(body.indexOf(';') + 1).split(':'))
+    pair.substring(0, pair.indexOf('=')): pair.substring(pair.indexOf('=') + 1),
+};
+
+String _decode(String text) => utf8.decode(base64.decode(text));
+
+/// `state` or `state: message` of each status report.
+List<String> _states(List<String> sequences) => [
+  for (final s in sequences)
+    if (s.startsWith('7501;'))
+      if (_pairs(s) case {'state': final state, 'msg': final msg}) '$state: ${_decode(msg)}' else _pairs(s)['state']!,
+];
+
+List<Map<String, String>> _resumes(List<String> sequences) => [
+  for (final s in sequences)
+    if (s.startsWith('7577;')) _pairs(s),
+];
+
+List<String> _argv(Map<String, String> report) => report['argv']!.split(',').map(_decode).toList();
+
+void main() {
+  test('reports idle, working during a turn, then done with the session name', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Hi.'},
+      ]);
+    final core = await h.core();
+    final (status, sequences) = _watch(core);
+
+    await _send(core, status, {'type': 'command', 'name': 'name', 'args': 'fix the footer'}, 'command_end');
+    await _send(core, status, {'type': 'prompt', 'text': 'secret prompt'}, 'turn_end');
+
+    expect(_states(sequences), ['idle', 'working: fix the footer', 'done: fix the footer']);
+    expect(sequences.where((s) => s.startsWith('7501;')), everyElement(contains(':app=den')));
+    expect(sequences.where((s) => s.startsWith('2;')), ['2;den - work', '2;den - fix the footer - work']);
+  });
+
+  test('a failed turn reports the first line of its error', () async {
+    final h = Harness.create()..script([]);
+    final core = await h.core();
+    final (status, sequences) = _watch(core);
+    final error = core.messages.firstWhere((m) => m['type'] == 'error');
+
+    await _send(core, status, {'type': 'prompt', 'text': 'hello'}, 'turn_end');
+
+    final message = '${(await error)['message']}'.split('\n').first;
+    expect(_states(sequences), ['idle', 'working', 'error: $message']);
+  });
+
+  test('a cancelled turn reports idle; a prompt that waits keeps den working', () async {
+    final core = await Harness.create().core();
+    final (status, sequences) = _watch(core);
+
+    status
+      ..sent({'type': 'prompt', 'text': 'one'})
+      ..sent({'type': 'prompt', 'text': 'two'})
+      ..received({'type': 'turn_end', 'text': 'ok'})
+      ..sent({'type': 'cancel'})
+      ..received({'type': 'error', 'message': 'cancelled'})
+      ..received({'type': 'turn_end', 'text': null});
+
+    expect(_states(sequences), ['idle', 'working', 'working', 'working', 'idle']);
+  });
+
+  test('signs the resume command; /new replaces it and quit clears it', () async {
+    final core = await Harness.create().core();
+    final before = core.info['id'];
+    final (status, sequences) = _watch(core, token: _token);
+
+    await _send(core, status, {'type': 'command', 'name': 'new', 'args': ''}, 'command_end');
+    status
+      ..quit()
+      ..received({'type': 'turn_end', 'text': 'late'});
+
+    final [first, second, last] = _resumes(sequences);
+    expect(_argv(first), ['den', '-r', before]);
+    expect(_decode(first['cwd']!), core.info['cwd']);
+    expect(first['pid'], '42');
+    expect(_argv(second), ['den', '-r', core.info['id']]);
+    expect(last['clear'], '1');
+    for (final s in sequences.where((s) => s.startsWith('7577;'))) {
+      final [body, mac] = s.substring('7577;'.length).split(':mac=');
+      expect(mac, '${sha256.convert(utf8.encode('$body:$_token'))}');
+      expect(s, isNot(contains(_token)));
+    }
+    expect(_states(sequences).last, 'clear', reason: 'nothing follows a quit');
+  });
+
+  test('without a token there is no resume report', () async {
+    final (_, sequences) = _watch(await Harness.create().core());
+    expect(_resumes(sequences), isEmpty);
+  });
+
+  test('a control character in the name cannot end the sequence', () async {
+    final core = await Harness.create().core();
+    final (status, sequences) = _watch(core);
+
+    status.received({'type': 'name', 'name': 'a\x1b]0;x\x07b\nc'});
+
+    expect(sequences.last, '2;den - a]0;xb - work');
+  });
+
+  test('the resume command keeps the data dir and the extension flags', () {
+    final data = Directory('data').absolute.path;
+    final ext = Directory('ext').absolute.path;
+    expect(resumeCommand('id', dataDir: 'data', extensions: ['ext'], disabled: ['redact']), [
+      'den', '--data-dir', data, '-e', ext, '--disable', 'redact', '-r', 'id', //
+    ]);
+  });
+}
