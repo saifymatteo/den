@@ -20,7 +20,7 @@ The core gains generic host functions. It knows nothing of skills, jobs or the c
 - `den.task(fn)`: runs a function on its own, after the caller returns.
 - `den.proc.spawn({background = true})`: a cancel does not kill the process. Den still kills it at `/reload` and at exit.
 - `den.fs.list(path)`: the entries of a directory.
-- `den.fs.image(path)`: stores a copy of an image in `<data dir>/images/` and returns a reference `{id, media_type, width, height}`. A tool result carries `images`, a list of references. The event log and the derived history hold references only.
+- `den.fs.image(path)`: stores a copy of an image in `<data dir>/images/` and returns a reference `{id, media_type, bytes, width, height}` (`bytes` is the size). A tool result carries `images`, a list of references. The event log and the derived history hold references only.
 - `den.http.open` replaces a JSON string `den-image:<id>` in a request body with the base64 bytes. A provider writes that marker where its API wants the data.
 
 Images larger than 2000 pixels or 3.75 MB are scaled down, as in pi. The API refuses larger ones, and a refused image in the history would fail every later turn. The `image` package does this in Dart, because no tool for it exists on all three platforms.
@@ -37,5 +37,6 @@ An extension that can prompt can make the model run any tool. Without its own ca
 
 ## Consequences
 
+- `context` reads instructions up to the filesystem root, as pi does. Whoever can write a parent directory can instruct the model.
 - Two prompts sent in a row during a turn with tool calls now share one `turn_end`.
 - The session files alone do not hold the images. A copied session needs `images/` too; a missing image becomes an error at the next request.

@@ -98,14 +98,18 @@ A `cancel` message kills the processes and closes the HTTP streams that the runn
 - A prompt behind a queued command (`/new`, `/model`) never joins the running turn: it waits for the command.
 - The `prompt` client message `{text, label, from, steered}` marks each prompt that enters the history. A steered one has no `turn_end` of its own.
 - `command_end` has `prompted: true` when the command sent a prompt, so `den -p "/skill:x"` waits for the turn.
-- A prompt that an extension sends while den closes is dropped.
+- A prompt of an extension is dropped when den closes, when `/new` or `/resume` replaced its session, or when `/reload` replaced the extension.
 
 ## Images
 
-- `den.fs.image(path)` stores a copy in `<data-dir>/images/<sha256>.<ext>` and returns `{id, media_type, width, height}`. It scales down an image above 2000 pixels or 3.75 MB, in an isolate.
-- A tool returns such references in `images`. The `tool_result` entry, the client message and the derived history hold `{id, media_type}` only; the meter counts 1600 tokens for each.
+- `den.fs.image(path)` stores a copy in `<data-dir>/images/<sha256>.<ext>` and returns `{id, media_type, width, height}`. It scales down an image above 2000 pixels or 3.75 MB, in an isolate, and writes a cut JPEG anew.
+- A tool returns such references in `images`. The `tool_result` entry, the client message and the derived history hold `{id, media_type, bytes}` only; the meter counts 1600 tokens for each.
 - A provider writes `den-image:<id>` where its API takes base64. `den.http.open` replaces the marker with the bytes, so they never enter a Lua state. The marker must be a whole JSON string or end a base64 data URL; in running text it stays text.
-- `claude-code` sends Claude Code the text of such a result only; the relay puts the image into the request. `openai-completions` sends the images in a user message after the tool results, to models with `image` in `input` (or that the endpoint lists with vision); other models get a note.
+- `claude-code` sends Claude Code the text of such a result only; the relay puts the image into the request.
+- `anthropic-messages` sends image blocks inside the tool result, except to a model whose `input` lists no `image`.
+- `openai-completions` sends the images in a user message after the tool results, to models with `image` in `input` (or that the endpoint lists with vision). A model that gets no images gets a note.
+- The derived history keeps at most 20 MB and 80 images, because an API refuses a larger request. Past that, all earlier images leave it at once, with a note; the event log keeps them.
+- A `tool_result` handler that returns no `images` leaves those of the tool.
 
 ## Dart and Lua
 
@@ -182,7 +186,7 @@ The core answers 404 for any path outside the prefix and for any request with an
 - pi's `models.json` (in `$PI_CODING_AGENT_DIR`, else `~/.pi/agent`) is read too, unless the file has `"pi": false` ([ADR 0006](docs/adr/0006-read-pi-provider-config.md)). An entry in both files is merged field by field, den's winning. A pi-only entry without `baseUrl` or a supported `api` is skipped quietly. An entry without `api` takes its first model's. The key comes from pi's `auth.json` first (`key`, or an unexpired `access`), then `apiKey`. Values from pi's file may also be `${NAME}` or literal.
 - An entry with an unsupported `api`, a bad `baseUrl` or a literal `apiKey` still registers; its first use fails with a clear error. Supported: `openai-completions`, `anthropic-messages`.
 - `apiKey` and `headers` values take `$NAME` (an environment variable) or `!command` (its trimmed stdout; `sh -c`, `cmd.exe /c` on Windows). Headers can also be literal. The key resolves on first use and stays in memory; every error message has each resolved value replaced with `[redacted]`.
-- `models`: the entry's `models` list (`id`, `name`, `contextWindow`, `reasoning`, `maxTokens`), else `GET <baseUrl>/models` (`data[].id`, window from `context_window`, `context_length` or `max_model_len`). `"type": "classifier"` models are skipped. Without `--model`, a turn uses the first model.
+- `models`: the entry's `models` list (`id`, `name`, `contextWindow`, `reasoning`, `maxTokens`, `input`), else `GET <baseUrl>/models` (`data[].id`, window from `context_window`, `context_length` or `max_model_len`). `"type": "classifier"` models are skipped. Without `--model`, a turn uses the first model.
 - Each API is one table `{list, stream}` in `apis`; key handling, the model list, SSE and errors are shared.
 - `openai-completions`: `POST <baseUrl>/chat/completions` with `stream: true` and `include_usage`. Tool calls stream as argument fragments and are emitted at the end. Usage maps `prompt_tokens - cached_tokens` to `input` and `cached_tokens` to `cache_read`. A model with `reasoning: true` gets `reasoning_effort` from the thinking level (`xhigh` sends `high`, `off` sends none); `reasoning_content` deltas become thinking.
 - Each API is `{list, stream}` plus optional `auth(key)` (default `authorization: Bearer <key>`) and default `headers`; an entry header of the same name wins.
@@ -207,8 +211,8 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 
 ## The daily-use extensions
 
-- **bash jobs** ([extensions/bash/init.lua](extensions/bash/init.lua)): `background` starts the process outside the turn, so a cancel does not kill it; `/reload` and the exit do. A `den.task` collects the output. The end of a job sends a prompt with the job number and the exit code, but no output: only tool results pass through `redact`. After `/new` a job runs on, without that prompt.
-- **skills** ([extensions/skills/init.lua](extensions/skills/init.lua)): reads each `<place>/<name>/SKILL.md` once per load. Places in order, the first skill of a name wins: `.agents/skills` from the working directory up to the repository root, `~/.den/skills`, `skills` in pi's agent directory, `~/.agents/skills`. A `-<path>` entry in `skills` of pi's `settings.json` turns the skill of that name off.
+- **bash jobs** ([extensions/bash/init.lua](extensions/bash/init.lua)): `background` starts the process outside the turn, so a cancel does not kill it; `/reload` and the exit do. A `den.task` collects the output. The end of a job sends a prompt with the job number and the exit code, but no output: only tool results pass through `redact`. The output of a running job stops at its last complete line, so `redact` never gets half a secret. After `/new` a job runs on, without that prompt. `den -p` refuses background jobs, because it exits at the end of the turn.
+- **skills** ([extensions/skills/init.lua](extensions/skills/init.lua)): reads each `<place>/<name>/SKILL.md` once per load. Places in order, the first skill of a name wins: `.agents/skills` from the working directory up to the repository root, `~/.den/skills`, `skills` in pi's agent directory, `~/.agents/skills`. A `-<path>` entry in `skills` of pi's `settings.json` turns off the global skill at that path, never one of the project.
 - **web** ([extensions/web/init.lua](extensions/web/init.lua)): the server is `$ROUTER_API_BASE`, else the one in pi's `extensions/9router.json`; the key is `$ROUTER_API_KEY`, else the one in pi's `auth.json`. Without a server there is no `search`, and `fetch` reads pages directly.
 - **clipboard** ([extensions/clipboard/init.lua](extensions/clipboard/init.lua)): a clipboard program writes a PNG to `<data-dir>/clipboard/`; the prompt names the path, and the model uses `read`.
 
@@ -239,7 +243,7 @@ The TUI draws a plain look; extensions change it with look APIs (ADR 0004). The 
 - `den.ui.status(id, text, {position, color})`: `left` and `right` sit in the footer, without the id, so the text names itself, `bar` inside the rule above the input (`── item item ───`). `color` (`#rrggbb`) colors the item; without it a bar item takes the `bar` style. The `session` message has the colors as `status_colors`.
 - `den.ui.style(table)`: sections `prompt` {background, color} (each sent prompt; with a background it is a padded box without the `>`), `code` {border, color, label} (a frame around each code block of a reply, with the language as title), `bar` {background, color} `reply` {time, color} (a `HH:MM · 1.2s` line after each turn), `tool` {border, color} (a frame around each tool group, in the color of its summary line) and `footer` {model, separator} (`model = false` hides the model and level, for an extension that shows them itself; `separator` goes between the chips). Colors are `#rrggbb`; borders are `solid`, `rounded`, `double`, `bold`, `dashed` or `dotted`. Each call replaces the sections it names. The core refuses unknown sections, fields and values with an error.
 - The core sends `style` `{style}` with every section set so far; the `session` message has `style` too. A section that was never set keeps the plain look.
-- While an extension loads, only `den.env`, `den.fs`, `den.http`, `den.proc` and `den.http.open` serve it (capabilities still apply); the others wait for the core, so a look extension calls `den.ui.style` in `session_start`. The `session_start` payload has `provider`, `model` and `level`.
+- While an extension loads, only `den.env`, `den.fs`, `den.http`, `den.proc`, `den.http.open`, `den.platform`, `den.cwd`, `den.date` and `den.now` serve it (capabilities still apply); the others wait for the core, so a look extension calls `den.ui.style` in `session_start`. The `session_start` payload has `provider`, `model` and `level`.
 - [extensions/den-look/init.lua](extensions/den-look/init.lua) sets Matteo's pi style and keeps the bar items `● READY > model · level` current (a random phrase replaces READY while a turn runs; the colors are pi-atelier's) through `session_start`, `before_turn`, `stop` and `model`. It loads by default; `--disable den-look` gives the plain look.
 - `den -p` prints `left` and `right` status items to stderr, never `bar` items.
 
