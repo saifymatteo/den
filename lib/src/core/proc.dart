@@ -86,10 +86,15 @@ class Processes {
   }
 }
 
+/// The variable with the terminal's secret for resume reports (OSC 7577).
+const resumeTokenVariable = 'OSC7577_TOKEN';
+
 /// The parent environment plus [dotenv], with [overrides] applied; a null value
-/// (`den.json.null` in Lua) removes a variable.
+/// (`den.json.null` in Lua) removes a variable. Children never get
+/// [resumeTokenVariable]: with it, a command the model runs could register
+/// any command to start after a terminal restart.
 Map<String, String> _environment(Object? overrides, Map<String, String> dotenv) {
-  final env = {...dotenv, ...Platform.environment};
+  final env = {...dotenv, ...Platform.environment}..remove(resumeTokenVariable);
   if (overrides is! Map) return env;
   for (final MapEntry(:key, :value) in overrides.entries) {
     // Windows compares names without case.
