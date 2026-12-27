@@ -1,6 +1,9 @@
 -- Bundled `bash` tool: runs a shell command in the working directory and
 -- returns its output (stdout and stderr, in arrival order) and exit code.
 -- Output streams to clients while the command runs.
+-- With `background` the call returns at once with a job number. When the job
+-- ends, a prompt tells the model; it reads the output with `job`. The prompt
+-- holds no output, because only tool results pass through `redact`.
 
 local default_timeout, max_timeout = 120, 3600
 -- Bytes of output kept in the result; the tail is kept, the head is cut.
@@ -26,59 +29,137 @@ end
 
 local shell, shell_args, shell_name = find_shell()
 
+-- Collects output and keeps its last max_output bytes.
+local function collector()
+  local c = { output = "", cut = 0 }
+  -- Starts the kept part on a whole UTF-8 character.
+  local function keep_tail()
+    local tail = c.output:sub(-max_output):gsub("^[\128-\191]+", "")
+    c.cut = c.cut + #c.output - #tail
+    c.output = tail
+  end
+  function c:add(data)
+    self.output = self.output .. data
+    if #self.output > 2 * max_output then keep_tail() end
+  end
+  -- The output with a note on the cut part, then `note` on its own line.
+  function c:text(note)
+    if #self.output > max_output then keep_tail() end
+    local text = self.output
+    if self.cut > 0 then text = string.format("[%d bytes of output cut; the end is kept]\n", self.cut) .. text end
+    if text ~= "" and text:sub(-1) ~= "\n" then text = text .. "\n" end
+    return text .. note
+  end
+  return c
+end
+
+local function exit_note(exit, timeout, killed)
+  if exit.timed_out then return string.format("[timed out after %d s; the command was killed]", timeout) end
+  if exit.killed then return killed end
+  return string.format("[exit code %d]", exit.exit)
+end
+
+local function failed(exit) return exit.exit ~= 0 or exit.killed end
+
+---------------------------------------------------------------- background jobs
+
+-- Jobs by number. A finished job stays until max_finished later ones have ended.
+local jobs, last_job, finished, max_finished = {}, 0, {}, 20
+local session
+
+-- A job of an earlier session still runs after /new, but its end is no news for the new one.
+den.on("session_start", function(event) session = event.session_id end)
+
+local function first_line(text)
+  local line = text:match("^%s*([^\r\n]*)")
+  local ok, stop = pcall(utf8.offset, line, 101)
+  return ok and stop and stop <= #line and line:sub(1, stop - 1) .. "…" or line
+end
+
+local function start_job(command, proc, timeout)
+  last_job = last_job + 1
+  local id = last_job
+  local job = { proc = proc, collected = collector(), started = den.now(), timeout = timeout }
+  jobs[id] = job
+  local owner = session
+  den.task(function()
+    while not job.exit do
+      local event = proc:read()
+      if event.exit ~= nil then job.exit = event else job.collected:add(event.data) end
+    end
+    finished[#finished + 1] = id
+    if #finished > max_finished then jobs[table.remove(finished, 1)] = nil end
+    if job.stopped or owner ~= session then return end
+    local note = exit_note(job.exit, timeout, "[killed]")
+    den.prompt(string.format("Background job %d ended after %d s: %s\nCommand: %s\nThis is an automatic message. "
+      .. "Call bash with {\"job\": %d} to read the output.", id, (den.now() - job.started) // 1000, note,
+      first_line(command), id), { label = string.format("Background job %d ended %s", id, note) })
+  end)
+  return id
+end
+
+local function job_result(id, stop)
+  local job = jobs[id]
+  if not job then error("bash: no job " .. tostring(id), 0) end
+  if stop and not job.exit then
+    job.stopped = true
+    -- The job may end by itself just now; its task sees the exit in both cases.
+    pcall(job.proc.kill, job.proc)
+    while not job.exit do den.sleep(10) end
+  end
+  if not job.exit then
+    return job.collected:text(string.format("[job %d still runs, %d s]", id, (den.now() - job.started) // 1000))
+  end
+  return { content = job.collected:text(exit_note(job.exit, job.timeout, "[stopped]")),
+    is_error = failed(job.exit) and not job.stopped }
+end
+
 den.tool({
   name = "bash",
   description = "Run a shell command in the working directory. Returns stdout and stderr in arrival order and the exit code. "
     .. "This machine uses " .. shell_name .. (shell_name == "PowerShell" and " (no bash found)" or "")
     .. ". Default timeout " .. default_timeout .. " s. Output above " .. (max_output // 1024)
-    .. " KB keeps only the end.",
+    .. " KB keeps only the end. For a server or a long command set background: the call returns a job number at once, "
+    .. "and a message tells you when the job ends. Do other work or end your turn; do not poll.",
   parameters = {
     type = "object",
     properties = {
-      command = { type = "string", description = "The command to run" },
-      timeout = { type = "integer", description = "Timeout in seconds (default " .. default_timeout .. ")" },
+      command = { type = "string", description = "The command to run. Needed unless job is set" },
+      timeout = { type = "integer", description = "Timeout in seconds (default " .. default_timeout
+        .. "; none in the background)" },
+      background = { type = "boolean", description = "Run as a background job" },
+      job = { type = "integer", description = "Return the output of this background job so far, in place of a command" },
+      stop = { type = "boolean", description = "With job: stop it first" },
     },
-    required = { "command" },
   },
   run = function(input, call)
+    if input.job then return job_result(input.job, input.stop) end
     if type(input.command) ~= "string" or input.command == "" then error("bash: command is required", 0) end
-    local timeout = input.timeout or default_timeout
-    if timeout < 1 or timeout > max_timeout then error("bash: timeout must be 1 to " .. max_timeout .. " s", 0) end
+    local timeout = input.timeout or not input.background and default_timeout or nil
+    if timeout and (timeout < 1 or timeout > max_timeout) then
+      error("bash: timeout must be 1 to " .. max_timeout .. " s", 0)
+    end
 
     local args = {}
     for i, a in ipairs(shell_args) do args[i] = a end
     args[#args + 1] = input.command
-    local proc = den.proc.spawn({ cmd = shell, args = args, timeout = timeout * 1000 })
+    local proc = den.proc.spawn({ cmd = shell, args = args, timeout = timeout and timeout * 1000,
+      background = input.background })
     proc:close_stdin()
-
-    local output, cut = "", 0
-    -- Keeps the last max_output bytes, starting on a whole UTF-8 character.
-    local function keep_tail()
-      local tail = output:sub(-max_output):gsub("^[\128-\191]+", "")
-      cut = cut + #output - #tail
-      output = tail
+    if input.background then
+      return string.format("[job %d started]", start_job(input.command, proc, timeout))
     end
-    local exit
-    while true do
+
+    local collected, exit = collector(), nil
+    while not exit do
       local event = proc:read()
-      if event.exit ~= nil then exit = event break end
-      call.output(event.data)
-      output = output .. event.data
-      if #output > 2 * max_output then keep_tail() end
+      if event.exit ~= nil then
+        exit = event
+      else
+        call.output(event.data)
+        collected:add(event.data)
+      end
     end
-    if #output > max_output then keep_tail() end
-
-    local notes = {}
-    if cut > 0 then notes[#notes + 1] = string.format("[%d bytes of output cut; the end is kept]", cut) end
-    if exit.timed_out then
-      notes[#notes + 1] = string.format("[timed out after %d s; the command was killed]", timeout)
-    elseif exit.killed then
-      notes[#notes + 1] = "[killed: cancelled]"
-    else
-      notes[#notes + 1] = string.format("[exit code %d]", exit.exit)
-    end
-    if cut > 0 then output = table.remove(notes, 1) .. "\n" .. output end
-    if output ~= "" and output:sub(-1) ~= "\n" then output = output .. "\n" end
-    return { content = output .. table.concat(notes, "\n"), is_error = exit.exit ~= 0 or exit.killed }
+    return { content = collected:text(exit_note(exit, timeout, "[killed: cancelled]")), is_error = failed(exit) }
   end,
 })

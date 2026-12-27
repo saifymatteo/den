@@ -80,7 +80,7 @@ class Processes {
       lines: args['lines'] == true,
       timeout: timeout is num ? Duration(milliseconds: timeout.toInt()) : null,
     );
-    turn?.add(id);
+    if (args['background'] != true) turn?.add(id);
     unawaited(_procs[id]!.done.future.then((_) => _procs.remove(id)));
     return {'id': id, 'pid': process.pid};
   }

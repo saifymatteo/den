@@ -757,6 +757,15 @@ class Core {
     return results;
   }
 
+  /// Runs a `den.task` function on its own. Its extension can close first, at `/reload` or at exit.
+  Future<void> _task(Handler task, Registry owner) async {
+    try {
+      await task.call(const []);
+    } on LuaError catch (e) {
+      if (owner == registry && _closing == null) _error('${task.extension.name}: task failed: $e');
+    }
+  }
+
   void _error(String message) {
     log.append(EntryType.error, {'message': message});
     _out.add({'type': 'error', 'message': message});
@@ -782,6 +791,9 @@ class Core {
         final emit = _emit;
         if (emit == null) throw HostError('emit: no provider call is running');
         emit(args);
+        return null;
+      case 'task':
+        unawaited(_task(Handler(ext, args['handler'] as int), registry));
         return null;
       case 'prompt':
         final (text, label) = (args['text'], args['label']);
@@ -1035,7 +1047,7 @@ Object? _checkField(String name, String? kind, Object? value) {
 }
 
 /// Host functions each capability grants. `register`, `emit`, `ui.status`, `ui.style`,
-/// `platform`, `cwd`, `date`, `now`, `sleep` and `tool.output` need none.
+/// `platform`, `cwd`, `date`, `now`, `sleep`, `task` and `tool.output` need none.
 const _capabilityOf = {
   'fs.read': 'fs',
   'fs.write': 'fs',

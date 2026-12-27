@@ -341,7 +341,8 @@ function Proc:collect()
 end
 
 --- Starts a process without a shell: {cmd, args = {...}, cwd, env = {NAME = value or den.json.null},
---- timeout = ms, lines = bool}. With `lines`, each event is one line without its line end.
+--- timeout = ms, lines = bool, background = bool}. With `lines`, each event is one line without its line end.
+--- A cancel does not kill a `background` process; /reload and the exit of den do.
 --- Returns a process: p.id, p.pid, p:read(), p:write(text), p:close_stdin(), p:kill(), p:wait(), p:collect().
 function den.proc.spawn(spec)
   return setmetatable(host("proc.spawn", spec), Proc)
@@ -364,6 +365,17 @@ function den.now() return host("now") end
 
 --- Waits `ms` milliseconds; other tasks run meanwhile. Needs no capability.
 function den.sleep(ms) host("sleep", { ms = ms }) end
+
+--- Runs `fn` on its own; returns at once. It goes on after the caller returned, until /reload or the
+--- exit of den. An error in it shows as an error message. Needs no capability.
+function den.task(fn)
+  local id
+  id = handler(function()
+    handlers[id] = nil
+    fn()
+  end)
+  host("task", { handler = id })
+end
 
 --- Reads an environment variable, or nil. Without a name: a table of every variable, the
 --- data dir's .env included. Needs the `env` capability.
