@@ -65,10 +65,10 @@ local function failed(exit) return exit.exit ~= 0 or exit.killed end
 
 -- Jobs by number. A finished job stays until max_finished later ones have ended.
 local jobs, last_job, finished, max_finished = {}, 0, {}, 20
-local session
+local session, interactive
 
 -- A job of an earlier session still runs after /new, but its end is no news for the new one.
-den.on("session_start", function(event) session = event.session_id end)
+den.on("session_start", function(event) session, interactive = event.session_id, event.interactive end)
 
 local function first_line(text)
   local line = text:match("^%s*([^\r\n]*)")
@@ -108,7 +108,13 @@ local function job_result(id, stop)
     while not job.exit do den.sleep(10) end
   end
   if not job.exit then
-    return job.collected:text(string.format("[job %d still runs, %d s]", id, (den.now() - job.started) // 1000))
+    local note = string.format("[job %d still runs, %d s]", id, (den.now() - job.started) // 1000)
+    -- `redact` cannot know the first half of a secret, so a line shows when it is complete.
+    local whole = collector()
+    whole:add(job.collected.output:match("^.*[\r\n]") or "")
+    whole.cut = job.collected.cut
+    if #whole.output < #job.collected.output then note = "[the last line is not complete yet]\n" .. note end
+    return whole:text(note)
   end
   return { content = job.collected:text(exit_note(job.exit, job.timeout, "[stopped]")),
     is_error = failed(job.exit) and not job.stopped }
@@ -135,6 +141,10 @@ den.tool({
   run = function(input, call)
     if input.job then return job_result(input.job, input.stop) end
     if type(input.command) ~= "string" or input.command == "" then error("bash: command is required", 0) end
+    if input.background and not interactive then
+      error("bash: no background jobs in a headless run: den exits at the end of the turn. "
+        .. "Run the command with a timeout", 0)
+    end
     local timeout = input.timeout or not input.background and default_timeout or nil
     if timeout and (timeout < 1 or timeout > max_timeout) then
       error("bash: timeout must be 1 to " .. max_timeout .. " s", 0)

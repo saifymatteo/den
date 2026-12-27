@@ -129,7 +129,7 @@ void main() {
           {'text': 'It failed.'},
         ]);
 
-      await run(await h.core(), turns: 2);
+      await run(await h.core(interactive: true), turns: 2);
 
       final results = data(h, 'tool_result');
       expect(results.first['content'], '[job 1 started]');
@@ -148,7 +148,7 @@ void main() {
           call('b4', {'job': 1, 'stop': true}),
           {'text': 'Stopped.'},
         ]);
-      final core = await h.core();
+      final core = await h.core(interactive: true);
       final second = core.messages.firstWhere((m) => m['type'] == 'tool_call' && m['id'] == 'b2');
       final cancelled = core.messages.firstWhere((m) => m['type'] == 'turn_end');
       core.send({'type': 'prompt', 'text': 'go'});
@@ -171,7 +171,7 @@ void main() {
           call('b1', {'command': 'sleep 1; echo late > late.txt', 'background': true}),
           {'text': 'Bye.'},
         ]);
-      final core = await h.core();
+      final core = await h.core(interactive: true);
       await run(core);
 
       await core.close();
@@ -179,6 +179,67 @@ void main() {
 
       expect(File('${h.workDir}/late.txt').existsSync(), false);
       expect(data(h, 'error'), isEmpty);
+    });
+
+    test('/reload ends the jobs and starts no turn', () async {
+      final h = Harness.create()
+        ..script([
+          call('b1', {'command': 'sleep 60', 'background': true}),
+          {'text': 'Started.'},
+        ]);
+      final core = await h.core(interactive: true);
+      await run(core);
+
+      final reloaded = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      core.send({'type': 'command', 'name': 'reload'});
+      await reloaded;
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+
+      expect(data(h, 'user'), hasLength(1));
+      expect(data(h, 'error'), isEmpty);
+    });
+
+    test('a job that ends while /new waits does not write to the new session', () async {
+      final h = Harness.create()
+        ..script([
+          call('b1', {'command': 'sleep 0.3', 'background': true}),
+          call('b2', {'command': 'sleep 1'}),
+          {'text': 'Done.'},
+        ]);
+      final core = await h.core(interactive: true);
+      final second = core.messages.firstWhere((m) => m['type'] == 'tool_call' && m['id'] == 'b2');
+      final fresh = core.messages.firstWhere((m) => m['type'] == 'session');
+      core.send({'type': 'prompt', 'text': 'go'});
+      await second;
+      core.send({'type': 'command', 'name': 'new'});
+      await fresh;
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+
+      expect(core.log.entries.where((e) => e['type'] == 'user'), isEmpty);
+    });
+
+    test('the output of a running job stops at the last complete line, so half a secret never shows', () async {
+      final h = Harness.create()
+        ..script([
+          call('b1', {'command': r'echo ready; printf half-a-sec; sleep 60', 'background': true}),
+          call('b2', {'command': 'sleep 0.5'}),
+          call('b3', {'job': 1}),
+          {'text': 'Done.'},
+        ]);
+
+      await run(await h.core(interactive: true));
+
+      expect(
+        data(h, 'tool_result').last['content'],
+        matches(r'^ready\n\[the last line is not complete yet\]\n\[job 1 still runs, \d+ s\]$'),
+      );
+    });
+
+    test('a headless run refuses them, because den exits at the end of the turn', () async {
+      final result = await runBash(Harness.create(), {'command': 'sleep 1', 'background': true});
+
+      expect(result['is_error'], true);
+      expect(result['content'], contains('no background jobs in a headless run'));
     });
   });
 }
