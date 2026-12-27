@@ -276,6 +276,29 @@ local function record_carrier(session, model, content)
   table.insert(list[key], { model = model or json.null, content = content })
 end
 
+-- The content of a tool result: its text, or its text and image blocks. The data of an image is a
+-- marker that den.http.open replaces with the bytes, so they never pass through Lua.
+local function tool_result_content(block)
+  if not block.images then return block.content end
+  local content = { { type = "text", text = block.content } }
+  for _, image in ipairs(block.images) do
+    content[#content + 1] = { type = "image",
+      source = { type = "base64", media_type = image.media_type, data = "den-image:" .. image.id } }
+  end
+  return content
+end
+
+-- The line as Claude Code gets it: without images, whose marker it could not decode. The relay
+-- puts den's own content, with the images, into the request (restore_user_content).
+local function without_images(line)
+  if line.type ~= "user" then return line end
+  local copy = clone(line)
+  for _, block in ipairs(copy.message.content) do
+    if block.type == "tool_result" and type(block.content) == "table" then block.content = block.content[1].text end
+  end
+  return copy
+end
+
 -- den messages to stdin lines: adjacent user and tool messages merge into one
 -- user line; tool names get the MCP prefix. The second result maps an assistant
 -- line to the native content of its carrier, where one matches.
@@ -300,7 +323,7 @@ local function history_lines(messages, session, model)
       elseif block.type == "tool_call" then
         content[#content + 1] = { type = "tool_use", id = native_tool_id(block.id), name = prefix .. block.name, input = block.input or {} }
       elseif block.type == "tool_result" then
-        content[#content + 1] = { type = "tool_result", tool_use_id = native_tool_id(block.id), content = block.content,
+        content[#content + 1] = { type = "tool_result", tool_use_id = native_tool_id(block.id), content = tool_result_content(block),
           is_error = block.is_error or nil }
       end
     end
@@ -1387,13 +1410,13 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
         line.shouldQuery = false
         line.uuid = new_uuid()
       end
-      send(line)
+      send(without_images(line))
       if line.type == "user" then pump(line.uuid) end
     end
   end
   local last = lines[last_user]
   last.uuid = new_uuid()
-  send(last)
+  send(without_images(last))
 
   local rate_limit
   local result = pump(last.uuid, function(line)

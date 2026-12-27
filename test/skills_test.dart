@@ -1,0 +1,129 @@
+import 'dart:io';
+
+import 'package:test/test.dart';
+
+import 'core_test.dart' show prompt;
+import 'support/harness.dart';
+
+const _systemMirror = r"""
+  den.provider({ name = "system", context_window = 100000, stream = function(request, emit)
+    emit({ type = "text", text = request.system })
+  end })
+""";
+
+/// Writes `<dir>/<name>/SKILL.md` under the test root.
+void _skill(Harness h, String dir, String name, String text) {
+  Directory('${h.root.path}/$dir/$name').createSync(recursive: true);
+  File('${h.root.path}/$dir/$name/SKILL.md').writeAsStringSync(text);
+}
+
+Future<String> _system(Harness h) async {
+  final core = await h.core(extensions: [h.extension('system', _systemMirror)], provider: 'system');
+  return (await prompt(core, 'hi')).last['text'] as String;
+}
+
+Harness _harness() {
+  final h = Harness.create();
+  h.vars['HOME'] = '${h.root.path}/home';
+  return h;
+}
+
+void main() {
+  test('the system prompt lists each skill with its description and location', () async {
+    final h = _harness();
+    _skill(
+      h,
+      'home/.agents/skills',
+      'tdd',
+      '---\nname: tdd\ndescription: "Test first: \\"red\\" & green."\n---\nBody.',
+    );
+    _skill(
+      h,
+      'work/.agents/skills',
+      'pdf',
+      '---\nname: pdf\ntags: x\ndescription: >\n  Read PDF files.\n  Use for PDFs.\nmetadata:\n  a: b\n---\nBody.',
+    );
+
+    final system = await _system(h);
+
+    expect(system, contains('<description>Test first: "red" &amp; green.</description>'));
+    expect(system, contains('<description>Read PDF files. Use for PDFs.</description>'));
+    expect(system, matches(RegExp(r'<location>.*tdd.SKILL\.md</location>')));
+    expect(system, isNot(contains('Body.')));
+  });
+
+  test('without skills the system prompt says nothing of them', () async {
+    expect(await _system(_harness()), isNot(contains('available_skills')));
+  });
+
+  test('a skill of the project wins over a global one of the same name', () async {
+    final h = _harness();
+    _skill(h, 'home/.agents/skills', 'tdd', '---\nname: tdd\ndescription: Global.\n---\n');
+    _skill(h, 'work/.agents/skills', 'tdd', '---\nname: tdd\ndescription: Project.\n---\n');
+
+    final system = await _system(h);
+
+    expect(system, contains('Project.'));
+    expect(system, isNot(contains('Global.')));
+  });
+
+  test('a skill turned off in the pi settings does not load', () async {
+    final h = _harness();
+    _skill(h, 'home/.agents/skills', 'off', '---\nname: off\ndescription: Turned off.\n---\n');
+    Directory('${h.root.path}/home/.pi/agent').createSync(recursive: true);
+    File('${h.root.path}/home/.pi/agent/settings.json').writeAsStringSync('{"skills": ["-~/.agents/skills/off"]}');
+
+    expect(await _system(h), isNot(contains('Turned off.')));
+  });
+
+  test('/skill:name sends the instructions and the request; a hidden skill has only the command', () async {
+    final h = _harness();
+    _skill(
+      h,
+      'home/.agents/skills',
+      'grill',
+      '---\nname: grill\ndescription: Ask hard questions.\ndisable-model-invocation: true\n---\n\nAsk me.\n',
+    );
+    expect(await _system(h), isNot(contains('Ask hard questions.')));
+
+    final h2 = _harness()
+      ..script([
+        {'text': 'Why?'},
+      ]);
+    _skill(h2, 'home/.agents/skills', 'grill', '---\nname: grill\ndescription: Ask.\n---\n\nAsk me.\n');
+    final (code, out, err) = await h2.cli(['--provider', 'echo', '-p', '/skill:grill the plan']);
+
+    expect((code, out, err), (0, 'Why?\n', ''));
+    final sent = h2.entries.singleWhere((e) => e['type'] == 'user')['data'] as Map;
+    expect(sent['text'], allOf(startsWith('<skill name="grill"'), contains('Ask me.'), endsWith('\n\nthe plan')));
+    expect(sent['label'], '/skill:grill the plan');
+  });
+
+  test('a path in the pi settings turns off the global skill only, not the one of the project', () async {
+    final h = _harness();
+    _skill(h, 'home/.agents/skills', 'tdd', '---\nname: tdd\ndescription: Global.\n---\n');
+    _skill(h, 'work/.agents/skills', 'tdd', '---\nname: tdd\ndescription: Project.\n---\n');
+    Directory('${h.root.path}/home/.pi/agent').createSync(recursive: true);
+    File('${h.root.path}/home/.pi/agent/settings.json').writeAsStringSync('{"skills": ["-skills/tdd/SKILL.md"]}');
+
+    expect(await _system(h), contains('Project.'));
+    Directory('${h.workDir}/.agents').deleteSync(recursive: true);
+    expect(await _system(h), isNot(contains('Global.')));
+  });
+
+  test('a comment in the frontmatter is no part of a value; without a name the directory names the skill', () async {
+    final h = _harness();
+    _skill(
+      h,
+      'home/.agents/skills',
+      'quiet',
+      '---\ndescription: Quiet one.\ndisable-model-invocation: true # only by hand\n---\n',
+    );
+    _skill(h, 'home/.agents/skills', 'plain', '---\ndescription: Plain one.\n---\n');
+
+    final system = await _system(h);
+
+    expect(system, contains('<name>plain</name>'));
+    expect(system, isNot(contains('Quiet one.')));
+  });
+}

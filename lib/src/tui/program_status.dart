@@ -64,6 +64,13 @@ class ProgramStatus {
       case {'type': 'name'}:
         _name = m['name'] as String?;
         _title();
+      // A prompt of an extension was not in [sent]; a steered one gets no turn_end.
+      case {'type': 'prompt', 'from': _, 'steered': false}:
+        _running++;
+        _lastError = null;
+        _report('working', _name);
+      case {'type': 'prompt', 'steered': true} when !m.containsKey('from'):
+        if (_running > 1) _running--;
       case {'type': 'error'}:
         _lastError = '${m['message']}';
       case {'type': 'turn_end'}:

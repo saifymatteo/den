@@ -69,6 +69,28 @@ void main() {
       expect(tester.terminalState, containsText('Done.'));
     });
   });
+  test('a turn that an extension starts shows the label of its prompt', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Answer.'},
+      ]);
+    final ask = h.extension(
+      'ask',
+      'den.command("ask", function() den.prompt("a long text", { label = "/ask dart" }) end)',
+      capabilities: ['prompt'],
+    );
+    final core = await h.core(extensions: [ask]);
+
+    await testNocterm('label', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, '/ask');
+
+      expect(tester.terminalState, containsText('/ask dart'));
+      expect(tester.terminalState, isNot(containsText('a long text')));
+      expect(tester.terminalState, containsText('Answer.'));
+      expect(tester.terminalState, isNot(containsText('Working')));
+    });
+  });
   test('the input sits between two rules, above a 1-line footer; the header names the place (#71)', () async {
     final h = Harness.create();
     Directory('${h.workDir}/.git').createSync();

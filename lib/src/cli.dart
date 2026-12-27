@@ -206,6 +206,7 @@ Future<int> _headless(Core core, String prompt, StringSink out, StringSink err, 
         answer = m['text'] as String?;
         return true;
       case 'command_end':
+        if (m['prompted'] == true) break; // The answer is that of the turn the command started.
         answer = (m['text'] as String?) ?? '';
         return true;
     }

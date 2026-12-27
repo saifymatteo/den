@@ -224,7 +224,8 @@ end
 den = { json = json, fs = {}, proc = {} }
 
 --- Registers a tool: {name, description, parameters (JSON schema), run = function(input, call)}.
---- `run` returns a string, or {content = string, is_error = bool}.
+--- `run` returns a string, or {content = string, is_error = bool, images = {reference, ...}} with
+--- references from den.fs.image. A provider finds them in the `images` of a tool_result block.
 --- `call.id` is the tool call id; `call.output(text)` streams partial output to clients.
 function den.tool(spec)
   local tool_run = spec.run
@@ -252,18 +253,20 @@ function den.provider(spec)
     handler = handler(run), models = spec.models and handler(spec.models) or nil })
 end
 
---- Registers an event handler for session_start, before_turn, tool_call, tool_output, tool_result, compact, stop,
+--- Registers an event handler for session_start, before_turn, steer, tool_call, tool_output, tool_result, compact, stop,
 --- shutdown or model. session_start gets {session_id, cwd, data_dir, interactive, resumed, provider, model, level, history};
 --- interactive is false for `den -p`. stop gets {text} after each turn, and {error} after a failed one.
 --- shutdown gets {reason}: "quit", "signal" (SIGTERM) or "reload"; den waits for it a few seconds at most.
+--- before_turn gets {prompt}; a string it returns joins the system prompt. steer gets {prompt}: a prompt that
+--- joined the running turn, for which before_turn does not run.
 --- A model handler gets {provider, model, level} after a change of any of them (model nil: the default).
 --- A compact handler gets {summary, messages, from, to}; a string it returns replaces the summary.
 --- A tool_call handler gets {id, name, input}; returning {block = "reason"} stops the call: the tool does
 --- not run and the model gets an error result with the reason.
 --- A tool_output handler gets {id, text} for each piece of output a tool streams; a string it returns
 --- replaces the text ("" sends none). It does not run for tools of its own extension.
---- A tool_result handler gets {id, name, content, is_error}; returning a table {content, is_error}
---- replaces the result (the log and the model see the new one).
+--- A tool_result handler gets {id, name, content, is_error, images}; returning a table {content, is_error}
+--- replaces the result (the log and the model see the new one). Its images stay unless the table has `images`.
 function den.on(event, fn)
   host("register", { kind = "event", event = event, handler = handler(fn) })
 end
@@ -274,6 +277,10 @@ end
 function den.command(name, fn, opts)
   host("register", { kind = "command", name = name, handler = handler(fn), description = opts and opts.description })
 end
+
+--- Sends a prompt, as a client does: it starts a turn, or joins the running one after its tool calls.
+--- Returns at once. `opts.label`: what clients show in place of a long text. Needs the `prompt` capability.
+function den.prompt(text, opts) host("prompt", { text = text, label = opts and opts.label }) end
 
 den.ui = {}
 
@@ -303,6 +310,15 @@ function den.fs.read(path) return host("fs.read", { path = path }) end
 --- Writes text to a file: creates parent directories, replaces an existing file. Needs `fs`.
 function den.fs.write(path, content) return host("fs.write", { path = path, content = content }) end
 
+--- The entries of a directory, sorted by name: {{name, type = "dir"|"file"}, ...}. A link counts as
+--- what it points to. Needs `fs`.
+function den.fs.list(path) return host("fs.list", { path = path }) end
+
+--- Stores a copy of the PNG, JPEG, GIF or WebP image at `path` in the data dir, scaled down when model
+--- APIs would refuse its size. Returns {id, media_type, width, height}, or nil when the file is missing or no
+--- image. A tool returns such references in `images`. Needs `fs`.
+function den.fs.image(path) return host("fs.image", { path = path }) end
+
 ---------------------------------------------------------------- den.proc
 -- Needs the `proc` capability. A cancel from the client kills the processes
 -- of the running turn.
@@ -331,7 +347,8 @@ function Proc:collect()
 end
 
 --- Starts a process without a shell: {cmd, args = {...}, cwd, env = {NAME = value or den.json.null},
---- timeout = ms, lines = bool}. With `lines`, each event is one line without its line end.
+--- timeout = ms, lines = bool, background = bool}. With `lines`, each event is one line without its line end.
+--- A cancel does not kill a `background` process; /reload and the exit of den do.
 --- Returns a process: p.id, p.pid, p:read(), p:write(text), p:close_stdin(), p:kill(), p:wait(), p:collect().
 function den.proc.spawn(spec)
   return setmetatable(host("proc.spawn", spec), Proc)
@@ -355,6 +372,17 @@ function den.now() return host("now") end
 --- Waits `ms` milliseconds; other tasks run meanwhile. Needs no capability.
 function den.sleep(ms) host("sleep", { ms = ms }) end
 
+--- Runs `fn` on its own; returns at once. It goes on after the caller returned, until /reload or the
+--- exit of den. An error in it shows as an error message. Needs no capability.
+function den.task(fn)
+  local id
+  id = handler(function()
+    handlers[id] = nil
+    fn()
+  end)
+  host("task", { handler = id })
+end
+
 --- Reads an environment variable, or nil. Without a name: a table of every variable, the
 --- data dir's .env included. Needs the `env` capability.
 function den.env(name) return host("env", { name = name }) end
@@ -373,6 +401,8 @@ function Response:read() return host("http.read", { id = self.id }) end
 function Response:close() host("http.close", { id = self.id }) end
 
 --- Opens a streaming request: {method = "GET", url, headers = {}, body, timeout = ms (whole request)}.
+--- In a body, a JSON string "den-image:<id>" (or a data URL that ends in ";base64,den-image:<id>")
+--- becomes the base64 bytes of that image.
 --- Returns after the response headers: {status, headers = {name = value, lower case}, read, close}.
 --- Raises on a network failure or the timeout (default 30000). A cancel closes it. Needs `http`.
 function den.http.open(request)

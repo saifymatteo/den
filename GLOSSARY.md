@@ -9,7 +9,7 @@
 - **Hook**: a handler that an extension registers with `den.on` for a core event, such as `before_turn` or `stop`.
 - **Transport**: how an extension talks to the core. Either Lua (in-process) or process (JSON-RPC over stdio).
 - **Host function**: a core function that Lua extensions call, such as `den.proc`, `den.fs` or `den.http`.
-- **Capability**: a permission that an extension declares to use a host function, such as `fs`, `proc`, `http` or `http.serve` (the loopback server of `den.http.serve`).
+- **Capability**: a permission that an extension declares to use a host function, such as `fs`, `proc`, `http`, `prompt` or `http.serve` (the loopback server of `den.http.serve`).
 - **Client**: a UI that talks to the core through the client protocol. The TUI is the first client.
 - **Event log**: the append-only JSONL file of a session. Entries link by `id` and `parent`.
 - **Session name**: a label for a session, set with `/name`. The latest `name` entry in the event log wins; the derived history ignores it.
@@ -22,6 +22,11 @@
 - **API format**: the wire format of an endpoint, its `api` field: `openai-completions` (Chat Completions) or `anthropic-messages` (the Anthropic Messages API). Any other value is an error.
 - **Decision model**: a model that does not chat. It answers typed questions about JSON data with probabilities. It never shows in `/model`.
 - **Picker**: the TUI list to choose one item from; typing filters it. `/resume` and `/model` use it.
+- **Steering**: a prompt sent during a turn joins that turn after the running tool calls, so the model can change course.
+- **Prompt label**: the short text a client shows in place of a long prompt, such as `/skill:tdd` for the instructions of that skill.
+- **Background job**: a command that `bash` runs outside the turn. It has a number, and its end sends a prompt.
+- **Skill**: a directory with a `SKILL.md`: instructions for one kind of task, in the Agent Skills format. The model reads it when its description matches; `/skill:<name>` sends it.
+- **Image reference**: `{id, media_type, bytes}` of an image (`bytes` is its size) in `<data-dir>/images/`. The event log and Lua hold references, never image bytes.
 - **Prompt history**: the prompts sent in one working directory, which the TUI browses with Up and Down. The TUI keeps it in `<data-dir>/prompts/`; it is not part of the event log.
 - **Tool group**: tool calls in a row, shown in the TUI as one line that opens into one line per call.
 - **Look**: how the TUI draws the session. The default look is plain; extensions change it through look APIs such as `den.ui.status` and `den.ui.style`.

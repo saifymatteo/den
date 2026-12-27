@@ -55,22 +55,26 @@ Both transports use the same extension API.
 | `den.on(event, fn)` | `pi.on` | 115 |
 | `den.emit` / `den.on("ext:<name>")` (planned) | `pi.events` | 26 |
 | `den.provider(...)` | `registerProvider` | 3 |
+| `den.prompt(...)` | `sendUserMessage` | new |
 | `den.ui.status(...)` | status items | new |
 | `den.ui.style(...)` | themes, look extensions | new |
 | `den.ui.message(...)` (planned) | `registerMessageRenderer` | 5 |
 | `den.key(...)` (planned) | `registerShortcut` | 9 |
 
-- Events: `session_start`, `before_turn`, `tool_call`, `tool_result`, `compact`, `stop` (the agent stops; for example retain to memory).
+- Events: `session_start`, `before_turn`, `steer` (a prompt joined the running turn), `tool_call`, `tool_result`, `compact`, `stop` (the agent stops; for example retain to memory).
   - A `tool_call` handler that returns `{block = "reason"}` blocks the call: the tool does not run and the model gets an error result with the reason. The first block wins.
-  - A `tool_result` handler that returns a table `{content, is_error}` replaces the result; later handlers see the replacement.
-- Host functions: `den.proc` (start a process, stream its output), `den.fs`, `den.http`.
+  - A `tool_result` handler that returns a table `{content, is_error}` replaces the result, but keeps its images; later handlers see the replacement.
+- Host functions: `den.proc` (start a process, stream its output), `den.fs` (with `den.fs.list` and `den.fs.image`), `den.http`, `den.task` (work that goes on after a call returns). [ADR 0007](docs/adr/0007-host-functions-for-daily-extensions.md) gives the reasons for the newer ones.
 - Each extension declares the capabilities it needs. The core grants nothing else.
 - Custom TUI overlays are out of version 1.
 
 ### Bundled extensions
 
-- `bash`, `read`, `edit`, `write`: Lua scripts on top of the host functions. If `edit` is hard to write in Lua, the API is wrong.
-- `context`: adds the working directory, platform, date and the project's `AGENTS.md` (or `CLAUDE.md`) to the system prompt before each turn.
+- `bash`, `read`, `edit`, `write`: Lua scripts on top of the host functions. If `edit` is hard to write in Lua, the API is wrong. `bash` also runs background jobs, and a prompt tells the model when one ends. `read` also shows images.
+- `context`: adds the working directory, platform, date and the instructions to the system prompt before each turn: the global `AGENTS.md` (or `CLAUDE.md`) of `~/.den`, else of pi, then those of the parent directories and of the working directory.
+- `skills`: lists [Agent Skills](https://agentskills.io) in the system prompt and adds `/skill:<name>` for each. It reads the places pi reads.
+- `web`: the `fetch` and `search` tools, through the 9router server set up for pi.
+- `clipboard`: `/paste [request]` sends the image on the clipboard.
 - `herdr`: inside a [herdr](https://herdr.dev) pane, reports den's state (`idle`, `working`), its resume command and its exit, so herdr shows den in its sidebar and reopens the session after a restart.
 - `herdr-gui`: in a tab of the Herdr GUI, records the session on the terminal, so the shell profile reopens it after a restart, as for pi.
 - `redact`: masks secrets in tool output (secret-named variables, the data dir's `.env`, known token formats) before the model, the log and the screen get it. It is a safety net, not a sandbox.
@@ -149,7 +153,7 @@ The keys follow pi's keymap.
 
 | Key | Action |
 |---|---|
-| Enter | Send the prompt |
+| Enter | Send the prompt; during a turn, it reaches the model after the running tool calls |
 | Shift+Enter, Ctrl+J | New line (Ctrl+J also works in tmux without `extended-keys`) |
 | Up, Down | Earlier and later prompts, at the top and bottom line of the input |
 | `/` | Open a popup of the commands under the input: Up and Down move, Tab completes, Enter runs, Esc closes |
@@ -166,7 +170,7 @@ The keys follow pi's keymap.
 | Ctrl+O | Open or close all tool groups and calls |
 
 - den keeps the prompt history per working directory in the data dir.
-- Out of milestone 2: external editor, image paste, draft save, session finder.
+- Out of milestone 2: external editor, draft save, session finder. `/paste` pastes an image; a key for it waits for `den.key`.
 
 #### Sessions
 

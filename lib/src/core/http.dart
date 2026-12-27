@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import '../lua/host.dart';
+import 'images.dart';
 
 const _defaultTimeout = Duration(seconds: 30);
 
@@ -54,6 +55,9 @@ Future<Map<String, Object?>> httpRequest(Map<String, Object?> args) async {
 /// Streaming `den.http.open` requests and `den.http.serve` loopback servers.
 /// Generic: it knows nothing of what the extension relays.
 class HttpStreams {
+  HttpStreams(this._images);
+  final ImageStore _images;
+
   final _responses = <int, _Open>{};
   final _servers = <int, _Server>{};
   final _conns = <int, _Conn>{};
@@ -147,7 +151,7 @@ class HttpStreams {
       headers.forEach((name, value) => request.headers.set('$name', '$value'));
       if (body != null) {
         if (body is! String) request.headers.contentType ??= ContentType.json;
-        request.add(utf8.encode(body is String ? body : jsonEncode(body)));
+        request.add(utf8.encode(await _images.fill(body is String ? body : jsonEncode(body))));
       }
       final response = await request.close();
       open.start(response);

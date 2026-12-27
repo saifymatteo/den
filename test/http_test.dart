@@ -7,10 +7,10 @@ import 'core_test.dart' show prompt;
 import 'support/fake_http.dart';
 import 'support/harness.dart';
 
-/// An extension with one tool `fetch` that runs den.http with the tool input
+/// An extension with one tool `get` that runs den.http with the tool input
 /// and returns `status body`, or `error: <message>` when den.http raises.
 String fetchExtension(Harness h, {List<String> capabilities = const ['http']}) => h.extension('fetcher', '''
-  den.tool({ name = "fetch", description = "", run = function(input)
+  den.tool({ name = "get", description = "", run = function(input)
     local ok, res = pcall(den.http, input)
     if not ok then return "error: " .. tostring(res) end
     return res.status .. " " .. res.body
@@ -26,7 +26,7 @@ void main() {
       ..script([
         {
           'tool_calls': [
-            call('c1', 'fetch', {
+            call('c1', 'get', {
               'method': 'POST',
               'url': '${server.url}/echo',
               'headers': {'Authorization': 'Bearer abc'},
@@ -56,8 +56,8 @@ void main() {
       ..script([
         {
           'tool_calls': [
-            call('c1', 'fetch', {'url': '${server.url}/slow', 'timeout': 100}),
-            call('c2', 'fetch', {'url': 'http://127.0.0.1:1/x', 'timeout': 2000}),
+            call('c1', 'get', {'url': '${server.url}/slow', 'timeout': 100}),
+            call('c2', 'get', {'url': 'http://127.0.0.1:1/x', 'timeout': 2000}),
           ],
         },
         {

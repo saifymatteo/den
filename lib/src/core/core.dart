@@ -8,6 +8,7 @@ import 'event_log.dart';
 import 'extensions.dart';
 import 'history.dart';
 import 'http.dart';
+import 'images.dart';
 import 'meter.dart';
 import 'proc.dart';
 
@@ -88,11 +89,15 @@ class CoreOptions {
 /// `status` {id, text, position, color} (text null removes the item and has no position;
 /// color is `#rrggbb` when the extension gave one),
 /// `style` {style: {section: {field: value}}} (all sections set so far; `session` has `style` too),
+/// `prompt` {text, label, from, steered} when a prompt enters the history (label: what to show for a long text;
+/// from: the extension that sent it; steered: the running turn took it, so it has no `turn_end` of its own),
 /// `text_delta` {text}, `thinking_delta` {text},
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
-/// a running tool), `tool_result` {id, content, is_error},
+/// a running tool), `tool_result` {id, content, is_error, images} (images: references
+/// `{id, media_type}` to files in `<data dir>/images`, when the result has any),
 /// `meter` {used, limit} after each provider reply, `turn_end` {text},
-/// `compact` {from, to, summary} after a compaction, `command_end` {name, text},
+/// `compact` {from, to, summary} after a compaction, `command_end` {name, text, prompted} (prompted: the
+/// command sent a prompt, so a turn follows),
 /// `commands` {commands: [name]} (core and extension commands, sorted, without `/`),
 /// `error` {message}.
 class Core {
@@ -113,6 +118,15 @@ class Core {
   Provider _provider;
   final _out = StreamController<Map<String, Object?>>.broadcast();
   Future<void> _queue = Future.value();
+
+  /// Work of [_enqueue] that has not started.
+  var _pending = 0;
+
+  /// Prompts that the running turn may take, oldest first.
+  final _waiting = <_Prompt>[];
+
+  /// Whether an extension sent a prompt since the running command started.
+  var _prompted = false;
   var _cancelled = false;
   final _stops = <Future<void>>[];
 
@@ -308,23 +322,23 @@ class Core {
   /// Core-to-client messages. Subscribe before sending a prompt.
   Stream<Map<String, Object?>> get messages => _out.stream;
 
-  /// Sends a client message to the core. Prompts run one after another.
+  /// Sends a client message to the core. Commands run one after another; a prompt joins the running turn.
   void send(Map<String, Object?> message) {
     switch (message['type']) {
       case 'prompt':
-        _queue = _queue.then((_) => _turn(message['text'] as String));
+        _prompt(_Prompt(message['text'] as String));
       case 'command':
-        _queue = _queue.then((_) => _command(message['name'] as String, message['args'] as String? ?? ''));
+        _enqueue(() => _command(message['name'] as String, message['args'] as String? ?? ''));
       case 'level':
         final level = message['level'];
         if (!thinkingLevels.contains(level)) return _error('unknown thinking level $level');
         // Queued like `model`: the entry must not land between the entries of a running turn.
-        _queue = _queue.then((_) async {
+        _enqueue(() async {
           _level = level as String;
           await _fire('model', _modelChanged());
         });
       case 'model':
-        _queue = _queue.then((_) => _switch(message['provider'], message['model']));
+        _enqueue(() => _switch(message['provider'], message['model']));
       case 'sessions':
         _out.add({'type': 'sessions', 'sessions': sessions});
       case 'models':
@@ -347,6 +361,50 @@ class Core {
       default:
         _error('unknown client message ${message['type']}');
     }
+  }
+
+  /// Runs [work] after everything sent before it. A prompt sent later waits for it too.
+  void _enqueue(Future<void> Function() work) {
+    _pending++;
+    _queue = _queue.then((_) {
+      _pending--;
+      return work();
+    });
+  }
+
+  /// Runs [prompt] as a turn, or lets the running turn take it (see [_steer]).
+  /// Behind a queued command it only waits: `/new` and then a prompt means the new session.
+  void _prompt(_Prompt prompt) {
+    if (_pending > 0) return _enqueue(() => _start(prompt));
+    _waiting.add(prompt);
+    _queue = _queue.then((_) async {
+      if (prompt.taken) return;
+      _waiting.remove(prompt);
+      await _start(prompt);
+    });
+  }
+
+  /// Runs the turn of [prompt]. Drops a prompt that an extension sent to an
+  /// earlier session, or that comes at exit, when nobody would see the turn.
+  Future<void> _start(_Prompt prompt) async {
+    if (prompt.from != null && (_closing != null || prompt.session != log.sessionId)) return;
+    await _turn(prompt);
+  }
+
+  /// Adds the prompts that came in during the turn to the history. Runs only
+  /// after the tool calls of a reply, where a provider accepts a user message.
+  Future<void> _steer() async {
+    while (_waiting.isNotEmpty) {
+      final prompt = _waiting.removeAt(0)..taken = true;
+      _logPrompt(prompt, steered: true);
+      await _fire('steer', {'prompt': prompt.text});
+    }
+  }
+
+  void _logPrompt(_Prompt prompt, {required bool steered}) {
+    final data = {'text': prompt.text, 'label': ?prompt.label, 'from': ?prompt.from};
+    log.append(EntryType.user, data);
+    _out.add({'type': 'prompt', ...data, 'steered': steered});
   }
 
   /// Sends the `models` message: the models of every provider, in load order.
@@ -457,13 +515,13 @@ class Core {
   Future<void> _fireShutdown(String reason) =>
       _fire('shutdown', {'reason': reason}).timeout(shutdownTimeout, onTimeout: () => const []);
 
-  Future<void> _turn(String prompt) async {
+  Future<void> _turn(_Prompt prompt) async {
     _cancelled = false;
     _procs.turn = {};
     _http.turn = {};
     try {
-      log.append(EntryType.user, {'text': prompt});
-      final context = await _fire('before_turn', {'prompt': prompt});
+      _logPrompt(prompt, steered: false);
+      final context = await _fire('before_turn', {'prompt': prompt.text});
       var text = '';
       while (true) {
         await _autoCompact();
@@ -486,6 +544,7 @@ class Core {
           await _runTool(call);
         }
         if (_cancelled) break;
+        await _steer();
       }
       if (_cancelled) _error('cancelled');
       _out.add({'type': 'turn_end', 'text': text});
@@ -518,6 +577,7 @@ class Core {
 
   Future<void> _command(String name, String args) async {
     String? text;
+    _prompted = false;
     try {
       if (name == 'compact') {
         if (!await _compact()) _error('/compact: nothing to compact');
@@ -541,7 +601,7 @@ class Core {
     } catch (e) {
       _error('/$name: $e');
     }
-    _out.add({'type': 'command_end', 'name': name, 'text': text});
+    _out.add({'type': 'command_end', 'name': name, 'text': text, if (_prompted) 'prompted': true});
   }
 
   /// Names the session: appends a `name` entry and tells clients.
@@ -676,7 +736,8 @@ class Core {
         final answer = await handler.call([
           {...result, 'name': call['name']},
         ]);
-        if (answer is Map) result = {'id': call['id'], ..._toolResult(answer)};
+        // A handler that names no images leaves those of the tool.
+        if (answer is Map) result = {'id': call['id'], 'images': ?result['images'], ..._toolResult(answer)};
       } on LuaError catch (e) {
         _error('${handler.extension.name}: tool_result handler failed: $e');
       }
@@ -687,7 +748,11 @@ class Core {
 
   Map<String, Object?> _toolResult(Object? value) => switch (value) {
     String text => {'content': text, 'is_error': false},
-    Map map => {'content': '${map['content'] ?? ''}', 'is_error': map['is_error'] == true},
+    Map map => {
+      'content': '${map['content'] ?? ''}',
+      'is_error': map['is_error'] == true,
+      if (imageReferences(map['images']) case final images when images.isNotEmpty) 'images': images,
+    },
     _ => {'content': '${value ?? ''}', 'is_error': false},
   };
 
@@ -703,6 +768,15 @@ class Core {
       }
     }
     return results;
+  }
+
+  /// Runs a `den.task` function on its own. Its extension can close first, at `/reload` or at exit.
+  Future<void> _task(Handler task, Registry owner) async {
+    try {
+      await task.call(const []);
+    } on LuaError catch (e) {
+      if (owner == registry && _closing == null) _error('${task.extension.name}: task failed: $e');
+    }
   }
 
   void _error(String message) {
@@ -730,6 +804,18 @@ class Core {
         final emit = _emit;
         if (emit == null) throw HostError('emit: no provider call is running');
         emit(args);
+        return null;
+      case 'task':
+        unawaited(_task(Handler(ext, args['handler'] as int), registry));
+        return null;
+      case 'prompt':
+        final (text, label) = (args['text'], args['label']);
+        if (text is! String || text.trim().isEmpty) throw HostError('den.prompt: text must be a string with content');
+        if (label is! String?) throw HostError('den.prompt: label must be a string');
+        // An extension that /reload replaced has no say any more.
+        if (registry != this.registry) return null;
+        _prompted = true;
+        _prompt(_Prompt(text, label: label, from: ext.name, session: log.sessionId));
         return null;
       case 'sleep':
         final ms = args['ms'];
@@ -781,19 +867,20 @@ class Core {
 /// started. `/reload` replaces the whole set.
 class _Loaded {
   final registry = Registry();
-  final http = HttpStreams();
+  final ImageStore images;
+  final HttpStreams http;
   final Processes procs;
 
   /// The core the extensions talk to. Null while they load.
   Core? core;
 
-  _Loaded._(this.procs);
+  _Loaded._(this.procs, this.images) : http = HttpStreams(images);
 
   /// Loads the bundled extensions, then those of [CoreOptions.extensionDirs].
   /// An extra extension replaces a bundled one of the same name.
   static Future<_Loaded> load(CoreOptions options) async {
     final dotenv = readDotEnv(options.dataDir, options.env);
-    final loaded = _Loaded._(Processes(dotenv));
+    final loaded = _Loaded._(Processes(dotenv), ImageStore(options.dataDir));
     final bundled = ExtensionSource.bundled();
     final unknown = options.disabled.difference({for (final src in bundled) src.manifest.name});
     if (unknown.isNotEmpty) throw StateError('cannot disable "${unknown.join('", "')}": no such bundled extension');
@@ -829,14 +916,18 @@ class _Loaded {
     Map<String, Object?> args,
   ) async => switch (op) {
     'platform' => Platform.operatingSystem,
-    'cwd' => Directory(options.cwd).absolute.path,
+    'cwd' => _absolute(options.cwd),
     'now' => DateTime.now().millisecondsSinceEpoch,
     'date' => DateTime.now().toIso8601String().substring(0, 10),
     _ when op.startsWith('proc.') => procs.serve(ext, op, args, options.cwd),
     _ when op.startsWith('http.') => http.serve(ext, op, args),
     'env' when args['name'] == null => {...dotenv, ...options.env},
     'env' => options.env[args['name']] ?? dotenv[args['name']],
-    'fs.read' || 'fs.write' || 'http' => _serveOptions(options, op, args),
+    'fs.image' => switch (args['path']) {
+      final String path => images.add(_resolve(path, options.cwd)),
+      _ => throw HostError('den.fs.image: path must be a string'),
+    },
+    'fs.read' || 'fs.write' || 'fs.list' || 'http' => _serveOptions(options, op, args),
     _ => (core ?? (throw HostError('$op does not work while an extension loads')))._serveHost(ext, op, args, registry),
   };
 
@@ -846,6 +937,21 @@ class _Loaded {
     await http.closeAll();
     registry.close();
   }
+}
+
+/// A prompt of a client, or of the extension [from]. Clients show [label], if any, in place of [text].
+class _Prompt {
+  final String text;
+  final String? label;
+  final String? from;
+
+  /// The session that was open when [from] sent it.
+  final String? session;
+
+  /// A running turn took it, so it starts no turn of its own.
+  var taken = false;
+
+  _Prompt(this.text, {this.label, this.from, this.session});
 }
 
 class _Reply {
@@ -860,14 +966,24 @@ class _Reply {
 }
 
 /// Host functions that need only [options], so they also serve extensions
-/// while they load: `fs.read`, `fs.write` and `http`.
+/// while they load: `fs.read`, `fs.write`, `fs.list` and `http`.
 Future<Object?> _serveOptions(CoreOptions options, String op, Map<String, Object?> args) async => switch (op) {
   'http' => await httpRequest(args),
   _ => await _serveFs(options.cwd, op, args),
 };
 
+/// [cwd] as an absolute path without `.` and `..` parts, so its parents are the real ones.
+String _absolute(String cwd) {
+  final path = Directory(cwd).absolute.path;
+  if (!RegExp(r'[/\\]\.\.?([/\\]|$)').hasMatch(path)) return path;
+  final clean = Directory(path).uri.normalizePath().toFilePath();
+  return File(clean).parent.path == clean ? clean : clean.replaceFirst(RegExp(r'[/\\]$'), '');
+}
+
+String _resolve(String path, String cwd) => File(path).isAbsolute ? path : '$cwd${Platform.pathSeparator}$path';
+
 Future<Object?> _serveFs(String cwd, String op, Map<String, Object?> args) async {
-  String resolve(String path) => File(path).isAbsolute ? path : '$cwd${Platform.pathSeparator}$path';
+  String resolve(String path) => _resolve(path, cwd);
   switch (op) {
     case 'fs.read':
       final path = args['path'];
@@ -877,6 +993,22 @@ Future<Object?> _serveFs(String cwd, String op, Map<String, Object?> args) async
         return await file.readAsString();
       } on FileSystemException catch (e) {
         throw HostError('den.fs.read: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
+      }
+    case 'fs.list':
+      final path = args['path'];
+      if (path is! String) throw HostError('den.fs.list: path must be a string');
+      try {
+        final names = {
+          await for (final e in Directory(resolve(path)).list())
+            e.path.substring(e.parent.path.length).replaceFirst(RegExp(r'^[/\\]'), ''):
+                // A link counts as what it points to.
+                await FileSystemEntity.isDirectory(e.path) ? 'dir' : 'file',
+        };
+        return [
+          for (final name in names.keys.toList()..sort()) {'name': name, 'type': names[name]},
+        ];
+      } on FileSystemException catch (e) {
+        throw HostError('den.fs.list: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
       }
     case 'fs.write':
       final path = args['path'];
@@ -948,8 +1080,16 @@ Object? _checkField(String name, String? kind, Object? value) {
 }
 
 /// Host functions each capability grants. `register`, `emit`, `ui.status`, `ui.style`,
-/// `platform`, `cwd`, `date`, `now`, `sleep` and `tool.output` need none.
-const _capabilityOf = {'fs.read': 'fs', 'fs.write': 'fs', 'env': 'env', 'http': 'http'};
+/// `platform`, `cwd`, `date`, `now`, `sleep`, `task` and `tool.output` need none.
+const _capabilityOf = {
+  'fs.read': 'fs',
+  'fs.write': 'fs',
+  'fs.list': 'fs',
+  'fs.image': 'fs',
+  'env': 'env',
+  'http': 'http',
+  'prompt': 'prompt',
+};
 
 /// `fs:cwd` grants the `fs` host functions, limited to the working directory.
 const _fsCwd = 'fs:cwd';

@@ -438,6 +438,51 @@ void main() {
         );
       });
 
+      test('the image of a tool result goes upstream as bytes, and never to Claude Code', () async {
+        final (h, up, calls) = await setup(
+          [UpstreamReply(fixture: fx('plain.jsonl'))],
+          ['plain.jsonl'],
+          body: 'relay_tool.request.json',
+        );
+        _fakeClaude(h, [_plainAfterZeroTurns(h, 1)], requests: 1, body: 'relay_tool.request.json');
+        final id = '${'a' * 64}.png';
+        Directory('${h.dataDir}/images').createSync(recursive: true);
+        File('${h.dataDir}/images/$id').writeAsBytesSync([1, 2, 3]);
+        final [reply, call, (type, result)] = _toolRound(1, text: 'ok');
+        final session = _session(h, [
+          ('user', {'text': 'go'}),
+          reply,
+          call,
+          (
+            type,
+            {
+              ...result,
+              'images': [
+                {'id': id, 'media_type': 'image/png'},
+              ],
+            },
+          ),
+        ]);
+
+        final (code, _, err) = await h.cli(['--provider', 'claude-code', '--resume', session, '-p', 'next']);
+
+        expect(code, 0, reason: err);
+        final messages = (jsonDecode(utf8.decode(up.received.single.body)) as Map)['messages'] as List;
+        final sent = ((messages.last as Map)['content'] as List).first as Map;
+        expect(sent['content'], [
+          {'type': 'text', 'text': 'word1'},
+          {
+            'type': 'image',
+            'source': {
+              'type': 'base64',
+              'media_type': 'image/png',
+              'data': base64.encode([1, 2, 3]),
+            },
+          },
+        ]);
+        expect(File(calls.path).readAsStringSync(), isNot(contains('den-image')));
+      });
+
       test('a replay with 3+ user messages marks the previous user message and the final one', () {
         return expectRewrite(
           'replay',

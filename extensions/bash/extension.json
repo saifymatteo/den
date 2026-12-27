@@ -1,1 +1,1 @@
-{"name": "bash", "capabilities": ["proc"]}
+{"name": "bash", "capabilities": ["proc", "prompt"]}

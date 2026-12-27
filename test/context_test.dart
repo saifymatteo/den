@@ -47,4 +47,50 @@ void main() {
     expectBasics(system, h);
     expect(system, isNot(contains('Project instructions')));
   });
+
+  test('global and parent instructions come before those of the working directory', () async {
+    final h = Harness.create()..file('AGENTS.md', 'Nearest rule.');
+    Directory('${h.root.path}/home/.pi/agent').createSync(recursive: true);
+    File('${h.root.path}/home/.pi/agent/AGENTS.md').writeAsStringSync('Global rule.');
+    File('${h.root.path}/AGENTS.md').writeAsStringSync('Parent rule.');
+    h.vars['HOME'] = '${h.root.path}/home';
+
+    final system = await _system(h);
+
+    final found = [
+      for (final rule in ['Global rule.', 'Parent rule.', 'Nearest rule.']) system.indexOf(rule),
+    ];
+    expect(found, everyElement(greaterThan(0)));
+    expect(found, orderedEquals([...found]..sort()));
+  });
+
+  test("den's own global file replaces the one of pi", () async {
+    final h = Harness.create();
+    for (final (dir, text) in [('.pi/agent', 'From pi.'), ('.den', 'From den.')]) {
+      Directory('${h.root.path}/home/$dir').createSync(recursive: true);
+      File('${h.root.path}/home/$dir/AGENTS.md').writeAsStringSync(text);
+    }
+    h.vars['HOME'] = '${h.root.path}/home';
+
+    final system = await _system(h);
+
+    expect(system, contains('From den.'));
+    expect(system, isNot(contains('From pi.')));
+  });
+
+  test('a working directory with . and .. parts reads each file once, from the real parents', () async {
+    final h = Harness.create()..file('AGENTS.md', 'Nearest rule.');
+    Directory('${h.root.path}/other').createSync();
+    File('${h.root.path}/other/AGENTS.md').writeAsStringSync('Rule of another project.');
+    final core = await h.core(
+      extensions: [h.extension('system', _systemMirror)],
+      provider: 'system',
+      cwd: '${h.root.path}/other/../work/.',
+    );
+
+    final system = (await prompt(core, 'hi')).last['text'] as String;
+
+    expect('Nearest rule.'.allMatches(system), hasLength(1));
+    expect(system, isNot(contains('Rule of another project.')));
+  });
 }
