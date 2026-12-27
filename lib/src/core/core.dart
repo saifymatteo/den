@@ -8,6 +8,7 @@ import 'event_log.dart';
 import 'extensions.dart';
 import 'history.dart';
 import 'http.dart';
+import 'images.dart';
 import 'meter.dart';
 import 'proc.dart';
 
@@ -92,7 +93,8 @@ class CoreOptions {
 /// from: the extension that sent it; steered: the running turn took it, so it has no `turn_end` of its own),
 /// `text_delta` {text}, `thinking_delta` {text},
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
-/// a running tool), `tool_result` {id, content, is_error},
+/// a running tool), `tool_result` {id, content, is_error, images} (images: references
+/// `{id, media_type}` to files in `<data dir>/images`, when the result has any),
 /// `meter` {used, limit} after each provider reply, `turn_end` {text},
 /// `compact` {from, to, summary} after a compaction, `command_end` {name, text, prompted} (prompted: the
 /// command sent a prompt, so a turn follows),
@@ -728,7 +730,8 @@ class Core {
         final answer = await handler.call([
           {...result, 'name': call['name']},
         ]);
-        if (answer is Map) result = {'id': call['id'], ..._toolResult(answer)};
+        // A handler that names no images leaves those of the tool.
+        if (answer is Map) result = {'id': call['id'], 'images': ?result['images'], ..._toolResult(answer)};
       } on LuaError catch (e) {
         _error('${handler.extension.name}: tool_result handler failed: $e');
       }
@@ -739,7 +742,11 @@ class Core {
 
   Map<String, Object?> _toolResult(Object? value) => switch (value) {
     String text => {'content': text, 'is_error': false},
-    Map map => {'content': '${map['content'] ?? ''}', 'is_error': map['is_error'] == true},
+    Map map => {
+      'content': '${map['content'] ?? ''}',
+      'is_error': map['is_error'] == true,
+      if (imageReferences(map['images']) case final images when images.isNotEmpty) 'images': images,
+    },
     _ => {'content': '${value ?? ''}', 'is_error': false},
   };
 
@@ -852,19 +859,20 @@ class Core {
 /// started. `/reload` replaces the whole set.
 class _Loaded {
   final registry = Registry();
-  final http = HttpStreams();
+  final ImageStore images;
+  final HttpStreams http;
   final Processes procs;
 
   /// The core the extensions talk to. Null while they load.
   Core? core;
 
-  _Loaded._(this.procs);
+  _Loaded._(this.procs, this.images) : http = HttpStreams(images);
 
   /// Loads the bundled extensions, then those of [CoreOptions.extensionDirs].
   /// An extra extension replaces a bundled one of the same name.
   static Future<_Loaded> load(CoreOptions options) async {
     final dotenv = readDotEnv(options.dataDir, options.env);
-    final loaded = _Loaded._(Processes(dotenv));
+    final loaded = _Loaded._(Processes(dotenv), ImageStore(options.dataDir));
     final bundled = ExtensionSource.bundled();
     final unknown = options.disabled.difference({for (final src in bundled) src.manifest.name});
     if (unknown.isNotEmpty) throw StateError('cannot disable "${unknown.join('", "')}": no such bundled extension');
@@ -907,6 +915,7 @@ class _Loaded {
     _ when op.startsWith('http.') => http.serve(ext, op, args),
     'env' when args['name'] == null => {...dotenv, ...options.env},
     'env' => options.env[args['name']] ?? dotenv[args['name']],
+    'fs.image' => images.add(_resolve('${args['path']}', options.cwd)),
     'fs.read' || 'fs.write' || 'fs.list' || 'http' => _serveOptions(options, op, args),
     _ => (core ?? (throw HostError('$op does not work while an extension loads')))._serveHost(ext, op, args, registry),
   };
@@ -949,8 +958,10 @@ Future<Object?> _serveOptions(CoreOptions options, String op, Map<String, Object
   _ => await _serveFs(options.cwd, op, args),
 };
 
+String _resolve(String path, String cwd) => File(path).isAbsolute ? path : '$cwd${Platform.pathSeparator}$path';
+
 Future<Object?> _serveFs(String cwd, String op, Map<String, Object?> args) async {
-  String resolve(String path) => File(path).isAbsolute ? path : '$cwd${Platform.pathSeparator}$path';
+  String resolve(String path) => _resolve(path, cwd);
   switch (op) {
     case 'fs.read':
       final path = args['path'];
@@ -1052,6 +1063,7 @@ const _capabilityOf = {
   'fs.read': 'fs',
   'fs.write': 'fs',
   'fs.list': 'fs',
+  'fs.image': 'fs',
   'env': 'env',
   'http': 'http',
   'prompt': 'prompt',

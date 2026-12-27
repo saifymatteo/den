@@ -1,9 +1,10 @@
 -- Bundled `read` tool: returns the lines of a text file, with an optional
--- 1-based line offset and a line limit.
+-- 1-based line offset and a line limit, or shows the model an image file.
 
 den.tool({
   name = "read",
-  description = "Read a text file. Use offset (first line, 1-based) and limit (line count) for large files.",
+  description = "Read a text file or see an image (PNG, JPEG, GIF, WebP). For large text files use offset "
+    .. "(first line, 1-based) and limit (line count).",
   parameters = {
     type = "object",
     properties = {
@@ -15,6 +16,11 @@ den.tool({
   },
   run = function(input)
     if type(input.path) ~= "string" then error("read: path is required", 0) end
+    local image = den.fs.image(input.path)
+    if image then
+      return { content = string.format("[image %s, %dx%d]", image.media_type, image.width, image.height),
+        images = { image } }
+    end
     local text = den.fs.read(input.path)
     local offset, limit = input.offset or 1, input.limit
     if offset < 1 then error("read: offset must be 1 or more", 0) end

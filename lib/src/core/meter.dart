@@ -46,8 +46,12 @@ int estimateTokens(Entry entry) {
     EntryType.compact => '$summaryPrefix${data['summary']}',
     _ => '',
   };
-  return (text.length + 3) ~/ 4;
+  final images = data['images'];
+  return (text.length + 3) ~/ 4 + (images is List ? images.length * _imageTokens : 0);
 }
+
+/// About what Claude counts for an image of 1100 x 1100 pixels; larger ones cost little more.
+const _imageTokens = 1600;
 
 int _usageTokens(Map usage) => const [
   'input',

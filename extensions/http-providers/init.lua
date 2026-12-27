@@ -198,6 +198,15 @@ end
 
 local openai = {}
 
+-- Whether a model of the endpoint list takes images, where the list tells.
+local function vision_of(m)
+  local input = type(m.architecture) == "table" and m.architecture.input_modalities
+  for _, kind in ipairs(type(input) == "table" and input or {}) do
+    if kind == "image" then return true end
+  end
+  return type(m.capabilities) == "table" and m.capabilities.vision == true
+end
+
 -- Window fields that OpenAI-compatible servers use in /models.
 local function window_of(m)
   local w = m.context_window or m.context_length or m.max_model_len
@@ -211,18 +220,22 @@ function openai.list(entry)
   local models = {}
   for _, m in ipairs(data) do
     if type(m) == "table" and type(m.id) == "string" and m.type ~= "classifier" then
-      models[#models + 1] = { id = m.id, context_window = window_of(m) }
+      models[#models + 1] = { id = m.id, context_window = window_of(m), vision = vision_of(m) }
     end
   end
   return models
 end
 
--- den's neutral history as Chat Completions messages.
-local function chat_messages(request)
+local NO_VISION = "\n[the image is left out: this model is not known to take images; for one that does, add "
+  .. '"input": ["text", "image"] to it in providers.json]'
+
+-- den's neutral history as Chat Completions messages. A tool message holds only text, so the
+-- images of tool results go into a user message after them.
+local function chat_messages(request, vision)
   local out = {}
   if request.system and request.system ~= "" then out[1] = { role = "system", content = request.system } end
   for _, message in ipairs(request.messages) do
-    local texts, calls = {}, {}
+    local texts, calls, images = {}, {}, {}
     for _, block in ipairs(message.content) do
       if block.type == "text" then
         texts[#texts + 1] = block.text
@@ -230,8 +243,18 @@ local function chat_messages(request)
         calls[#calls + 1] = { id = block.id, type = "function",
           ["function"] = { name = block.name, arguments = json.encode(block.input or {}) } }
       elseif block.type == "tool_result" then
-        out[#out + 1] = { role = "tool", tool_call_id = block.id, content = block.content or "" }
+        local content = block.content or ""
+        if block.images and not vision then content = content .. NO_VISION end
+        out[#out + 1] = { role = "tool", tool_call_id = block.id, content = content }
+        for _, image in ipairs(vision and block.images or {}) do
+          images[#images + 1] = { type = "image_url",
+            image_url = { url = "data:" .. image.media_type .. ";base64,den-image:" .. image.id } }
+        end
       end
+    end
+    if #images > 0 then
+      table.insert(images, 1, { type = "text", text = "The images of the tool results above:" })
+      out[#out + 1] = { role = "user", content = images }
     end
     local text = table.concat(texts)
     if message.role == "user" then
@@ -249,7 +272,7 @@ local EFFORT = { minimal = "minimal", low = "low", medium = "medium", high = "hi
 local STOP = { stop = "end_turn", tool_calls = "tool_use", length = "max_tokens" }
 
 function openai.stream(entry, model, request, emit)
-  local body = { model = model.id, messages = chat_messages(request), stream = true,
+  local body = { model = model.id, messages = chat_messages(request, model.vision), stream = true,
     stream_options = { include_usage = true } }
   if #(request.tools or {}) > 0 then
     body.tools = {}
@@ -407,7 +430,17 @@ local function anthropic_messages(entry, model, request)
       elseif block.type == "tool_call" then
         content[#content + 1] = { type = "tool_use", id = block.id, name = block.name, input = block.input or {} }
       elseif block.type == "tool_result" then
-        content[#content + 1] = { type = "tool_result", tool_use_id = block.id, content = block.content or "",
+        local result = block.content or ""
+        if block.images and model.vision == false then
+          result = result .. NO_VISION
+        elseif block.images then
+          result = { { type = "text", text = result } }
+          for _, image in ipairs(block.images) do
+            result[#result + 1] = { type = "image",
+              source = { type = "base64", media_type = image.media_type, data = "den-image:" .. image.id } }
+          end
+        end
+        content[#content + 1] = { type = "tool_result", tool_use_id = block.id, content = result,
           is_error = block.is_error == true }
       end
     end
@@ -547,6 +580,15 @@ end
 
 ---------------------------------------------------------------- providers
 
+-- Whether the `input` list of a model, as in pi, holds "image"; nil without a list.
+local function takes_images(input)
+  if type(input) ~= "table" then return nil end
+  for _, kind in ipairs(input) do
+    if kind == "image" then return true end
+  end
+  return false
+end
+
 -- The models of an entry: its `models` list, else the endpoint list. Kept after the first call.
 local function models_of(entry)
   if entry.models then return entry.models end
@@ -558,7 +600,7 @@ local function models_of(entry)
         list[#list + 1] = { id = m.id, name = type(m.name) == "string" and m.name or nil,
           context_window = math.type(m.contextWindow) == "integer" and m.contextWindow or nil,
           max_tokens = math.type(m.maxTokens) == "integer" and m.maxTokens > 0 and m.maxTokens or nil,
-          reasoning = m.reasoning == true }
+          reasoning = m.reasoning == true, vision = takes_images(m.input) }
       end
     end
   else

@@ -5,7 +5,8 @@ import 'event_log.dart';
 /// Roles and blocks:
 /// - `user`: `{type: text, text}`
 /// - `assistant`: `{type: text, text}`, `{type: tool_call, id, name, input}`
-/// - `tool`: `{type: tool_result, id, content, is_error}`
+/// - `tool`: `{type: tool_result, id, content, is_error, images}`; `images` only when
+///   there are any: `[{id, media_type}]`
 typedef Message = Map<String, Object?>;
 
 /// Starts the user message that holds a compaction summary.
@@ -65,6 +66,7 @@ List<Message> messagesOf(List<Entry> path) {
           'id': data['id'],
           'content': data['content'],
           'is_error': data['is_error'] ?? false,
+          'images': ?data['images'],
         });
     }
   }

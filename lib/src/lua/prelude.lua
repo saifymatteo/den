@@ -224,7 +224,8 @@ end
 den = { json = json, fs = {}, proc = {} }
 
 --- Registers a tool: {name, description, parameters (JSON schema), run = function(input, call)}.
---- `run` returns a string, or {content = string, is_error = bool}.
+--- `run` returns a string, or {content = string, is_error = bool, images = {reference, ...}} with
+--- references from den.fs.image. A provider finds them in the `images` of a tool_result block.
 --- `call.id` is the tool call id; `call.output(text)` streams partial output to clients.
 function den.tool(spec)
   local tool_run = spec.run
@@ -313,6 +314,11 @@ function den.fs.write(path, content) return host("fs.write", { path = path, cont
 --- what it points to. Needs `fs`.
 function den.fs.list(path) return host("fs.list", { path = path }) end
 
+--- Stores a copy of the PNG, JPEG, GIF or WebP image at `path` in the data dir, scaled down when model
+--- APIs would refuse its size. Returns {id, media_type, width, height}, or nil when the file is missing or no
+--- image. A tool returns such references in `images`. Needs `fs`.
+function den.fs.image(path) return host("fs.image", { path = path }) end
+
 ---------------------------------------------------------------- den.proc
 -- Needs the `proc` capability. A cancel from the client kills the processes
 -- of the running turn.
@@ -395,6 +401,8 @@ function Response:read() return host("http.read", { id = self.id }) end
 function Response:close() host("http.close", { id = self.id }) end
 
 --- Opens a streaming request: {method = "GET", url, headers = {}, body, timeout = ms (whole request)}.
+--- In a body, a JSON string "den-image:<id>" (or a data URL that ends in ";base64,den-image:<id>")
+--- becomes the base64 bytes of that image.
 --- Returns after the response headers: {status, headers = {name = value, lower case}, read, close}.
 --- Raises on a network failure or the timeout (default 30000). A cancel closes it. Needs `http`.
 function den.http.open(request)
