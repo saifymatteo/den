@@ -124,7 +124,8 @@ end
 -- Normalised copies of den's tools, and the same as native tools for the extra
 -- body. Refuses names that are not unique ASCII identifiers.
 local function prepare_tools(tools)
-  local seen, prepared, native = {}, {}, {}
+  -- Decoded lists stay lists when empty: a summary call has no tools, and Claude Code rejects `{}`.
+  local seen, prepared, native = {}, json.decode("[]"), json.decode("[]")
   for _, tool in ipairs(tools or {}) do
     if type(tool.name) ~= "string" or not tool.name:match("^[A-Za-z0-9_%-]+$") or #tool.name > 50 or seen[tool.name] then
       error("claude-code: Claude Code tool names must be unique ASCII identifiers of at most 50 characters"
@@ -327,7 +328,7 @@ local function mcp_reply(message, tools)
     result = { protocolVersion = message.params and message.params.protocolVersion or "2025-06-18",
       capabilities = { tools = {} }, serverInfo = { name = "den", version = "1" } }
   elseif message.method == "tools/list" then
-    local list = {}
+    local list = json.decode("[]")
     for i, tool in ipairs(tools) do
       list[i] = { name = tool.name, description = tool.description,
         inputSchema = tool.parameters or { type = "object" } }

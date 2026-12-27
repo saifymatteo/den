@@ -927,6 +927,27 @@ void main() {
       }
     });
 
+    test('/compact sends an empty tool list, not an object', () async {
+      final h = Harness.create();
+      final id = _session(h, [
+        ('user', {'text': 'one'}),
+        ('assistant', {'text': 'First.', 'stop_reason': 'end_turn', 'usage': <String, Object?>{}}),
+        ('user', {'text': 'two'}),
+        ('assistant', {'text': 'Second.', 'stop_reason': 'end_turn', 'usage': <String, Object?>{}}),
+      ]);
+      final calls = _fakeClaude(h, [_plainAfterZeroTurns(h, 1)]);
+      final core = await h.core(provider: 'claude-code', resume: id);
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      core.send({'type': 'command', 'name': 'compact', 'args': ''});
+      await done;
+
+      final spawn = File(calls.path.replaceFirst('.calls.jsonl', '.spawn.${pids(calls).single}.json'));
+      final argv = ((jsonDecode(spawn.readAsStringSync()) as Map)['args'] as List).cast<String>();
+      final settings = jsonDecode(File(argv[argv.indexOf('--settings') + 1]).readAsStringSync()) as Map;
+      final extra = jsonDecode((settings['env'] as Map)['CLAUDE_CODE_EXTRA_BODY'] as String) as Map;
+      expect(extra['tools'], <Object?>[]);
+    });
+
     test('a worker older than the limit is replaced', () async {
       final h = Harness.create();
       final calls = _fakeClaude(h, ['plain.jsonl', _plainAfterZeroTurns(h, 1)]);
