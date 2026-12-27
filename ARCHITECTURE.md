@@ -23,11 +23,14 @@ This file is a map of the code as it is today. It does not describe plans. For t
                                  │
                                  ▼
  bundled extensions (extensions/<name>/)
-   bash         tool: runs a shell command, streams output
-   read         tool: reads lines of a text file
+   bash         tool: runs a shell command, streams output; background jobs
+   read         tool: reads lines of a text file, or shows an image
    edit         tool: exact text replacement
    write        tool: creates or replaces a file
-   context      before_turn: cwd, platform, date, AGENTS.md or CLAUDE.md
+   context      before_turn: cwd, platform, date, global, parent and project AGENTS.md or CLAUDE.md
+   skills       before_turn: the list of Agent Skills; a /skill:<name> command for each
+   web          tools: fetch and search, through a 9router server
+   clipboard    /paste: sends the image on the clipboard
    echo         provider: plays a scripted reply list (tests, smoke runs)
    claude-code  provider: `claude -p` through a loopback relay
    http-providers  providers: the endpoints of ~/.den/providers.json
@@ -59,6 +62,7 @@ Extra extensions load after the bundled ones from each `--extension <dir>`; one 
 | [lib/src/core/meter.dart](lib/src/core/meter.dart) | Token meter. Pure function. |
 | [lib/src/core/proc.dart](lib/src/core/proc.dart) | `den.proc`: processes, streamed output, tree kill. |
 | [lib/src/core/http.dart](lib/src/core/http.dart) | `den.http`, `den.http.open`, `den.http.serve`. |
+| [lib/src/core/images.dart](lib/src/core/images.dart) | `den.fs.image`: the image store, scaling, and the bytes in request bodies. |
 | [lib/src/core/confine.dart](lib/src/core/confine.dart) | Path check for the `fs:cwd` capability. |
 | [lib/src/lua/ffi.dart](lib/src/lua/ffi.dart) | FFI bindings to the shim and a few Lua stack calls. |
 | [lib/src/lua/host.dart](lib/src/lua/host.dart) | One Lua state per extension; runs tasks as coroutines. |
@@ -67,10 +71,10 @@ Extra extensions load after the bundled ones from each `--extension <dir>`; one 
 
 ## Life of one turn
 
-[`Core._turn`](lib/src/core/core.dart) runs these steps. Prompts queue: one turn runs at a time.
+[`Core._turn`](lib/src/core/core.dart) runs these steps. One turn runs at a time. A prompt that arrives during a turn joins it (step 9); see "Prompts and steering".
 
 1. The client sends `{type: prompt, text}`.
-2. The core appends a `user` entry to the event log.
+2. The core appends a `user` entry to the event log and sends a `prompt` message.
 3. The core fires `before_turn`. Each string a handler returns joins the system prompt.
 4. The core checks the meter. At 80 % of the context window it compacts first (see step 11).
 5. The core derives the history from the event log and calls the provider's `stream` handler. The request holds `system`, `messages`, `tools`, `purpose`, `model` and the thinking `level` (`off` to `xhigh`, default `medium`).
@@ -81,11 +85,27 @@ Extra extensions load after the bundled ones from each `--extension <dir>`; one 
    2. runs the tool, or makes an error result for a blocked or unknown tool. Each piece of output the tool streams (`call.output`) fires `tool_output` first: a string answer replaces the text, and an empty one sends nothing. Handlers of the tool's own extension do not run.
    3. fires `tool_result`. A table answer replaces the result; later handlers see the new one.
    4. appends a `tool_result` entry and sends it to the client.
-9. If the reply had tool calls, the loop goes back to step 4.
+9. If the reply had tool calls, the core adds the prompts that arrived meanwhile and goes back to step 4.
 10. The core sends `turn_end`. Then it fires `stop` in the background, so slow work (memory retain) does not hold the next prompt. A failed turn fires `stop` too, with `error`.
 11. Compaction ([`_compact`](lib/src/core/core.dart)): the provider summarizes everything before the last user prompt (`purpose: compact`, no tools). The `compact` hook can replace the summary. The core appends one `compact` entry `{from, to, summary}`. `/compact` runs the same code.
 
 A `cancel` message kills the processes and closes the HTTP streams that the running turn started. Handler errors become `error` messages; the other handlers still run.
+
+## Prompts and steering
+
+- A prompt comes from a client (`prompt` message) or from an extension (`den.prompt`). Its `user` entry is `{text, label, from}`: `label` is what clients show for a long text, `from` the extension. The derived history has only the text.
+- A prompt that arrives during a turn waits in `_waiting`. After the tool calls of a reply, `_steer` appends each one as a `user` entry and fires `steer`; `before_turn` does not run for it. Without a further tool call, it starts the next turn. After a cancel too.
+- A prompt behind a queued command (`/new`, `/model`) never joins the running turn: it waits for the command.
+- The `prompt` client message `{text, label, from, steered}` marks each prompt that enters the history. A steered one has no `turn_end` of its own.
+- `command_end` has `prompted: true` when the command sent a prompt, so `den -p "/skill:x"` waits for the turn.
+- A prompt that an extension sends while den closes is dropped.
+
+## Images
+
+- `den.fs.image(path)` stores a copy in `<data-dir>/images/<sha256>.<ext>` and returns `{id, media_type, width, height}`. It scales down an image above 2000 pixels or 3.75 MB, in an isolate.
+- A tool returns such references in `images`. The `tool_result` entry, the client message and the derived history hold `{id, media_type}` only; the meter counts 1600 tokens for each.
+- A provider writes `den-image:<id>` where its API takes base64. `den.http.open` replaces the marker with the bytes, so they never enter a Lua state. The marker must be a whole JSON string or end a base64 data URL; in running text it stays text.
+- `claude-code` sends Claude Code the text of such a result only; the relay puts the image into the request. `openai-completions` sends the images in a user message after the tool results, to models with `image` in `input` (or that the endpoint lists with vision); other models get a note.
 
 ## Dart and Lua
 
@@ -103,15 +123,16 @@ Each extension declares capabilities in `extension.json`. The gate in [core.dart
 
 | Capability | Host functions |
 |---|---|
-| `fs` | `den.fs.read`, `den.fs.write` (any path) |
-| `fs:cwd` | `den.fs.read`, `den.fs.write`, only inside the working directory (symlinks resolved) |
+| `fs` | `den.fs.read`, `den.fs.write`, `den.fs.list`, `den.fs.image` (any path) |
+| `fs:cwd` | the same functions, only inside the working directory (symlinks resolved) |
 | `env` | `den.env` (the environment of den, plus `<data dir>/.env`; without a name, all of it as a table) |
 | `proc` | `den.proc.spawn`, `den.proc.which`, process methods |
 | `http` | `den.http`, `den.http.open` and its response methods |
 | `http.serve` | `den.http.serve` and its request methods |
-| none | `den.tool`, `den.provider`, `den.on`, `den.command`, `den.ui.status`, `den.ui.style`, `den.platform`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, tool output, provider `emit` |
+| `prompt` | `den.prompt` |
+| none | `den.tool`, `den.provider`, `den.on`, `den.command`, `den.ui.status`, `den.ui.style`, `den.platform`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, `den.task`, tool output, provider `emit` |
 
-Bundled grants: `bash` proc; `read`, `edit`, `write` fs; `context` fs:cwd; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env; `herdr` and `herdr-gui` env, proc; `den-look` none.
+Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, fs; `skills` env, fs, prompt; `web` env, fs, http; `clipboard` env, fs, proc, prompt; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env; `herdr` and `herdr-gui` env, proc; `den-look` none.
 
 ## Event log and sessions
 
@@ -184,6 +205,13 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 - A new initiative page refreshes on `pageTriggerCron` (default `H * * * *`). The API rejects Jenkins' `H`, so each `H` or `H(lo-hi)` field becomes a number hashed from the bank and page name, as the coding-agent client does (with FNV-1a, not its SHA-256).
 - A failure shows in the status item `hindsight`. Memory never blocks a turn.
 
+## The daily-use extensions
+
+- **bash jobs** ([extensions/bash/init.lua](extensions/bash/init.lua)): `background` starts the process outside the turn, so a cancel does not kill it; `/reload` and the exit do. A `den.task` collects the output. The end of a job sends a prompt with the job number and the exit code, but no output: only tool results pass through `redact`. After `/new` a job runs on, without that prompt.
+- **skills** ([extensions/skills/init.lua](extensions/skills/init.lua)): reads each `<place>/<name>/SKILL.md` once per load. Places in order, the first skill of a name wins: `.agents/skills` from the working directory up to the repository root, `~/.den/skills`, `skills` in pi's agent directory, `~/.agents/skills`. A `-<path>` entry in `skills` of pi's `settings.json` turns the skill of that name off.
+- **web** ([extensions/web/init.lua](extensions/web/init.lua)): the server is `$ROUTER_API_BASE`, else the one in pi's `extensions/9router.json`; the key is `$ROUTER_API_KEY`, else the one in pi's `auth.json`. Without a server there is no `search`, and `fetch` reads pages directly.
+- **clipboard** ([extensions/clipboard/init.lua](extensions/clipboard/init.lua)): a clipboard program writes a PNG to `<data-dir>/clipboard/`; the prompt names the path, and the model uses `read`.
+
 ## The herdr extension
 
 [extensions/herdr/init.lua](extensions/herdr/init.lua) reports den to [herdr](https://herdr.dev) through `"$HERDR_BIN_PATH" pane report-agent` and `release-agent`, as herdr's "add herdr support" guide describes. It runs only with `HERDR_ENV=1`, `HERDR_PANE_ID` and `HERDR_BIN_PATH` set, and only in the TUI (`session_start` has `interactive`; `den -p` reports nothing).
@@ -238,6 +266,7 @@ A change must keep all of these true.
 - `den.http.serve` binds only to 127.0.0.1 and uses a random path prefix.
 - Tokens and auth headers never reach the event log, a status item, an error or a file.
 - No child process gets `OSC7577_TOKEN`; with it, a command could register what the terminal runs after a restart.
-- A cancel kills every process the turn started, with its children.
+- A cancel kills every process the turn started, with its children, except `background` ones. The exit of den kills all.
+- Image bytes never enter a Lua state, the event log or a client message.
 - `lib/src/bundled.g.dart` matches `prelude.lua` and `extensions/`.
 - Linux, macOS and Windows all work.
