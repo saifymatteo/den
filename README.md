@@ -4,6 +4,32 @@ A minimal agent harness: a room where the agent works. The core runs the agent l
 
 Status: milestone 1 passed on 2026-12-12. den ran a real task through the TUI, the `claude-code` provider and Hindsight. Work in progress: the loopback relay of the `claude-code` provider ([ADR 0003](docs/adr/0003-claude-code-relay.md)).
 
+## Install
+
+Linux (x64) and macOS (Apple silicon):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/saifymatteo/den/main/install.sh | sh
+```
+
+Windows (x64):
+
+```powershell
+irm https://raw.githubusercontent.com/saifymatteo/den/main/install.ps1 | iex
+```
+
+Run the same command again to update. You can also download an archive from the [releases page](https://github.com/saifymatteo/den/releases), unpack it and run `den/bin/den`.
+
+While the repository is private, those links need a login. Install [gh](https://cli.github.com), run `gh auth login`, then:
+
+```bash
+gh api -H "Accept: application/vnd.github.raw" repos/saifymatteo/den/contents/install.sh | sh
+```
+
+```powershell
+gh api -H "Accept: application/vnd.github.raw" repos/saifymatteo/den/contents/install.ps1 | Out-String | iex
+```
+
 ## Docs
 
 - [DESIGN.md](DESIGN.md): why den exists, the settled decisions, the milestones.

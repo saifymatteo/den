@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Builds den and packs it for this platform, with a .sha256 file beside it:
+# dist/den-<os>-<arch>.tar.gz, or .zip on Windows. The last output line is the path of the archive.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+dart build cli -t bin/den.dart
+bundles=(build/cli/*/bundle)
+if ((${#bundles[@]} != 1)); then
+  echo "expected one bundle in build/cli, found: ${bundles[*]}" >&2
+  exit 1
+fi
+platform=$(basename "$(dirname "${bundles[0]}")") # for example linux_x64
+name=den-${platform/_/-}
+
+rm -rf dist
+mkdir -p dist/den
+cp -R "${bundles[0]}/." dist/den
+cp LICENSE THIRD_PARTY.md dist/den
+cd dist
+if [[ $platform == windows_* ]]; then
+  archive=$name.zip
+  powershell -NoProfile -Command "Compress-Archive den $archive"
+else
+  archive=$name.tar.gz
+  tar -czf "$archive" den
+fi
+rm -r den
+if command -v sha256sum >/dev/null; then
+  sha256sum "$archive" >"$archive.sha256"
+else
+  shasum -a 256 "$archive" >"$archive.sha256"
+fi
+echo "dist/$archive"
