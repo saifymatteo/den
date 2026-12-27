@@ -3,8 +3,6 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/saifymatteo/den/main/install.sh | sh
 #
-# While the repository is private, the download goes through `gh` (run `gh auth login` first).
-#
 # DEN_VERSION      a release tag, for example v0.1.0 (default: the latest release)
 # DEN_ARCHIVE      a local archive with its .sha256 file beside it; nothing is downloaded
 # DEN_INSTALL_DIR  the files of den (default ~/.local/share/den)
@@ -34,13 +32,8 @@ download() {
   else
     url=https://github.com/$repo/releases/latest/download
   fi
-  if curl -fsSL -o "$2/$1.sha256" "$url/$1.sha256" 2>/dev/null; then
-    curl -fL --progress-bar -o "$2/$1" "$url/$1" || fail "cannot download $url/$1"
-    return
-  fi
-  command -v gh >/dev/null || fail "cannot download $url/$1. If the repository is private, install gh and run: gh auth login"
-  gh release download ${version:+"$version"} --repo "$repo" --dir "$2" --pattern "$1" --pattern "$1.sha256" ||
-    fail "gh cannot download $1 from $repo"
+  curl -fsSL -o "$2/$1.sha256" "$url/$1.sha256" || fail "cannot download $url/$1.sha256"
+  curl -fL --progress-bar -o "$2/$1" "$url/$1" || fail "cannot download $url/$1"
 }
 
 # verify <archive>: compares the archive with the .sha256 file beside it.

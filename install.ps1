@@ -2,8 +2,6 @@
 #
 #   irm https://raw.githubusercontent.com/saifymatteo/den/main/install.ps1 | iex
 #
-# While the repository is private, the download goes through `gh` (run `gh auth login` first).
-#
 # DEN_VERSION      a release tag, for example v0.1.0 (default: the latest release)
 # DEN_ARCHIVE      a local archive with its .sha256 file beside it; nothing is downloaded
 # DEN_INSTALL_DIR  the files of den (default %LOCALAPPDATA%\den); its bin directory goes on the user PATH
@@ -50,16 +48,10 @@ function Get-DenArchive($repo, $name, $to) {
   $url = "https://github.com/$repo/releases/$path/$name"
   try {
     Invoke-WebRequest "$url.sha256" -OutFile (Join-Path $to "$name.sha256") -UseBasicParsing
+    Invoke-WebRequest $url -OutFile (Join-Path $to $name) -UseBasicParsing
   } catch {
-    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
-      throw "den install: cannot download $url. If the repository is private, install gh and run: gh auth login"
-    }
-    $tag = @(if ($version) { $version })
-    gh release download @tag --repo $repo --dir $to --pattern $name --pattern "$name.sha256"
-    if ($LASTEXITCODE -ne 0) { throw "den install: gh cannot download $name from $repo" }
-    return
+    throw "den install: cannot download ${url}: $_"
   }
-  Invoke-WebRequest $url -OutFile (Join-Path $to $name) -UseBasicParsing
 }
 
 # Windows locks the files of a running den against writing, but lets them take
