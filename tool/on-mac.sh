@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs a command in a copy of this tree on a macOS host over SSH (macOS CI is off while the repo is private).
+# Runs a command in a copy of this tree on a macOS host over SSH.
 # When the command leaves a dist/ directory, it is copied back.
 # Usage: DEN_MAC_HOST=<ssh host or alias> bash tool/on-mac.sh <command>   (default host: mac)
 set -euo pipefail

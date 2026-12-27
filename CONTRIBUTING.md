@@ -24,7 +24,7 @@ Run all of these before you push. CI runs the first three on Linux and Windows.
 1. Format: `dart format --set-exit-if-changed .`
 2. Analyze: `dart analyze --fatal-infos`
 3. Test: `dart test`
-4. macOS: `bash tool/mac-test.sh`. It runs `dart test` over SSH on `$DEN_MAC_HOST` (default `mac`). CI has no macOS runner while the repository is private.
+4. macOS, if you have a Mac: `bash tool/mac-test.sh`. It runs `dart test` over SSH on `$DEN_MAC_HOST` (default `mac`). CI does not test on macOS.
 
 Windows has no local script. Push the branch and read the `windows-latest` job of the `ci` workflow.
 
@@ -54,8 +54,8 @@ The binary embeds `lib/src/lua/prelude.lua` and `extensions/`. After you change 
 ## Release
 
 1. Tag the commit on `main` and push the tag: `git tag v0.1.0 && git push origin v0.1.0`.
-2. Wait for the `release` workflow. It puts the Linux and Windows archives in a draft release.
-3. Run `bash tool/mac-release.sh v0.1.0`. It builds the macOS archive on `$DEN_MAC_HOST`, adds it and publishes the release.
+2. Wait for the `release` workflow. It builds the Linux, macOS and Windows archives and publishes the release when all three pass.
+3. If no macOS runner was free, the release stays a draft. Run the failed job again: `gh run rerun <run id> --failed`.
 
 `install.sh` and `install.ps1` install the latest published release. `bash tool/install.sh` installs your checkout.
 

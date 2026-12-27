@@ -2,7 +2,11 @@
 
 A minimal agent harness: a room where the agent works. The core runs the agent loop and the event log. Everything else is an extension: tools, providers, memory. The core is Dart; extensions are Lua.
 
-Status: milestone 1 passed on 2026-12-12. den ran a real task through the TUI, the `claude-code` provider and Hindsight. Work in progress: the loopback relay of the `claude-code` provider ([ADR 0003](docs/adr/0003-claude-code-relay.md)).
+![den fixes a failing test: it runs the test, edits the code and runs the test again](docs/demo.gif)
+
+The demo plays scripted replies through the `echo` provider; the tools really run. `bash tool/demo.sh` records it.
+
+Status: early, before version 1.0. den runs on Linux, macOS and Windows. The extension API can still change.
 
 ## Install
 
@@ -20,15 +24,16 @@ irm https://raw.githubusercontent.com/saifymatteo/den/main/install.ps1 | iex
 
 Run the same command again to update. You can also download an archive from the [releases page](https://github.com/saifymatteo/den/releases), unpack it and run `den/bin/den`.
 
-While the repository is private, those links need a login. Install [gh](https://cli.github.com), run `gh auth login`, then:
+The installer compares the SHA-256 of the download. It needs no admin rights.
 
-```bash
-gh api -H "Accept: application/vnd.github.raw" repos/saifymatteo/den/contents/install.sh | sh
-```
+## Start
 
-```powershell
-gh api -H "Accept: application/vnd.github.raw" repos/saifymatteo/den/contents/install.ps1 | Out-String | iex
-```
+⚠ den does not ask before it runs a tool. The model can run any command and change any file that your user can. Use a container or a separate user for work you do not trust.
+
+- With a Claude subscription: install [Claude Code](https://code.claude.com/docs), log in, then run `den --provider claude-code`.
+- With an API key or a local model: copy [providers.json](docs/examples/providers.json) to `~/.den/providers.json` and keep the providers you use. Put the key in `~/.den/.env`, for example `OPENAI_API_KEY=...`. Then run `den --provider <name>`, for example `den --provider openai`.
+
+The next `den` starts on the last provider you used. Type `/` for the commands. `den -p "<prompt>"` runs one prompt without the TUI.
 
 ## Docs
 

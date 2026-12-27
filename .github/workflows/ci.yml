@@ -1,16 +1,17 @@
 name: ci
 on:
   push:
-    branches: [m1]
+    branches: [main]
   pull_request:
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   test:
     strategy:
       fail-fast: false
       matrix:
-        # macOS runs via tool/mac-test.sh while the repo is private (macOS runners never start).
-        # Re-add `macos-latest` here when the repo is public.
+        # No macOS: its runners are often not available. Run tool/mac-test.sh instead.
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     defaults:
