@@ -11,10 +11,10 @@ Platforms: Linux and macOS are first class. Windows must keep working. Code that
 Learned on milestone 1. Each rule has its reason after the dash.
 
 - Read `ARCHITECTURE.md` before you change a subsystem — it lists the invariants a change must keep.
-- A merge is done only when Windows CI is green on the merge commit — Linux green alone hid a Windows-only regex bug for a day.
+- A merge is done only when CI is green on the merge commit — Linux green alone hid a Windows-only regex bug for a day.
 - After any provider change, run one live call and record `cache_read` and `cache_write` — a cache bug once cost about 4x tokens, and fixture tests cannot see it (method: ADR 0003, "How cost is measured").
 - When you change a shared API (`extension.json`, host functions, `prelude.lua`), grep every `extensions/*/init.lua` for its uses — bundled extensions break silently.
-- Keep tokens (Hindsight `apiToken`, Claude auth headers) out of output, logs, the event log and commits — the repo goes public (issue #17), and git history keeps a leak forever.
+- Keep tokens (Hindsight `apiToken`, Claude auth headers) out of output, logs, the event log and commits — the repo is public, and git history keeps a leak forever.
 - Tests reach only fakes in `test/support/` — real services make tests slow, flaky and costly.
 - Edit files with the edit and write tools; use bash for commands.
 
@@ -28,7 +28,7 @@ Learned on milestone 1. Each rule has its reason after the dash.
 ## Commands
 
 - Test: `dart test` (CI also runs `dart format --set-exit-if-changed .` and `dart analyze --fatal-infos`).
-- Test on macOS: `bash tool/mac-test.sh` runs `dart test` over SSH on `$DEN_MAC_HOST` (default `mac`); CI has no macOS while the repo is private.
+- Test on macOS: `bash tool/mac-test.sh` runs `dart test` over SSH on `$DEN_MAC_HOST` (default `mac`). CI runs the tests on macOS too.
 - Build: `dart build cli -t bin/den.dart`; the binary is in `build/cli/<os>_<arch>/bundle/bin/`.
 - Install: `bash tool/install.sh` builds den and replaces the `den` on PATH. Never `cp` over an installed den: that rewrites `libden_lua.so` inside every running den, you included, and kills it with SIGBUS.
 - Try: `DEN_ECHO_SCRIPT=script.json den --provider echo -p "hi"`, where `script.json` is `[{"text": "Hello."}]`.

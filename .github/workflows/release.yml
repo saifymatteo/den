@@ -1,6 +1,5 @@
 name: release
-# A `v*` tag builds the archives and puts them in a draft release.
-# `bash tool/mac-release.sh <tag>` then adds the macOS archive and publishes it.
+# A `v*` tag builds the archives, puts them in a draft release and publishes it when every build passed.
 on:
   push:
     tags: ['v*']
@@ -23,8 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         # The oldest Ubuntu runner: den then runs on systems with an older glibc too.
-        # Add `macos-latest` here when the repo is public.
-        os: [ubuntu-22.04, windows-latest]
+        os: [ubuntu-22.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -34,3 +32,8 @@ jobs:
       - run: dart pub get
       - run: bash tool/package.sh
       - run: gh release upload "$GITHUB_REF_NAME" dist/*
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh release edit "$GITHUB_REF_NAME" --draft=false
