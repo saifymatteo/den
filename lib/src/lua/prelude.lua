@@ -253,11 +253,12 @@ function den.provider(spec)
     handler = handler(run), models = spec.models and handler(spec.models) or nil })
 end
 
---- Registers an event handler for session_start, before_turn, steer, tool_call, tool_output, tool_result, compact, stop,
+--- Registers an event handler for session_start, prompt, before_turn, steer, tool_call, tool_output, tool_result, compact, stop,
 --- shutdown or model. session_start gets {session_id, cwd, data_dir, interactive, resumed, provider, model, level, history};
 --- interactive is false for `den -p`. stop gets {text} after each turn, and {error} after a failed one.
 --- shutdown gets {reason}: "quit", "signal" (SIGTERM) or "reload"; den waits for it a few seconds at most.
---- before_turn gets {prompt}; a string it returns joins the system prompt. steer gets {prompt}: a prompt that
+--- prompt gets {text} of each prompt before the model does; a string it returns replaces the text, and clients
+--- go on showing what the user sent. before_turn gets {prompt}; a string it returns joins the system prompt. steer gets {prompt}: a prompt that
 --- joined the running turn, for which before_turn does not run.
 --- A model handler gets {provider, model, level} after a change of any of them (model nil: the default).
 --- A compact handler gets {summary, messages, from, to}; a string it returns replaces the summary.
@@ -278,6 +279,12 @@ function den.command(name, fn, opts)
   host("register", { kind = "command", name = name, handler = handler(fn), description = opts and opts.description })
 end
 
+--- Runs `fn()` when the user presses `key` in the TUI, also during a turn: "alt+v", "ctrl+g" or "ctrl+alt+x"
+--- (a letter or a digit). A key that den uses itself never arrives.
+function den.key(key, fn)
+  host("register", { kind = "key", name = key, handler = handler(fn) })
+end
+
 --- Sends a prompt, as a client does: it starts a turn, or joins the running one after its tool calls.
 --- Returns at once. `opts.label`: what clients show in place of a long text. Needs the `prompt` capability.
 function den.prompt(text, opts) host("prompt", { text = text, label = opts and opts.label }) end
@@ -292,6 +299,9 @@ function den.ui.status(id, text, opts)
   opts = opts or {}
   host("ui.status", { id = id, text = text, position = opts.position, color = opts.color })
 end
+
+--- Puts text into the input of the client, at the cursor. Needs no capability.
+function den.ui.insert(text) host("ui.insert", { text = text }) end
 
 --- Sets the look of the TUI. Each section of `style` replaces the same section of earlier calls:
 --- prompt = {background, color} (each sent prompt, a padded box when it has a background), code = {border, color, label}
