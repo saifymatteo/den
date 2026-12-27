@@ -1,0 +1,36 @@
+name: release
+# A `v*` tag builds the archives and puts them in a draft release.
+# `bash tool/mac-release.sh <tag>` then adds the macOS archive and publishes it.
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+defaults:
+  run:
+    shell: bash
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes
+  build:
+    needs: draft
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Ubuntu runner: den then runs on systems with an older glibc too.
+        # Add `macos-latest` here when the repo is public.
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: 3.13.7
+      - run: dart pub get
+      - run: bash tool/package.sh
+      - run: gh release upload "$GITHUB_REF_NAME" dist/*

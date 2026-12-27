@@ -51,6 +51,14 @@ The binary embeds `lib/src/lua/prelude.lua` and `extensions/`. After you change 
 - Merge ticket branches into the integration branch of the milestone (for example `m1`).
 - Merge the integration branch into `main` after review.
 
+## Release
+
+1. Tag the commit on `main` and push the tag: `git tag v0.1.0 && git push origin v0.1.0`.
+2. Wait for the `release` workflow. It puts the Linux and Windows archives in a draft release.
+3. Run `bash tool/mac-release.sh v0.1.0`. It builds the macOS archive on `$DEN_MAC_HOST`, adds it and publishes the release.
+
+`install.sh` and `install.ps1` install the latest published release. `bash tool/install.sh` installs your checkout.
+
 ## Licensing
 
 Nothing formal: contributions are licensed under AGPL-3.0-only, inbound = outbound.
