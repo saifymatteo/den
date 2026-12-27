@@ -1,9 +1,14 @@
--- http-providers: each entry of ~/.den/providers.json becomes a provider.
+-- http-providers: each entry of ~/.den/providers.json, and of pi's models.json, becomes a provider.
 -- The file is a subset of pi's models.json:
---   {"providers": {"<name>": {"api", "baseUrl", "apiKey", "headers", "models"}}}
+--   {"pi": true, "providers": {"<name>": {"api", "baseUrl", "apiKey", "headers", "models"}}}
 -- apiKey is "$NAME" (an environment variable) or "!command" (its trimmed stdout); a literal key is
 -- rejected. Header values may use the same forms or be literal. The model list is the entry's
 -- `models`, else GET <baseUrl>/models. Models with "type": "classifier" are skipped.
+--
+-- pi's files (ADR 0006): models.json in $PI_CODING_AGENT_DIR or ~/.pi/agent is read too, unless
+-- "pi" is false. An entry in both is merged field by field, den's winning. A pi-only entry without
+-- baseUrl or a supported api is skipped. The key comes from pi's auth.json first, then apiKey;
+-- values from pi's files may also be "${NAME}" or literal, as in pi.
 --
 -- Each API is one table in `apis` with two functions:
 --   list(entry)                    -> {{id, name, context_window, reasoning}, ...} from the endpoint
@@ -17,11 +22,27 @@ local json = den.json
 local STREAM_TIMEOUT = 10 * 60 * 1000
 
 local function home() return den.env("HOME") or den.env("USERPROFILE") end
+local function sep() return den.platform() == "windows" and "\\" or "/" end
 local function config_path()
   local dir = home()
   if not dir then return nil end
-  return dir .. (den.platform() == "windows" and "\\" or "/") .. ".den" .. (den.platform() == "windows" and "\\" or "/")
-    .. "providers.json"
+  return dir .. sep() .. ".den" .. sep() .. "providers.json"
+end
+
+-- pi's agent directory, or nil.
+local function pi_dir()
+  local dir = den.env("PI_CODING_AGENT_DIR")
+  if dir and dir ~= "" then return dir end
+  local h = home()
+  return h and (h .. sep() .. ".pi" .. sep() .. "agent") or nil
+end
+
+-- The decoded JSON file at `path`, or nil when it is missing or not JSON.
+local function read_json(path)
+  local ok, text = pcall(den.fs.read, path)
+  if not ok then return nil end
+  local decoded_ok, value = pcall(json.decode, text)
+  return decoded_ok and value or nil
 end
 
 ---------------------------------------------------------------- secrets
@@ -64,8 +85,13 @@ local function run_command(command)
   return key
 end
 
--- The value of "$NAME" or "!command"; nil for anything else.
-local function resolve(value)
+-- The value of "$NAME" or "!command"; nil for anything else. `pi` adds pi's forms: "${NAME}",
+-- "$$" and "$!" for a literal "$" and "!", and a literal value.
+local function resolve(value, pi)
+  if pi then
+    if value:match("^%$%$") or value:match("^%$!") then return value:sub(2) end
+    value = value:gsub("^%${([%w_]+)}$", "$%1")
+  end
   local name = value:match("^%$([%w_]+)$")
   if name then
     local found = den.env(name)
@@ -74,6 +100,7 @@ local function resolve(value)
   end
   local command = value:match("^!(.+)$")
   if command then return run_command(command) end
+  if pi and value ~= "" then return value end
   return nil
 end
 
@@ -85,7 +112,7 @@ local function prepare(entry)
   if type(raw.headers) == "table" then
     for k, v in pairs(raw.headers) do
       if type(v) == "string" then
-        local secret = resolve(v)
+        local secret = resolve(v, entry.pi)
         if secret then secrets[#secrets + 1] = secret end
         headers[k] = secret or v
       end
@@ -94,9 +121,12 @@ local function prepare(entry)
   for k, v in pairs(entry.api.headers or {}) do
     if headers[k] == nil then headers[k] = v end
   end
-  if raw.apiKey ~= nil then
-    local key = type(raw.apiKey) == "string" and resolve(raw.apiKey)
+  local key = entry.auth
+  if not key and raw.apiKey ~= nil then
+    key = type(raw.apiKey) == "string" and resolve(raw.apiKey, entry.from_pi[raw.apiKey] or false)
     if not key then fail("apiKey must be $NAME or !command; a literal key is rejected") end
+  end
+  if key then
     secrets[#secrets + 1] = key
     for k, v in pairs(entry.api.auth and entry.api.auth(key) or { authorization = "Bearer " .. key }) do headers[k] = v end
   end
@@ -538,18 +568,29 @@ local function models_of(entry)
   return list
 end
 
+-- The api of an entry: its own, else the one of its first model, as in pi.
+local function api_name(raw)
+  if type(raw.api) == "string" then return raw.api end
+  local first = type(raw.models) == "table" and raw.models[1]
+  return type(first) == "table" and first.api or nil
+end
+
 -- Checks the entry; fails with a clear message.
 local function check(entry)
   if not entry.api then
-    fail('api "' .. tostring(entry.raw.api) .. '" is not supported; use ' .. supported())
+    fail('api "' .. tostring(api_name(entry.raw)) .. '" is not supported; use ' .. supported())
   end
   if not entry.base then fail("baseUrl must be an http(s) URL") end
   return prepare(entry)
 end
 
-local function register(name, raw)
+-- `extra` (pi only): from_pi, the set of values that came from pi's file; auth, the key from auth.json.
+local function register(name, raw, extra)
+  extra = extra or {}
   local base = type(raw.baseUrl) == "string" and raw.baseUrl:match("^https?://") and raw.baseUrl:gsub("/+$", "")
-  local entry = { name = name, raw = raw, api = apis[raw.api], base = base or nil }
+  local entry = { name = name, raw = raw, api = apis[api_name(raw)], base = base or nil,
+    from_pi = extra.from_pi or {}, pi = extra.pi or false, auth = extra.auth }
+  if entry.auth then secrets[#secrets + 1] = entry.auth end
   -- A static list gives the window of the default model before any call.
   local first = type(raw.models) == "table" and raw.models[1]
   den.provider({
@@ -577,26 +618,72 @@ local function register(name, raw)
 end
 
 local problem
+
+-- The key of `name` in pi's auth.json: an api key, or an OAuth access token that has not expired.
+local function pi_key(auth, name)
+  local cred = type(auth) == "table" and auth[name]
+  if type(cred) ~= "table" then return nil end
+  if type(cred.key) == "string" and cred.key ~= "" then return cred.key end
+  local expired = math.type(cred.expires) and cred.expires <= den.now()
+  if type(cred.access) == "string" and cred.access ~= "" and not expired then return cred.access end
+  return nil
+end
+
 local function load()
   local path = config_path()
-  if not path then return end
-  local ok, text = pcall(den.fs.read, path)
-  if not ok then return end -- no file: no endpoints
-  local decoded_ok, config = pcall(json.decode, text)
-  if not decoded_ok or type(config) ~= "table" or type(config.providers) ~= "table" then
-    problem = "cannot read " .. path .. ": expected {\"providers\": {...}}"
-    return
+  local config = { providers = {} }
+  if path then
+    local ok, text = pcall(den.fs.read, path)
+    if ok then
+      local decoded_ok, decoded = pcall(json.decode, text)
+      if not decoded_ok or type(decoded) ~= "table" or type(decoded.providers) ~= "table" then
+        problem = "cannot read " .. path .. ": expected {\"providers\": {...}}"
+        return
+      end
+      config = decoded
+    end
   end
-  local names = {}
-  for name in pairs(config.providers) do names[#names + 1] = name end
+
+  local pi_models, auth = {}, nil
+  local dir = config.pi ~= false and pi_dir()
+  if dir then
+    local models = read_json(dir .. sep() .. "models.json")
+    if type(models) == "table" and type(models.providers) == "table" then pi_models = models.providers end
+    if next(pi_models) then auth = read_json(dir .. sep() .. "auth.json") end
+  end
+
+  local names, seen = {}, {}
+  for _, list in ipairs({ config.providers, pi_models }) do
+    for name in pairs(list) do
+      if not seen[name] then names[#names + 1], seen[name] = name, true end
+    end
+  end
   table.sort(names)
   for _, name in ipairs(names) do
-    local raw = config.providers[name]
-    if type(raw) ~= "table" then
+    local own, pi = config.providers[name], pi_models[name]
+    if own ~= nil and type(own) ~= "table" then
       problem = "provider " .. name .. " is not an object"
-    else
-      local registered, err = pcall(register, name, raw)
+    elseif type(pi) ~= "table" then
+      local registered, err = pcall(register, name, own)
       if not registered then problem = name .. ": " .. tostring(err) end
+    else
+      -- Merged field by field; den's file wins. Values from pi's file follow pi's rules.
+      local raw, from_pi = {}, {}
+      for k, v in pairs(pi) do
+        raw[k] = v
+        if type(v) == "string" then from_pi[v] = true end
+      end
+      for k, v in pairs(own or {}) do
+        raw[k] = v
+        if type(v) == "string" then from_pi[v] = nil end
+      end
+      local usable = type(raw.baseUrl) == "string" and apis[api_name(raw)] ~= nil
+      if own or usable then
+        -- Header values may come from either file; pi's rules hold for every header of a merged entry.
+        local registered, err = pcall(register, name, raw,
+          { from_pi = from_pi, pi = own == nil or own.headers == nil, auth = pi_key(auth, name) })
+        if not registered then problem = name .. ": " .. tostring(err) end
+      end
     end
   end
 end

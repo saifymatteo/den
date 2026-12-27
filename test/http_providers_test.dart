@@ -278,4 +278,131 @@ void main() {
     expect(messages.map((m) => (m as Map)['role']), ['system', 'user', 'assistant', 'tool', 'assistant', 'user']);
     expect(jsonEncode(messages), isNot(contains('Let me look')));
   });
+
+  group("pi's models.json and auth.json (ADR 0006)", () {
+    /// Writes pi's [models] and [auth] into `<home>/.pi/agent`, the home of [providersFile].
+    void piFiles(Harness h, Map<String, Object?> models, [Map<String, Object?>? auth]) {
+      final dir = Directory('${h.root.path}/home/.pi/agent')..createSync(recursive: true);
+      File('${dir.path}/models.json').writeAsStringSync(jsonEncode({'providers': models}));
+      if (auth != null) File('${dir.path}/auth.json').writeAsStringSync(jsonEncode(auth));
+    }
+
+    Future<String> ask(Harness h, String provider) async {
+      final (code, out, err) = await h.cli(['--provider', provider, '-p', 'Hi.']);
+      expect(code, 0, reason: err);
+      return out;
+    }
+
+    test('an entry only in pi works, with its key from auth.json and the api of its model', () async {
+      final h = Harness.create();
+      final up = await FakeOpenAI.start([
+        ChatReply([textChunk('From pi.'), finishChunk('stop')]),
+      ]);
+      providersFile(h, {});
+      piFiles(
+        h,
+        {
+          'omlx': {
+            'baseUrl': up.url,
+            'models': [
+              {'id': 'm1', 'api': 'openai-completions', 'contextWindow': 32000},
+            ],
+          },
+        },
+        {
+          'omlx': {'type': 'api_key', 'key': 'pi-literal-key-123456'},
+        },
+      );
+
+      expect(await ask(h, 'omlx'), 'From pi.\n');
+      expect(up.chats.single.headers['authorization'], 'Bearer pi-literal-key-123456');
+    });
+
+    test("den's file completes a pi entry field by field; an oauth access token is the key", () async {
+      final h = Harness.create();
+      final up = await FakeOpenAI.start([
+        ChatReply([textChunk('Routed.'), finishChunk('stop')]),
+      ]);
+      providersFile(h, {
+        'router': {'api': 'openai-completions', 'baseUrl': up.url},
+      });
+      piFiles(
+        h,
+        {
+          'router': {
+            'models': [
+              {'id': 'r1'},
+            ],
+          },
+        },
+        {
+          'router': {'type': 'oauth', 'access': 'router-access-abcdef', 'refresh': 'x', 'expires': 4102444800000},
+        },
+      );
+
+      expect(await ask(h, 'router'), 'Routed.\n');
+      expect(up.chats.single.headers['authorization'], 'Bearer router-access-abcdef');
+      expect((up.chats.single.body as Map)['model'], 'r1');
+    });
+
+    test(
+      r'a literal apiKey and ${NAME} work in the pi file; a pi-only override with no baseUrl is skipped quietly',
+      () async {
+        final h = Harness.create();
+        final up = await FakeOpenAI.start([
+          ChatReply([textChunk('A.'), finishChunk('stop')]),
+          ChatReply([textChunk('B.'), finishChunk('stop')]),
+        ]);
+        providersFile(h, {});
+        piFiles(h, {
+          'lit': {'api': 'openai-completions', 'baseUrl': up.url, 'apiKey': 'literal-pi-key-000', 'models': _oneModel},
+          'braced': {'api': 'openai-completions', 'baseUrl': up.url, 'apiKey': r'${LOCAL_KEY}', 'models': _oneModel},
+          'anthropic': {'baseUrl': 'https://proxy.example.com/v1'},
+          'overrides': {
+            'modelOverrides': {
+              'x': {'contextWindow': 1},
+            },
+          },
+        });
+
+        expect(await ask(h, 'lit'), 'A.\n');
+        expect(await ask(h, 'braced'), 'B.\n');
+        expect(up.chats.map((c) => c.headers['authorization']), ['Bearer literal-pi-key-000', 'Bearer $_key']);
+        final (code, out, err) = await h.cli(['--provider', 'anthropic', '-p', 'Hi.']);
+        expect(code, isNot(0));
+        expect(err, isNot(contains('baseUrl')), reason: 'skipped, not registered broken');
+        expect(err, contains('anthropic'));
+      },
+    );
+
+    test('"pi": false in den\'s file turns the import off; PI_CODING_AGENT_DIR moves it', () async {
+      final h = Harness.create();
+      final up = await FakeOpenAI.start([
+        ChatReply([textChunk('Moved.'), finishChunk('stop')]),
+      ]);
+      providersFile(h, {});
+      final home = '${h.root.path}/home';
+      File('$home/.den/providers.json').writeAsStringSync(jsonEncode({'pi': false, 'providers': {}}));
+      piFiles(h, {
+        'omlx': {'api': 'openai-completions', 'baseUrl': up.url, 'apiKey': r'$LOCAL_KEY', 'models': _oneModel},
+      });
+      final (code, _, _) = await h.cli(['--provider', 'omlx', '-p', 'Hi.']);
+      expect(code, isNot(0));
+
+      File('$home/.den/providers.json').writeAsStringSync(jsonEncode({'providers': {}}));
+      Directory('$home/.pi/agent').renameSync('$home/elsewhere');
+      h.vars['PI_CODING_AGENT_DIR'] = '$home/elsewhere';
+      expect(await ask(h, 'omlx'), 'Moved.\n');
+    });
+
+    test("a literal key in den's own file is still rejected", () async {
+      final h = Harness.create();
+      final up = await FakeOpenAI.start([]);
+      providersFile(h, {'local': _entry(up, models: _oneModel, apiKey: 'literal-den-key-999')});
+      final (code, _, err) = await h.cli(['--provider', 'local', '-p', 'Hi.']);
+      expect(code, isNot(0));
+      expect(err, contains('literal key is rejected'));
+      expect(err, isNot(contains('literal-den-key-999')));
+    });
+  });
 }

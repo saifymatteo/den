@@ -182,7 +182,8 @@ The keys follow pi's keymap.
 - A new bundled extension, `http-providers`, reads `~/.den/providers.json`:
   - The format is a subset of pi's `models.json`: `providers.<name>` with `api`, `baseUrl`, `apiKey`, `headers` and `models`. An entry copied from pi works in den.
   - Two APIs in milestone 2: `openai-completions` and `anthropic-messages`. Any other `api` gives a clear error.
-  - `apiKey` takes `$NAME` (an environment variable) or `!command` (the output of a command). It never takes a literal key.
+  - `apiKey` takes `$NAME` (an environment variable) or `!command` (the output of a command). It never takes a literal key in den's file.
+  - It also reads pi's `models.json`, with keys from pi's `auth.json`, so a provider set up in pi works in den with no copy ([ADR 0006](docs/adr/0006-read-pi-provider-config.md)). den's file completes or overrides a pi entry field by field.
   - The model list comes from `GET <baseUrl>/models`. A `models` list in the entry replaces it.
   - A model with `"type": "classifier"` (a decision model) loads and is skipped. It runs in a later milestone.
   - The sample is `docs/examples/providers.json`, with one entry for each API.
