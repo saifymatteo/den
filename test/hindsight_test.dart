@@ -256,6 +256,36 @@ void main() {
     expect(item['content'], allOf(contains('how are tests written?'), contains('Use fake servers.')));
   });
 
+  test('stop retains a prompt that joined the running turn', () async {
+    final h = Harness.create()
+      ..script([
+        {
+          'tool_calls': [
+            {
+              'id': 'b1',
+              'name': 'bash',
+              'input': {'command': 'sleep 0.3'},
+            },
+          ],
+        },
+        {'text': 'Fine.'},
+      ]);
+    final server = await FakeHttp.start({
+      '$_bankPath/memories': answer({'operation_id': 'op1'}),
+    });
+    final core = await h.core(env: hindsightHome(h, selfHosted(server)));
+    final running = core.messages.firstWhere((m) => m['type'] == 'tool_call');
+    final done = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+    core.send({'type': 'prompt', 'text': 'start'});
+    await running;
+    core.send({'type': 'prompt', 'text': 'use tabs from now on'});
+    await done;
+    await core.close();
+
+    final retain = server.received.singleWhere((r) => r.path == '$_bankPath/memories');
+    expect(retain.body, contains('use tabs from now on'));
+  });
+
   test('a resumed session retains the whole document, earlier turns included', () async {
     final server = await FakeHttp.start({
       '$_bankPath/memories': answer({'operation_id': 'op1'}),

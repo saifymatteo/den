@@ -127,4 +127,42 @@ void main() {
     expect(code, 1);
     expect(err, contains('prompt needs the "prompt" capability'));
   });
+
+  test('prompts keep their order behind a command', () async {
+    final h = Harness.create()
+      ..script([
+        _call,
+        {'text': 'One.'},
+        _call,
+        {'text': 'Two.'},
+        {'text': 'Three.'},
+        {'text': 'Four.'},
+      ]);
+    final core = await h.core(extensions: [h.extension('slow', _slow)]);
+    // C arrives while B1 runs its tool; B2 is older, so C must not join B1.
+    var running = 0;
+    var ends = 0;
+    final done = core.messages.firstWhere((m) {
+      if (m['type'] == 'status' && m['id'] == 'slow') {
+        running++;
+        if (running == 1) {
+          core
+            ..send({'type': 'command', 'name': 'name', 'args': 'work'})
+            ..send({'type': 'prompt', 'text': 'B1'})
+            ..send({'type': 'prompt', 'text': 'B2'});
+        } else {
+          core.send({'type': 'prompt', 'text': 'C'});
+        }
+      }
+      return m['type'] == 'turn_end' && ++ends == 4;
+    });
+    core.send({'type': 'prompt', 'text': 'A'});
+    await done;
+
+    final prompts = [
+      for (final e in h.entries)
+        if (e['type'] == 'user') (e['data'] as Map)['text'],
+    ];
+    expect(prompts, ['A', 'B1', 'B2', 'C']);
+  });
 }

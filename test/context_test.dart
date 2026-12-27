@@ -77,4 +77,20 @@ void main() {
     expect(system, contains('From den.'));
     expect(system, isNot(contains('From pi.')));
   });
+
+  test('a working directory with . and .. parts reads each file once, from the real parents', () async {
+    final h = Harness.create()..file('AGENTS.md', 'Nearest rule.');
+    Directory('${h.root.path}/other').createSync();
+    File('${h.root.path}/other/AGENTS.md').writeAsStringSync('Rule of another project.');
+    final core = await h.core(
+      extensions: [h.extension('system', _systemMirror)],
+      provider: 'system',
+      cwd: '${h.root.path}/other/../work/.',
+    );
+
+    final system = (await prompt(core, 'hi')).last['text'] as String;
+
+    expect('Nearest rule.'.allMatches(system), hasLength(1));
+    expect(system, isNot(contains('Rule of another project.')));
+  });
 }

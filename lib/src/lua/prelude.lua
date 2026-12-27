@@ -265,8 +265,8 @@ end
 --- not run and the model gets an error result with the reason.
 --- A tool_output handler gets {id, text} for each piece of output a tool streams; a string it returns
 --- replaces the text ("" sends none). It does not run for tools of its own extension.
---- A tool_result handler gets {id, name, content, is_error}; returning a table {content, is_error}
---- replaces the result (the log and the model see the new one).
+--- A tool_result handler gets {id, name, content, is_error, images}; returning a table {content, is_error}
+--- replaces the result (the log and the model see the new one). Its images stay unless the table has `images`.
 function den.on(event, fn)
   host("register", { kind = "event", event = event, handler = handler(fn) })
 end

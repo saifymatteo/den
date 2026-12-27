@@ -375,14 +375,20 @@ class Core {
   /// Runs [prompt] as a turn, or lets the running turn take it (see [_steer]).
   /// Behind a queued command it only waits: `/new` and then a prompt means the new session.
   void _prompt(_Prompt prompt) {
-    if (_pending == 0) _waiting.add(prompt);
+    if (_pending > 0) return _enqueue(() => _start(prompt));
+    _waiting.add(prompt);
     _queue = _queue.then((_) async {
       if (prompt.taken) return;
       _waiting.remove(prompt);
-      // At exit nobody would see the turn that an extension starts.
-      if (prompt.from != null && _closing != null) return;
-      await _turn(prompt);
+      await _start(prompt);
     });
+  }
+
+  /// Runs the turn of [prompt]. Drops a prompt that an extension sent to an
+  /// earlier session, or that comes at exit, when nobody would see the turn.
+  Future<void> _start(_Prompt prompt) async {
+    if (prompt.from != null && (_closing != null || prompt.session != log.sessionId)) return;
+    await _turn(prompt);
   }
 
   /// Adds the prompts that came in during the turn to the history. Runs only
@@ -806,8 +812,10 @@ class Core {
         final (text, label) = (args['text'], args['label']);
         if (text is! String || text.trim().isEmpty) throw HostError('den.prompt: text must be a string with content');
         if (label is! String?) throw HostError('den.prompt: label must be a string');
+        // An extension that /reload replaced has no say any more.
+        if (registry != this.registry) return null;
         _prompted = true;
-        _prompt(_Prompt(text, label: label, from: ext.name));
+        _prompt(_Prompt(text, label: label, from: ext.name, session: log.sessionId));
         return null;
       case 'sleep':
         final ms = args['ms'];
@@ -908,14 +916,17 @@ class _Loaded {
     Map<String, Object?> args,
   ) async => switch (op) {
     'platform' => Platform.operatingSystem,
-    'cwd' => Directory(options.cwd).absolute.path,
+    'cwd' => _absolute(options.cwd),
     'now' => DateTime.now().millisecondsSinceEpoch,
     'date' => DateTime.now().toIso8601String().substring(0, 10),
     _ when op.startsWith('proc.') => procs.serve(ext, op, args, options.cwd),
     _ when op.startsWith('http.') => http.serve(ext, op, args),
     'env' when args['name'] == null => {...dotenv, ...options.env},
     'env' => options.env[args['name']] ?? dotenv[args['name']],
-    'fs.image' => images.add(_resolve('${args['path']}', options.cwd)),
+    'fs.image' => switch (args['path']) {
+      final String path => images.add(_resolve(path, options.cwd)),
+      _ => throw HostError('den.fs.image: path must be a string'),
+    },
     'fs.read' || 'fs.write' || 'fs.list' || 'http' => _serveOptions(options, op, args),
     _ => (core ?? (throw HostError('$op does not work while an extension loads')))._serveHost(ext, op, args, registry),
   };
@@ -934,10 +945,13 @@ class _Prompt {
   final String? label;
   final String? from;
 
+  /// The session that was open when [from] sent it.
+  final String? session;
+
   /// A running turn took it, so it starts no turn of its own.
   var taken = false;
 
-  _Prompt(this.text, {this.label, this.from});
+  _Prompt(this.text, {this.label, this.from, this.session});
 }
 
 class _Reply {
@@ -957,6 +971,14 @@ Future<Object?> _serveOptions(CoreOptions options, String op, Map<String, Object
   'http' => await httpRequest(args),
   _ => await _serveFs(options.cwd, op, args),
 };
+
+/// [cwd] as an absolute path without `.` and `..` parts, so its parents are the real ones.
+String _absolute(String cwd) {
+  final path = Directory(cwd).absolute.path;
+  if (!RegExp(r'[/\\]\.\.?([/\\]|$)').hasMatch(path)) return path;
+  final clean = Directory(path).uri.normalizePath().toFilePath();
+  return File(clean).parent.path == clean ? clean : clean.replaceFirst(RegExp(r'[/\\]$'), '');
+}
 
 String _resolve(String path, String cwd) => File(path).isAbsolute ? path : '$cwd${Platform.pathSeparator}$path';
 
