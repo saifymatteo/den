@@ -19,6 +19,9 @@ class FakeHttp {
   final Map<String, Answer> routes;
   final received = <Received>[];
 
+  /// Paths whose String answers are sent as `text/html`.
+  final html = <String>{};
+
   FakeHttp._(this._server, this.routes);
 
   static Future<FakeHttp> start([Map<String, Answer>? routes]) async {
@@ -40,6 +43,7 @@ class FakeHttp {
     await Future<void>.delayed(route.delay);
     final response = request.response..statusCode = route.status;
     if (route.body is String) {
+      if (html.contains(request.uri.path)) response.headers.contentType = ContentType.html;
       response.write(route.body);
     } else {
       response
