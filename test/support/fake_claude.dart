@@ -136,7 +136,7 @@ Future<void> main(List<String> args) async {
   var exitCode = 0;
   Future<void> play(List<String> lines) async {
     var relayedThisPlay = false;
-    for (final raw in lines) {
+    for (final (i, raw) in lines.indexed) {
       final line = jsonDecode(raw) as Map<String, Object?>;
       switch (line['type']) {
         case 'control_response':
@@ -169,13 +169,19 @@ Future<void> main(List<String> args) async {
         case 'result':
           exitCode = line['is_error'] == true ? 1 : 0;
       }
+      // The last line ends den's turn, and then a test reads the files: write them first, or it can
+      // read a file that is half written.
+      if (i == lines.length - 1) {
+        playsHere++;
+        n++;
+        playsFile.writeAsStringSync('$n');
+        record();
+        File(
+          '$exe.spawn.$pid.json',
+        ).writeAsStringSync(jsonEncode({'args': args, 'stdin': received, 'plays': playsHere}));
+      }
       stdout.writeln(jsonEncode(line));
     }
-    playsHere++;
-    n++;
-    playsFile.writeAsStringSync('$n');
-    record();
-    File('$exe.spawn.$pid.json').writeAsStringSync(jsonEncode({'args': args, 'stdin': received, 'plays': playsHere}));
   }
 
   await play(fixture);
