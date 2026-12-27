@@ -24,6 +24,9 @@ const thinkingLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
 /// Share of the context window at which the core compacts before it asks the provider.
 const compactThreshold = 0.8;
 
+/// How long [Core.close] waits for the `shutdown` handlers.
+const shutdownTimeout = Duration(seconds: 3);
+
 class CoreOptions {
   final String dataDir;
   final String cwd;
@@ -47,6 +50,10 @@ class CoreOptions {
   /// Names of bundled extensions that do not load, such as `den-look`.
   final Set<String> disabled;
 
+  /// True when a person drives the session (the TUI); false for `den -p`. Extensions get it in
+  /// `session_start`, so one that claims the terminal (herdr) can stay quiet in a headless run.
+  final bool interactive;
+
   CoreOptions({
     required this.dataDir,
     required this.cwd,
@@ -55,6 +62,7 @@ class CoreOptions {
     this.model,
     this.extensionDirs = const [],
     this.disabled = const {},
+    this.interactive = false,
     Map<String, String>? env,
   }) : env = env ?? Platform.environment;
 }
@@ -254,6 +262,8 @@ class Core {
     await _fire('session_start', {
       'session_id': log.sessionId,
       'cwd': options.cwd,
+      'interactive': options.interactive,
+      'data_dir': Directory(options.dataDir).absolute.path,
       'resumed': resumed,
       'provider': provider.name,
       'model': _model,
@@ -429,9 +439,15 @@ class Core {
     'warnings': log.warnings,
   };
 
-  Future<void> close() async {
+  /// Closes the core once; a later call waits for the first.
+  Future<void> close() => _closing ??= _close();
+  Future<void>? _closing;
+
+  Future<void> _close() async {
     await _queue;
     await Future.wait(List.of(_stops));
+    // `shutdown` handlers get a short time; a hung one must not keep den open.
+    await _fire('shutdown', {}).timeout(shutdownTimeout, onTimeout: () => const []);
     await _procs.kill();
     await _http.closeAll();
     log.close();
@@ -471,17 +487,23 @@ class Core {
       }
       if (_cancelled) _error('cancelled');
       _out.add({'type': 'turn_end', 'text': text});
-      // Slow `stop` work (memory retain) must not hold the prompt back.
-      final stop = _fire('stop', {'text': text}).then<void>((_) {}, onError: (Object e) => _error('$e'));
-      _stops.add(stop);
-      stop.whenComplete(() => _stops.remove(stop));
+      _stop({'text': text});
     } catch (e) {
       _error('$e');
       _out.add({'type': 'turn_end', 'text': null});
+      _stop({'text': null, 'error': '$e'});
     } finally {
       _procs.turn = null;
       _http.turn = null;
     }
+  }
+
+  /// Fires `stop` after a turn, a failed one too. Slow `stop` work (memory retain) must not hold
+  /// the prompt back, so the turn does not wait for it; [close] does.
+  void _stop(Map<String, Object?> payload) {
+    final stop = _fire('stop', payload).then<void>((_) {}, onError: (Object e) => _error('$e'));
+    _stops.add(stop);
+    stop.whenComplete(() => _stops.remove(stop));
   }
 
   /// With no model set, takes [answered], the model that answered, as the

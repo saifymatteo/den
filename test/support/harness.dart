@@ -66,15 +66,18 @@ class Harness {
     Map<String, String> env = const {},
     String? resume,
     Set<String> disabled = const {'den-look'},
+    bool interactive = false,
+    String? dataDir,
   }) async {
     final core = await Core.start(
       CoreOptions(
-        dataDir: dataDir,
+        dataDir: dataDir ?? this.dataDir,
         cwd: cwd ?? workDir,
         provider: provider,
         resume: resume,
         extensionDirs: extensions,
         disabled: disabled,
+        interactive: interactive,
         env: {...this.env, ...env},
       ),
     );
