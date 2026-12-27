@@ -309,6 +309,10 @@ function den.fs.read(path) return host("fs.read", { path = path }) end
 --- Writes text to a file: creates parent directories, replaces an existing file. Needs `fs`.
 function den.fs.write(path, content) return host("fs.write", { path = path, content = content }) end
 
+--- The entries of a directory, sorted by name: {{name, type = "dir"|"file"}, ...}. A link counts as
+--- what it points to. Needs `fs`.
+function den.fs.list(path) return host("fs.list", { path = path }) end
+
 ---------------------------------------------------------------- den.proc
 -- Needs the `proc` capability. A cancel from the client kills the processes
 -- of the running turn.

@@ -1,0 +1,136 @@
+-- Bundled `skills` extension: Agent Skills (https://agentskills.io), as in pi.
+-- A skill is a directory with a SKILL.md: frontmatter (name, description), then instructions.
+-- before_turn lists the skills in the system prompt; the model reads a SKILL.md when a task
+-- matches. /skill:<name> [request] sends the instructions at once. A skill with
+-- `disable-model-invocation: true` has only the command.
+--
+-- Places, the first skill of a name wins: .agents/skills of the working directory and its parents
+-- up to the repository root, ~/.den/skills, skills in pi's agent directory, ~/.agents/skills.
+-- A "-<path>" entry in the `skills` list of pi's settings.json turns off the skill of that name.
+-- The skills are read once per load; /reload reads them again.
+
+local windows = den.platform() == "windows"
+local sep = windows and "\\" or "/"
+local function join(...) return table.concat({ ... }, sep) end
+
+local function unquote(value)
+  local inner = value:match('^"(.*)"$')
+  if inner then return (inner:gsub('\\(["\\])', "%1")) end
+  inner = value:match("^'(.*)'$")
+  if inner then return (inner:gsub("''", "'")) end
+  return value
+end
+
+-- The top-level text fields of the frontmatter, and the instructions after it. Reads the part of
+-- YAML that skills use: plain, quoted and block (> and |) values; an indented line continues a value.
+local function parse(text)
+  text = text:gsub("\r\n", "\n")
+  local head, body = text:match("^%-%-%-\n(.-)\n%-%-%-[ \t]*\n?(.*)$")
+  if not head then return nil end
+  local fields, key = {}, nil
+  for line in (head .. "\n"):gmatch("(.-)\n") do
+    local name, value = line:match("^([%w_%-]+):%s*(.-)%s*$")
+    if name then
+      key = name
+      fields[key] = value:match("^[>|][%+%-]?$") and "" or value
+    elseif key and line:match("^%s+%S") then
+      local more = line:match("^%s+(.-)%s*$")
+      fields[key] = fields[key] == "" and more or fields[key] .. " " .. more
+    end
+  end
+  for k, v in pairs(fields) do fields[k] = unquote(v) end
+  return fields, body
+end
+
+local function exists(path)
+  return (pcall(den.fs.list, path)) or (pcall(den.fs.read, path))
+end
+
+local function places()
+  local dirs = {}
+  local cwd = den.cwd()
+  local dir = cwd
+  while dir and dir ~= "" do
+    dirs[#dirs + 1] = join(dir, ".agents", "skills")
+    if exists(join(dir, ".git")) then break end
+    dir = dir:match(windows and "^(.+)[/\\][^/\\]+$" or "^(.+)/[^/]+$")
+  end
+  -- Outside a repository only the working directory counts: a parent may belong to anyone.
+  if not (dir and dir ~= "") then dirs = { dirs[1] } end
+  local home = den.env("HOME") or den.env("USERPROFILE")
+  local pi = den.env("PI_CODING_AGENT_DIR")
+  if not pi or pi == "" then pi = home and join(home, ".pi", "agent") end
+  if home then dirs[#dirs + 1] = join(home, ".den", "skills") end
+  if pi then dirs[#dirs + 1] = join(pi, "skills") end
+  if home then dirs[#dirs + 1] = join(home, ".agents", "skills") end
+  return dirs, pi
+end
+
+-- The names that pi's settings turn off.
+local function turned_off(pi)
+  local off = {}
+  local ok, settings = pcall(function() return den.json.decode(den.fs.read(join(pi, "settings.json"))) end)
+  local list = ok and type(settings) == "table" and settings.skills
+  for _, entry in ipairs(type(list) == "table" and list or {}) do
+    local name = type(entry) == "string" and entry:match("^%-.-([^/\\]+)[/\\]*$")
+    if name then off[name] = true end
+  end
+  return off
+end
+
+local skills, by_name = {}, {}
+
+local function load_skill(dir)
+  local path = join(dir, "SKILL.md")
+  local ok, text = pcall(den.fs.read, path)
+  if not ok then return end
+  local fields = parse(text)
+  local name, description = fields and fields.name, fields and fields.description
+  if not name or not name:match("^[%w_%-]+$") or not description or description == "" then return end
+  if by_name[name] then return end
+  local skill = { name = name, description = description, path = path, dir = dir,
+    hidden = fields["disable-model-invocation"] == "true" }
+  by_name[name] = skill
+  skills[#skills + 1] = skill
+end
+
+local dirs, pi = places()
+local off = pi and turned_off(pi) or {}
+for _, dir in ipairs(dirs) do
+  local ok, entries = pcall(den.fs.list, dir)
+  for _, entry in ipairs(ok and entries or {}) do
+    if entry.type == "dir" and not off[entry.name] then load_skill(join(dir, entry.name)) end
+  end
+end
+table.sort(skills, function(a, b) return a.name < b.name end)
+
+local function escape(text) return (text:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")) end
+
+local function listing()
+  local lines = {}
+  for _, skill in ipairs(skills) do
+    if not skill.hidden then
+      lines[#lines + 1] = "  <skill>\n    <name>" .. skill.name .. "</name>\n    <description>" .. escape(skill.description)
+        .. "</description>\n    <location>" .. escape(skill.path) .. "</location>\n  </skill>"
+    end
+  end
+  if #lines == 0 then return nil end
+  return "Skills hold instructions for specific tasks. When a task matches a description, read the file at its location "
+    .. "with the read tool before you start. Relative paths in it start at its directory. Where a skill says to call "
+    .. "the Skill tool, read the SKILL.md of that skill.\n\n<available_skills>\n" .. table.concat(lines, "\n")
+    .. "\n</available_skills>"
+end
+
+local text = listing()
+if text then den.on("before_turn", function() return text end) end
+
+for _, skill in ipairs(skills) do
+  local command = "skill:" .. skill.name
+  den.command(command, function(args)
+    local _, body = parse(den.fs.read(skill.path))
+    local prompt = '<skill name="' .. skill.name .. '" location="' .. skill.path .. '">\nRelative paths start at '
+      .. skill.dir .. ".\n\n" .. (body or "") .. "\n</skill>"
+    if args ~= "" then prompt = prompt .. "\n\n" .. args end
+    den.prompt(prompt, { label = "/" .. command .. (args ~= "" and " " .. args or "") })
+  end, { description = skill.description })
+end

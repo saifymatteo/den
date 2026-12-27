@@ -895,7 +895,7 @@ class _Loaded {
     _ when op.startsWith('http.') => http.serve(ext, op, args),
     'env' when args['name'] == null => {...dotenv, ...options.env},
     'env' => options.env[args['name']] ?? dotenv[args['name']],
-    'fs.read' || 'fs.write' || 'http' => _serveOptions(options, op, args),
+    'fs.read' || 'fs.write' || 'fs.list' || 'http' => _serveOptions(options, op, args),
     _ => (core ?? (throw HostError('$op does not work while an extension loads')))._serveHost(ext, op, args, registry),
   };
 
@@ -931,7 +931,7 @@ class _Reply {
 }
 
 /// Host functions that need only [options], so they also serve extensions
-/// while they load: `fs.read`, `fs.write` and `http`.
+/// while they load: `fs.read`, `fs.write`, `fs.list` and `http`.
 Future<Object?> _serveOptions(CoreOptions options, String op, Map<String, Object?> args) async => switch (op) {
   'http' => await httpRequest(args),
   _ => await _serveFs(options.cwd, op, args),
@@ -948,6 +948,22 @@ Future<Object?> _serveFs(String cwd, String op, Map<String, Object?> args) async
         return await file.readAsString();
       } on FileSystemException catch (e) {
         throw HostError('den.fs.read: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
+      }
+    case 'fs.list':
+      final path = args['path'];
+      if (path is! String) throw HostError('den.fs.list: path must be a string');
+      try {
+        final names = {
+          await for (final e in Directory(resolve(path)).list())
+            e.path.substring(e.parent.path.length).replaceFirst(RegExp(r'^[/\\]'), ''):
+                // A link counts as what it points to.
+                await FileSystemEntity.isDirectory(e.path) ? 'dir' : 'file',
+        };
+        return [
+          for (final name in names.keys.toList()..sort()) {'name': name, 'type': names[name]},
+        ];
+      } on FileSystemException catch (e) {
+        throw HostError('den.fs.list: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
       }
     case 'fs.write':
       final path = args['path'];
@@ -1020,7 +1036,14 @@ Object? _checkField(String name, String? kind, Object? value) {
 
 /// Host functions each capability grants. `register`, `emit`, `ui.status`, `ui.style`,
 /// `platform`, `cwd`, `date`, `now`, `sleep` and `tool.output` need none.
-const _capabilityOf = {'fs.read': 'fs', 'fs.write': 'fs', 'env': 'env', 'http': 'http', 'prompt': 'prompt'};
+const _capabilityOf = {
+  'fs.read': 'fs',
+  'fs.write': 'fs',
+  'fs.list': 'fs',
+  'env': 'env',
+  'http': 'http',
+  'prompt': 'prompt',
+};
 
 /// `fs:cwd` grants the `fs` host functions, limited to the working directory.
 const _fsCwd = 'fs:cwd';
