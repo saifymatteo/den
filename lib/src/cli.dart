@@ -69,6 +69,7 @@ Future<int> runCli(List<String> args, {Map<String, String>? env, StringSink? out
         model: opts.option('model'),
         extensionDirs: opts.multiOption('extension'),
         disabled: {...opts.multiOption('disable')},
+        interactive: prompt == null,
         env: env,
       ),
     );
