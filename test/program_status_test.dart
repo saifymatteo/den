@@ -148,4 +148,48 @@ void main() {
       'den', '--data-dir', data, '-e', ext, '--disable', 'redact', '-r', 'id', //
     ]);
   });
+
+  test('a turn that an extension starts reports working, then done', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Hi.'},
+      ]);
+    final ask = h.extension('ask', 'den.command("ask", function() den.prompt("hello") end)', capabilities: ['prompt']);
+    final core = await h.core(extensions: [ask]);
+    final (status, sequences) = _watch(core);
+
+    await _send(core, status, {'type': 'command', 'name': 'ask'}, 'turn_end');
+
+    expect(_states(sequences), ['idle', 'working', 'done']);
+  });
+
+  test('a prompt that joins the running turn does not leave the state at working', () async {
+    final h = Harness.create()
+      ..script([
+        {
+          'tool_calls': [
+            {'id': 's1', 'name': 'slow', 'input': <String, Object?>{}},
+          ],
+        },
+        {'text': 'Done.'},
+      ]);
+    final slow = h.extension(
+      'slow',
+      'den.tool({ name = "slow", parameters = { type = "object" }, run = function() den.sleep(200) return "ok" end })',
+    );
+    final core = await h.core(extensions: [slow]);
+    final (status, sequences) = _watch(core);
+
+    final running = core.messages.firstWhere((m) => m['type'] == 'tool_call');
+    final done = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+    for (final text in ['start', 'and this']) {
+      status.sent({'type': 'prompt', 'text': text});
+      core.send({'type': 'prompt', 'text': text});
+      if (text == 'start') await running;
+    }
+    await done;
+    await pumpEventQueue();
+
+    expect(_states(sequences).last, 'done');
+  });
 }

@@ -10,7 +10,7 @@ class Manifest {
 
   /// Host function groups the extension may use: `fs`, `fs:cwd` (fs limited
   /// to the working directory), `env`, `proc`, `http` (`den.http`,
-  /// `den.http.open`) and `http.serve` (`den.http.serve`).
+  /// `den.http.open`), `http.serve` (`den.http.serve`) and `prompt` (`den.prompt`).
   final Set<String> capabilities;
 
   Manifest(this.name, this.capabilities);
@@ -73,6 +73,7 @@ class Provider {
 const events = {
   'session_start',
   'before_turn',
+  'steer',
   'tool_call',
   'tool_output',
   'tool_result',

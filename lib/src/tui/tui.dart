@@ -239,7 +239,7 @@ class _DenTuiState extends State<DenTui> {
     final data = (entry['data'] as Map?)?.cast<String, Object?>() ?? {};
     switch (entry['type']) {
       case 'user':
-        _blocks.add(_Prompt('${data['text']}'));
+        _blocks.add(_Prompt('${data['label'] ?? data['text']}'));
       case 'assistant':
         if (data['thinking'] case final String thinking) _receive({'type': 'thinking_delta', 'text': thinking});
         if (data['text'] case final String text when text.isNotEmpty) _receive({'type': 'text_delta', 'text': text});
@@ -308,6 +308,12 @@ class _DenTuiState extends State<DenTui> {
         ]..sort((a, b) => a.name.compareTo(b.name));
         if (_tabDue && _matches.isNotEmpty) _setInput('/${_matches.first.name} ');
         _tabDue = false;
+      case 'prompt':
+        // The user's own prompts show when they are sent.
+        if (m['from'] != null) _blocks.add(_Prompt('${m['label'] ?? m['text']}'));
+        if (m['steered'] == true) return;
+        _working = true;
+        _turnStart = DateTime.now();
       case 'text_delta':
         if (_blocks.lastOrNull is! _Reply) _blocks.add(_Reply());
         (_blocks.last as _Reply).text.write(m['text']);
@@ -387,8 +393,10 @@ class _DenTuiState extends State<DenTui> {
         final args = space < 0 ? '' : text.substring(space + 1).trim();
         component.send({'type': 'command', 'name': name, 'args': args});
       } else {
-        _working = true;
-        _turnStart = DateTime.now();
+        if (!_busy) {
+          _working = true;
+          _turnStart = DateTime.now();
+        }
         component.send({'type': 'prompt', 'text': text});
       }
     });

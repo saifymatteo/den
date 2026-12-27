@@ -586,6 +586,7 @@ den.on("session_start", function(event)
 end)
 
 den.on("before_turn", function(event) add_turn("user", event.prompt) end)
+den.on("steer", function(event) add_turn("user", event.prompt) end)
 
 den.on("tool_call", function(call) add_turn("action", call.name .. action_target(call.input)) end)
 

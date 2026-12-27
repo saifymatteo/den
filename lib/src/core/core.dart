@@ -88,11 +88,14 @@ class CoreOptions {
 /// `status` {id, text, position, color} (text null removes the item and has no position;
 /// color is `#rrggbb` when the extension gave one),
 /// `style` {style: {section: {field: value}}} (all sections set so far; `session` has `style` too),
+/// `prompt` {text, label, from, steered} when a prompt enters the history (label: what to show for a long text;
+/// from: the extension that sent it; steered: the running turn took it, so it has no `turn_end` of its own),
 /// `text_delta` {text}, `thinking_delta` {text},
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
 /// a running tool), `tool_result` {id, content, is_error},
 /// `meter` {used, limit} after each provider reply, `turn_end` {text},
-/// `compact` {from, to, summary} after a compaction, `command_end` {name, text},
+/// `compact` {from, to, summary} after a compaction, `command_end` {name, text, prompted} (prompted: the
+/// command sent a prompt, so a turn follows),
 /// `commands` {commands: [name]} (core and extension commands, sorted, without `/`),
 /// `error` {message}.
 class Core {
@@ -113,6 +116,15 @@ class Core {
   Provider _provider;
   final _out = StreamController<Map<String, Object?>>.broadcast();
   Future<void> _queue = Future.value();
+
+  /// Work of [_enqueue] that has not started.
+  var _pending = 0;
+
+  /// Prompts that the running turn may take, oldest first.
+  final _waiting = <_Prompt>[];
+
+  /// Whether an extension sent a prompt since the running command started.
+  var _prompted = false;
   var _cancelled = false;
   final _stops = <Future<void>>[];
 
@@ -308,23 +320,23 @@ class Core {
   /// Core-to-client messages. Subscribe before sending a prompt.
   Stream<Map<String, Object?>> get messages => _out.stream;
 
-  /// Sends a client message to the core. Prompts run one after another.
+  /// Sends a client message to the core. Commands run one after another; a prompt joins the running turn.
   void send(Map<String, Object?> message) {
     switch (message['type']) {
       case 'prompt':
-        _queue = _queue.then((_) => _turn(message['text'] as String));
+        _prompt(_Prompt(message['text'] as String));
       case 'command':
-        _queue = _queue.then((_) => _command(message['name'] as String, message['args'] as String? ?? ''));
+        _enqueue(() => _command(message['name'] as String, message['args'] as String? ?? ''));
       case 'level':
         final level = message['level'];
         if (!thinkingLevels.contains(level)) return _error('unknown thinking level $level');
         // Queued like `model`: the entry must not land between the entries of a running turn.
-        _queue = _queue.then((_) async {
+        _enqueue(() async {
           _level = level as String;
           await _fire('model', _modelChanged());
         });
       case 'model':
-        _queue = _queue.then((_) => _switch(message['provider'], message['model']));
+        _enqueue(() => _switch(message['provider'], message['model']));
       case 'sessions':
         _out.add({'type': 'sessions', 'sessions': sessions});
       case 'models':
@@ -347,6 +359,44 @@ class Core {
       default:
         _error('unknown client message ${message['type']}');
     }
+  }
+
+  /// Runs [work] after everything sent before it. A prompt sent later waits for it too.
+  void _enqueue(Future<void> Function() work) {
+    _pending++;
+    _queue = _queue.then((_) {
+      _pending--;
+      return work();
+    });
+  }
+
+  /// Runs [prompt] as a turn, or lets the running turn take it (see [_steer]).
+  /// Behind a queued command it only waits: `/new` and then a prompt means the new session.
+  void _prompt(_Prompt prompt) {
+    if (_pending == 0) _waiting.add(prompt);
+    _queue = _queue.then((_) async {
+      if (prompt.taken) return;
+      _waiting.remove(prompt);
+      // At exit nobody would see the turn that an extension starts.
+      if (prompt.from != null && _closing != null) return;
+      await _turn(prompt);
+    });
+  }
+
+  /// Adds the prompts that came in during the turn to the history. Runs only
+  /// after the tool calls of a reply, where a provider accepts a user message.
+  Future<void> _steer() async {
+    while (_waiting.isNotEmpty) {
+      final prompt = _waiting.removeAt(0)..taken = true;
+      _logPrompt(prompt, steered: true);
+      await _fire('steer', {'prompt': prompt.text});
+    }
+  }
+
+  void _logPrompt(_Prompt prompt, {required bool steered}) {
+    final data = {'text': prompt.text, 'label': ?prompt.label, 'from': ?prompt.from};
+    log.append(EntryType.user, data);
+    _out.add({'type': 'prompt', ...data, 'steered': steered});
   }
 
   /// Sends the `models` message: the models of every provider, in load order.
@@ -457,13 +507,13 @@ class Core {
   Future<void> _fireShutdown(String reason) =>
       _fire('shutdown', {'reason': reason}).timeout(shutdownTimeout, onTimeout: () => const []);
 
-  Future<void> _turn(String prompt) async {
+  Future<void> _turn(_Prompt prompt) async {
     _cancelled = false;
     _procs.turn = {};
     _http.turn = {};
     try {
-      log.append(EntryType.user, {'text': prompt});
-      final context = await _fire('before_turn', {'prompt': prompt});
+      _logPrompt(prompt, steered: false);
+      final context = await _fire('before_turn', {'prompt': prompt.text});
       var text = '';
       while (true) {
         await _autoCompact();
@@ -486,6 +536,7 @@ class Core {
           await _runTool(call);
         }
         if (_cancelled) break;
+        await _steer();
       }
       if (_cancelled) _error('cancelled');
       _out.add({'type': 'turn_end', 'text': text});
@@ -518,6 +569,7 @@ class Core {
 
   Future<void> _command(String name, String args) async {
     String? text;
+    _prompted = false;
     try {
       if (name == 'compact') {
         if (!await _compact()) _error('/compact: nothing to compact');
@@ -541,7 +593,7 @@ class Core {
     } catch (e) {
       _error('/$name: $e');
     }
-    _out.add({'type': 'command_end', 'name': name, 'text': text});
+    _out.add({'type': 'command_end', 'name': name, 'text': text, if (_prompted) 'prompted': true});
   }
 
   /// Names the session: appends a `name` entry and tells clients.
@@ -731,6 +783,13 @@ class Core {
         if (emit == null) throw HostError('emit: no provider call is running');
         emit(args);
         return null;
+      case 'prompt':
+        final (text, label) = (args['text'], args['label']);
+        if (text is! String || text.trim().isEmpty) throw HostError('den.prompt: text must be a string with content');
+        if (label is! String?) throw HostError('den.prompt: label must be a string');
+        _prompted = true;
+        _prompt(_Prompt(text, label: label, from: ext.name));
+        return null;
       case 'sleep':
         final ms = args['ms'];
         if (ms is! num) throw HostError('den.sleep: ms must be a number');
@@ -848,6 +907,18 @@ class _Loaded {
   }
 }
 
+/// A prompt of a client, or of the extension [from]. Clients show [label], if any, in place of [text].
+class _Prompt {
+  final String text;
+  final String? label;
+  final String? from;
+
+  /// A running turn took it, so it starts no turn of its own.
+  var taken = false;
+
+  _Prompt(this.text, {this.label, this.from});
+}
+
 class _Reply {
   String text = '';
   String thinking = '';
@@ -949,7 +1020,7 @@ Object? _checkField(String name, String? kind, Object? value) {
 
 /// Host functions each capability grants. `register`, `emit`, `ui.status`, `ui.style`,
 /// `platform`, `cwd`, `date`, `now`, `sleep` and `tool.output` need none.
-const _capabilityOf = {'fs.read': 'fs', 'fs.write': 'fs', 'env': 'env', 'http': 'http'};
+const _capabilityOf = {'fs.read': 'fs', 'fs.write': 'fs', 'env': 'env', 'http': 'http', 'prompt': 'prompt'};
 
 /// `fs:cwd` grants the `fs` host functions, limited to the working directory.
 const _fsCwd = 'fs:cwd';

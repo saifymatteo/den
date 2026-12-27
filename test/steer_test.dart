@@ -1,0 +1,130 @@
+import 'package:den/den.dart';
+import 'package:test/test.dart';
+
+import 'support/harness.dart';
+
+const _call = {
+  'tool_calls': [
+    {'id': 'g1', 'name': 'slow', 'input': <String, Object?>{}},
+  ],
+};
+
+/// A tool that takes long enough for a client message to arrive.
+const _slow = r"""
+  den.tool({ name = "slow", description = "waits", parameters = { type = "object" }, run = function()
+    den.ui.status("slow", "running")
+    den.sleep(200)
+    return "slept"
+  end })
+""";
+
+/// The types of the log entries, without `session_start`.
+List<Object?> _types(Harness h) => [for (final e in h.entries.skip(1)) e['type']];
+
+/// Sends [messages] once the `slow` tool runs, and collects the core messages of [turns] turns.
+Future<List<Map<String, Object?>>> _during(Core core, List<Map<String, Object?>> messages, {int turns = 1}) async {
+  final seen = <Map<String, Object?>>[];
+  var ends = 0;
+  final done = core.messages.firstWhere((m) {
+    seen.add(m);
+    if (m['type'] == 'status' && m['id'] == 'slow') messages.forEach(core.send);
+    return m['type'] == 'turn_end' && ++ends == turns;
+  });
+  core.send({'type': 'prompt', 'text': 'start'});
+  await done;
+  return seen;
+}
+
+void main() {
+  test('a prompt sent while a tool runs reaches the model in the same turn', () async {
+    final h = Harness.create()
+      ..script([
+        _call,
+        {'text': 'Changed course.'},
+      ]);
+    final core = await h.core(extensions: [h.extension('slow', _slow)]);
+
+    final seen = await _during(core, [
+      {'type': 'prompt', 'text': 'stop that'},
+    ]);
+
+    expect(_types(h), ['user', 'assistant', 'tool_call', 'tool_result', 'user', 'assistant']);
+    expect(seen.last, {'type': 'turn_end', 'text': 'Changed course.'});
+    expect(seen.where((m) => m['type'] == 'prompt'), [
+      {'type': 'prompt', 'text': 'start', 'steered': false},
+      {'type': 'prompt', 'text': 'stop that', 'steered': true},
+    ]);
+  });
+
+  test('a prompt sent after a command waits for the command', () async {
+    final h = Harness.create()
+      ..script([
+        _call,
+        {'text': 'One.'},
+        {'text': 'Two.'},
+      ]);
+    final core = await h.core(extensions: [h.extension('slow', _slow)]);
+
+    final seen = await _during(core, turns: 2, [
+      {'type': 'command', 'name': 'name', 'args': 'work'},
+      {'type': 'prompt', 'text': 'next'},
+    ]);
+
+    expect(_types(h), ['user', 'assistant', 'tool_call', 'tool_result', 'assistant', 'name', 'user', 'assistant']);
+    expect(
+      [
+        for (final m in seen)
+          if (m['type'] == 'turn_end') m['text'],
+      ],
+      ['One.', 'Two.'],
+    );
+  });
+
+  test('a cancel leaves a waiting prompt for the next turn', () async {
+    final h = Harness.create()
+      ..script([
+        _call,
+        {'text': 'Now this.'},
+      ]);
+    final core = await h.core(extensions: [h.extension('slow', _slow)]);
+
+    final seen = await _during(core, turns: 2, [
+      {'type': 'prompt', 'text': 'do this instead'},
+      {'type': 'cancel'},
+    ]);
+
+    expect(seen.last['text'], 'Now this.');
+    expect(seen.lastWhere((m) => m['type'] == 'prompt')['steered'], false);
+  });
+
+  const ask = r"""
+    den.command("ask", function(args) den.prompt("Long text about " .. args, { label = "/ask " .. args }) end)
+  """;
+
+  test('an extension command can start a turn, headless too', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Answer.'},
+      ]);
+
+    final (code, out, err) = await h.cli([
+      '--provider', 'echo', '-e', h.extension('ask', ask, capabilities: ['prompt']), '-p', '/ask dart', //
+    ]);
+
+    expect((code, out, err), (0, 'Answer.\n', ''));
+    expect(h.entries.singleWhere((e) => e['type'] == 'user')['data'], {
+      'text': 'Long text about dart',
+      'label': '/ask dart',
+      'from': 'ask',
+    });
+  });
+
+  test('den.prompt needs the prompt capability', () async {
+    final h = Harness.create()..script([]);
+
+    final (code, _, err) = await h.cli(['--provider', 'echo', '-e', h.extension('ask', ask), '-p', '/ask dart']);
+
+    expect(code, 1);
+    expect(err, contains('prompt needs the "prompt" capability'));
+  });
+}

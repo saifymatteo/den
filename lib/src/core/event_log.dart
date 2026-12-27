@@ -103,7 +103,8 @@ class EventLog {
       if (entries.isEmpty) continue;
       String? data(Entry? e, String key) => e == null ? null : (e['data'] as Map?)?[key] as String?;
       final name = data(entries.lastWhere((e) => e['type'] == EntryType.name, orElse: () => {}), 'name');
-      final prompt = data(entries.where((e) => e['type'] == EntryType.user).firstOrNull, 'text');
+      final first = entries.where((e) => e['type'] == EntryType.user).firstOrNull;
+      final prompt = data(first, 'label') ?? data(first, 'text');
       final cwd = (entries.first['data'] as Map?)?['cwd'];
       yield (id: _idOf(file), cwd: cwd, label: name ?? prompt, ts: entries.first['ts'] as String?);
     }
