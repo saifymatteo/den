@@ -9,7 +9,12 @@
       "label": "Service",
       "choices": ["off", "exa", "custom"],
       "default": "off",
-      "description": "For search and fetch; the key is WEB_API_KEY in ~/.den/.env. off: fetch only"
+      "description": "For search and fetch. off: fetch only, with no service"
+    },
+    "key": {
+      "type": "secret",
+      "label": "API key",
+      "description": "The key for the service"
     },
     "url": {
       "type": "text",

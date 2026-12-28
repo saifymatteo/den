@@ -9,7 +9,14 @@ import 'support/harness.dart';
 /// Turns `web` on with [options] and the key [key].
 Harness _web({Map<String, Object?> options = const {}, String? key}) {
   final h = Harness.create();
-  if (key != null) h.vars['WEB_API_KEY'] = key;
+  if (key != null) {
+    h.vars['WEB_API_KEY'] = 'the secret of /settings wins';
+    File('${h.dataDir}/auth.json').writeAsStringSync(
+      jsonEncode({
+        'web': {'key': key},
+      }),
+    );
+  }
   File('${h.dataDir}/settings.json').writeAsStringSync(
     jsonEncode({
       'enabled': ['web'],
@@ -180,7 +187,7 @@ void main() {
       return (core.info['status'] as Map)['web'];
     }
 
-    expect(await status({'service': 'exa'}), contains('WEB_API_KEY'));
+    expect(await status({'service': 'exa'}), contains('/settings'));
     expect(await status({'service': 'custom'}), contains('/settings'));
     expect(await status({}), isNull);
   });

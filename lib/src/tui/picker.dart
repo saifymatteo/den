@@ -141,7 +141,11 @@ class LineInput extends StatefulComponent {
     required this.check,
     required this.onSubmit,
     required this.onClose,
+    this.hidden = false,
   });
+
+  /// Whether the line shows dots in place of its text.
+  final bool hidden;
 
   final String title;
   final String text;
@@ -186,7 +190,13 @@ class _LineInputState extends State<LineInput> {
         children: [
           Text('› ', style: TextStyle(color: Colors.green)),
           Expanded(
-            child: TextField(controller: _line, focused: true, maxLines: 1, onKeyEvent: _onKey),
+            child: TextField(
+              controller: _line,
+              focused: true,
+              maxLines: 1,
+              obscureText: component.hidden,
+              onKeyEvent: _onKey,
+            ),
           ),
         ],
       ),

@@ -3,7 +3,7 @@
 --   exa     https://exa.ai
 --   custom  a server of your own at the URL from /settings: POST <url>/search
 --           {query, search_type, max_results, model} and POST <url>/web/fetch {url, format, max_characters, model}
--- The key is $WEB_API_KEY, best set in ~/.den/.env. When the service fails, `fetch` reads the page directly.
+-- The key comes from /settings, else from $WEB_API_KEY. When the service fails, `fetch` reads the page directly.
 
 local json = den.json
 local TIMEOUT = 30000
@@ -12,14 +12,14 @@ local MAX_BODY, MAX_RESULT = 5 * 1024 * 1024, 50 * 1024
 
 local function text_or_nil(value) return type(value) == "string" and value ~= "" and value or nil end
 
-local service, key = den.setting("service"), text_or_nil(den.env("WEB_API_KEY"))
+local service, key = den.setting("service"), text_or_nil(den.setting("key")) or text_or_nil(den.env("WEB_API_KEY"))
 local base = service == "exa" and "https://api.exa.ai" or den.setting("url"):gsub("/+$", "")
 -- Only for the tests, which must not reach the real service.
 if service == "exa" then base = den.env("WEB_EXA_URL") or base end
 
 -- What the user must still set, or nil.
 local missing
-if service == "exa" and not key then missing = "set WEB_API_KEY in ~/.den/.env, then /reload" end
+if service == "exa" and not key then missing = "set the API key in /settings" end
 if service == "custom" and not base:match("^https?://") then missing = "set the server URL in /settings" end
 local ready = service ~= "off" and not missing
 if missing then

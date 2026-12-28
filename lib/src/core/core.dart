@@ -129,7 +129,7 @@ class CoreOptions {
 /// `context` {parts: [{title, text, tokens}], sent, meter} (tokens: an estimate; sent false: no turn ran yet, so
 /// what some extensions add is not known),
 /// `settings` {settings: [{extension, key, type, label, description, default, choices, min, max, value}]}
-/// (extension `den`: the core; see [Option]),
+/// (extension `den`: the core; value of a `secret`: whether it is set; see [Option]),
 /// `error` {message}.
 class Core {
   final CoreOptions options;
@@ -429,7 +429,15 @@ class Core {
         'type': 'settings',
         'settings': [
           for (final (owner, option) in _options)
-            {'extension': owner, ...option.toJson(), 'value': settings.valueOf(owner, option)},
+            {
+              'extension': owner,
+              ...option.toJson(),
+              'value': switch (settings.valueOf(owner, option)) {
+                // Clients learn only whether there is one.
+                final String secret when option.type == 'secret' => secret.isNotEmpty,
+                final value => value,
+              },
+            },
         ],
       });
     } catch (e) {
@@ -447,7 +455,9 @@ class Core {
       for (final {'extension': owner, 'key': key, 'value': value} in changes.cast<Map<Object?, Object?>>()) {
         final found = _options.where((o) => o.$1 == owner && o.$2.key == key).firstOrNull;
         if (found == null) throw StateError('no setting "$key" of $owner');
-        if (!found.$2.accepts(value)) throw StateError('"$value" does not fit ${found.$2.label}');
+        if (!found.$2.accepts(value)) {
+          throw StateError('${found.$2.type == 'secret' ? 'the value' : '"$value"'} does not fit ${found.$2.label}');
+        }
         next[found] = value;
       }
       final old = {for (final (owner, option) in next.keys) (owner, option): settings.valueOf(owner, option)};
@@ -1261,6 +1271,7 @@ class _Loaded {
             if (op == 'unregister') return Future.sync(() => loaded.registry.unregister(e, args));
             if (op == 'setting') return Future.sync(() => _setting(src.manifest, settings, args['key']));
             if (!_granted(src.manifest, op)) return _denied(e, op);
+            if (op == 'secrets') return Future.value(settings.secrets);
             return loaded._serve(options, dotenv, e, op, _confined(src.manifest, op, args, options.cwd));
           });
         } catch (e) {
@@ -1474,6 +1485,7 @@ const _capabilityOf = {
   'env': 'env',
   'http': 'http',
   'prompt': 'prompt',
+  'secrets': 'secrets',
 };
 
 /// `fs:cwd` grants the `fs` host functions, limited to the working directory.

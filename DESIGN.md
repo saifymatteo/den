@@ -82,7 +82,7 @@ A new den has a minimal set on. `"default": false` in `extension.json` keeps a b
 - `agents`: the `delegate` tool gives a task to a subagent, a den process with its own context. It reads pi's agent files ([ADR 0011](docs/adr/0011-subagents.md)).
 - `clipboard`: Alt+V puts the image on the clipboard into the prompt as `[Image #1]`, as often as needed.
 - `herdr`: inside a [herdr](https://herdr.dev) pane, reports den's state (`idle`, `working`), its resume command and its exit, so herdr shows den in its sidebar and reopens the session after a restart. In a tab of the Herdr GUI, records the session on the terminal, so the shell profile reopens it after a restart, as for pi.
-- `redact`: masks secrets in tool output (secret-named variables, the data dir's `.env`, known token formats) before the model, the log and the screen get it. It is a safety net, not a sandbox.
+- `redact`: masks secrets in tool output (the secrets in `auth.json`, secret-named variables, the data dir's `.env`, known token formats) before the model, the log and the screen get it. It is a safety net, not a sandbox.
 - `den-look`: Matteo's pi look on top of `den.ui.style` and `den.ui.status` (ADR 0004). `/extensions` turns it off.
 
 ## Sessions
@@ -186,7 +186,7 @@ The keys follow pi's keymap.
 - `/resume` opens a picker of the sessions of the working directory, newest first. The label is the session name, or the first prompt. The TUI replays the history of the selected session.
 - `/reload` loads the extensions and `.env` again without a restart; the session goes on. A broken extension changes nothing. The core itself (Dart) needs `den update` and a restart.
 - `/extensions` turns extensions on or off, for every project. `den install`, `den remove`, `den list` and `den update` manage third-party ones.
-- `/settings` changes the options of den (model and thinking level of a new den, when to compact) and those that extensions declare ([ADR 0010](docs/adr/0010-settings-screen.md)). Secrets stay in `.env`.
+- `/settings` changes the options of den (model and thinking level of a new den, when to compact) and those that extensions declare ([ADR 0010](docs/adr/0010-settings-screen.md)). Keys and tokens go to `auth.json`.
 - `/context` shows what the model gets: each part of the system prompt, the tools and the conversation, with an estimate of its tokens. Enter shows the full text.
 - `/name <text>` names the session. It appends a `name` entry to the event log.
 
@@ -195,7 +195,7 @@ The keys follow pi's keymap.
 - `/model` opens one picker with the models of every provider, as `provider/model`. Typing filters the list.
 - A switch applies from the next turn. It can change the provider in the middle of a session ([ADR 0005](docs/adr/0005-provider-switch-mid-session.md)). The event log records the switch, so `/resume` continues on the last model.
 - **Thinking level:** `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, as in pi. Each provider maps the level to its own API. The default is `medium`.
-- den reads `~/.den/.env` at the start (`.env` in the data dir), in the format of pi's `.env`. The variables reach extensions and every child process, bash calls included; a variable already set in the environment wins. `CLAUDE_CODE_OAUTH_TOKEN` there logs `claude-code` in without `claude auth login`. `DEN_PROVIDER` and `DEN_MODEL` work only from the real environment.
+- den reads `~/.den/.env` at the start (`.env` in the data dir), in the format of pi's `.env`. The variables reach extensions and every child process, bash calls included; a variable already set in the environment wins. The file is for what those commands need. Keys and tokens of den go through `/settings` into `~/.den/auth.json` ([ADR 0012](docs/adr/0012-secrets-in-auth-json.md)): the token of `claude-code` there makes `claude auth login` unnecessary. `DEN_PROVIDER` and `DEN_MODEL` work only from the real environment.
 - `claude-code` stays its own extension. Its models show in `/model`.
 - A new bundled extension, `http-providers`, reads `~/.den/providers.json`:
   - The format is a subset of pi's `models.json`: `providers.<name>` with `api`, `baseUrl`, `apiKey`, `headers` and `models`. An entry copied from pi works in den.

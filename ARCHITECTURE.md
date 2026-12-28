@@ -63,7 +63,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
 | [lib/src/tui/program_status.dart](lib/src/tui/program_status.dart) | Window title, state (OSC 7501) and resume command (OSC 7577) for the terminal. See "Program status". |
 | [lib/src/core/core.dart](lib/src/core/core.dart) | Agent loop, client protocol, host functions, capability gate. |
 | [lib/src/core/extensions.dart](lib/src/core/extensions.dart) | Manifests, extension sources, registry, event names. |
-| [lib/src/core/settings.dart](lib/src/core/settings.dart) | `<data dir>/settings.json`: the options of `/settings`, disabled and installed extensions. A write keeps unknown keys and a linked file. |
+| [lib/src/core/settings.dart](lib/src/core/settings.dart) | `<data dir>/settings.json`: the options of `/settings`, disabled and installed extensions. `<data dir>/auth.json` (mode 600): the options of type `secret`, `{extension: {key: value}}`. A write keeps unknown keys and a linked file. |
 | [lib/src/core/event_log.dart](lib/src/core/event_log.dart) | Append-only JSONL event log. |
 | [lib/src/core/history.dart](lib/src/core/history.dart) | Derived history and compacted path. Pure functions. |
 | [lib/src/core/meter.dart](lib/src/core/meter.dart) | Token meter. Pure function. |
@@ -151,9 +151,10 @@ Each extension declares capabilities in `extension.json`. The gate in [core.dart
 | `http` | `den.http`, `den.http.open` and its response methods |
 | `http.serve` | `den.http.serve` and its request methods |
 | `prompt` | `den.prompt` |
+| `secrets` | `den.secrets` (the secrets of every extension; its own ones an extension gets from `den.setting`) |
 | none | `den.tool`, `den.remove_tool`, `den.cancelled`, `den.provider`, `den.on`, `den.command`, `den.key`, `den.ui.status`, `den.ui.style`, `den.ui.insert`, `den.setting`, `den.platform`, `den.executable`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, `den.task`, tool output, provider `emit` |
 
-Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, fs; `skills` env, fs, prompt; `web` env, http; `clipboard` env, fs, proc; `agents` env, fs, proc, prompt; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` and `mcp` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env; `herdr` env, proc; `den-look` none.
+Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, fs; `skills` env, fs, prompt; `web` env, http; `clipboard` env, fs, proc; `agents` env, fs, proc, prompt; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` and `mcp` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env, secrets; `herdr` env, proc; `den-look` none.
 
 ## Event log and sessions
 
@@ -235,7 +236,7 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 
 - **bash jobs** ([extensions/bash/init.lua](extensions/bash/init.lua)): `background` starts the process outside the turn, so a cancel does not kill it; `/reload` and the exit do. A `den.task` collects the output. The end of a job sends a prompt with the job number and the exit code, but no output: only tool results pass through `redact`. The output of a running job stops at its last complete line, so `redact` never gets half a secret. After `/new` a job runs on, without that prompt. The status item `bash` shows the running jobs, and `/jobs` lists them all. `den -p` refuses background jobs, because it exits at the end of the turn.
 - **skills** ([extensions/skills/init.lua](extensions/skills/init.lua)): reads each `<place>/<name>/SKILL.md` once per load. Places in order, the first skill of a name wins: `.agents/skills` from the working directory up to the repository root, `~/.den/skills`, `skills` in pi's agent directory, `~/.agents/skills`. A `-<path>` entry in `skills` of pi's `settings.json` turns off the global skill at that path, never one of the project. `/skill:<name>` inside a prompt adds the instructions after the text (a `prompt` handler).
-- **web** ([extensions/web/init.lua](extensions/web/init.lua)): the option `service` is `off` (`fetch` reads pages directly, no `search`), `exa`, or `custom` with the option `url`. The key is `$WEB_API_KEY`. It reads nothing of pi or 9router. A status item says what is missing. When the service fails, `fetch` reads the page directly.
+- **web** ([extensions/web/init.lua](extensions/web/init.lua)): the option `service` is `off` (`fetch` reads pages directly, no `search`), `exa`, or `custom` with the option `url`. The key is the secret `key`, else `$WEB_API_KEY`. It reads nothing of pi or 9router. A status item says what is missing. When the service fails, `fetch` reads the page directly.
 - **mcp** ([extensions/mcp/init.lua](extensions/mcp/init.lua), [ADR 0009](docs/adr/0009-mcp-servers.md)): connects in tasks from `session_start`; `before_turn` waits up to 10 s for servers that still start. A stdio server is a `background` process, so a cancel stops the call and not the server. One that stopped starts again at the next call; den never repeats a call that was running. `shutdown` closes the input of each server and waits 500 ms.
 - **agents** ([extensions/agents/init.lua](extensions/agents/init.lua), [ADR 0011](docs/adr/0011-subagents.md)): `delegate` starts `den -p` with `--tools`, `--level`, `--session-dir <data dir>/agents` and `--disable agents`. In the TUI a `den.task` waits for the end and sends the report as a prompt; a headless run waits in the call. Agent files: `~/.den/agents`, then `agents` in pi's agent directory. The status item `agents` shows what runs; `/agents` lists the runs and `/agents stop <number>` ends one. After `/new`, a report is dropped.
 - **clipboard** ([extensions/clipboard/init.lua](extensions/clipboard/init.lua)): on Alt+V a clipboard program writes a PNG to `<data-dir>/clipboard/`, and `[Image #<n>] ` goes into the input. A `prompt` handler adds the path of each image the prompt still names, and the model uses `read`. The numbers live until `/reload` or the exit.
@@ -292,7 +293,7 @@ A change must keep all of these true.
 - `deriveHistory` and `meter` are pure: same entries in, same result out.
 - Clients know the core only through the client protocol.
 - `den.http.serve` binds only to 127.0.0.1 and uses a random path prefix.
-- Tokens and auth headers never reach the event log, a status item, an error or a file.
+- Tokens and auth headers never reach the event log, a status item, an error, a message to a client or a file, except `<data dir>/auth.json`, which only the user can read ([ADR 0012](docs/adr/0012-secrets-in-auth-json.md)).
 - No child process gets `OSC7577_TOKEN`; with it, a command could register what the terminal runs after a restart.
 - A cancel kills every process the turn started, with its children, except `background` ones. The exit of den kills all.
 - Image bytes never enter a Lua state, the event log or a client message.

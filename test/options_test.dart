@@ -180,4 +180,109 @@ void main() {
       'tuned': {'mode': 'two', 'size': 8, 'loud': true},
     });
   });
+
+  group('secrets', () {
+    const secret = 'plain-value-123';
+    String keyed(Harness h) {
+      final dir = h.extension('keyed', '''
+        den.command("key", function() return "[" .. den.setting("key") .. "]" end)
+        den.command("all", function() return den.json.encode(den.secrets()) end)
+      ''');
+      File('$dir/extension.json').writeAsStringSync(
+        jsonEncode({
+          'name': 'keyed',
+          'settings': {
+            'key': {'type': 'secret', 'label': 'API key'},
+          },
+        }),
+      );
+      return dir;
+    }
+
+    File auth(Harness h) => File('${h.dataDir}/auth.json');
+
+    test('a secret goes to auth.json, which only the user can read; its extension gets it', () async {
+      final h = Harness.create();
+      final core = await h.core(extensions: [keyed(h)]);
+      final seen = <String>[];
+      core.messages.listen((m) => seen.add(jsonEncode(m)));
+
+      await _send(core, _set('keyed', 'key', secret));
+      expect(jsonDecode(auth(h).readAsStringSync()), {
+        'keyed': {'key': secret},
+      });
+      if (!Platform.isWindows) expect(auth(h).statSync().modeString(), 'rw-------');
+      expect(File('${h.dataDir}/settings.json').readAsStringSync(), isNot(contains(secret)));
+
+      final listed = core.messages.firstWhere((m) => m['type'] == 'settings');
+      core.send({'type': 'settings'});
+      final option = ((await listed)['settings'] as List).cast<Map>().singleWhere((s) => s['extension'] == 'keyed');
+      expect(option['value'], isTrue);
+      expect(seen.join(), isNot(contains(secret)));
+      expect(h.logFile.readAsStringSync(), isNot(contains(secret)));
+
+      expect((await _send(core, {'type': 'command', 'name': 'key'})).$1, '[$secret]');
+      expect((await _send(core, {'type': 'command', 'name': 'all'})).$2.single, contains('"secrets" capability'));
+
+      await _send(core, _set('keyed', 'key', ''));
+      expect(jsonDecode(auth(h).readAsStringSync()), isEmpty);
+    });
+
+    test('redact masks it in tool output, and a command has it in no variable', () async {
+      final h = Harness.create();
+      auth(h).writeAsStringSync(
+        jsonEncode({
+          'web': {'key': secret},
+        }),
+      );
+      h.script([
+        {
+          'tool_calls': [
+            {
+              'id': 'b1',
+              'name': 'bash',
+              'input': {'command': 'cat "${auth(h).path}"; echo; env | grep -c $secret'},
+            },
+          ],
+        },
+        {'text': 'Done.'},
+      ]);
+      await prompt(await h.core(), 'go');
+      final result = h.entries.singleWhere((e) => e['type'] == 'tool_result')['data'] as Map;
+      expect(result['content'], allOf(contains('[redacted:web.key]'), contains('\n0\n'), isNot(contains(secret))));
+    });
+
+    test('a broken auth.json stops the start without a word of its content', () async {
+      final h = Harness.create();
+      auth(h).writeAsStringSync('{"web": {"key": "$secret"');
+      final (code, _, err) = await h.cli(['--provider', 'echo', '-p', 'hi']);
+      expect(code, 1);
+      expect(err, allOf(contains('auth.json is not valid'), isNot(contains(secret))));
+    });
+
+    test('/settings hides the line and shows only whether it is set', () async {
+      final h = Harness.create();
+      final core = await h.core(extensions: [keyed(h)]);
+      await testNocterm('secret', (tester) async {
+        await pumpTui(tester, core);
+        final listed = core.messages.firstWhere((m) => m['type'] == 'settings');
+        await tester.enterText('/settings');
+        await tester.sendEnter();
+        await listed;
+        await tester.pump();
+        await tester.enterText('keyed');
+        expect(tester.terminalState, containsText('not set'));
+        await tester.sendEnter();
+        await tester.enterText(secret);
+        expect(tester.terminalState, isNot(containsText('plain')));
+        await tester.sendEnter();
+        expect(tester.terminalState.getText(), matches(RegExp(r'keyed · API key +set')));
+        expect(tester.terminalState, isNot(containsText('plain')));
+        final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+        await tester.sendEscape();
+        await done;
+      });
+      expect(auth(h).readAsStringSync(), contains(secret));
+    });
+  });
 }

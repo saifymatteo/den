@@ -13,7 +13,7 @@ den had no place to set an option. Extensions read their configuration from plac
 - The values are in `options.<extension>.<key>` of `<data dir>/settings.json`. Only a value that differs from the default is kept, so another one follows a later den.
 - The core has options of its own under the name `den`: the model and the thinking level of a new den, and the context use at which it compacts.
 - `/settings` in the TUI shows all of them. Esc saves the changes. When an option of an extension changed, den reloads once, as for `/extensions`. A reload that fails brings the old values back.
-- A secret is no option. It stays in `<data dir>/.env`, and the description of an option names the variable.
+- (Replaced by [ADR 0012](0012-secrets-in-auth-json.md).) A secret is no option. It stays in `<data dir>/.env`, and the description of an option names the variable.
 - `web` reads its own options and `WEB_API_KEY`, and nothing of pi or 9router.
 
 ## Why

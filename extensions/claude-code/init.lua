@@ -977,7 +977,7 @@ end
 local INSTALL_HINT = "Claude Code is not installed. Install it with `npm install -g @anthropic-ai/claude-code` "
   .. "or set DEN_CLAUDE_BIN to the executable."
 local LOGIN_HINT = "Claude Code is installed but not logged in. Run `claude auth login`, or put "
-  .. "CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) in ~/.den/.env, and start den again."
+  .. "the token from `claude setup-token` into /settings."
 
 -- The environment of every `claude` child (src/claude-cli.ts:147-165).
 local function child_environment()
@@ -985,6 +985,8 @@ local function child_environment()
   for k, v in pairs(child_env) do env[k] = v end
   local dir = den.env("DEN_CLAUDE_CONFIG_DIR")
   if dir and dir ~= "" then env.CLAUDE_CONFIG_DIR = dir end
+  local token = den.setting("token")
+  if token ~= "" then env.CLAUDE_CODE_OAUTH_TOKEN = token end
   return env
 end
 

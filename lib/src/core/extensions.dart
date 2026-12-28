@@ -14,7 +14,7 @@ class Manifest {
 
   /// Host function groups the extension may use: `fs`, `fs:cwd` (fs limited
   /// to the working directory), `env`, `proc`, `http` (`den.http`,
-  /// `den.http.open`), `http.serve` (`den.http.serve`) and `prompt` (`den.prompt`).
+  /// `den.http.open`), `http.serve` (`den.http.serve`), `prompt` (`den.prompt`) and `secrets` (`den.secrets`).
   final Set<String> capabilities;
 
   /// Whether a bundled extension is on until the user chooses.
@@ -75,6 +75,7 @@ const capabilityMeaning = {
   'http.serve': 'run a local web server',
   'proc': 'run any command',
   'prompt': 'send prompts to the model',
+  'secrets': 'read the keys and tokens of every extension',
 };
 
 /// An extension den knows: bundled, installed or from `--extension`.

@@ -512,7 +512,18 @@ class _DenTuiState extends State<DenTui> {
       initial: '$marked',
       items: [
         for (final (i, s) in settings.indexed)
-          (id: '$i', label: labels[i], detail: [shown(now(i)), ?s.option.description].join(' · ')),
+          (
+            id: '$i',
+            label: labels[i],
+            detail: [
+              s.option.type != 'secret'
+                  ? shown(now(i))
+                  : now(i) == true || now(i) is String && now(i) != ''
+                  ? 'set'
+                  : 'not set',
+              ?s.option.description,
+            ].join(' · '),
+          ),
       ],
       onSelect: (id) {
         final i = int.parse(id);
@@ -532,11 +543,13 @@ class _DenTuiState extends State<DenTui> {
             component.send({'type': 'models'});
           default:
             final number = option.type == 'number';
+            final secret = option.type == 'secret';
             Object? parse(String text) => number ? int.tryParse(text) : text;
             setState(
               () => _picker = LineInput(
-                title: [option.label, ?option.description].join(' · '),
-                text: '${now(i)}',
+                title: [option.label, if (secret) 'empty removes it', ?option.description].join(' · '),
+                text: secret ? '' : '${now(i)}',
+                hidden: secret,
                 check: (text) => option.accepts(parse(text))
                     ? null
                     : 'a whole number${option.min == null ? '' : ' from ${option.min}'}'

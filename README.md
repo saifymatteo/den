@@ -37,7 +37,7 @@ den also opens without a provider. Use `/model` to choose one; after a change of
 
 ## Settings
 
-Type `/settings` to change the options of den and of the extensions that are on. Enter changes one, Esc saves. They stay in `~/.den/settings.json`. Keys and tokens go into `~/.den/.env`.
+Type `/settings` to change the options of den and of the extensions that are on. Enter changes one, Esc saves. They stay in `~/.den/settings.json`. It takes keys and tokens too, and keeps them in `~/.den/auth.json`, which only you can read.
 
 ## Extensions
 
@@ -46,7 +46,7 @@ Type `/extensions` in den to turn extensions on or off. Enter changes one, Esc s
 A new den has only the basics on. These are off until you turn them on:
 
 - `agents`: the model can delegate a task to a subagent with its own context. Agents are markdown files in `~/.den/agents` or `~/.pi/agent/agents`.
-- `web`: the `fetch` and `search` tools. For `search`, choose a service in `/settings` and put its key into `~/.den/.env` as `WEB_API_KEY=...`.
+- `web`: the `fetch` and `search` tools. For `search`, choose a service in `/settings` and enter its key there.
 - `den-look`: a richer look.
 - `hindsight`: memory over a [Hindsight](https://hindsight.vectorize.io) server, set up in `~/.hindsight/coding-agent.json`.
 - `herdr`: shows den in [herdr](https://herdr.dev), and reopens the session there and in the Herdr GUI.

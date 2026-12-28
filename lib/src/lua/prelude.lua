@@ -417,9 +417,13 @@ end
 function den.env(name) return host("env", { name = name }) end
 
 --- The value of an option that `settings` of extension.json declares: {"<key>": {type, label, description,
---- default, choices, min, max}} with type "bool", "text", "number" or "choice". The user changes it in
+--- default, choices, min, max}} with type "bool", "text", "number", "choice" or "secret" (a key or a token: a
+--- text in auth.json, "" when not set). The user changes it in
 --- /settings, which reloads the extensions. Works while the extension loads. Needs no capability.
 function den.setting(key) return host("setting", { key = key }) end
+
+--- The secrets of every extension: {["<extension>.<key>"] = value}. Needs the `secrets` capability.
+function den.secrets() return host("secrets") end
 
 --- Sends an HTTP request: {method = "GET", url, headers = {}, body, timeout = ms}.
 --- A table body is sent as JSON. Returns {status, body}; any status is a result.
