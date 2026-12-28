@@ -931,6 +931,8 @@ class Core {
         if (ms is! num) throw HostError('den.sleep: ms must be a number');
         await Future<void>.delayed(Duration(milliseconds: ms.toInt()));
         return null;
+      case 'cancelled':
+        return _cancelled && _procs.turn != null;
       case 'tool.output':
         var text = '${args['text'] ?? ''}';
         // A tool_output handler returning a string replaces the text. Handlers of the tool's own
@@ -1018,6 +1020,7 @@ class _Loaded {
         try {
           ext = await LuaExtension.load(src.manifest.name, src.source, (e, op, args) {
             if (op == 'register') return Future.sync(() => loaded.registry.register(e, args));
+            if (op == 'unregister') return Future.sync(() => loaded.registry.unregister(e, args));
             if (!_granted(src.manifest, op)) return _denied(e, op);
             return loaded._serve(options, dotenv, e, op, _confined(src.manifest, op, args, options.cwd));
           });
@@ -1207,7 +1210,7 @@ Object? _checkField(String name, String? kind, Object? value) {
 }
 
 /// Host functions each capability grants. `register`, `emit`, `ui.status`, `ui.style`, `ui.insert`,
-/// `platform`, `cwd`, `date`, `now`, `sleep`, `task` and `tool.output` need none.
+/// `platform`, `cwd`, `date`, `now`, `sleep`, `task`, `unregister`, `cancelled` and `tool.output` need none.
 const _capabilityOf = {
   'fs.read': 'fs',
   'fs.write': 'fs',

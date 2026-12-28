@@ -237,6 +237,13 @@ function den.tool(spec)
     parameters = spec.parameters, handler = handler(run) })
 end
 
+--- Takes away a tool that this extension registered. No error when there is none. The model
+--- no longer sees it from the next provider call.
+function den.remove_tool(name) host("unregister", { name = name }) end
+
+--- Whether the user cancelled the running turn. A tool that waits with den.sleep must ask it.
+function den.cancelled() return host("cancelled") end
+
 --- Registers a provider: {name, context_window, stream = function(request, emit), models = function()}.
 --- `models` (optional) returns the models a user can pick: {{id, name, context_window}, ...}; name and
 --- context_window are optional. A provider without it shows once, with its default model.

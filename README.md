@@ -59,6 +59,23 @@ den remove <name>
 
 den shows what an extension can access and asks before it installs it. It asks again when an update wants more. Use `/reload` in a running den after a change.
 
+## MCP servers
+
+Put them in `~/.den/mcp.json`, in the format other clients use:
+
+```json
+{
+  "mcpServers": {
+    "time": { "command": "uvx", "args": ["mcp-server-time"] },
+    "docs": { "url": "https://example.com/mcp", "headers": { "Authorization": "Bearer ${DOCS_TOKEN}" } }
+  }
+}
+```
+
+Put `DOCS_TOKEN` in `~/.den/.env`, then use `/reload`. den also reads the servers of pi; `"pi": false` in the file turns that off.
+
+`/mcp` shows the servers. `/mcp off time` turns one off and `/mcp on time` on again. The model gets every tool of each server that is on, so turn off what you do not use. den has no OAuth sign-in yet.
+
 ## Docs
 
 - [DESIGN.md](DESIGN.md): why den exists, the settled decisions, the milestones.

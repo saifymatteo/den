@@ -1,0 +1,338 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:den/den.dart';
+import 'package:test/test.dart';
+
+import 'commands_test.dart' show commands;
+import 'support/fake_mcp.dart';
+import 'support/harness.dart';
+
+late String _exe;
+
+/// Writes den's mcp.json with [servers]. No pi config: PI_CODING_AGENT_DIR is an empty directory.
+Harness _setup(Map<String, Object?> servers, {Map<String, Object?> extra = const {}}) {
+  final h = Harness.create();
+  h.vars['PI_CODING_AGENT_DIR'] = (Directory('${h.root.path}/pi')..createSync()).path;
+  _config(h).writeAsStringSync(jsonEncode({'mcpServers': servers, ...extra}));
+  return h;
+}
+
+File _config(Harness h) => File('${h.dataDir}/mcp.json');
+
+Map<String, Object?> _stdio(Harness? h, String mode, {Map<String, Object?> env = const {}}) => {
+  'command': _exe,
+  'args': [mode],
+  'env': {...env, if (h != null) 'FAKE_MCP_LOG': '${h.root.path}/mcp.log'},
+};
+
+/// Runs `/mcp [args]`; returns its text, or the error.
+Future<String> _mcp(Core core, [String args = '']) async {
+  String? error;
+  final sub = core.messages.where((m) => m['type'] == 'error').listen((m) => error = '${m['message']}');
+  final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+  core.send({'type': 'command', 'name': 'mcp', 'args': args});
+  final text = (await done)['text'];
+  await sub.cancel();
+  return '${text ?? error}';
+}
+
+/// Runs one tool call and returns its result.
+Future<Map<String, Object?>> _call(Harness h, Core core, String tool, Map<String, Object?> input) async {
+  final n = h.entries.where((e) => e['type'] == 'assistant').length;
+  h.script([
+    for (var i = 0; i < n; i++) {'text': ''},
+    {
+      'tool_calls': [
+        {'id': 'c$n', 'name': tool, 'input': input},
+      ],
+    },
+    {'text': 'Done.'},
+  ]);
+  final done = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+  final result = core.messages.firstWhere((m) => m['type'] == 'tool_result');
+  core.send({'type': 'prompt', 'text': 'go'});
+  await done;
+  return result;
+}
+
+/// An MCP server over HTTP. [events] sends answers as SSE; [session] is the id a legacy server gives.
+class _HttpMcp {
+  _HttpMcp(this._server, String mode) : fake = FakeMcp(mode);
+  final HttpServer _server;
+  final FakeMcp fake;
+  final seen = <({String method, Map<String, String> headers, String body})>[];
+  bool events = false;
+  String? session;
+  int? refuse;
+
+  String get url => 'http://127.0.0.1:${_server.port}/mcp';
+
+  static Future<_HttpMcp> start(String mode) async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final http = _HttpMcp(server, mode);
+    server.listen(http._serve);
+    return http;
+  }
+
+  Future<void> _serve(HttpRequest request) async {
+    final headers = <String, String>{};
+    request.headers.forEach((name, values) => headers[name] = values.join(', '));
+    final body = await utf8.decodeStream(request);
+    seen.add((method: request.method, headers: headers, body: body));
+    final response = request.response;
+    Future<void> end(int status, [String text = '']) {
+      response.statusCode = status;
+      response.write(text);
+      return response.close();
+    }
+
+    if (refuse != null) return end(refuse!, 'refused ${headers['authorization']}');
+    if (request.method == 'DELETE') return end(200);
+    final message = jsonDecode(body) as Map<String, Object?>;
+    final method = message['method'];
+    if (fake.mode != 'modern' && method != 'initialize') {
+      if (headers['mcp-session-id'] == null) return end(400, 'no session');
+      if (headers['mcp-session-id'] != session) return end(404);
+    }
+    if (method == 'initialize' && session != null) response.headers.set('Mcp-Session-Id', session!);
+    final answer = fake.answer(message);
+    if (answer == null) return end(202);
+    if (!events) {
+      response.headers.contentType = ContentType.json;
+      return end(200, jsonEncode(answer));
+    }
+    response.headers.set('content-type', 'text/event-stream');
+    const note = '{"jsonrpc":"2.0","method":"notifications/message","params":{}}';
+    return end(200, ': hello\r\n\r\ndata: $note\r\n\r\nevent: message\r\ndata: ${jsonEncode(answer)}\r\n\r\n');
+  }
+}
+
+void main() {
+  setUpAll(() async {
+    final dir = Directory.systemTemp.createTempSync('den_fake_mcp_');
+    _exe = '${dir.path}/mcp${Platform.isWindows ? '.exe' : ''}';
+    final built = await Process.run(Platform.resolvedExecutable, [
+      ...['compile', 'exe', 'test/support/fake_mcp.dart', '-o', _exe],
+    ]);
+    if (built.exitCode != 0) throw StateError('cannot compile the fake MCP server: ${built.stderr}');
+    addTearDown(() => dir.deleteSync(recursive: true));
+  });
+
+  for (final mode in ['modern', 'legacy', 'silent', 'strict']) {
+    test('a $mode stdio server gives its tools to the model', () async {
+      final h = _setup({'fake': _stdio(null, mode)});
+      final core = await h.core();
+      expect(await _mcp(core), startsWith('fake: on, 5 tools'));
+      final result = await _call(h, core, 'mcp__fake__echo', {'text': 'héllo'});
+      expect(result['content'], 'echo: héllo\n[image left out: den shows only text of MCP tools]');
+      expect(result['is_error'], isFalse);
+      final bad = await _call(h, core, 'mcp__fake__echo', {'text': 'bad'});
+      expect((bad['content'], bad['is_error']), ('bad text', true));
+    });
+  }
+
+  test('every tool name fits every provider, also a long one with a dot', () async {
+    final h = _setup({'fake': _stdio(null, 'modern')});
+    final core = await h.core();
+    await _mcp(core);
+    final names = core.registry.tools.keys.where((n) => n.startsWith('mcp__')).toList();
+    expect(names, hasLength(5));
+    expect(names, everyElement(matches(r'^[a-zA-Z0-9_]{1,50}$')));
+    final long = names.singleWhere((n) => n.contains('a_name'));
+    expect((await _call(h, core, long, {'text': 'x'}))['content'], startsWith('a.name-that-is'));
+  });
+
+  test('env takes variables and commands; a missing variable names itself', () async {
+    final h = _setup({
+      'fake': _stdio(null, 'modern', env: {'SECRET': r'x-${TOKEN}'}),
+      'shell': _stdio(null, 'modern', env: {'SECRET': '!echo from-command'}),
+      'none': _stdio(null, 'modern', env: {'SECRET': r'${NOT_THERE}'}),
+    });
+    h.vars['TOKEN'] = 'abc';
+    final core = await h.core(disabled: const {'den-look', 'redact'});
+    expect(await _mcp(core), contains('none: failed\n  environment variable NOT_THERE is not set'));
+    expect((await _call(h, core, 'mcp__fake__env', {}))['content'], startsWith('x-abc '));
+    expect((await _call(h, core, 'mcp__shell__env', {}))['content'], startsWith('from-command '));
+  });
+
+  test('a cancel stops a tool that hangs, and tells the server', () async {
+    final h = Harness.create();
+    h.vars['PI_CODING_AGENT_DIR'] = h.root.path;
+    _config(h).writeAsStringSync(
+      jsonEncode({
+        'mcpServers': {'fake': _stdio(h, 'modern')},
+      }),
+    );
+    final core = await h.core();
+    final started = core.messages.firstWhere((m) => m['type'] == 'tool_call');
+    final result = _call(h, core, 'mcp__fake__hang', {'text': 'x'});
+    await started;
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    final watch = Stopwatch()..start();
+    core.send({'type': 'cancel'});
+    expect((await result)['content'], 'fake: cancelled');
+    expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
+    // The server lives on.
+    expect((await _call(h, core, 'mcp__fake__echo', {'text': 'x'}))['content'], startsWith('echo: x'));
+
+    await core.close();
+    final log = File('${h.root.path}/mcp.log').readAsStringSync();
+    expect(log, contains('notifications/cancelled'));
+    expect(log.trim(), endsWith('"closed"'), reason: 'den closes the input at the exit');
+  });
+
+  test('a timeout ends a call, and a server that crashed starts again', () async {
+    final h = _setup({
+      'fake': {..._stdio(null, 'legacy'), 'timeout': 0.2},
+    });
+    final core = await h.core();
+    await _mcp(core);
+    expect((await _call(h, core, 'mcp__fake__hang', {}))['content'], contains('no answer after'));
+    expect(
+      (await _call(h, core, 'mcp__fake__crash', {}))['content'],
+      allOf(contains('exit code 3'), contains('crashed on request')),
+    );
+    expect((await _call(h, core, 'mcp__fake__echo', {'text': 'back'}))['content'], startsWith('echo: back'));
+  });
+
+  test('a server can change its tools', () async {
+    final h = _setup({'fake': _stdio(null, 'legacy')});
+    final core = await h.core();
+    await _mcp(core);
+    await _call(h, core, 'mcp__fake__echo', {'text': 'grow'});
+    for (var i = 0; i < 100 && !core.registry.tools.containsKey('mcp__fake__extra'); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(core.registry.tools, contains('mcp__fake__extra'));
+  });
+
+  test('a server of pi counts; /mcp turns it on in the file of den, not of pi', () async {
+    final h = _setup({}, extra: {'later': 1});
+    final pi = File('${h.root.path}/pi/mcp.json')
+      ..writeAsStringSync(
+        jsonEncode({
+          'mcpServers': {
+            'fake': {..._stdio(null, 'modern'), 'enabled': false},
+          },
+        }),
+      );
+    final before = pi.readAsStringSync();
+    final core = await h.core();
+    expect(await _mcp(core), startsWith('fake: off (from pi)'));
+    expect((await commands(core)).keys, contains('mcp'));
+
+    expect(await _mcp(core, 'on fake'), 'fake: on, 5 tools (from pi)');
+    expect(core.registry.tools, contains('mcp__fake__echo'));
+    expect(pi.readAsStringSync(), before);
+    expect(_config(h).readAsStringSync(), '''
+{
+  "mcpServers": {
+    "fake": {
+      "enabled": true
+    }
+  },
+  "later": 1
+}
+''');
+    expect(await _mcp(await h.core()), startsWith('fake: on'));
+
+    expect(await _mcp(core, 'off fake'), startsWith('fake: off'));
+    expect(core.registry.tools.keys, isNot(contains(startsWith('mcp__'))));
+    expect(await _mcp(core, 'on nope'), contains('use /mcp'));
+
+    _config(h).writeAsStringSync('{"pi": false}');
+    expect(await _mcp(await h.core()), contains('No MCP servers'));
+  });
+
+  test('a config that is not valid is named and never overwritten', () async {
+    final h = _setup({});
+    _config(h).writeAsStringSync('{"mcpServers": ');
+    final core = await h.core();
+    expect(await _mcp(core), contains('cannot read ${h.dataDir}'));
+    expect('${core.info['status']}', contains('MCP'));
+    expect(_config(h).readAsStringSync(), '{"mcpServers": ');
+  });
+
+  test('a modern HTTP server gets the headers of the protocol', () async {
+    final http = await _HttpMcp.start('modern');
+    final h = _setup({
+      'web': {
+        'url': http.url,
+        'headers': {'Authorization': r'Bearer ${TOKEN}'},
+      },
+    });
+    h.vars['TOKEN'] = 'abc-123';
+    final core = await h.core();
+    expect(await _mcp(core), startsWith('web: on, 5 tools'));
+    expect((await _call(h, core, 'mcp__web__echo', {'text': 'héllo'}))['content'], startsWith('echo: héllo'));
+    final call = http.seen.last.headers;
+    expect(call, containsPair('authorization', 'Bearer abc-123'));
+    expect(call, containsPair('mcp-protocol-version', modernVersion));
+    expect(call, containsPair('mcp-method', 'tools/call'));
+    expect(call, containsPair('mcp-name', 'echo'));
+    expect(call, containsPair('mcp-param-text', '=?base64?${base64.encode(utf8.encode('héllo'))}?='));
+    await _call(h, core, 'mcp__web__echo', {'text': 'plain'});
+    expect(http.seen.last.headers, containsPair('mcp-param-text', 'plain'));
+  });
+
+  test('a legacy HTTP server works with a session and SSE, also after it forgot the session', () async {
+    final http = await _HttpMcp.start('legacy')
+      ..events = true
+      ..session = 'one';
+    final h = _setup({
+      'web': {'url': http.url},
+    });
+    final core = await h.core();
+    expect(await _mcp(core), startsWith('web: on, 5 tools'));
+    expect((await _call(h, core, 'mcp__web__echo', {'text': 'a'}))['content'], startsWith('echo: a'));
+    expect(http.seen.last.headers, containsPair('mcp-protocol-version', '2025-06-18'));
+    expect(http.seen.last.headers.keys, isNot(contains('mcp-method')));
+
+    http.session = 'two';
+    expect((await _call(h, core, 'mcp__web__echo', {'text': 'b'}))['content'], startsWith('echo: b'));
+    await core.close();
+    expect(http.seen.last.method, 'DELETE');
+    expect(http.seen.last.headers, containsPair('mcp-session-id', 'two'));
+  });
+
+  test('a server that wants a sign-in says so, and no error shows the token', () async {
+    final http = await _HttpMcp.start('modern')
+      ..refuse = 401;
+    final h = _setup({
+      'web': {
+        'url': http.url,
+        'headers': {'Authorization': 'Bearer abc-123'},
+      },
+      'sse': {'type': 'sse', 'url': http.url},
+      'both': {'command': 'x', 'url': http.url},
+    });
+    final text = await _mcp(await h.core());
+    expect(text, contains('HTTP 401'));
+    expect(text, contains('type sse is not supported'));
+    expect(text, contains('it needs a command or a url'));
+    expect(text, isNot(contains('abc-123')));
+  });
+
+  test('den -p waits for the servers before the first call to the model', () async {
+    final h = _setup({'fake': _stdio(null, 'strict')});
+    h.script([
+      {
+        'tool_calls': [
+          {
+            'id': 'c',
+            'name': 'mcp__fake__echo',
+            'input': {'text': 'hi'},
+          },
+        ],
+      },
+      {'text': 'Done.'},
+    ]);
+    final (code, out, err) = await h.cli(['--provider', 'echo', '-p', 'go']);
+    expect((code, out, err), (0, 'Done.\n', ''));
+    final result = h.entries.singleWhere((e) => e['type'] == 'tool_result')['data'] as Map;
+    expect(result['content'], startsWith('echo: hi'));
+  });
+}
