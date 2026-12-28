@@ -1,1 +1,1 @@
-{"name": "skills", "capabilities": ["env", "fs", "prompt"]}
+{"name": "skills", "description": "Agent Skills: lists them for the model, adds /skill:<name>", "capabilities": ["env", "fs", "prompt"]}

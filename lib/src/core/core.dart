@@ -320,7 +320,14 @@ class Core {
         'type': 'extensions',
         'extensions': [
           for (final e in _extensions)
-            {'name': e.name, 'origin': e.origin, 'enabled': e.enabled, 'flag': e.flag, 'problem': e.problem},
+            {
+              'name': e.name,
+              'description': e.source?.manifest.description,
+              'origin': e.origin,
+              'enabled': e.enabled,
+              'flag': e.flag,
+              'problem': e.problem,
+            },
         ],
       });
     } catch (e) {

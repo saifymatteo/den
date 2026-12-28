@@ -1,1 +1,1 @@
-{"name": "mcp", "capabilities": ["env", "fs", "http", "proc"]}
+{"name": "mcp", "description": "Tools of the MCP servers in mcp.json; /mcp shows them", "capabilities": ["env", "fs", "http", "proc"]}

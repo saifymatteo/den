@@ -15,6 +15,7 @@ class Picker extends StatefulComponent {
     required this.onSelect,
     required this.onClose,
     this.keys = 'enter opens · esc closes',
+    this.labelWidth,
   });
 
   final String title;
@@ -24,6 +25,9 @@ class Picker extends StatefulComponent {
 
   /// What Enter and Esc do, for the title line.
   final String keys;
+
+  /// The width of the label column, for details that start right after it; null puts them at the right edge.
+  final int? labelWidth;
 
   /// Rows of items that show at once.
   static const rows = 10;
@@ -74,6 +78,7 @@ class _PickerState extends State<Picker> {
     // The marked row stays in the window of rows that show.
     final first = (marked - Picker.rows + 1).clamp(0, shown.length);
     final grey = TextStyle(color: Colors.grey);
+    final labelWidth = component.labelWidth;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -97,13 +102,20 @@ class _PickerState extends State<Picker> {
           Row(
             children: [
               Expanded(
-                child: Text(
-                  '${i == marked ? '› ' : '  '}${item.label.split('\n').first}',
-                  style: TextStyle(color: i == marked ? Colors.cyan : null),
+                child: RichText(
                   maxLines: 1,
+                  text: TextSpan(
+                    children: [
+                      TextSpan(
+                        text: '${i == marked ? '› ' : '  '}${item.label.split('\n').first.padRight(labelWidth ?? 0)}',
+                        style: TextStyle(color: i == marked ? Colors.cyan : null),
+                      ),
+                      if (labelWidth != null) TextSpan(text: '  ${item.detail ?? ''}', style: grey),
+                    ],
+                  ),
                 ),
               ),
-              if (item.detail != null) Text(' ${item.detail}', style: grey),
+              if (labelWidth == null && item.detail != null) Text(' ${item.detail}', style: grey),
             ],
           ),
       ],

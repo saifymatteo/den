@@ -172,17 +172,18 @@ end
 -- supportsNativeToolChanges). pi reads the support from pi-ai's model data; den keeps
 -- a table of the models that accept the beta (those with supportsMidConvoToolChanges).
 local native_beta = "mid-conversation-tool-changes-2026-07-01"
--- Aliases as the installed Claude Code resolves them (checked with `claude -p --model <alias>`, 2026-12-13).
-local model_aliases = { sonnet = "claude-sonnet-5-5", haiku = "claude-haiku-5-5",
-  ["claude-haiku-4-5"] = "claude-haiku-4-5-20251001", opus = "claude-opus-5-5", fable = "claude-fable-5-1" }
-local native_tool_change_models = { ["claude-fable-5"] = true, ["claude-fable-5-1"] = true, ["claude-haiku-5-5"] = true,
-  ["claude-opus-4-8"] = true, ["claude-opus-5"] = true, ["claude-opus-5-5"] = true, ["claude-sonnet-5-5"] = true }
+-- Aliases as the installed Claude Code resolves them (checked with `claude -p --model <alias>`, 2026-12-28).
+local model_aliases = { sonnet = "claude-sonnet-5-6", haiku = "claude-haiku-5-5",
+  ["claude-haiku-4-5"] = "claude-haiku-4-5-20251001", opus = "claude-opus-5-6", fable = "claude-fable-5-2" }
+local native_tool_change_models = { ["claude-fable-5"] = true, ["claude-fable-5-1"] = true, ["claude-fable-5-2"] = true,
+  ["claude-haiku-5-5"] = true, ["claude-opus-4-8"] = true, ["claude-opus-5"] = true, ["claude-opus-5-5"] = true,
+  ["claude-opus-5-6"] = true, ["claude-sonnet-5-5"] = true, ["claude-sonnet-5-6"] = true }
 
 local function supports_native_tool_changes(model)
   -- Without --model the model is unknown: stay on today's behaviour.
   if not model then return false end
   local id = model:gsub("%[1m%]$", "")
-  if id == "default" then id = "claude-opus-5-5" end
+  if id == "default" then id = model_aliases.opus end
   return native_tool_change_models[model_aliases[id] or id] == true
 end
 
@@ -506,10 +507,20 @@ local function set_cache_breakpoint(message)
   end
 end
 
--- claude-cli.ts setReplayCacheBreakpoints: with 3 or more user messages, the
+-- claude-cli.ts setReplayCacheBreakpoints: den's marks replace those of Claude Code, or a request
+-- with an injected system message has 5 and the API refuses it (4 at most). Only the environment
+-- message, the second one, keeps its mark. With 3 or more user messages, the
 -- native system messages lose their markers and the previous queried user
 -- message gets one; the final message always gets one.
 local function set_message_breakpoints(messages)
+  for i, message in ipairs(messages) do
+    local environment = message.role == "system" and i == 2 and i < #messages
+    if not environment and type(message.content) == "table" then
+      for _, block in ipairs(message.content) do
+        if type(block) == "table" then block.cache_control = nil end
+      end
+    end
+  end
   local users = {}
   for i, message in ipairs(messages) do
     if message.role == "user" then users[#users + 1] = i end
@@ -1094,6 +1105,9 @@ end, { description = "Show if Claude Code is installed and logged in" })
 
 -- Asks Claude Code for the selectable models: a control `initialize` on a probe process (claude-cli.ts:317-413).
 local function discover_models(path, env)
+  -- With these flags Claude Code lists fewer models, and names them without the version.
+  -- json.null also removes a flag that den inherits.
+  env.DISABLE_TELEMETRY, env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = json.null, json.null
   local args = { "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model",
     "default", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
     "--permission-mode", "dontAsk", "--permission-prompts", "none", "--no-session-persistence",
@@ -1152,13 +1166,18 @@ local function model_window(m)
   return model_windows[m.resolvedModel or m.value] or 200000
 end
 
--- The model list of the provider (`/model`): the selectable models of Claude Code.
+-- The model list of the provider (`/model`): the selectable models of Claude Code, by the full id that
+-- an alias such as `opus` stands for. `default` is left out: it is one of the others.
 local function list_models()
   local path = claude_path()
   if not path then error(INSTALL_HINT, 0) end
-  local list = {}
+  local list, seen = {}, {}
   for _, m in ipairs(discover_models(path, child_environment())) do
-    list[#list + 1] = { id = m.value, name = m.displayName, context_window = model_window(m) }
+    local id = m.resolvedModel or m.value
+    if m.value ~= "default" and not seen[id] then
+      seen[id] = true
+      list[#list + 1] = { id = id, name = m.displayName, context_window = model_window(m) }
+    end
   end
   return list
 end

@@ -86,6 +86,7 @@ void main() {
       await pumpTui(tester, core);
       await submit(tester, core, '/ask');
 
+      expect(tester.terminalState.findText('/ask'), hasLength(1), reason: 'the label, not the command too');
       expect(tester.terminalState, containsText('/ask dart'));
       expect(tester.terminalState, isNot(containsText('a long text')));
       expect(tester.terminalState, containsText('Answer.'));
@@ -456,9 +457,9 @@ void main() {
       await done;
     });
   });
-  test('a /command sends a command and shows its result', () async {
+  test('a /command shows its result and not itself, as in pi', () async {
     final h = Harness.create();
-    final ext = h.extension('hello', 'den.command("hello", function(args) return "hello " .. args end)');
+    final ext = h.extension('hello', 'den.command("hello", function(args) return "hi " .. args end)');
     final core = await h.core(extensions: [ext]);
 
     await testNocterm('command', (tester) async {
@@ -469,8 +470,34 @@ void main() {
       await done;
       await tester.pump();
 
-      expect(tester.terminalState, containsText('hello world'));
-      expect(tester.terminalState.findText('hello world'), hasLength(2));
+      expect(tester.terminalState, containsText('hi world'));
+      expect(tester.terminalState, isNot(containsText('/hello')));
+    });
+  });
+  test('/compact shows a spinner while it runs, then that it is done', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'One.'},
+        {'text': 'Two.'},
+      ]);
+    // Holds the compaction, so the test sees it run.
+    final slow = h.extension('slow', 'den.on("compact", function() den.sleep(300) end)');
+    final core = await h.core(extensions: [slow]);
+
+    await testNocterm('compact', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'first');
+      await submit(tester, core, 'second');
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      await tester.enterText('/compact');
+      await tester.sendEnter();
+      expect(tester.terminalState, containsText('Compacting the context'));
+      expect(tester.terminalState, isNot(containsText('/compact')));
+
+      await done;
+      await tester.pump();
+      expect(tester.terminalState, containsText('Compacted the context.'));
+      expect(tester.terminalState, isNot(containsText('Compacting')));
     });
   });
   test('a key of an extension inserts text at the cursor, also during a turn; keys of den stay', () async {
@@ -639,6 +666,44 @@ void main() {
       expect(tester.terminalState, isNot(containsText('✓ read')));
     });
   });
+  for (final framed in [false, true]) {
+    test('a click right of the text or on the output counts too${framed ? ', in a frame' : ''}', () async {
+      final h = Harness.create()
+        ..file('a.txt', 'alpha\nbeta')
+        ..script([
+          {
+            'tool_calls': [readCall('c1', 'a.txt'), readCall('c2', 'a.txt')],
+          },
+          {'text': 'Done.'},
+        ]);
+      final frame = h.extension('frame', '''
+        den.on("session_start", function() den.ui.style({ tool = { border = "rounded" } }) end)
+      ''');
+      final core = await h.core(extensions: [if (framed) frame]);
+
+      await testNocterm('click area', (tester) async {
+        await pumpTui(tester, core);
+        await submit(tester, core, 'read them');
+        const right = 70;
+
+        final group = tester.terminalState.findText('Read 2 files').single;
+        await tester.tap(right, group.y);
+        expect(tester.terminalState.findText('read a.txt'), hasLength(2));
+
+        await tester.tap(right, tester.terminalState.findText('read a.txt').first.y);
+        expect(tester.terminalState.findText('beta'), hasLength(1));
+        expect(tester.terminalState.findText('read a.txt'), hasLength(2), reason: 'the group stays open');
+
+        final output = tester.terminalState.findText('beta').single;
+        await tester.tap(output.x, output.y);
+        expect(tester.terminalState, isNot(containsText('beta')));
+        expect(tester.terminalState.findText('read a.txt'), hasLength(2));
+
+        await tester.tap(right, group.y);
+        expect(tester.terminalState, isNot(containsText('read a.txt')));
+      });
+    });
+  }
   test('text between tool calls starts a new group', () async {
     final h = Harness.create()
       ..file('a.txt', 'alpha')

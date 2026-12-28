@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:den/den.dart';
+import 'package:den/src/core/extensions.dart' show ExtensionSource;
 import 'package:nocterm/nocterm_test.dart' hide isEmpty;
 import 'package:test/test.dart';
 
@@ -19,6 +20,12 @@ Future<(Object?, List<Object?>)> set(Core core, Map<String, bool> changes) async
   await sub.cancel();
   return (text, errors);
 }
+
+/// The row of the extension [name] in the picker says [description].
+Matcher matchesDescription(String name, String description) => predicate<TerminalState>(
+  (state) => RegExp('\\[x\\] $name +${RegExp.escape(description)}').hasMatch(state.getText()),
+  'shows "$name" with "$description"',
+);
 
 void main() {
   File file(Harness h) => File('${h.dataDir}/settings.json');
@@ -61,6 +68,14 @@ void main() {
     await set(core, {'web': false});
     expect(core.registry.tools, isNot(contains('fetch')));
     expect(disabled(h), isEmpty, reason: 'off is the default, so there is nothing to keep');
+  });
+
+  test('every bundled extension says what it does', () {
+    final silent = [
+      for (final source in ExtensionSource.bundled())
+        if ((source.manifest.description ?? '').isEmpty) source.manifest.name,
+    ];
+    expect(silent, isEmpty);
   });
 
   test('echo is there only for tests', () async {
@@ -131,7 +146,7 @@ void main() {
       await tester.sendEnter();
       await listed;
       await tester.pump();
-      expect(tester.terminalState, containsText('[x] bash'));
+      expect(tester.terminalState, matchesDescription('bash', 'Tool: runs shell commands'));
 
       await tester.sendEnter();
       expect(tester.terminalState, containsText('› [ ] bash'));

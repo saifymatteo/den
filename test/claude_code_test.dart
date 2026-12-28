@@ -1024,10 +1024,14 @@ void main() {
       const beta = 'mid-conversation-tool-changes-2026-07-01';
 
       /// A request body as Claude Code sends it: [shape] is one letter for each message, `u` or `a`.
-      String chat(Harness h, String name, String shape) {
+      /// With [marked] it has a system prompt, an environment message and the cache marks of Claude Code.
+      String chat(Harness h, String name, String shape, {bool marked = false}) {
+        const mark = {
+          'cache_control': {'type': 'ephemeral'},
+        };
         const prompts = ['one', 'two', 'three'];
         var users = 0;
-        final messages = [
+        final messages = <Map<String, Object?>>[
           for (final c in shape.split(''))
             c == 'u'
                 ? {
@@ -1043,13 +1047,34 @@ void main() {
                     ],
                   },
         ];
+        if (marked) {
+          messages.last['content'] = [
+            {'type': 'text', 'text': prompts[users - 1], ...mark},
+          ];
+          messages.insert(1, {
+            'role': 'system',
+            'content': [
+              {'type': 'text', 'text': 'environment', ...mark},
+            ],
+          });
+        }
         final path = '${h.root.path}/$name.json';
-        File(path).writeAsStringSync(jsonEncode({'model': 'claude-opus-5-5', 'max_tokens': 64, 'messages': messages}));
+        File(path).writeAsStringSync(
+          jsonEncode({
+            'model': 'claude-opus-5-5',
+            'max_tokens': 64,
+            if (marked)
+              'system': [
+                {'type': 'text', 'text': 'prompt', ...mark},
+              ],
+            'messages': messages,
+          }),
+        );
         return path;
       }
 
       /// Starts the fake upstream and claude for [shapes], one request body each.
-      Future<(Harness, FakeUpstream, File)> rig(List<String> shapes) async {
+      Future<(Harness, FakeUpstream, File)> rig(List<String> shapes, {bool marked = false}) async {
         final h = Harness.create();
         final up = await FakeUpstream.start([for (final _ in shapes) UpstreamReply(fixture: '$_fixtures/plain.jsonl')]);
         h.vars['DEN_CLAUDE_UPSTREAM'] = up.url;
@@ -1057,7 +1082,7 @@ void main() {
           h,
           [for (final _ in shapes) 'plain.jsonl'],
           requests: 1,
-          bodies: [for (final (i, s) in shapes.indexed) chat(h, 'body$i', s)],
+          bodies: [for (final (i, s) in shapes.indexed) chat(h, 'body$i', s, marked: marked)],
         );
         return (h, up, calls);
       }
@@ -1145,6 +1170,25 @@ void main() {
         // The second call saw the addition only.
         expect(roles(sent(up, 1)), ['user', 'assistant', 'user', 'system']);
         expect(blocks(sent(up, 1), 3), ['tool_addition:mcp__den__extra']);
+      });
+
+      test('the marks of Claude Code and den stay within the 4 cache breakpoints of the API', () async {
+        final (h, up, _) = await rig(['u', 'uau', 'uauau'], marked: true);
+        final ext = h.extension('ctx', '''
+          local n = 0
+          den.on("before_turn", function() n = n + 1; return "context " .. n end)
+        ''');
+        final core = await start(h, extensions: [ext], model: 'opus');
+
+        for (final p in ['one', 'two', 'three']) {
+          await ask(core, p);
+        }
+
+        expect(up.received, hasLength(3));
+        for (var i = 0; i < 3; i++) {
+          final marks = '"cache_control"'.allMatches(utf8.decode(up.received[i].body)).length;
+          expect(marks, lessThanOrEqualTo(4), reason: 'call $i');
+        }
       });
 
       test('on a model without the beta there are no injected messages and no beta header', () async {
@@ -1451,7 +1495,7 @@ void main() {
       expect(await command(g, 'claude-code-status'), contains('not installed'));
     });
 
-    test('the provider lists the models of the initialize response, with their windows', () async {
+    test('the provider lists the models of the initialize response by full id, without default', () async {
       final h = Harness.create();
       _fakeClaude(
         h,
@@ -1463,6 +1507,13 @@ void main() {
               'resolvedModel': 'claude-opus-5-6',
               'displayName': 'Default (recommended)',
               'description': 'Opus 5.6',
+            },
+            {'value': 'opus', 'resolvedModel': 'claude-opus-5-6', 'displayName': 'Opus 5.6', 'description': ''},
+            {
+              'value': 'claude-opus-5-6',
+              'resolvedModel': 'claude-opus-5-6',
+              'displayName': 'Opus 5.6 again',
+              'description': '',
             },
             {
               'value': 'claude-haiku-4-5-20251001',
@@ -1481,7 +1532,7 @@ void main() {
       core.send({'type': 'models'});
       final models = (await reply)['models'] as List;
       expect(models.where((m) => (m as Map)['provider'] == 'claude-code'), [
-        {'provider': 'claude-code', 'model': 'default', 'name': 'Default (recommended)', 'context_window': 1000000},
+        {'provider': 'claude-code', 'model': 'claude-opus-5-6', 'name': 'Opus 5.6', 'context_window': 1000000},
         {
           'provider': 'claude-code',
           'model': 'claude-haiku-4-5-20251001',
@@ -1505,12 +1556,16 @@ void main() {
         },
       );
       h.vars['DEN_CLAUDE_CONFIG_DIR'] = '${h.root.path}/cfg';
+      // The child must not inherit them either.
+      Directory(h.dataDir).createSync(recursive: true);
+      File('${h.dataDir}/.env').writeAsStringSync('DISABLE_TELEMETRY=1\nCLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1\n');
       final core = await h.core(provider: 'claude-code');
       final reply = core.messages.firstWhere((m) => m['type'] == 'models');
       core.send({'type': 'models'});
       await reply;
       final probe = jsonDecode(File('${calls.path.replaceFirst('.calls.jsonl', '')}.probe').readAsStringSync()) as Map;
       expect(probe['env'], '${h.root.path}/cfg');
+      expect(probe['quiet'], isEmpty, reason: 'with these flags Claude Code lists fewer models, without numbers');
     });
   });
 }

@@ -1,1 +1,1 @@
-{"name": "context", "capabilities": ["env", "fs"]}
+{"name": "context", "description": "Tells the model the directory, the date and your AGENTS.md", "capabilities": ["env", "fs"]}

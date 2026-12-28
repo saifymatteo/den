@@ -1,1 +1,1 @@
-{"name": "read", "capabilities": ["fs"]}
+{"name": "read", "description": "Tool: reads text files and shows images to the model", "capabilities": ["fs"]}

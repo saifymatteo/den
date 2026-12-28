@@ -17,6 +17,7 @@ local READY_TIMEOUT = 30000
 local READY_POLL = 500
 local DEFAULT_TEMPLATE = "coding-agent::{gitProject}"
 local INJECT_TIMEOUT = 5000
+local POLL_TIMEOUT = 5000
 local AUTO_REFLECT_TIMEOUT = 15000
 local TOOL_TIMEOUT = 15000
 local PAGE_SEARCH_LIMIT = 10
@@ -90,12 +91,20 @@ Report what this bank's history genuinely bears on that goal. Rendering rules, s
 - Report DECISIONS and their rationale, never the current implementation: the developer can already read the code, and the code may BE the bug under investigation. When memory of a discussion or decision conflicts with memory derived from the code, the decision wins. If the only relevant memory describes what the code does, do not present it as established policy — say the bank holds no decision on the matter.
 - Do not connect unrelated episodes into one narrative; if two facts are not explicitly linked in the record, report them separately or leave the weaker one out.
 - If the bank holds nothing that bears on the goal, say so in one line.]===]
--- The footer chip: green while memory works, red with the last problem.
+-- Pages of all banks that the server paused after a failed refresh; nil until it told.
+local paused
+
+-- The last problem; a retain that works or the next session_start clears it.
+local last_problem
+
+-- The footer chip: green while memory works, red with the last problem; both with the paused pages, as in pi.
 local function status(problem)
+  last_problem = problem
+  local pages = (paused or 0) > 0 and " · " .. paused .. " paused" or ""
   if problem then
-    den.ui.status("hindsight", "● Hindsight · " .. problem, { color = "#ff5d73" })
+    den.ui.status("hindsight", "● Hindsight · " .. problem .. pages, { color = "#ff5d73" })
   else
-    den.ui.status("hindsight", "● Hindsight", { color = "#4ade80" })
+    den.ui.status("hindsight", "● Hindsight" .. pages, { color = "#4ade80" })
   end
 end
 
@@ -191,16 +200,21 @@ end
 
 local session = {}
 
---- Sends `method` to the bank path `suffix`. Returns the decoded JSON reply,
---- or nil and a short reason.
-local function request(method, suffix, body, timeout)
-  local url = api_url() .. "/v1/default/banks/" .. encode(session.bank) .. suffix
+--- Sends `method` to `path` under /v1/default/banks. Returns the decoded JSON
+--- reply, or nil, a short reason and the HTTP status if there was one.
+local function send(method, path, body, timeout)
+  local url = api_url() .. "/v1/default/banks" .. path
   local ok, res = pcall(den.http, { method = method, url = url, headers = headers(), body = body, timeout = timeout })
   if not ok then return nil, (tostring(res):gsub("^.-den%.http: ", "")) end
   if res.status < 200 or res.status >= 300 then return nil, "HTTP " .. res.status .. " " .. res.body:sub(1, 200), res.status end
   local decoded, reply = pcall(den.json.decode, res.body)
   if not decoded then return {} end
   return reply or {}
+end
+
+--- `send` to the path `suffix` of the bank of this session.
+local function request(method, suffix, body, timeout)
+  return send(method, "/" .. encode(session.bank) .. suffix, body, timeout)
 end
 
 local function post(suffix, body, timeout) return request("POST", suffix, body, timeout) end
@@ -246,6 +260,7 @@ den.on("session_start", function(event)
     end
   end
   session.id = event.session_id
+  session.interactive = event.interactive
   session.bank = bank_id(event.cwd)
   session.turns = 0
   session.attempts = 0
@@ -253,6 +268,51 @@ den.on("session_start", function(event)
   registered = true
   status()
 end)
+
+---------------------------------------------------------------- paused pages
+local polling = false
+
+--- Counts the paused pages of every bank, in the background: a slow server holds up nothing.
+--- `at_start` also reports a server that does not answer; later, a failed count keeps the old one.
+local function count_paused(at_start)
+  if not config or not session.interactive or polling then return end
+  polling = true
+  den.task(function()
+    local reply, err = send("GET", "", nil, POLL_TIMEOUT)
+    local banks = type(reply) == "table" and reply.banks
+    local complete = type(banks) == "table"
+    if not complete then banks = {} end
+    local left, sum = #banks, 0
+    local function finish()
+      polling = false
+      if complete then paused = sum end
+      if config then status(at_start and err and "server check failed: " .. err or last_problem) end
+    end
+    if left == 0 then return finish() end
+    for _, bank in ipairs(banks) do
+      den.task(function()
+        -- /new can find the config gone while this runs.
+        local id = type(bank) == "table" and bank.bank_id
+        if config and type(id) == "string" then
+          local stats, _, code = send("GET", "/" .. encode(id) .. "/stats", nil, POLL_TIMEOUT)
+          local count = type(stats) == "table" and tonumber(stats.paused_mental_models)
+          if count then
+            sum = sum + count
+          elseif not code or code >= 500 then
+            -- A 4xx is a bank that is gone; anything else makes the sum too low.
+            complete = false
+          end
+        else
+          complete = false
+        end
+        left = left - 1
+        if left == 0 then finish() end
+      end)
+    end
+  end)
+end
+
+den.on("session_start", function() count_paused(true) end)
 
 ---------------------------------------------------------------- autoInject
 -- The text before_turn returns is the same bytes on every turn, so the system
@@ -636,8 +696,13 @@ den.on("stop", function(event)
   if not config or config.retainSessions == false then return end
   if event.text and event.text ~= "" then add_turn("assistant", event.text) end
   local reply, err = post("/memories", { items = { retain_item() }, async = true }, config.retainTimeoutMs or RETAIN_TIMEOUT)
-  if not reply then status("retain failed: " .. err) end
+  if not reply then
+    status("retain failed: " .. err)
+  elseif last_problem then
+    status()
+  end
 end)
+den.on("stop", function() count_paused(false) end)
 
 ---------------------------------------------------------------- tools
 local DESC_SEARCH_PAGES = [===[Search this project's Hindsight pages for content relevant to a query — hybrid full-text + semantic search, server-side. Call this when the user's question may be answered by the project's accumulated knowledge (architecture, conventions, decisions, initiatives) rather than by reading code. Returns ranked pages, each with its opening text (not the passage that matched, and not filtered by relevance); read a full page with hindsight_read_page. Crediting is mandatory, not a judgement call: if anything these results contribute reaches your reply — quoted, paraphrased, or merely confirming what you were going to say — open that part with "> 🧠 **From Hindsight memory (<page>)** — <the specific facts you drew on>". Rewriting a snippet in your own words does not make it yours. The one exception: a page whose snippet is "No content yet." has nothing in it to credit. If none of them bear on the turn, ignore them silently — an unhelpful search needs no mention. These are past records: check a claim that something was fixed or works against the code before relying on it.]===]

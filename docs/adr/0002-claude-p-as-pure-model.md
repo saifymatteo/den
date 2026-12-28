@@ -24,7 +24,7 @@ claude -p --model <model> --input-format stream-json --output-format stream-json
   --mcp-config '{"mcpServers":{"den":{"type":"sdk","name":"den"}}}'
 ```
 
-The child environment removes `ANTHROPIC_API_KEY`. It sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`, `DISABLE_AUTO_COMPACT=1`, `CLAUDE_CODE_MAX_RETRIES=0`, `DISABLE_TELEMETRY=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `ENABLE_TOOL_SEARCH=false`. The provider refuses to start when `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL` or a Bedrock, Vertex or Foundry switch is set, because these change the billing.
+The child environment removes `ANTHROPIC_API_KEY`. It sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`, `DISABLE_AUTO_COMPACT=1`, `CLAUDE_CODE_MAX_RETRIES=0`, `DISABLE_TELEMETRY=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `ENABLE_TOOL_SEARCH=false`. The probe for the model list leaves out `DISABLE_TELEMETRY` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`: with them, Claude Code lists fewer models, and without version numbers. The provider refuses to start when `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL` or a Bedrock, Vertex or Foundry switch is set, because these change the billing.
 
 ### History: zero-turn frames on stdin
 

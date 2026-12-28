@@ -107,7 +107,10 @@ void main() {
     await _calls(calls, 1);
     await prompt(core, 'hello');
 
-    expect((await _calls(calls, 3)).map(_state), ['idle', 'working', 'idle']);
+    // The turn fails at once, so the last two reports can start in any order; herdr goes by --seq.
+    int seq(List<String> call) => int.parse(_flag(call, '--seq')!);
+    final reports = (await _calls(calls, 3))..sort((a, b) => seq(a).compareTo(seq(b)));
+    expect(reports.map(_state), ['idle', 'working', 'idle']);
   });
 
   test('closing den releases the pane, and waits for it', () async {

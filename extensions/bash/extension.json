@@ -1,1 +1,1 @@
-{"name": "bash", "capabilities": ["proc", "prompt"]}
+{"name": "bash", "description": "Tool: runs shell commands, also as background jobs", "capabilities": ["proc", "prompt"]}

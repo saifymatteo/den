@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show max;
 
 import 'package:nocterm/nocterm.dart';
 
@@ -70,7 +71,7 @@ class _Note extends _Block {
   final Color color;
 }
 
-/// A prompt or command the user sent.
+/// A prompt the user sent. A command does not show, only its result, as in pi.
 class _Prompt extends _Block {
   _Prompt(this.text);
   final String text;
@@ -158,6 +159,9 @@ class _DenTuiState extends State<DenTui> {
   late Map<String, Object?> _session;
   String? _name;
   bool _busy = false;
+
+  /// What a slow command does, for the spinner; null when none runs.
+  String? _progress;
   bool _expanded = false;
 
   /// The keys that extensions take, such as `alt+v`.
@@ -303,14 +307,18 @@ class _DenTuiState extends State<DenTui> {
     final all = extensions.cast<Map>();
     final byName = {for (final e in all) '${e['name']}': e};
     bool on(Map e) => changes[e['name']] ?? e['enabled'] == true;
+    // The description comes last: a narrow screen cuts the end.
     String detail(Map e) => [
-      '${e['origin']}',
-      if (e['flag'] != null) 'set by ${e['flag']}',
       if (on(e) && e['problem'] != null) '${e['problem']}',
+      if (e['flag'] != null) 'set by ${e['flag']}',
+      ?e['description'],
+      if (e['origin'] != 'bundled') '${e['origin']}',
     ].join(' · ');
+    final longestName = byName.keys.fold(0, (longest, name) => max(longest, name.length));
     _picker = Picker(
       title: 'extensions',
       keys: 'enter turns on or off · esc saves',
+      labelWidth: '[x] '.length + longestName,
       items: [
         for (final e in all) (id: '${e['name']}', label: '${on(e) ? '[x]' : '[ ]'} ${e['name']}', detail: detail(e)),
       ],
@@ -322,7 +330,10 @@ class _DenTuiState extends State<DenTui> {
         setState(() => _pickExtensions(extensions, next));
       },
       onClose: () {
-        setState(() => _picker = null);
+        setState(() {
+          _picker = null;
+          if (changes.isNotEmpty) _progress = _slowCommands['reload'];
+        });
         if (changes.isNotEmpty) component.send({'type': 'extensions', 'set': changes});
       },
     );
@@ -399,7 +410,10 @@ class _DenTuiState extends State<DenTui> {
             : _status[id] = (text: text, position: '${m['position'] ?? 'left'}', color: _hex(m['color']));
       case 'error':
         _blocks.add(_Note('error: ${m['message']}', Colors.red));
+      case 'compact':
+        _blocks.add(_Note('Compacted the context.', Colors.white));
       case 'command_end':
+        _progress = null;
         final text = m['text'];
         if (text != null) _blocks.add(_Note('$text', Colors.white));
       case 'turn_end':
@@ -424,6 +438,9 @@ class _DenTuiState extends State<DenTui> {
   /// A `#rrggbb` color, or null.
   static Color? _hex(Object? hex) => hex is String ? Color(int.parse(hex.substring(1), radix: 16)) : null;
 
+  /// The commands that take a while, with the text of the spinner.
+  static const _slowCommands = {'compact': 'Compacting the context', 'reload': 'Reloading the extensions'};
+
   void _submit(String line) {
     final text = line.trim();
     if (text.isEmpty) return;
@@ -433,7 +450,6 @@ class _DenTuiState extends State<DenTui> {
     // The reply shows also after a scroll up.
     _scroll.scrollToBottom();
     setState(() {
-      _blocks.add(_Prompt(text));
       if (text == '/resume') {
         component.send({'type': 'sessions'});
       } else if (text == '/model') {
@@ -444,8 +460,10 @@ class _DenTuiState extends State<DenTui> {
         final space = text.indexOf(' ');
         final name = space < 0 ? text.substring(1) : text.substring(1, space);
         final args = space < 0 ? '' : text.substring(space + 1).trim();
+        _progress = _slowCommands[name];
         component.send({'type': 'command', 'name': name, 'args': args});
       } else {
+        _blocks.add(_Prompt(text));
         if (!_busy) {
           _busy = true;
           _turnStart = DateTime.now();
@@ -735,7 +753,13 @@ class _DenTuiState extends State<DenTui> {
         ),
         // While a turn runs, as pi: the state shows here, not in the input (#23).
         // Left-aligned: the outer column centres a line narrower than the screen.
-        if (_busy) const Align(alignment: Alignment.centerLeft, child: Spinner()),
+        if (_busy)
+          const Align(alignment: Alignment.centerLeft, child: Spinner())
+        else if (_progress case final label?)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Spinner(label: label),
+          ),
         _rule(),
         ?_picker,
         if (_picker == null)
@@ -1038,12 +1062,14 @@ class _DenTuiState extends State<DenTui> {
 
   /// A group: its summary line, then the call lines that show. With a `tool`
   /// style the group sits in a frame with the border and color of the style.
+  /// A click anywhere on a row counts, also right of its text. The click areas
+  /// lie side by side: of two nested ones, Nocterm would run both.
   Component _renderGroup(_ToolGroup group) {
     final accent = _color('tool', 'color') ?? Colors.magenta;
     // A closed group still shows the calls that run or failed.
     final shown = group.open ? group.tools : group.tools.where((t) => t.result == null || t.isError);
     final column = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         GestureDetector(
           onTap: () => setState(() => group.open = !group.open),
@@ -1078,7 +1104,7 @@ class _DenTuiState extends State<DenTui> {
 
   /// A call line, `▸ ✓ read a.txt`; under it the output: all of it when the
   /// call is open, the first lines while it runs, the first error line when
-  /// it failed.
+  /// it failed. A click on any of it opens or closes the call.
   Component _renderTool(_Tool tool) {
     final result = tool.result;
     final body = result ?? '${tool.output}'.trimRight();
@@ -1092,12 +1118,12 @@ class _DenTuiState extends State<DenTui> {
       _ => ('✓', Colors.green),
     };
     final output = tool.isError ? Colors.red : Colors.grey;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        GestureDetector(
-          onTap: () => setState(() => tool.open = !tool.open),
-          child: RichText(
+    return GestureDetector(
+      onTap: () => setState(() => tool.open = !tool.open),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          RichText(
             text: TextSpan(
               children: [
                 TextSpan(text: '  ${tool.open ? '▾' : '▸'} '),
@@ -1117,12 +1143,12 @@ class _DenTuiState extends State<DenTui> {
             ),
             maxLines: tool.open ? null : 1,
           ),
-        ),
-        if (result == null) Text('    running…', style: TextStyle(color: Colors.grey)),
-        for (final line in shown) Text('    $line', style: TextStyle(color: output)),
-        if (cut && limit > 0)
-          Text('    … ${lines.length - limit} more lines (click to open)', style: TextStyle(color: Colors.grey)),
-      ],
+          if (result == null) Text('    running…', style: TextStyle(color: Colors.grey)),
+          for (final line in shown) Text('    $line', style: TextStyle(color: output)),
+          if (cut && limit > 0)
+            Text('    … ${lines.length - limit} more lines (click to open)', style: TextStyle(color: Colors.grey)),
+        ],
+      ),
     );
   }
 }
