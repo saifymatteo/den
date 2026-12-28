@@ -866,7 +866,12 @@ class _DenTuiState extends State<DenTui> {
     final right = [
       ...chips('right'),
       if (_style['footer']?['model'] != false)
-        TextSpan(text: ['(${_model['provider']})${model == null ? '' : ' $model'}', ?level].join(' • '), style: grey),
+        TextSpan(
+          text: _model['provider'] == null
+              ? 'no model'
+              : ['(${_model['provider']})${model == null ? '' : ' $model'}', ?level].join(' • '),
+          style: grey,
+        ),
     ];
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,

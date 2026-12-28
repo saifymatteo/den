@@ -20,6 +20,11 @@ const systemPrompt =
 const compactPrompt =
     '''Summarize the conversation above for yourself, so that you can continue the work from the summary alone. Keep the task, decisions, changed files, open steps and facts you will need. Be brief.''';
 
+/// Why a session has no provider yet, and what to do.
+const _noProvider =
+    'no model is selected; use /model to choose one. '
+    'To set up a provider, run `claude auth login`, or add one to ~/.den/providers.json and use /reload';
+
 /// Thinking levels, from least to most reasoning. Each provider maps them to its API.
 const thinkingLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
 
@@ -82,7 +87,7 @@ class CoreOptions {
 /// `{type: models}` (asks for the models of every provider), `{type: commands}`
 /// (asks for the command names), `{type: extensions}` (asks for the extensions), `{type: extensions, set: {name: bool}}`
 /// (turns extensions on or off in the settings and reloads; answers with `command_end`).
-/// Core to client: `session` {id, log, provider, model, level, name, cwd, branch,
+/// Core to client: `session` {id, log, provider (null: none selected yet), model, level, name, cwd, branch,
 /// status, status_positions, status_colors, style, keys, meter, warnings} (model, name and branch can be null;
 /// also after `/new`; after `/resume` with `transcript`, the entries of the old
 /// log), `sessions` {sessions: [{id, label, ts}]} (newest first), `models` {models: [{provider, model, name,
@@ -120,9 +125,10 @@ class Core {
   Processes get _procs => _loaded.procs;
   HttpStreams get _http => _loaded.http;
 
-  /// The provider of the next call. A `model` client message switches it.
-  Provider get provider => _provider;
-  Provider _provider;
+  /// The provider of the next call. A `model` client message switches it. Null
+  /// until the user of a TUI chooses one.
+  Provider? get provider => _provider;
+  Provider? _provider;
   final _out = StreamController<Map<String, Object?>>.broadcast();
   Future<void> _queue = Future.value();
 
@@ -155,7 +161,7 @@ class Core {
   /// The context window of the current model, from the model list or the
   /// last `usage` event. Null: the provider's registered window.
   int? _window;
-  int get _contextWindow => _window ?? provider.contextWindow;
+  int get _contextWindow => _window ?? provider?.contextWindow ?? 0;
 
   /// Whether the current session continues an old log, by `--continue`,
   /// `--resume` or `/resume`; [info] then holds the transcript.
@@ -171,7 +177,8 @@ class Core {
 
   /// Loads the bundled and extra extensions, selects the provider and opens a
   /// session, or continues [CoreOptions.resume]. Throws [StateError] when the
-  /// provider or the session is missing.
+  /// session is missing, or the provider: the one the caller names, or any in a
+  /// headless run. An interactive session starts without one, with a warning.
   static Future<Core> start(CoreOptions options) async {
     final loaded = await _Loaded.load(options);
     final registry = loaded.registry;
@@ -187,12 +194,13 @@ class Core {
       // A session that never set a model still names its provider at its start.
       final started = log.entries.firstOrNull?['data'];
       final name = options.provider ?? last?['provider'] ?? (started is Map ? started['provider'] : null);
-      if (name == null) {
+      final provider = registry.providers[name];
+      final canWait = options.interactive && options.provider == null;
+      if (name == null && !canWait) {
         log.close();
         throw StateError('no provider selected; use --provider <name> (known: $known)');
       }
-      final provider = registry.providers[name];
-      if (provider == null) {
+      if (provider == null && !canWait) {
         log.close();
         final from = options.provider == null ? ' (from the last session; use --provider <name>)' : '';
         throw StateError('unknown provider "$name"$from; known: $known');
@@ -200,6 +208,7 @@ class Core {
       core = loaded.core = Core._(options, log, loaded, provider);
       core._model = options.model;
       core._restoreModel(last, log.warnings, keepModel: true);
+      if (provider == null) log.warnings.add(_noProvider);
       log.warnings.addAll(loaded.warnings);
     } catch (_) {
       await loaded.close();
@@ -224,7 +233,9 @@ class Core {
     final name = last['provider'];
     final next = registry.providers[name];
     if (name != null && next == null) {
-      warnings.add('provider "$name" of the last model is not loaded; staying on ${provider.name}');
+      warnings.add(
+        'provider "$name" of the last model is not loaded${_provider == null ? '' : '; staying on ${_provider!.name}'}',
+      );
       return;
     }
     if (next != null) _provider = next;
@@ -235,7 +246,7 @@ class Core {
 
   /// The data of a `model` entry for the current model.
   Map<String, Object?> get _modelData => {
-    'provider': provider.name,
+    'provider': _provider?.name,
     'model': _model,
     'level': _level,
     'context_window': ?_window,
@@ -245,7 +256,7 @@ class Core {
   /// new session on a known model logs it too, so the next start finds it.
   Future<void> _startSession({required bool resumed}) async {
     _resumed = resumed;
-    log.append(EntryType.sessionStart, {'cwd': options.cwd, 'provider': provider.name, if (resumed) 'resumed': true});
+    log.append(EntryType.sessionStart, {'cwd': options.cwd, 'provider': _provider?.name, if (resumed) 'resumed': true});
     if (!resumed && _model != null) log.append(EntryType.model, _modelData);
     await _fireSessionStart(resumed: resumed);
   }
@@ -256,7 +267,7 @@ class Core {
     'interactive': options.interactive,
     'data_dir': Directory(options.dataDir).absolute.path,
     'resumed': resumed,
-    'provider': provider.name,
+    'provider': _provider?.name,
     'model': _model,
     'level': _level,
     // The derived history of a resumed session; empty for a new one.
@@ -273,10 +284,10 @@ class Core {
     } catch (e) {
       throw StateError('$e; the old extensions stay');
     }
-    final nextProvider = next.registry.providers[provider.name];
-    if (nextProvider == null) {
+    final nextProvider = next.registry.providers[_provider?.name];
+    if (_provider != null && nextProvider == null) {
       await next.close();
-      throw StateError('provider "${provider.name}" is gone; the old extensions stay');
+      throw StateError('provider "${_provider!.name}" is gone; the old extensions stay');
     }
     await Future.wait(List.of(_stops));
     await _fireShutdown('reload');
@@ -462,6 +473,11 @@ class Core {
   /// earlier session, or that comes at exit, when nobody would see the turn.
   Future<void> _start(_Prompt prompt) async {
     if (prompt.from != null && (_closing != null || prompt.session != log.sessionId)) return;
+    if (_provider == null) {
+      // The prompt stays out of the log: no model ever saw it.
+      _error(_noProvider);
+      return _out.add({'type': 'turn_end', 'text': null});
+    }
     await _turn(prompt);
   }
 
@@ -571,7 +587,7 @@ class Core {
     'type': 'session',
     'id': log.sessionId,
     'log': log.file.path,
-    'provider': provider.name,
+    'provider': _provider?.name,
     'model': _model,
     'level': _level,
     'levels': thinkingLevels,
@@ -747,6 +763,7 @@ class Core {
   /// Asks the provider. A turn ([purpose] `turn`) sends the tools and streams
   /// text deltas to the client; a summary request ([purpose] `compact`) does neither.
   Future<_Reply> _ask(String system, List<Message> messages, {String purpose = 'turn'}) async {
+    final provider = _provider ?? (throw StateError(_noProvider));
     final stream = purpose == 'turn';
     final reply = _Reply();
     _emit = (event) {
