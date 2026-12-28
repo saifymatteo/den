@@ -843,6 +843,41 @@ void main() {
         expect(ClipboardManager.paste(), 'cd den\n  dart test');
       });
     });
+    test('a double click copies the word; a path is one word; two slow clicks copy nothing', () async {
+      await testNocterm('word', (tester) async {
+        await drag(tester, 'Open lib/src/tui.dart, then stop.', 'Open', 'Open');
+        Future<void> click() async {
+          final at = tester.terminalState.findText('src').single;
+          await tester.tap(at.x, at.y);
+        }
+
+        ClipboardManager.copy('before');
+        await click();
+        await Future<void>.delayed(const Duration(milliseconds: 450));
+        await click();
+        expect(ClipboardManager.paste(), 'before');
+        await click();
+        expect(ClipboardManager.paste(), 'lib/src/tui.dart');
+      });
+    });
+    test('a drag from a double click selects by word, forward and backward', () async {
+      await testNocterm('words', (tester) async {
+        await drag(tester, 'alpha beta gamma\n\ndelta epsilon zeta', 'alpha', 'alpha');
+        Future<void> wordDrag(String from, String to) async {
+          final a = tester.terminalState.findText(from).single;
+          final b = tester.terminalState.findText(to).single;
+          await tester.tap(a.x + 2, a.y);
+          await tester.mouseMove(a.x + 2, a.y, b.x + 2, b.y);
+        }
+
+        await wordDrag('beta', 'gamma');
+        expect(ClipboardManager.paste(), 'beta gamma');
+        await wordDrag('beta', 'epsilon');
+        expect(ClipboardManager.paste(), 'beta gamma\n\ndelta epsilon');
+        await wordDrag('epsilon', 'beta');
+        expect(ClipboardManager.paste(), 'beta gamma\n\ndelta epsilon');
+      });
+    });
     test('new output during a drag keeps the selection', () async {
       final core = await Harness.create().core();
       final messages = StreamController<Map<String, Object?>>.broadcast();

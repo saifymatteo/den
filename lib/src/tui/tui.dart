@@ -25,7 +25,7 @@ const shortResultLines = 4;
 /// PageUp/PageDown scroll, Ctrl+End jumps to the newest text, Up on the top line of the input shows the
 /// previous prompt of [history] and Down on the bottom line the next one,
 /// then the draft. A click on a group line or a call line opens or
-/// closes it; a drag over the transcript copies the text ([CopyArea]).
+/// closes it; a drag or a double click in the transcript copies the text ([CopyArea]).
 /// A `/` opens a popup of the commands: Up and Down move the mark,
 /// Tab completes, Enter runs, Esc closes. `/resume` opens a [Picker] of the sessions to continue;
 /// `/model` opens one of the models of every provider.
