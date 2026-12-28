@@ -145,30 +145,35 @@ local function instructions(skill)
     .. skill.dir .. ".\n\n" .. (body or "") .. "\n</skill>"
 end
 
--- `text`, then the instructions of each skill that it names as /skill:<name>, except `known`.
+-- `text`, then the instructions of each skill that it names as /skill:<name>, except `known`. Also
+-- returns the names of the skills for the client, `known` first; nil without any.
 local function with_named_skills(text, known)
   local seen, parts = { [known or ""] = true }, { text }
+  local names = known and "skill " .. known
   for name in (" " .. text):gmatch("%s/skill:([%w_%-]+)") do
     if by_name[name] and not seen[name] then
       seen[name] = true
       parts[#parts + 1] = instructions(by_name[name])
+      names = (names and names .. ", " or "") .. "skill " .. name
     end
   end
-  return table.concat(parts, "\n\n")
+  return table.concat(parts, "\n\n"), names
 end
 
 den.on("prompt", function(event)
   -- The prompt of a /skill:<name> command: the command did this for the request already.
   if event.text:match("^<skill name=") then return nil end
-  local text = with_named_skills(event.text)
-  return text ~= event.text and text or nil
+  local text, note = with_named_skills(event.text)
+  return note and { text = text, note = note } or nil
 end)
 
 for _, skill in ipairs(skills) do
   local command = "skill:" .. skill.name
   den.command(command, function(args)
     local prompt = instructions(skill)
-    if args ~= "" then prompt = prompt .. "\n\n" .. with_named_skills(args, skill.name) end
-    den.prompt(prompt, { label = "/" .. command .. (args ~= "" and " " .. args or "") })
+    local request, note = with_named_skills(args, skill.name)
+    if args ~= "" then prompt = prompt .. "\n\n" .. request end
+    den.prompt(prompt, { label = "/" .. command .. (args ~= "" and " " .. args or ""), note = note,
+      request = args ~= "" and args or nil })
   end, { description = skill.description, inline = true })
 end

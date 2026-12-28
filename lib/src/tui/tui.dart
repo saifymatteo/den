@@ -76,6 +76,36 @@ class _Note extends _Block {
   final Color color;
 }
 
+/// The result of a command: a hint for the user, no part of the conversation.
+class _Hint extends _Block {
+  _Hint(this.command, this.text);
+  final String command;
+  final String text;
+}
+
+/// Text that an extension gave to the model: a skill, the end of a background
+/// job, the report of a subagent. Closed, it shows only its [title].
+class _Extra extends _Block {
+  _Extra(this.title, this.text, {required this.open});
+  final String title;
+  final String text;
+
+  /// Whether the text shows. A click or Ctrl+O flips it.
+  bool open;
+}
+
+/// A prompt or a command that the user sent and the core did not take yet.
+class _Sent {
+  _Sent(this.text, {this.command, this.shown = false});
+  final String text;
+
+  /// The name of a command; null for a prompt.
+  final String? command;
+
+  /// Whether the transcript has it already; else it shows above the input.
+  bool shown;
+}
+
 /// A prompt the user sent. A command does not show, only its result, as in pi.
 class _Prompt extends _Block {
   _Prompt(this.text);
@@ -176,6 +206,12 @@ class _DenTuiState extends State<DenTui> {
   String? _name;
   bool _busy = false;
 
+  /// What the core did not take yet, oldest first.
+  final _sent = <_Sent>[];
+
+  /// Whether the prompt of the running turn arrived.
+  bool _begun = false;
+
   /// What a slow command does, for the spinner; null when none runs.
   String? _progress;
   bool _expanded = false;
@@ -242,6 +278,9 @@ class _DenTuiState extends State<DenTui> {
     _session = info;
     _scroll.scrollToBottom();
     _blocks.clear();
+    for (final sent in _sent) {
+      sent.shown = false;
+    }
     _tools.clear();
     _expanded = false;
     final positions = (info['status_positions'] as Map?) ?? {};
@@ -279,13 +318,36 @@ class _DenTuiState extends State<DenTui> {
     final data = (entry['data'] as Map?)?.cast<String, Object?>() ?? {};
     switch (entry['type']) {
       case 'user':
-        _blocks.add(_Prompt('${data['label'] ?? data['text']}'));
+        if (data['from'] == null) _blocks.add(_Prompt('${data['label'] ?? data['text']}'));
+        _addExtra(data);
       case 'assistant':
         if (data['thinking'] case final String thinking) _receive({'type': 'thinking_delta', 'text': thinking});
         if (data['text'] case final String text when text.isNotEmpty) _receive({'type': 'text_delta', 'text': text});
       case 'tool_call' || 'tool_result' || 'error' || 'compact':
         _receive({...data, 'type': entry['type']});
     }
+  }
+
+  /// Shows what extensions put into the prompt [m], a `prompt` message or the
+  /// data of a `user` entry.
+  void _addExtra(Map<String, Object?> m) {
+    final (text, label) = ('${m['text']}', m['label'] as String?);
+    final notes = (m['notes'] as List?)?.join(', ');
+    if (m['from'] == null) {
+      if (notes == null) return;
+      final added = label != null && text.startsWith(label) ? text.substring(label.length) : text;
+      return _blocks.add(_Extra(notes, added.trim(), open: _expanded));
+    }
+    _blocks.add(_Extra(notes ?? label ?? '${m['from']}', text, open: _expanded));
+    if (m['request'] case final String request) _blocks.add(_Prompt(request));
+  }
+
+  /// The core took the oldest prompt of [_sent]: it moves to the transcript.
+  void _taken() {
+    final prompt = _sent.where((s) => s.command == null).firstOrNull;
+    if (prompt == null) return;
+    _sent.remove(prompt);
+    if (!prompt.shown) _blocks.add(_Prompt(prompt.text));
   }
 
   /// Opens the picker of the sessions in a `sessions` message.
@@ -487,10 +549,10 @@ class _DenTuiState extends State<DenTui> {
         if (_tabDue && _matches.isNotEmpty) _complete(_matches.first);
         _tabDue = false;
       case 'prompt':
-        // The user's own prompts show when they are sent.
-        if (m['from'] != null) _blocks.add(_Prompt('${m['label'] ?? m['text']}'));
+        if (m['from'] == null) _taken();
+        _addExtra(m);
         if (m['steered'] == true) return;
-        _busy = true;
+        _begun = _busy = true;
         _turnStart = DateTime.now();
       case 'text_delta':
         if (_blocks.lastOrNull is! _Reply) _blocks.add(_Reply());
@@ -534,11 +596,21 @@ class _DenTuiState extends State<DenTui> {
         _blocks.add(_Compaction(m, open: _expanded));
       case 'command_end':
         _progress = null;
-        final text = m['text'];
-        if (text != null) _blocks.add(_Note('$text', Colors.white));
+        final name = '${m['name']}';
+        final command = _sent.where((s) => s.command == name).firstOrNull;
+        if (command != null) _sent.remove(command);
+        if (m['text'] case final String text when text.isNotEmpty) {
+          // A hint replaces the one right before it, as in pi; the list of another command stays.
+          if (_blocks.lastOrNull case _Hint last when last.command == name || !last.text.contains('\n')) {
+            _blocks.removeLast();
+          }
+          _blocks.add(_Hint(name, text));
+        }
       case 'turn_end':
+        // Without a provider the core takes the prompt with no `prompt` message.
+        if (!_begun) _taken();
         // A cancelled turn already reported `error: cancelled`.
-        _busy = false;
+        _begun = _busy = false;
         final start = _turnStart;
         _turnStart = null;
         if (start != null && _style['reply']?['time'] == true) {
@@ -561,6 +633,9 @@ class _DenTuiState extends State<DenTui> {
   /// The commands that take a while, with the text of the spinner.
   static const _slowCommands = {'compact': 'Compacting the context', 'reload': 'Reloading the extensions'};
 
+  /// Whether the core cannot take a new prompt or command at once.
+  bool get _waits => _busy || _progress != null || _sent.isNotEmpty;
+
   void _submit(String line) {
     final text = line.trim();
     if (text.isEmpty) return;
@@ -582,11 +657,17 @@ class _DenTuiState extends State<DenTui> {
         final space = text.indexOf(' ');
         final name = space < 0 ? text.substring(1) : text.substring(1, space);
         final args = space < 0 ? '' : text.substring(space + 1).trim();
-        _progress = _slowCommands[name];
+        if (_waits) {
+          _sent.add(_Sent(text, command: name));
+        } else {
+          _progress = _slowCommands[name];
+        }
         component.send({'type': 'command', 'name': name, 'args': args});
       } else {
-        _blocks.add(_Prompt(text));
-        if (!_busy) {
+        final waits = _waits;
+        _sent.add(_Sent(text, shown: !waits));
+        if (!waits) {
+          _blocks.add(_Prompt(text));
           _busy = true;
           _turnStart = DateTime.now();
         }
@@ -863,11 +944,14 @@ class _DenTuiState extends State<DenTui> {
     return true;
   }
 
-  /// Ctrl+O: opens or closes thinking text, compaction summaries and every tool group and call.
+  /// Ctrl+O: opens or closes thinking text, texts of extensions, compaction summaries and every tool group and call.
   void _toggleAll() {
     _expanded = !_expanded;
     for (final compaction in _blocks.whereType<_Compaction>()) {
       compaction.open = _expanded;
+    }
+    for (final extra in _blocks.whereType<_Extra>()) {
+      extra.open = _expanded;
     }
     for (final thinking in _blocks.whereType<_Thinking>()) {
       thinking.open = _expanded;
@@ -917,6 +1001,7 @@ class _DenTuiState extends State<DenTui> {
               child: Spinner(label: label),
             ),
           ),
+        if (_queue() case final rows when rows.isNotEmpty) _copyable(Column(children: rows)),
         _copyable(_rule()),
         ?_picker,
         if (_picker == null)
@@ -935,6 +1020,36 @@ class _DenTuiState extends State<DenTui> {
         _copyable(_footer()),
       ],
     );
+  }
+
+  /// One row above the input for each prompt or command that waits. A prompt
+  /// joins the running turn after this step: the reply that streams, with its
+  /// tool calls. A command waits for the end of the turn, and what follows it too.
+  List<Component> _queue() {
+    final grey = TextStyle(color: Colors.grey);
+    final waiting = _sent.where((s) => !s.shown).toList();
+    final command = waiting.indexWhere((s) => s.command != null);
+    return [
+      for (final (i, sent) in waiting.indexed)
+        Row(
+          children: [
+            Expanded(
+              child: RichText(
+                maxLines: 1,
+                text: TextSpan(
+                  children: [
+                    TextSpan(
+                      text: command >= 0 && i >= command ? ' queued, after this turn: ' : ' queued, after this step: ',
+                      style: TextStyle(color: Colors.yellow),
+                    ),
+                    TextSpan(text: sent.text.split('\n').first, style: grey),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+    ];
   }
 
   /// Makes the text of a part outside the transcript selectable. Each part has
@@ -1166,6 +1281,8 @@ class _DenTuiState extends State<DenTui> {
 
   Component _render(_Block block) => switch (block) {
     _Note(:final text, :final color) => Text(text, style: TextStyle(color: color)),
+    _Hint(:final text) => Text('· ${text.replaceAll('\n', '\n  ')}', style: TextStyle(color: Colors.grey)),
+    _Extra() => _renderExtra(block),
     _Prompt(:final text) => _renderPrompt(text),
     _Stamp(:final at, :final took) => Text(
       '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')} · '
@@ -1222,6 +1339,38 @@ class _DenTuiState extends State<DenTui> {
     return GestureDetector(
       onTap: () => setState(() => thinking.open = !thinking.open),
       child: Text(thinking.open ? '${thinking.text}'.trimRight() : 'Thinking...', style: style),
+    );
+  }
+
+  /// `▸ skill grilling`; open, the text that the model got too. A click opens or closes it.
+  Component _renderExtra(_Extra extra) {
+    return GestureDetector(
+      onTap: () => setState(() => extra.open = !extra.open),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          RichText(
+            text: TextSpan(
+              children: [
+                TextSpan(
+                  text: '${extra.open ? '▾' : '▸'} ${extra.title}',
+                  // customMessageLabel of pi's dark theme.
+                  style: const TextStyle(color: Color(0x9575cd), fontWeight: FontWeight.bold),
+                ),
+                TextSpan(
+                  text: ' (ctrl+o to ${extra.open ? 'collapse' : 'show'})',
+                  style: TextStyle(color: Colors.grey),
+                ),
+              ],
+            ),
+          ),
+          if (extra.open)
+            Padding(
+              padding: const EdgeInsets.only(left: 2, top: 1),
+              child: Text(extra.text, style: TextStyle(color: Colors.grey)),
+            ),
+        ],
+      ),
     );
   }
 

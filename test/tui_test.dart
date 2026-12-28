@@ -93,6 +93,123 @@ void main() {
       expect(tester.terminalState, isNot(containsText('Working')));
     });
   });
+  group('what is no prompt of the user', () {
+    Future<StreamController<Map<String, Object?>>> pump(NoctermTester tester) async {
+      final core = await Harness.create().core();
+      final messages = StreamController<Map<String, Object?>>.broadcast();
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info));
+      return messages;
+    }
+
+    Future<void> send(
+      NoctermTester tester,
+      StreamController<Map<String, Object?>> messages,
+      Map<String, Object?> message,
+    ) async {
+      messages.add(message);
+      await Future<void>.delayed(Duration.zero);
+      await tester.pump();
+    }
+
+    test('a skill shows as a closed block of its own, next to what the user typed', () async {
+      await testNocterm('skill', (tester) async {
+        final messages = await pump(tester);
+        await send(tester, messages, {
+          'type': 'prompt',
+          'from': 'skills',
+          'text': '<skill>Ask me.</skill> the plan',
+          'label': '/skill:grill the plan',
+          'notes': ['skill grill'],
+          'request': 'the plan',
+        });
+        expect(tester.terminalState, containsText('▸ skill grill'));
+        expect(tester.terminalState, containsText('> the plan'));
+        expect(tester.terminalState, isNot(containsText('Ask me.')));
+        final at = tester.terminalState.findText('skill grill').single;
+        await tester.tap(at.x, at.y);
+        expect(tester.terminalState, containsText('Ask me.'));
+      });
+    });
+
+    test('a skill inside a prompt shows under it, without the typed text', () async {
+      await testNocterm('inline', (tester) async {
+        final messages = await pump(tester);
+        await tester.enterText('look, /skill:grill');
+        await tester.sendEnter();
+        await send(tester, messages, {
+          'type': 'prompt',
+          'text': 'look, /skill:grill\n\nAsk me.',
+          'label': 'look, /skill:grill',
+          'notes': ['skill grill'],
+          'steered': false,
+        });
+        await ctrlO(tester);
+        expect(tester.terminalState.findText('look, /skill:grill'), hasLength(1));
+        expect(tester.terminalState, containsText('▾ skill grill'));
+        expect(tester.terminalState, containsText('Ask me.'));
+      });
+    });
+
+    test('results of commands are hints: one replaces the last, but the list of another command stays', () async {
+      await testNocterm('hints', (tester) async {
+        final messages = await pump(tester);
+        Future<void> end(String name, String text) =>
+            send(tester, messages, {'type': 'command_end', 'name': name, 'text': text});
+        await end('reload', 'Reloaded 16 extensions.');
+        await end('reload', 'Reloaded 17 extensions.');
+        expect(tester.terminalState, isNot(containsText('Reloaded 16')));
+        final at = tester.terminalState.findText('· Reloaded 17 extensions.').single;
+        expect(tester.terminalState.getCellAt(at.x, at.y)!.style.color, Colors.grey);
+
+        await end('jobs', 'job 1\njob 2');
+        expect(tester.terminalState, isNot(containsText('Reloaded')));
+        await end('reload', 'Reloaded 17 extensions.');
+        expect(tester.terminalState, containsText('job 2'));
+      });
+    });
+
+    test('a prompt during a turn waits above the input until the agent gets it', () async {
+      await testNocterm('queue', (tester) async {
+        final messages = await pump(tester);
+        Future<void> type(String text) async {
+          await tester.enterText(text);
+          await tester.sendEnter();
+        }
+
+        await type('first');
+        expect(tester.terminalState, containsText('> first'));
+        await send(tester, messages, {'type': 'prompt', 'text': 'first', 'steered': false});
+        await type('second');
+        await type('/jobs');
+        await type('third');
+        expect(tester.terminalState, containsText('queued, after this step: second'));
+        expect(tester.terminalState, containsText('queued, after this turn: /jobs'));
+        expect(tester.terminalState, containsText('queued, after this turn: third'));
+        expect(tester.terminalState, isNot(containsText('> second')));
+
+        await send(tester, messages, {'type': 'prompt', 'text': 'second', 'steered': true});
+        expect(tester.terminalState, containsText('> second'));
+        expect(tester.terminalState, isNot(containsText('step: second')));
+        await send(tester, messages, {'type': 'turn_end', 'text': ''});
+        await send(tester, messages, {'type': 'command_end', 'name': 'jobs', 'text': 'no background jobs'});
+        await send(tester, messages, {'type': 'prompt', 'text': 'third', 'steered': false});
+        expect(tester.terminalState, containsText('> third'));
+        expect(tester.terminalState, isNot(containsText('queued')));
+        expect(tester.terminalState.findText('> first'), hasLength(1));
+      });
+    });
+
+    test('a prompt without a provider does not stay in the queue', () async {
+      final core = await Harness.create().core(provider: null, interactive: true);
+      await testNocterm('none', (tester) async {
+        await pumpTui(tester, core);
+        await submit(tester, core, 'one');
+        await submit(tester, core, 'two');
+        expect(tester.terminalState, containsText('> two'));
+        expect(tester.terminalState, isNot(containsText('queued')));
+      });
+    });
+  });
   test('the input sits between two rules, above a 1-line footer; the header names the place (#71)', () async {
     final h = Harness.create();
     Directory('${h.workDir}/.git').createSync();

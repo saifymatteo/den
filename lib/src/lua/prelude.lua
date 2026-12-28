@@ -265,7 +265,8 @@ end
 --- interactive is false for `den -p`. stop gets {text} after each turn, and {error} after a failed one.
 --- shutdown gets {reason}: "quit", "signal" (SIGTERM) or "reload"; den waits for it a few seconds at most.
 --- prompt gets {text} of each prompt before the model does; a string it returns replaces the text, and clients
---- go on showing what the user sent. before_turn gets {prompt}; a string it returns joins the system prompt. steer gets {prompt}: a prompt that
+--- go on showing what the user sent. It may return {text, note} too: clients show the note, such as "skill grilling".
+--- before_turn gets {prompt}; a string it returns joins the system prompt. steer gets {prompt}: a prompt that
 --- joined the running turn, for which before_turn does not run.
 --- A model handler gets {provider, model, level} after a change of any of them (model nil: the default).
 --- A compact handler gets {summary, messages, from, to}; a string it returns replaces the summary.
@@ -294,8 +295,13 @@ function den.key(key, fn)
 end
 
 --- Sends a prompt, as a client does: it starts a turn, or joins the running one after its tool calls.
---- Returns at once. `opts.label`: what clients show in place of a long text. Needs the `prompt` capability.
-function den.prompt(text, opts) host("prompt", { text = text, label = opts and opts.label }) end
+--- Returns at once. `opts.label`: what clients show in place of a long text. `opts.note`: the title to show
+--- instead when the text is an addition, such as "skill grilling"; `opts.request` is then the part that the user
+--- typed. Needs the `prompt` capability.
+function den.prompt(text, opts)
+  opts = opts or {}
+  host("prompt", { text = text, label = opts.label, note = opts.note, request = opts.request })
+end
 
 den.ui = {}
 

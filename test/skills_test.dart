@@ -97,6 +97,8 @@ void main() {
     final sent = h2.entries.singleWhere((e) => e['type'] == 'user')['data'] as Map;
     expect(sent['text'], allOf(startsWith('<skill name="grill"'), contains('Ask me.'), endsWith('\n\nthe plan')));
     expect(sent['label'], '/skill:grill the plan');
+    expect(sent['notes'], ['skill grill']);
+    expect(sent['request'], 'the plan');
   });
 
   test('/skill:name inside a prompt adds the instructions once; clients show what was typed', () async {
@@ -118,6 +120,7 @@ void main() {
     expect('Ask me.'.allMatches(prompt['text'] as String), hasLength(1));
     expect(prompt['text'], isNot(contains('Test me.')));
     expect(prompt['label'], typed);
+    expect(prompt['notes'], ['skill grill']);
 
     final both = (await sent('/skill:grill the plan with /skill:tdd'))['text'] as String;
     expect(both, allOf(startsWith('<skill name="grill"'), contains('Ask me.'), contains('Test me.')));

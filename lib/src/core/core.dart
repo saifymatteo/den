@@ -111,7 +111,8 @@ class CoreOptions {
 /// `style` {style: {section: {field: value}}} (all sections set so far; `session` has `style` too),
 /// `keys` {keys: [name]} after `/reload`: the keys that extensions take, such as `alt+v` (`session` has them too),
 /// `insert` {text} (text to put into the input at the cursor),
-/// `prompt` {text, label, from, steered} when a prompt enters the history (label: what to show for a long text;
+/// `prompt` {text, label, from, notes, request, steered} when a prompt enters the history (label: what to show for
+/// a long text; notes: what extensions added to it; request: the part of an extension's prompt that the user typed;
 /// from: the extension that sent it; steered: the running turn took it, so it has no `turn_end` of its own),
 /// `text_delta` {text}, `thinking_delta` {text},
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
@@ -610,21 +611,33 @@ class Core {
   /// [prompt] after the `prompt` handlers. Clients go on showing what was sent.
   Future<_Prompt> _rewritten(_Prompt prompt) async {
     var text = prompt.text;
+    final notes = [...prompt.notes];
     for (final handler in registry.handlers['prompt'] ?? const <Handler>[]) {
       try {
         final answer = await handler.call([
           {'text': text},
         ]);
         if (answer is String) text = answer;
+        if (answer is Map && answer['text'] is String) {
+          text = answer['text'] as String;
+          if (answer['note'] case final String note) notes.add(note);
+        }
       } on LuaError catch (e) {
         _error('${handler.extension.name}: prompt handler failed: $e');
       }
     }
-    return text == prompt.text ? prompt : _Prompt(text, label: prompt.label ?? prompt.text, from: prompt.from);
+    if (text == prompt.text) return prompt;
+    return _Prompt(text, label: prompt.label ?? prompt.text, from: prompt.from, notes: notes, request: prompt.request);
   }
 
   void _logPrompt(_Prompt prompt, {required bool steered}) {
-    final data = {'text': prompt.text, 'label': ?prompt.label, 'from': ?prompt.from};
+    final data = {
+      'text': prompt.text,
+      'label': ?prompt.label,
+      'from': ?prompt.from,
+      if (prompt.notes.isNotEmpty) 'notes': prompt.notes,
+      'request': ?prompt.request,
+    };
     log.append(EntryType.user, data);
     _out.add({'type': 'prompt', ...data, 'steered': steered});
   }
@@ -1058,10 +1071,12 @@ class Core {
         final (text, label) = (args['text'], args['label']);
         if (text is! String || text.trim().isEmpty) throw HostError('den.prompt: text must be a string with content');
         if (label is! String?) throw HostError('den.prompt: label must be a string');
+        final (note, request) = (args['note'], args['request']);
+        if (note is! String? || request is! String?) throw HostError('den.prompt: note and request must be strings');
         // An extension that /reload replaced has no say any more.
         if (registry != this.registry) return null;
         _prompted = true;
-        _prompt(_Prompt(text, label: label, from: ext.name, session: log.sessionId));
+        _prompt(_Prompt(text, label: label, from: ext.name, session: log.sessionId, notes: [?note], request: request));
         return null;
       case 'sleep':
         final ms = args['ms'];
@@ -1226,13 +1241,19 @@ class _Prompt {
   final String? label;
   final String? from;
 
+  /// What extensions added to the text, such as `skill grilling`.
+  final List<String> notes;
+
+  /// The part of an extension's prompt that the user typed, if any.
+  final String? request;
+
   /// The session that was open when [from] sent it.
   final String? session;
 
   /// A running turn took it, so it starts no turn of its own.
   var taken = false;
 
-  _Prompt(this.text, {this.label, this.from, this.session});
+  _Prompt(this.text, {this.label, this.from, this.session, this.notes = const [], this.request});
 }
 
 class _Reply {

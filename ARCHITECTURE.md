@@ -104,7 +104,10 @@ A `cancel` message kills the processes and closes the HTTP streams that the runn
 - `prompt` handlers run before a prompt enters the history, steered or not. A string they return is what the model gets; what was sent becomes the `label`.
 - A prompt that arrives during a turn waits in `_waiting`. After the tool calls of a reply, `_steer` appends each one as a `user` entry and fires `steer`; `before_turn` does not run for it. Without a further tool call, it starts the next turn. After a cancel too.
 - A prompt behind a queued command (`/new`, `/model`) never joins the running turn: it waits for the command.
-- The `prompt` client message `{text, label, from, steered}` marks each prompt that enters the history. A steered one has no `turn_end` of its own.
+- `notes` in the `user` entry names what extensions added, such as `skill grilling`: from `{text, note}` of a `prompt` handler, or `note` of `den.prompt`. `request` is the part of an extension's prompt that the user typed.
+- The TUI shows a prompt of an extension, and each addition, as a closed block of its own (`▸ skill grilling`), not as a prompt of the user. A click or Ctrl+O shows the text.
+- A prompt or a command that the core did not take yet shows above the input: `queued, after this step` (the prompt joins the running turn) or `queued, after this turn`. The `prompt` message moves it to the transcript, to the place where the model got it.
+- The `prompt` client message `{text, label, from, notes, request, steered}` marks each prompt that enters the history. A steered one has no `turn_end` of its own.
 - `command_end` has `prompted: true` when the command sent a prompt, so `den -p "/skill:x"` waits for the turn.
 - A prompt of an extension is dropped when den closes, when `/new` or `/resume` replaced its session, or when `/reload` replaced the extension.
 
@@ -173,7 +176,7 @@ Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, 
 - `--resume <id|path>` opens a session; `--continue` opens the newest session of the working directory. A cut line is skipped with a warning.
 - [history.dart](lib/src/core/history.dart) derives the model history: the path from the root to the last entry, with each `compact` entry in place of its range. Compactions nest.
 - The `session` client message (`Core.info`) gives a client the `cwd`, the git `branch` (null outside git), the `model`, the thinking `level`, the `levels` in Shift+Tab order and the session `name` (null until `/name`). The core reads the branch from `.git/HEAD`, also through the `gitdir:` file of a worktree, so it needs no git binary. The TUI header shows the place and the name, the footer the rest.
-- The transcript of the TUI shows no `/command`, only its result, as in pi. `/compact` and `/reload` show a spinner while they run. A prompt that a command sends (`/skill:<name>`) shows with its label.
+- The transcript of the TUI shows no `/command`, only its result, as in pi: a grey hint, which replaces the hint right before it. A list of another command stays. `/compact` and `/reload` show a spinner while they run.
 - The prompt history is TUI state, not core state: the TUI appends each sent prompt or command to [prompt_history.dart](lib/src/tui/prompt_history.dart). Up on the top line of the input shows the previous prompt, Down on the bottom line the next one, then the draft.
 - [meter.dart](lib/src/core/meter.dart) takes the usage of the last reply and adds about one token per 4 characters for later entries. After a compaction it estimates the whole history, corrected by the last usage: the system prompt and the tools count, and code takes more tokens than plain text.
 
