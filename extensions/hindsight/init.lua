@@ -279,8 +279,10 @@ local function count_paused(at_start)
   polling = true
   den.task(function()
     local reply, err = send("GET", "", nil, POLL_TIMEOUT)
-    local banks = reply and reply.banks or {}
-    local left, sum, complete = #banks, 0, reply ~= nil
+    local banks = type(reply) == "table" and reply.banks
+    local complete = type(banks) == "table"
+    if not complete then banks = {} end
+    local left, sum = #banks, 0
     local function finish()
       polling = false
       if complete then paused = sum end
@@ -290,13 +292,18 @@ local function count_paused(at_start)
     for _, bank in ipairs(banks) do
       den.task(function()
         -- /new can find the config gone while this runs.
-        if config then
-          local stats, _, code = send("GET", "/" .. encode(bank.bank_id) .. "/stats", nil, POLL_TIMEOUT)
-          if stats then
-            sum = sum + (tonumber(stats.paused_mental_models) or 0)
-          elseif not code then
+        local id = type(bank) == "table" and bank.bank_id
+        if config and type(id) == "string" then
+          local stats, _, code = send("GET", "/" .. encode(id) .. "/stats", nil, POLL_TIMEOUT)
+          local count = type(stats) == "table" and tonumber(stats.paused_mental_models)
+          if count then
+            sum = sum + count
+          elseif not code or code >= 500 then
+            -- A 4xx is a bank that is gone; anything else makes the sum too low.
             complete = false
           end
+        else
+          complete = false
         end
         left = left - 1
         if left == 0 then finish() end
