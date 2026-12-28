@@ -3,6 +3,7 @@ import 'dart:io';
 
 import '../bundled.g.dart' show bundledExtensions;
 import '../lua/host.dart';
+import 'settings.dart';
 
 /// What an extension declares in `extension.json`.
 class Manifest {
@@ -34,6 +35,104 @@ class ExtensionSource {
   static List<ExtensionSource> bundled() => [
     for (final MapEntry(key: manifest, value: source) in bundledExtensions.entries)
       ExtensionSource(Manifest.fromJson(jsonDecode(manifest) as Map<String, Object?>), source),
+  ];
+}
+
+/// What each capability lets an extension do, as `den install` says it.
+const capabilityMeaning = {
+  'env': 'read environment variables, secrets included',
+  'fs': 'read and write any file',
+  'fs:cwd': 'read and write files in the working directory',
+  'http': 'use the network',
+  'http.serve': 'run a local web server',
+  'proc': 'run any command',
+  'prompt': 'send prompts to the model',
+};
+
+/// An extension den knows: bundled, installed or from `--extension`.
+class Extension {
+  final String name;
+
+  /// `bundled`, or the source: a directory or a git source.
+  final String origin;
+
+  /// What to load; null when [problem] says why there is nothing.
+  final ExtensionSource? source;
+  final bool enabled;
+
+  /// The flag that decides [enabled] for this run, so the settings cannot.
+  final String? flag;
+
+  /// Why an enabled extension does not load.
+  final String? problem;
+
+  Extension(this.name, this.origin, {this.source, this.enabled = true, this.flag, this.problem});
+
+  bool get loads => enabled && problem == null;
+}
+
+/// The directory of an installed git extension.
+String installedDir(String dataDir, String name) => [dataDir, 'extensions', name].join(Platform.pathSeparator);
+
+/// Whether [source] is a git source, not a directory.
+bool isGitSource(String source) => RegExp(r'^(git:|https://|ssh://|file://|[\w.-]+@[\w.-]+:)').hasMatch(source);
+
+/// Every extension den knows, in load order: bundled, installed, then
+/// [extraDirs]. An installed one replaces a bundled one of the same name; if
+/// it cannot load, the bundled one stays. One of [extraDirs] replaces both.
+/// [disabled] adds to the names that [settings] turns off.
+List<Extension> findExtensions(
+  String dataDir,
+  Settings settings, {
+  Set<String> disabled = const {},
+  List<String> extraDirs = const [],
+}) {
+  final extra = [
+    for (final dir in extraDirs)
+      if (ExtensionSource.fromDir(dir) case final source)
+        Extension(source.manifest.name, dir, source: source, flag: '--extension'),
+  ];
+  bool enabled(String name) => !disabled.contains(name) && !settings.disabled.contains(name);
+  String? flag(String name) => disabled.contains(name) ? '--disable' : null;
+
+  final installed = <Extension>[];
+  for (final MapEntry(key: name, value: entry) in settings.installed.entries) {
+    ExtensionSource? source;
+    String? problem;
+    final dir = isGitSource(entry.source) ? installedDir(dataDir, name) : entry.source;
+    if (!Directory(dir).existsSync()) {
+      problem = 'its files are missing; run den update $name';
+    } else {
+      try {
+        source = ExtensionSource.fromDir(dir);
+        final more = source.manifest.capabilities.difference(entry.capabilities);
+        if (source.manifest.name != name) {
+          problem = 'it has a new name, "${source.manifest.name}"; install it again';
+        } else if (more.isNotEmpty) {
+          problem = 'it wants more access (${more.join(', ')}); run den update $name';
+        }
+      } catch (e) {
+        problem = 'it cannot be read: $e';
+      }
+    }
+    installed.add(
+      Extension(name, entry.source, source: source, enabled: enabled(name), flag: flag(name), problem: problem),
+    );
+  }
+
+  final extraNames = {for (final e in extra) e.name};
+  final replaced = {
+    ...extraNames,
+    for (final e in installed)
+      if (e.problem == null) e.name,
+  };
+  return [
+    for (final source in ExtensionSource.bundled())
+      if (source.manifest.name case final name when !replaced.contains(name))
+        Extension(name, 'bundled', source: source, enabled: enabled(name), flag: flag(name)),
+    for (final e in installed)
+      if (!extraNames.contains(e.name)) e,
+    ...extra,
   ];
 }
 
@@ -96,6 +195,9 @@ const coreCommands = {
   'resume': 'Continue another session of this directory',
 };
 
+/// Commands the TUI runs itself. Extensions cannot register these names either.
+const clientCommands = {'extensions': 'Turn extensions on or off', 'model': 'Switch the model'};
+
 /// Everything the loaded extensions registered.
 class Registry {
   final tools = <String, Tool>{};
@@ -131,7 +233,7 @@ class Registry {
         );
       case 'command':
         if (name == null || name.isEmpty) throw HostError('den.command: name is required');
-        if (commands.containsKey(name) || coreCommands.containsKey(name)) {
+        if ([commands, coreCommands, clientCommands].any((taken) => taken.containsKey(name))) {
           throw HostError('den.command: command "$name" already exists');
         }
         final description = args['description'];

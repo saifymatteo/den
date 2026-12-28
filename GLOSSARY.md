@@ -36,5 +36,6 @@
 - **Program status**: the title, state and resume command the TUI sends to the terminal as escape sequences (OSC 2, 7501 and 7577).
 - **redact**: the bundled extension that masks secrets in tool output with `[redacted:<variable or format>]`. It holds streamed output until a line ends, so a secret split across two reads never shows.
 - **den-look**: the bundled extension that rebuilds Matteo's pi look with the look APIs. It loads by default; `--disable den-look` gives the plain look.
-- **Disabled extension**: a bundled extension that `--disable <name>` keeps from loading.
+- **Disabled extension**: an extension that does not load, because `/extensions` turned it off or `--disable <name>` keeps it out of one run.
+- **Installed extension**: a third-party extension that `den install` added from a git repository or a directory. It gets only the capabilities the user approved.
 - **Relay**: the loopback HTTP server of the `claude-code` provider. Claude Code sends its model request to it; the relay rewrites the request and forwards it upstream (ADR 0003).
