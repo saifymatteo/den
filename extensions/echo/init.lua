@@ -7,9 +7,11 @@
 -- "[echo: R replies] Summary of N messages.", and R counts the summarized replies, so
 -- the script continues at the right reply after a compaction.
 
+-- Only a test sets the variable; other users should not see a provider that cannot answer.
+local path = den.env("DEN_ECHO_SCRIPT")
+if not path or path == "" then return end
+
 local function script()
-  local path = den.env("DEN_ECHO_SCRIPT")
-  if not path then error("echo: set DEN_ECHO_SCRIPT to a JSON file of replies", 0) end
   return den.json.decode(den.fs.read(path))
 end
 

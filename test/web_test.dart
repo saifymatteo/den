@@ -7,6 +7,7 @@ import 'support/harness.dart';
 
 /// Runs one call of [tool] and returns its tool_result data.
 Future<Map> _run(Harness h, String tool, Map<String, Object?> input) async {
+  h.enableOptional();
   h.script([
     {
       'tool_calls': [

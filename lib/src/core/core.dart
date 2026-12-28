@@ -340,7 +340,7 @@ class Core {
       }
       void save(bool Function(String name) on) => Settings.change(options.dataDir, (settings) {
         for (final name in changes.keys.cast<String>()) {
-          on(name) ? settings.disabled.remove(name) : settings.disabled.add(name);
+          settings.turn(name, on: on(name), byDefault: byName[name]!.onByDefault);
         }
       });
       save((name) => changes[name] == true);

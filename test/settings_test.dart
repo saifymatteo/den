@@ -41,6 +41,34 @@ void main() {
     expect((await commands(next)).keys, contains('claude-code-status'));
   });
 
+  test('a new user gets the minimal set, and turns the others on', () async {
+    final h = Harness.create();
+    final states = {
+      for (final line in (await h.cli(['list'])).$2.trim().split('\n'))
+        line.split(RegExp(' +'))[0]: line.split(RegExp(' +'))[1],
+    };
+    expect([
+      for (final MapEntry(:key, :value) in states.entries)
+        if (value == 'off') key,
+    ], optionalExtensions);
+
+    file(h).writeAsStringSync('{}');
+    final core = await h.core();
+    expect(core.registry.tools, isNot(contains('fetch')));
+    await set(core, {'web': true});
+    expect(core.registry.tools, contains('fetch'));
+    expect((jsonDecode(file(h).readAsStringSync()) as Map)['enabled'], ['web']);
+    await set(core, {'web': false});
+    expect(core.registry.tools, isNot(contains('fetch')));
+    expect(disabled(h), isEmpty, reason: 'off is the default, so there is nothing to keep');
+  });
+
+  test('echo is there only for tests', () async {
+    final h = Harness.create();
+    final core = await h.core(provider: null, interactive: true, env: {'DEN_ECHO_SCRIPT': ''});
+    expect(core.registry.providers, isNot(contains('echo')));
+  });
+
   test('a change that cannot load is not saved', () async {
     final h = Harness.create();
     final core = await h.core();
@@ -71,11 +99,12 @@ void main() {
     final h = Harness.create();
     final real = File('${h.root.path}/dotfiles.json')..writeAsStringSync('{"later": 1}');
     Link(file(h).path).createSync(real.path);
-    await set(await h.core(), {'web': false});
+    await set(await h.core(), {'skills': false});
     expect(FileSystemEntity.isLinkSync(file(h).path), isTrue);
     expect(jsonDecode(real.readAsStringSync()), {
       'later': 1,
-      'disabled': ['web'],
+      'disabled': ['skills'],
+      'enabled': <Object?>[],
       'extensions': <String, Object?>{},
     });
   }, testOn: '!windows'); // Links need a special right there.
@@ -109,7 +138,7 @@ void main() {
       await tester.sendArrowDown();
       await tester.sendEnter();
       expect(tester.terminalState, containsText('› [ ] claude-code'));
-      expect(file(h).existsSync(), isFalse, reason: 'nothing is saved before esc');
+      expect(file(h).readAsStringSync(), isNot(contains('disabled')), reason: 'nothing is saved before esc');
 
       final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
       await tester.sendEscape();

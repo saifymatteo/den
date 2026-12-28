@@ -14,10 +14,14 @@ class Manifest {
   /// `den.http.open`), `http.serve` (`den.http.serve`) and `prompt` (`den.prompt`).
   final Set<String> capabilities;
 
-  Manifest(this.name, this.capabilities);
+  /// Whether a bundled extension is on until the user chooses.
+  final bool onByDefault;
 
-  factory Manifest.fromJson(Map<String, Object?> json) =>
-      Manifest(json['name'] as String, {...(json['capabilities'] as List? ?? []).cast<String>()});
+  Manifest(this.name, this.capabilities, {this.onByDefault = true});
+
+  factory Manifest.fromJson(Map<String, Object?> json) => Manifest(json['name'] as String, {
+    ...(json['capabilities'] as List? ?? []).cast<String>(),
+  }, onByDefault: json['default'] != false);
 }
 
 /// The source of one extension: manifest plus `init.lua`.
@@ -60,13 +64,24 @@ class Extension {
   final ExtensionSource? source;
   final bool enabled;
 
+  /// Whether it is on until the user chooses; true for every extension that is not bundled.
+  final bool onByDefault;
+
   /// The flag that decides [enabled] for this run, so the settings cannot.
   final String? flag;
 
   /// Why an enabled extension does not load.
   final String? problem;
 
-  Extension(this.name, this.origin, {this.source, this.enabled = true, this.flag, this.problem});
+  Extension(
+    this.name,
+    this.origin, {
+    this.source,
+    this.enabled = true,
+    this.onByDefault = true,
+    this.flag,
+    this.problem,
+  });
 
   bool get loads => enabled && problem == null;
 }
@@ -92,7 +107,8 @@ List<Extension> findExtensions(
       if (ExtensionSource.fromDir(dir) case final source)
         Extension(source.manifest.name, dir, source: source, flag: '--extension'),
   ];
-  bool enabled(String name) => !disabled.contains(name) && !settings.disabled.contains(name);
+  bool enabled(String name, {bool byDefault = true}) =>
+      !disabled.contains(name) && !settings.disabled.contains(name) && (byDefault || settings.enabled.contains(name));
   String? flag(String name) => disabled.contains(name) ? '--disable' : null;
 
   final installed = <Extension>[];
@@ -129,7 +145,14 @@ List<Extension> findExtensions(
   return [
     for (final source in ExtensionSource.bundled())
       if (source.manifest.name case final name when !replaced.contains(name))
-        Extension(name, 'bundled', source: source, enabled: enabled(name), flag: flag(name)),
+        Extension(
+          name,
+          'bundled',
+          source: source,
+          enabled: enabled(name, byDefault: source.manifest.onByDefault),
+          onByDefault: source.manifest.onByDefault,
+          flag: flag(name),
+        ),
     for (final e in installed)
       if (!extraNames.contains(e.name)) e,
     ...extra,

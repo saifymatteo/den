@@ -33,11 +33,18 @@ The installer compares the SHA-256 of the download. It needs no admin rights.
 - With a Claude subscription: install [Claude Code](https://code.claude.com/docs), log in, then run `den --provider claude-code`.
 - With an API key or a local model: copy [providers.json](docs/examples/providers.json) to `~/.den/providers.json` and keep the providers you use. Put the key in `~/.den/.env`, for example `OPENAI_API_KEY=...`. Then run `den --provider <name>`, for example `den --provider openai`.
 
-The next `den` starts on the last provider you used. Type `/` for the commands. `den -p "<prompt>"` runs one prompt without the TUI.
+den also opens without a provider. Use `/model` to choose one; after a change of `providers.json` or `.env`, use `/reload` first. The next `den` starts on the last provider you used. Type `/` for the commands. `den -p "<prompt>"` runs one prompt without the TUI.
 
 ## Extensions
 
 Type `/extensions` in den to turn extensions on or off. Enter changes one, Esc saves. The choice stays in `~/.den/settings.json`.
+
+A new den has only the basics on. These are off until you turn them on:
+
+- `web`: the `fetch` and `search` tools.
+- `den-look`: a richer look.
+- `hindsight`: memory over a [Hindsight](https://hindsight.vectorize.io) server, set up in `~/.hindsight/coding-agent.json`.
+- `herdr` and `herdr-gui`: show den in [herdr](https://herdr.dev).
 
 ⚠ An extension can read and change the whole session. Read its `init.lua` before you install it.
 
