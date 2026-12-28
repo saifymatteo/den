@@ -54,6 +54,7 @@ Extra extensions load after the bundled ones from each `--extension <dir>`; one 
 | [lib/src/tui/picker.dart](lib/src/tui/picker.dart) | Picker: a filtered list of items `(id, label, detail)` to choose one from. `/resume` and `/model` use it. |
 | [lib/src/tui/prompt_history.dart](lib/src/tui/prompt_history.dart) | Prompt history of the TUI: `<data-dir>/prompts/<key>.jsonl` per working directory, one JSON string per line. The key is a 64-bit FNV-1a hash of the absolute path (on Windows with `/` and in lower case). Not part of the event log. |
 | [lib/src/tui/markdown.dart](lib/src/tui/markdown.dart) | Markdown replies as pi renders them, on the `markdown` package; colors from pi's dark theme. |
+| [lib/src/tui/spinner.dart](lib/src/tui/spinner.dart) | The `Working` line. It has its own state, so a frame does not rebuild the transcript. |
 | [lib/src/tui/backend.dart](lib/src/tui/backend.dart) | Nocterm stdio backend for the TUI: turns off `icrnl` so Ctrl+J differs from Enter, gives each Enter outside a bracketed paste a read of its own (Nocterm reads one read as one paste), translates Ctrl+End and old-style Alt+Backspace (Nocterm reads neither), and restores the saved tty settings on exit. |
 | [lib/src/tui/program_status.dart](lib/src/tui/program_status.dart) | Window title, state (OSC 7501) and resume command (OSC 7577) for the terminal. See "Program status". |
 | [lib/src/core/core.dart](lib/src/core/core.dart) | Agent loop, client protocol, host functions, capability gate. |

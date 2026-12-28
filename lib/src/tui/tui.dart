@@ -7,6 +7,7 @@ import 'backend.dart';
 import 'markdown.dart';
 import 'picker.dart';
 import 'prompt_history.dart';
+import 'spinner.dart';
 
 /// Lines of the output of a running tool shown before they are cut.
 const shortResultLines = 4;
@@ -140,18 +141,6 @@ class _DenTuiState extends State<DenTui> {
   String? _name;
   bool _busy = false;
   bool _expanded = false;
-
-  /// Frame of the working spinner, as pi's loader: braille dots every 80 ms.
-  static const _spinner = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
-  int _frame = 0;
-  Timer? _spin;
-
-  /// Starts or stops a turn: the spinner runs while it is busy.
-  set _working(bool busy) {
-    _busy = busy;
-    _spin?.cancel();
-    _spin = busy ? Timer.periodic(const Duration(milliseconds: 80), (_) => setState(() => _frame++)) : null;
-  }
 
   /// The keys that extensions take, such as `alt+v`.
   Set<Object?> _keys = const {};
@@ -290,7 +279,6 @@ class _DenTuiState extends State<DenTui> {
   @override
   void dispose() {
     _sub.cancel();
-    _spin?.cancel();
     _input.dispose();
     _scroll.dispose();
     super.dispose();
@@ -316,7 +304,7 @@ class _DenTuiState extends State<DenTui> {
         // The user's own prompts show when they are sent.
         if (m['from'] != null) _blocks.add(_Prompt('${m['label'] ?? m['text']}'));
         if (m['steered'] == true) return;
-        _working = true;
+        _busy = true;
         _turnStart = DateTime.now();
       case 'text_delta':
         if (_blocks.lastOrNull is! _Reply) _blocks.add(_Reply());
@@ -361,7 +349,7 @@ class _DenTuiState extends State<DenTui> {
         if (text != null) _blocks.add(_Note('$text', Colors.white));
       case 'turn_end':
         // A cancelled turn already reported `error: cancelled`.
-        _working = false;
+        _busy = false;
         final start = _turnStart;
         _turnStart = null;
         if (start != null && _style['reply']?['time'] == true) {
@@ -402,7 +390,7 @@ class _DenTuiState extends State<DenTui> {
         component.send({'type': 'command', 'name': name, 'args': args});
       } else {
         if (!_busy) {
-          _working = true;
+          _busy = true;
           _turnStart = DateTime.now();
         }
         component.send({'type': 'prompt', 'text': text});
@@ -671,12 +659,7 @@ class _DenTuiState extends State<DenTui> {
         ),
         // While a turn runs, as pi: the state shows here, not in the input (#23).
         // Left-aligned: the outer column centres a line narrower than the screen.
-        // One blank row around it.
-        if (_busy)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Text('\n ${_spinner[_frame % _spinner.length]} Working\n', style: TextStyle(color: Colors.grey)),
-          ),
+        if (_busy) const Align(alignment: Alignment.centerLeft, child: Spinner()),
         _rule(),
         ?_picker,
         if (_picker == null)

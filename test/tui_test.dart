@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:den/den.dart';
-import 'package:nocterm/nocterm.dart' show Color, Colors, FontStyle, FontWeight;
+import 'package:nocterm/nocterm.dart' show Color, Colors, FontStyle, FontWeight, ListView;
 import 'package:nocterm/nocterm_test.dart';
 import 'package:test/test.dart';
 
@@ -751,6 +751,20 @@ void main() {
 
       await tester.sendKeyEvent(ctrl(LogicalKey.keyC));
       expect(quits, 1);
+    });
+  });
+  test('the spinner turns without a rebuild of the transcript', () async {
+    final core = await Harness.create().core();
+    await testNocterm('spinner', (tester) async {
+      await tester.pumpComponent(DenTui(messages: const Stream.empty(), send: (_) {}, info: core.info));
+      await tester.enterText('hi');
+      await tester.sendEnter();
+      String frame() => tester.terminalState.getText().split('\n').firstWhere((l) => l.contains('Working'));
+      final (first, transcript) = (frame(), tester.findComponent<ListView>());
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      await tester.pump();
+      expect(frame(), isNot(first));
+      expect(tester.findComponent<ListView>(), same(transcript));
     });
   });
   test('ctrl+d exits only when the input is empty', () async {
