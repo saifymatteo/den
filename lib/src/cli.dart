@@ -6,6 +6,7 @@ import 'package:nocterm/nocterm.dart' show runApp, shutdownApp;
 import 'core/core.dart';
 import 'core/event_log.dart';
 import 'core/proc.dart' show resumeTokenVariable;
+import 'extension_commands.dart';
 import 'tui/backend.dart';
 import 'tui/program_status.dart';
 import 'tui/prompt_history.dart';
@@ -30,12 +31,41 @@ final _parser = ArgParser()
     abbr: 'e',
     help: 'Load an extra extension from this directory. It replaces a bundled one of the same name.',
   )
-  ..addMultiOption('disable', help: 'Do not load this bundled extension, such as den-look (the plain look).')
+  ..addMultiOption('disable', help: 'Do not load this extension in this run, such as den-look (the plain look).')
   ..addFlag('version', negatable: false, help: 'Print the version of den.')
-  ..addFlag('help', abbr: 'h', negatable: false);
+  ..addFlag('help', abbr: 'h', negatable: false)
+  ..addCommand('list')
+  ..addCommand('install', ArgParser()..addFlag('yes', abbr: 'y', negatable: false))
+  ..addCommand('remove')
+  ..addCommand(
+    'update',
+    ArgParser()
+      ..addFlag('extensions', negatable: false)
+      ..addFlag('all', negatable: false)
+      ..addFlag('yes', abbr: 'y', negatable: false),
+  );
+
+const _usage = '''
+Usage: den [-p "<prompt>"] [--provider <name>]
+       den list                  Show the extensions: bundled and installed.
+       den install <source>      Add an extension: a directory, or a git repository
+                                 such as git:github.com/user/repo@v1.
+       den remove <name>         Remove an installed extension.
+       den update                Update den itself.
+       den update --extensions   Update the installed extensions.
+       den update <name>         Update one installed extension.
+       den update --all          Update den and the installed extensions.
+install and update ask before they give an extension access; --yes agrees.
+''';
 
 /// Runs den with [args]. Returns the exit code.
-Future<int> runCli(List<String> args, {Map<String, String>? env, StringSink? out, StringSink? err}) async {
+Future<int> runCli(
+  List<String> args, {
+  Map<String, String>? env,
+  StringSink? out,
+  StringSink? err,
+  Confirm confirm = confirmOnTerminal,
+}) async {
   out ??= stdout;
   err ??= stderr;
   final ArgResults opts;
@@ -46,23 +76,23 @@ Future<int> runCli(List<String> args, {Map<String, String>? env, StringSink? out
     return 64;
   }
   if (opts.flag('help')) {
-    out.writeln(
-      'Usage: den [-p "<prompt>"] [--provider <name>]\n       den update   Install the latest release.\n${_parser.usage}',
-    );
+    out.writeln('$_usage\n${_parser.usage}');
     return 0;
   }
   if (opts.flag('version')) {
     out.writeln('den ${installedVersion(installedRoot()) ?? '(not packaged)'}');
     return 0;
   }
-  if (opts.rest case ['update']) return update(installedRoot(), out: out, err: err);
+  final dataDir = opts.option('data-dir') ?? _defaultDataDir(env ?? Platform.environment);
+  if (opts.command case final command?) {
+    return _runCommand(command, dataDir, out: out, err: err, confirm: confirm);
+  }
   if (opts.rest.isNotEmpty) {
     err.writeln('den: unknown command: ${opts.rest.join(' ')}');
     return 64;
   }
   final prompt = opts.option('print');
 
-  final dataDir = opts.option('data-dir') ?? _defaultDataDir(env ?? Platform.environment);
   final cwd = opts.option('cwd') ?? Directory.current.path;
   var resume = opts.option('resume');
   if (opts.flag('continue')) {
@@ -115,6 +145,38 @@ Future<int> runCli(List<String> args, {Map<String, String>? env, StringSink? out
     );
   }
   return _headless(core, prompt, out, err, showMeter: opts.flag('meter'));
+}
+
+/// Runs `den list`, `install`, `remove` or `update`.
+Future<int> _runCommand(
+  ArgResults command,
+  String dataDir, {
+  required StringSink out,
+  required StringSink err,
+  required Confirm confirm,
+}) async {
+  bool flag(String name) => command.options.contains(name) && command.flag(name);
+  final extensions = ExtensionCommands(dataDir, out: out, err: err, confirm: flag('yes') ? (_) => true : confirm);
+  switch ((command.name, command.rest)) {
+    case ('list', []):
+      return extensions.list();
+    case ('install', [final source]):
+      return extensions.install(source);
+    case ('remove', [final name]):
+      return extensions.remove(name);
+    case ('update', [final name]) when !flag('extensions') && !flag('all'):
+      return extensions.update(name);
+    case ('update', []) when flag('all'):
+      final self = await update(installedRoot(), out: out, err: err);
+      final others = await extensions.update();
+      return self != 0 ? self : others;
+    case ('update', []) when flag('extensions'):
+      return extensions.update();
+    case ('update', []):
+      return update(installedRoot(), out: out, err: err);
+  }
+  err.writeln('den: wrong use of "den ${command.name}"\n$_usage');
+  return 64;
 }
 
 /// The command that reopens session [id] in its working directory. The

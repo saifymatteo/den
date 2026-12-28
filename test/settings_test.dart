@@ -36,6 +36,7 @@ void main() {
 
     final next = await h.core();
     expect((await commands(next)).keys, isNot(contains('claude-code-status')));
+    expect((await h.cli(['list'])).$2, matches(RegExp(r'^claude-code +off +bundled$', multiLine: true)));
     await set(next, {'claude-code': true});
     expect((await commands(next)).keys, contains('claude-code-status'));
   });

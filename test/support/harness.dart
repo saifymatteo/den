@@ -49,10 +49,17 @@ class Harness {
   };
 
   /// Runs the CLI in process and returns (exit code, stdout, stderr).
-  Future<(int, String, String)> cli(List<String> args) async {
+  /// [answer] is the answer to every question; null: there is no terminal.
+  Future<(int, String, String)> cli(List<String> args, {bool? answer}) async {
     final out = StringBuffer();
     final err = StringBuffer();
-    final code = await runCli(['--data-dir', dataDir, '--cwd', workDir, ...args], env: env, out: out, err: err);
+    final code = await runCli(
+      ['--data-dir', dataDir, '--cwd', workDir, ...args],
+      env: env,
+      out: out,
+      err: err,
+      confirm: (_) => answer,
+    );
     return (code, out.toString(), err.toString());
   }
 

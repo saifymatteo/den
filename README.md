@@ -22,7 +22,7 @@ Windows (x64):
 irm https://raw.githubusercontent.com/saifymatteo/den/main/install.ps1 | iex
 ```
 
-Run `den update` to install the latest release, and `den --version` to see yours. den v0.2.1 and older have no `den update`: run the install command again. You can also download an archive from the [releases page](https://github.com/saifymatteo/den/releases), unpack it and run `den/bin/den`.
+Run `den update` to install the latest release of den, and `den --version` to see yours. den v0.2.1 and older have no `den update`: run the install command again. You can also download an archive from the [releases page](https://github.com/saifymatteo/den/releases), unpack it and run `den/bin/den`.
 
 The installer compares the SHA-256 of the download. It needs no admin rights.
 
@@ -34,6 +34,23 @@ The installer compares the SHA-256 of the download. It needs no admin rights.
 - With an API key or a local model: copy [providers.json](docs/examples/providers.json) to `~/.den/providers.json` and keep the providers you use. Put the key in `~/.den/.env`, for example `OPENAI_API_KEY=...`. Then run `den --provider <name>`, for example `den --provider openai`.
 
 The next `den` starts on the last provider you used. Type `/` for the commands. `den -p "<prompt>"` runs one prompt without the TUI.
+
+## Extensions
+
+Type `/extensions` in den to turn extensions on or off. Enter changes one, Esc saves. The choice stays in `~/.den/settings.json`.
+
+⚠ An extension can read and change the whole session. Read its `init.lua` before you install it.
+
+```bash
+den list                                  # every extension and its state
+den install git:github.com/user/repo@v1   # a git repository; the tag, branch or commit is optional
+den install ./my-extension                # a directory, loaded in place
+den update --extensions                   # update the installed extensions, not den
+den update --all                          # update den and the extensions
+den remove <name>
+```
+
+den shows what an extension can access and asks before it installs it. It asks again when an update wants more. Use `/reload` in a running den after a change.
 
 ## Docs
 

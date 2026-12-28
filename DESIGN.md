@@ -66,7 +66,7 @@ Both transports use the same extension API.
   - A `tool_call` handler that returns `{block = "reason"}` blocks the call: the tool does not run and the model gets an error result with the reason. The first block wins.
   - A `tool_result` handler that returns a table `{content, is_error}` replaces the result, but keeps its images; later handlers see the replacement.
 - Host functions: `den.proc` (start a process, stream its output), `den.fs` (with `den.fs.list` and `den.fs.image`), `den.http`, `den.task` (work that goes on after a call returns). [ADR 0007](docs/adr/0007-host-functions-for-daily-extensions.md) gives the reasons for the newer ones.
-- Each extension declares the capabilities it needs. The core grants nothing else.
+- Each extension declares the capabilities it needs. The core grants nothing else. For a third-party extension, the user approves them first ([ADR 0008](docs/adr/0008-extension-settings-and-installs.md)).
 - Custom TUI overlays are out of version 1.
 
 ### Bundled extensions
@@ -79,7 +79,7 @@ Both transports use the same extension API.
 - `herdr`: inside a [herdr](https://herdr.dev) pane, reports den's state (`idle`, `working`), its resume command and its exit, so herdr shows den in its sidebar and reopens the session after a restart.
 - `herdr-gui`: in a tab of the Herdr GUI, records the session on the terminal, so the shell profile reopens it after a restart, as for pi.
 - `redact`: masks secrets in tool output (secret-named variables, the data dir's `.env`, known token formats) before the model, the log and the screen get it. It is a safety net, not a sandbox.
-- `den-look`: Matteo's pi look on top of `den.ui.style` and `den.ui.status` (ADR 0004). `--disable den-look` turns it off.
+- `den-look`: Matteo's pi look on top of `den.ui.style` and `den.ui.status` (ADR 0004). `/extensions` turns it off.
 
 ## Sessions
 
@@ -179,6 +179,7 @@ The keys follow pi's keymap.
 - `/new` starts a new session in the same working directory.
 - `/resume` opens a picker of the sessions of the working directory, newest first. The label is the session name, or the first prompt. The TUI replays the history of the selected session.
 - `/reload` loads the extensions and `.env` again without a restart; the session goes on. A broken extension changes nothing. The core itself (Dart) needs `den update` and a restart.
+- `/extensions` turns extensions on or off, for every project. `den install`, `den remove`, `den list` and `den update` manage third-party ones.
 - `/name <text>` names the session. It appends a `name` entry to the event log.
 
 #### Models and providers
