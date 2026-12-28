@@ -23,6 +23,11 @@ import 'package:nocterm/nocterm.dart';
 /// Alt+Backspace: terminals without extended keys send ESC DEL, which
 /// Nocterm reads as Escape. This backend passes it on as the kitty sequence.
 ///
+/// Wheel: Nocterm knows only the plain wheel codes 64 and 65. It reads a
+/// sideways scroll, or a scroll with Shift, Alt or Ctrl, as a button press
+/// with no release, and the mouse then selects text until a click. This
+/// backend drops sideways scrolls and takes the modifiers off the others.
+///
 /// Windows input already gives a carriage return for Enter.
 class DenBackend implements TerminalBackend {
   /// [stty] runs `stty <args>` on the terminal and returns its output, or
@@ -54,12 +59,33 @@ class DenBackend implements TerminalBackend {
   /// A read of exactly one line feed is a key press. A paste comes as one
   /// longer read, so its line feeds stay as they are.
   @override
-  Stream<List<int>>? get inputStream => _inner.inputStream?.expand((bytes) {
+  Stream<List<int>>? get inputStream => _inner.inputStream?.map(_plainWheel).expand((bytes) {
+    if (bytes.isEmpty) return const [];
     if (bytes.length == 1 && bytes[0] == 0x0a) return [_ctrlJ];
     if (bytes.length == _ctrlEndIn.length && _startsWith(bytes, 0, _ctrlEndIn)) return [_ctrlEndOut];
     if (bytes.length == 2 && _startsWith(bytes, 0, _altBackspaceIn)) return [_altBackspaceOut];
     return _splitEnter(bytes);
   });
+
+  /// An SGR mouse report: `ESC [ < code ; x ; y`, then `M` or `m`.
+  static final _mouse = RegExp('\x1b\\[<(\\d+)(;\\d+;\\d+[Mm])');
+
+  /// [bytes] with each wheel report as plain up (64) or down (65), and without sideways ones (66, 67).
+  static List<int> _plainWheel(List<int> bytes) {
+    if (!bytes.contains(0x1b)) return bytes;
+    // Latin-1 maps each byte to one character and back.
+    final plain = latin1.decode(bytes).replaceAllMapped(_mouse, (report) {
+      final code = int.parse(report[1]!);
+      const modifiers = 4 | 8 | 16; // Shift, Alt, Ctrl
+      final button = code & ~modifiers;
+      return switch (button) {
+        64 || 65 => '\x1b[<$button${report[2]}',
+        66 || 67 => '',
+        _ => report[0]!,
+      };
+    });
+    return latin1.encode(plain);
+  }
 
   /// True between `ESC[200~` and `ESC[201~`: a carriage return there is text.
   bool _inPaste = false;

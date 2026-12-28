@@ -53,6 +53,25 @@ void main() {
     expect(await reads, ['\x1b[127;3u', '\x7f']);
   });
 
+  test('a wheel report never reads as a button press: sideways ones go, modifiers come off', () async {
+    final fake = _Input();
+    final reads = DenBackend(fake).inputStream!.map(utf8.decode).toList();
+    fake.input
+      ..add(utf8.encode('\x1b[<67;5;8M'))
+      ..add(utf8.encode('\x1b[<64;5;8M\x1b[<66;5;8M\x1b[<65;5;8M'))
+      ..add(utf8.encode('\x1b[<68;5;8M\x1b[<81;5;8M'))
+      ..add(utf8.encode('\x1b[<0;5;8M\x1b[<35;6;8M\x1b[<0;6;8m'))
+      ..add(utf8.encode('é'));
+    await fake.input.close();
+
+    expect(await reads, [
+      '\x1b[<64;5;8M\x1b[<65;5;8M',
+      '\x1b[<64;5;8M\x1b[<65;5;8M',
+      '\x1b[<0;5;8M\x1b[<35;6;8M\x1b[<0;6;8m',
+      'é',
+    ]);
+  });
+
   test('text and Enter in one read (a fast burst) give the text, then Enter on its own (#62)', () async {
     final fake = _Input();
     final reads = DenBackend(fake).inputStream!.map(utf8.decode).toList();

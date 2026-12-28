@@ -4,10 +4,12 @@ import 'dart:convert';
 import 'package:nocterm/nocterm.dart';
 
 import 'backend.dart';
+import 'copy_area.dart';
 import 'markdown.dart';
 import '../core/extensions.dart' show clientCommands;
 import 'picker.dart';
 import 'prompt_history.dart';
+import 'spinner.dart';
 
 /// Lines of the output of a running tool shown before they are cut.
 const shortResultLines = 4;
@@ -17,13 +19,15 @@ const shortResultLines = 4;
 /// `session` message).
 ///
 /// Keys: Enter sends, Shift+Enter or Ctrl+J adds a line, Esc cancels the
-/// turn, Ctrl+C clears the input and a second Ctrl+C in a row quits,
+/// turn, Ctrl+C copies the selected input text, else clears the input, and a
+/// second Ctrl+C in a row quits,
 /// Ctrl+D on an empty input quits, Ctrl+O opens or closes thinking text and
 /// all tool groups and calls, Shift+Tab sets the next thinking level,
 /// PageUp/PageDown scroll, Ctrl+End jumps to the newest text, Up on the top line of the input shows the
 /// previous prompt of [history] and Down on the bottom line the next one,
 /// then the draft. A click on a group line or a call line opens or
-/// closes it. A `/` opens a popup of the commands: Up and Down move the mark,
+/// closes it; a drag or a double click in the transcript copies the text ([CopyArea]).
+/// A `/` opens a popup of the commands: Up and Down move the mark,
 /// Tab completes, Enter runs, Esc closes. `/resume` opens a [Picker] of the sessions to continue;
 /// `/model` opens one of the models of every provider, `/extensions` one to turn extensions on or off.
 class DenTui extends StatefulComponent {
@@ -82,6 +86,20 @@ class _Stamp extends _Block {
 
 class _Reply extends _Block {
   final text = StringBuffer();
+
+  /// The rendered text, kept until the text or the style changes. Nocterm
+  /// skips a component that is the same object, so new output does not parse
+  /// the markdown of every old reply again.
+  Component? _view;
+  int _length = 0;
+  Object? _style;
+
+  Component view(Object style, Component Function(String text) render) {
+    if (_view case final view? when _length == text.length && identical(_style, style)) return view;
+    _length = text.length;
+    _style = style;
+    return _view = render('$text');
+  }
 }
 
 /// Thinking text. Closed, it shows as one `Thinking...` line, as in pi.
@@ -142,20 +160,11 @@ class _DenTuiState extends State<DenTui> {
   bool _busy = false;
   bool _expanded = false;
 
-  /// Frame of the working spinner, as pi's loader: braille dots every 80 ms.
-  static const _spinner = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
-  int _frame = 0;
-  Timer? _spin;
-
-  /// Starts or stops a turn: the spinner runs while it is busy.
-  set _working(bool busy) {
-    _busy = busy;
-    _spin?.cancel();
-    _spin = busy ? Timer.periodic(const Duration(milliseconds: 80), (_) => setState(() => _frame++)) : null;
-  }
-
   /// The keys that extensions take, such as `alt+v`.
   Set<Object?> _keys = const {};
+
+  /// Runs while the `Copied` label shows.
+  Timer? _copied;
 
   /// The last key was Ctrl+C: a second one in a row exits.
   bool _ctrlC = false;
@@ -322,7 +331,7 @@ class _DenTuiState extends State<DenTui> {
   @override
   void dispose() {
     _sub.cancel();
-    _spin?.cancel();
+    _copied?.cancel();
     _input.dispose();
     _scroll.dispose();
     super.dispose();
@@ -350,7 +359,7 @@ class _DenTuiState extends State<DenTui> {
         // The user's own prompts show when they are sent.
         if (m['from'] != null) _blocks.add(_Prompt('${m['label'] ?? m['text']}'));
         if (m['steered'] == true) return;
-        _working = true;
+        _busy = true;
         _turnStart = DateTime.now();
       case 'text_delta':
         if (_blocks.lastOrNull is! _Reply) _blocks.add(_Reply());
@@ -395,7 +404,7 @@ class _DenTuiState extends State<DenTui> {
         if (text != null) _blocks.add(_Note('$text', Colors.white));
       case 'turn_end':
         // A cancelled turn already reported `error: cancelled`.
-        _working = false;
+        _busy = false;
         final start = _turnStart;
         _turnStart = null;
         if (start != null && _style['reply']?['time'] == true) {
@@ -438,7 +447,7 @@ class _DenTuiState extends State<DenTui> {
         component.send({'type': 'command', 'name': name, 'args': args});
       } else {
         if (!_busy) {
-          _working = true;
+          _busy = true;
           _turnStart = DateTime.now();
         }
         component.send({'type': 'prompt', 'text': text});
@@ -501,10 +510,25 @@ class _DenTuiState extends State<DenTui> {
     return true;
   }
 
+  /// Copies [text] with OSC 52, which also works over SSH, and shows `Copied` for a moment.
+  void _copy(String text) {
+    ClipboardManager.copy(text);
+    _copied?.cancel();
+    setState(() => _copied = Timer(const Duration(seconds: 2), () => setState(() => _copied = null)));
+  }
+
   bool _onKey(KeyboardEvent event) {
     final ctrlCBefore = _ctrlC;
     _ctrlC = event.matches(LogicalKey.keyC, ctrl: true);
     if (_ctrlC) {
+      final selection = _input.selection;
+      if (!selection.isCollapsed) {
+        _copy(_input.text.substring(selection.start, selection.end));
+        setState(() => _input.selection = TextSelection.collapsed(offset: selection.end));
+        // It copied: the next Ctrl+C clears and does not exit.
+        _ctrlC = false;
+        return true;
+      }
       ctrlCBefore ? (component.onQuit ?? shutdownApp)() : setState(() => _setInput(''));
       _shown = null;
       return true;
@@ -692,27 +716,26 @@ class _DenTuiState extends State<DenTui> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              ListView.builder(
-                controller: _scroll,
-                itemCount: _blocks.length,
-                // One column of left padding, as in pi; one blank line between blocks.
-                itemBuilder: (context, i) => Padding(
-                  padding: EdgeInsets.only(left: _hasOwnEdge(_blocks[i]) ? 0 : 1, top: 1),
-                  child: _render(_blocks[i]),
+              CopyArea(
+                onCopy: _copy,
+                child: ListView.builder(
+                  controller: _scroll,
+                  itemCount: _blocks.length,
+                  // One column of left padding, as in pi; one blank line between blocks.
+                  itemBuilder: (context, i) => Padding(
+                    padding: EdgeInsets.only(left: _hasOwnEdge(_blocks[i]) ? 0 : 1, top: 1),
+                    child: _render(_blocks[i]),
+                  ),
                 ),
               ),
               if (!_following) _jumpLabel(),
+              if (_copied != null) Positioned(top: 0, right: 0, child: const Text(' Copied ', style: _labelStyle)),
             ],
           ),
         ),
         // While a turn runs, as pi: the state shows here, not in the input (#23).
         // Left-aligned: the outer column centres a line narrower than the screen.
-        // One blank row around it.
-        if (_busy)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Text('\n ${_spinner[_frame % _spinner.length]} Working\n', style: TextStyle(color: Colors.grey)),
-          ),
+        if (_busy) const Align(alignment: Alignment.centerLeft, child: Spinner()),
         _rule(),
         ?_picker,
         if (_picker == null)
@@ -770,11 +793,12 @@ class _DenTuiState extends State<DenTui> {
     ];
   }
 
+  /// A label over the transcript: selectedBg and text of pi's dark theme.
+  static const _labelStyle = TextStyle(color: Color(0xdee0e1), backgroundColor: Color(0x213b49));
+
   /// The label over the last row of the transcript while it does not follow
   /// new output, as in pi. A click on it, or Ctrl+End, goes to the end.
   Component _jumpLabel() {
-    // selectedBg and text of pi's dark theme.
-    const style = TextStyle(color: Color(0xdee0e1), backgroundColor: Color(0x213b49));
     return Positioned(
       left: 0,
       right: 0,
@@ -784,7 +808,7 @@ class _DenTuiState extends State<DenTui> {
         children: [
           GestureDetector(
             onTap: _scroll.scrollToBottom,
-            child: const Text(' ↓ Jump to latest message · Ctrl+End ', style: style),
+            child: const Text(' ↓ Jump to latest message · Ctrl+End ', style: _labelStyle),
           ),
         ],
       ),
@@ -960,7 +984,7 @@ class _DenTuiState extends State<DenTui> {
       '${(took.inMilliseconds / 1000).toStringAsFixed(1)}s',
       style: TextStyle(color: _color('reply', 'color') ?? Colors.grey),
     ),
-    _Reply(:final text) => _renderReply('$text'),
+    _Reply() => block.view(_style, _renderReply),
     _ToolGroup() => _renderGroup(block),
     _Thinking() => _renderThinking(block),
   };
