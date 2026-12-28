@@ -86,6 +86,7 @@ void main() {
       await pumpTui(tester, core);
       await submit(tester, core, '/ask');
 
+      expect(tester.terminalState.findText('/ask'), hasLength(1), reason: 'the label, not the command too');
       expect(tester.terminalState, containsText('/ask dart'));
       expect(tester.terminalState, isNot(containsText('a long text')));
       expect(tester.terminalState, containsText('Answer.'));
@@ -456,9 +457,9 @@ void main() {
       await done;
     });
   });
-  test('a /command sends a command and shows its result', () async {
+  test('a /command shows its result and not itself, as in pi', () async {
     final h = Harness.create();
-    final ext = h.extension('hello', 'den.command("hello", function(args) return "hello " .. args end)');
+    final ext = h.extension('hello', 'den.command("hello", function(args) return "hi " .. args end)');
     final core = await h.core(extensions: [ext]);
 
     await testNocterm('command', (tester) async {
@@ -469,8 +470,34 @@ void main() {
       await done;
       await tester.pump();
 
-      expect(tester.terminalState, containsText('hello world'));
-      expect(tester.terminalState.findText('hello world'), hasLength(2));
+      expect(tester.terminalState, containsText('hi world'));
+      expect(tester.terminalState, isNot(containsText('/hello')));
+    });
+  });
+  test('/compact shows a spinner while it runs, then that it is done', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'One.'},
+        {'text': 'Two.'},
+      ]);
+    // Holds the compaction, so the test sees it run.
+    final slow = h.extension('slow', 'den.on("compact", function() den.sleep(300) end)');
+    final core = await h.core(extensions: [slow]);
+
+    await testNocterm('compact', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'first');
+      await submit(tester, core, 'second');
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      await tester.enterText('/compact');
+      await tester.sendEnter();
+      expect(tester.terminalState, containsText('Compacting the context'));
+      expect(tester.terminalState, isNot(containsText('/compact')));
+
+      await done;
+      await tester.pump();
+      expect(tester.terminalState, containsText('Compacted the context.'));
+      expect(tester.terminalState, isNot(containsText('Compacting')));
     });
   });
   test('a key of an extension inserts text at the cursor, also during a turn; keys of den stay', () async {
