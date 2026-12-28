@@ -778,7 +778,7 @@ void main() {
       server.routes['$_bankPath/stats'] = stats(0);
       server.routes['$banks/other/stats'] = stats(0);
       await prompt(core, 'hello');
-      await chip(core, '● Hindsight');
+      await chip(core, '● Hindsight · saved');
     });
 
     test('shows a failed retain until one works again', () async {
@@ -790,7 +790,43 @@ void main() {
 
       server.routes['$_bankPath/memories'] = answer(<String, Object?>{});
       await prompt(core, 'two');
-      await chip(core, '● Hindsight · 3 paused');
+      await chip(core, '● Hindsight · saved · 3 paused');
+    });
+
+    test('tells the recall and the save, and that the server cannot process them; /hindsight says more', () async {
+      final server = await FakeHttp.start(
+        routes()
+          ..['$_bankPath/stats'] = answer({'pending_operations': 2, 'failed_operations': 5})
+          ..['$banks/other/stats'] = stats(0)
+          ..['$_bankPath/operations'] = answer({
+            'operations': [
+              {'error_message': null},
+              {'error_message': 'Error code: 503 - 429: Rate limit exceeded: free-models-per-day'},
+            ],
+          }),
+      );
+      final h = replies(1);
+      final config = selfHosted(server, {'autoInject': 'pages'});
+      final core = await h.core(env: hindsightHome(h, config), interactive: true);
+      final shown = <Object?>[];
+      core.messages.where((m) => m['type'] == 'status' && m['id'] == 'hindsight').listen((m) => shown.add(m['text']));
+      await prompt(core, 'hello');
+      await chip(core, matches(r'^● Hindsight · 2 recalled · saved · 2 queued · server stuck: Rate limit exceeded$'));
+      expect(shown, contains(contains('recalling…')));
+      expect(core.info['status_colors'], {'hindsight': '#ff9f43'});
+
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      core.send({'type': 'command', 'name': 'hindsight'});
+      expect(
+        (await done)['text'],
+        allOf(
+          contains('bank: coding-agent::myproj'),
+          contains('this session: saved'),
+          contains('queue: 2 waiting, 5 failed in all'),
+          contains('last new memory: never'),
+          contains('free-models-per-day'),
+        ),
+      );
     });
 
     test('says at the start that the server does not answer', () async {

@@ -231,6 +231,7 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 - Tools: `hindsight_search_pages`, `hindsight_list_pages`, `hindsight_read_page`, `hindsight_reflect`, and the write tools `hindsight_capture_initiative` and `hindsight_ingest_document`.
 - A new initiative page refreshes on `pageTriggerCron` (default `H * * * *`). The API rejects Jenkins' `H`, so each `H` or `H(lo-hi)` field becomes a number hashed from the bank and page name, as the coding-agent client does (with FNV-1a, not its SHA-256).
 - A failure shows in the status item `hindsight`. Memory never blocks a turn.
+- In the TUI, the status item also tells what memory did: `recalling…` and `10 recalled` (once per session), `saving…` and `saved` (after each turn), and `2 queued` for the operations that wait on the server. The server makes memories later, with a model of its own: when a waiting operation has an error, the item turns orange and names it (`server stuck: Rate limit exceeded`). One task follows the queue from every 15 s to every 10 minutes until it is empty. `/hindsight` shows the bank, the queue, the last new memory and the whole error.
 - In the TUI, the status item also counts the paused pages of all banks (`● Hindsight · 5 paused`), as in pi: `paused_mental_models` of `GET /banks/<bank>/stats`, read in tasks at `session_start` and after each turn. The server pauses a page after a failed refresh. A server that does not answer at the start shows as a problem; a retain that works clears a problem.
 
 ## The daily-use extensions
@@ -251,7 +252,6 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 - `shutdown`: `release-agent`, waited for. The core gives `shutdown` handlers 3 s (`shutdownTimeout`).
 - `--seq` is a millisecond timestamp, bumped when two reports share one. Reports run in the background; failures are ignored.
 
-## Program status
 ## Messages between agents
 
 `message_agents` in [extensions/herdr/init.lua](extensions/herdr/init.lua) adds the tool `message_agent` in a terminal of herdr-core, in the TUI only ([ADR 0013](docs/adr/0013-messages-between-agents.md)).
@@ -260,6 +260,7 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 - A new message goes only to an agent that is `idle` or `done`. `reply: true` also reaches a busy one, but only the agent that messaged last.
 - The text is pi's wire format: `[agent message from t7, folder (session id). …]`, then the message. The `prompt` handler reads it, also inside `<hc from="t7">…</hc>`, and `hc send` texts and notes of herdr-core without it. It returns `received = true`, so clients show a block of its own and not a prompt of the user, and the text tells the model that it is not from the user.
 
+## Program status
 
 [program_status.dart](lib/src/tui/program_status.dart) tells the terminal what den does. It uses open escape sequences, so any terminal app can read them; the Herdr GUI (`herdr-app` with `herdr-core`, a different program from the herdr above) does. Only the TUI sends them. It is part of the TUI and not an extension, because the TUI owns the terminal.
 
