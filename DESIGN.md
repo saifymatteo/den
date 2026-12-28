@@ -73,7 +73,7 @@ Both transports use the same extension API.
 
 A new den has a minimal set on. `"default": false` in `extension.json` keeps a bundled extension off until `/extensions` turns it on: `web`, `den-look`, `hindsight`, `herdr` and `herdr-gui`.
 
-- `bash`, `read`, `edit`, `write`: Lua scripts on top of the host functions. If `edit` is hard to write in Lua, the API is wrong. `bash` also runs background jobs, and a prompt tells the model when one ends. `read` also shows images.
+- `bash`, `read`, `edit`, `write`: Lua scripts on top of the host functions. If `edit` is hard to write in Lua, the API is wrong. `bash` also runs background jobs: the footer shows them, `/jobs` lists them, and a prompt tells the model when one ends. `read` also shows images.
 - `context`: adds the working directory, platform, date and the instructions to the system prompt before each turn: the global `AGENTS.md` (or `CLAUDE.md`) of `~/.den`, else of pi, then those of the parent directories and of the working directory.
 - `skills`: lists [Agent Skills](https://agentskills.io) in the system prompt and adds `/skill:<name>` for each, which also works inside a prompt. It reads the places pi reads.
 - `web`: the `fetch` and `search` tools, through the 9router server set up for pi.

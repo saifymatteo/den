@@ -139,6 +139,35 @@ void main() {
       expect(notice['text'], isNot(contains('built\n')));
     });
 
+    test('the footer shows the running jobs, and /jobs lists them', () async {
+      final h = Harness.create()
+        ..script([
+          call('b1', {'command': 'sleep 60', 'background': true}),
+          call('b2', {'command': 'sleep 61', 'background': true}),
+          {'text': 'Started.'},
+          call('b3', {'job': 1, 'stop': true}),
+          call('b4', {'job': 2, 'stop': true}),
+          {'text': 'Stopped.'},
+        ]);
+      final core = await h.core(interactive: true);
+      final shown = <Object?>[];
+      core.messages.where((m) => m['type'] == 'status' && m['id'] == 'bash').listen((m) => shown.add(m['text']));
+      Future<Object?> jobs() async {
+        final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+        core.send({'type': 'command', 'name': 'jobs'});
+        return (await done)['text'];
+      }
+
+      expect(await jobs(), 'no background jobs');
+      await run(core);
+      expect(shown, ['⚙ job 1: sleep 60', '⚙ 2 jobs · /jobs']);
+      expect(await jobs(), matches(r'^job 1 \[runs, \d+ s\] sleep 60\njob 2 \[runs, \d+ s\] sleep 61$'));
+
+      await run(core);
+      expect(shown.skip(2), ['⚙ job 2: sleep 61', null]);
+      expect(await jobs(), 'job 1 [stopped] sleep 60\njob 2 [stopped] sleep 61');
+    });
+
     test('a cancel leaves the job running; stop ends it without a message', () async {
       final h = Harness.create()
         ..script([

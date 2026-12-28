@@ -1282,12 +1282,14 @@ String groupSummary(List<String> names) {
 }
 
 /// The main argument of a call, as the call line shows it: the path of a
-/// file tool, `$ command` for bash, the pattern of a search, else the input
+/// file tool, `$ command` for bash (`& command` in the background), the pattern of a search, else the input
 /// as JSON.
 String callArgument(String name, Object? input) {
   final args = input is Map ? input : const {};
   return switch ((name, args)) {
+    ('bash', {'command': final String command, 'background': true}) => '& ${command.split('\n').first}',
     ('bash', {'command': final String command}) => '\$ ${command.split('\n').first}',
+    ('bash', {'job': final int job}) => args['stop'] == true ? 'stop job $job' : 'job $job',
     (_, {'path': final String path}) => path,
     (_, {'pattern': final String pattern}) => pattern,
     _ => jsonEncode(input),
