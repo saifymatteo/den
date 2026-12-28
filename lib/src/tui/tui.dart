@@ -162,6 +162,9 @@ class _DenTuiState extends State<DenTui> {
   /// The keys that extensions take, such as `alt+v`.
   Set<Object?> _keys = const {};
 
+  /// Runs while the `Copied` label shows.
+  Timer? _copied;
+
   /// The last key was Ctrl+C: a second one in a row exits.
   bool _ctrlC = false;
 
@@ -296,6 +299,7 @@ class _DenTuiState extends State<DenTui> {
   @override
   void dispose() {
     _sub.cancel();
+    _copied?.cancel();
     _input.dispose();
     _scroll.dispose();
     super.dispose();
@@ -470,13 +474,20 @@ class _DenTuiState extends State<DenTui> {
     return true;
   }
 
+  /// Copies [text] with OSC 52, which also works over SSH, and shows `Copied` for a moment.
+  void _copy(String text) {
+    ClipboardManager.copy(text);
+    _copied?.cancel();
+    setState(() => _copied = Timer(const Duration(seconds: 2), () => setState(() => _copied = null)));
+  }
+
   bool _onKey(KeyboardEvent event) {
     final ctrlCBefore = _ctrlC;
     _ctrlC = event.matches(LogicalKey.keyC, ctrl: true);
     if (_ctrlC) {
       final selection = _input.selection;
       if (!selection.isCollapsed) {
-        ClipboardManager.copy(_input.text.substring(selection.start, selection.end));
+        _copy(_input.text.substring(selection.start, selection.end));
         setState(() => _input.selection = TextSelection.collapsed(offset: selection.end));
         // It copied: the next Ctrl+C clears and does not exit.
         _ctrlC = false;
@@ -670,6 +681,7 @@ class _DenTuiState extends State<DenTui> {
             fit: StackFit.expand,
             children: [
               CopyArea(
+                onCopy: _copy,
                 child: ListView.builder(
                   controller: _scroll,
                   itemCount: _blocks.length,
@@ -681,6 +693,7 @@ class _DenTuiState extends State<DenTui> {
                 ),
               ),
               if (!_following) _jumpLabel(),
+              if (_copied != null) Positioned(top: 0, right: 0, child: const Text(' Copied ', style: _labelStyle)),
             ],
           ),
         ),
@@ -744,11 +757,12 @@ class _DenTuiState extends State<DenTui> {
     ];
   }
 
+  /// A label over the transcript: selectedBg and text of pi's dark theme.
+  static const _labelStyle = TextStyle(color: Color(0xdee0e1), backgroundColor: Color(0x213b49));
+
   /// The label over the last row of the transcript while it does not follow
   /// new output, as in pi. A click on it, or Ctrl+End, goes to the end.
   Component _jumpLabel() {
-    // selectedBg and text of pi's dark theme.
-    const style = TextStyle(color: Color(0xdee0e1), backgroundColor: Color(0x213b49));
     return Positioned(
       left: 0,
       right: 0,
@@ -758,7 +772,7 @@ class _DenTuiState extends State<DenTui> {
         children: [
           GestureDetector(
             onTap: _scroll.scrollToBottom,
-            child: const Text(' ↓ Jump to latest message · Ctrl+End ', style: style),
+            child: const Text(' ↓ Jump to latest message · Ctrl+End ', style: _labelStyle),
           ),
         ],
       ),

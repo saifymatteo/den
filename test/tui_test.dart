@@ -843,6 +843,40 @@ void main() {
         expect(ClipboardManager.paste(), 'cd den\n  dart test');
       });
     });
+    test('new output during a drag keeps the selection', () async {
+      final core = await Harness.create().core();
+      final messages = StreamController<Map<String, Object?>>.broadcast();
+      await testNocterm('stream', (tester) async {
+        await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info));
+        Future<void> stream(String text) async {
+          messages.add({'type': 'text_delta', 'text': text});
+          await Future<void>.delayed(Duration.zero);
+          await tester.pump();
+          await tester.pump();
+        }
+
+        for (var i = 10; i < 50; i++) {
+          await stream('line $i\n\n');
+        }
+        final at = tester.terminalState.findText('line 45').single;
+        await tester.press(at.x, at.y);
+        await tester.press(at.x + 7, at.y);
+        await stream('line 50\n\nline 51\n\n');
+        final end = tester.terminalState.findText('line 47').single;
+        await tester.press(end.x + 7, end.y);
+        await tester.release(end.x + 7, end.y);
+        expect(ClipboardManager.paste(), 'line 45\n\nline 46\n\nline 47');
+      });
+    });
+    test('Copied shows after a copy and goes away', () async {
+      await testNocterm('label', (tester) async {
+        await drag(tester, 'Some text.', 'Some', 'text');
+        expect(tester.terminalState, containsText(' Copied '));
+        await Future<void>.delayed(const Duration(milliseconds: 2100));
+        await tester.pump();
+        expect(tester.terminalState, isNot(containsText('Copied')));
+      });
+    });
     test('a click copies nothing', () async {
       await testNocterm('click', (tester) async {
         await drag(tester, 'Some text.', 'Some', 'Some');
@@ -864,6 +898,7 @@ void main() {
         await tester.mouseMove(at.x, at.y, at.x + 5, at.y);
         await tester.sendKeyEvent(ctrl(LogicalKey.keyC));
         expect(ClipboardManager.paste(), 'draft');
+        expect(tester.terminalState, containsText(' Copied '));
         expect(inputLine(tester), 'my draft');
         await tester.sendKeyEvent(ctrl(LogicalKey.keyC));
         expect(inputLine(tester), '');

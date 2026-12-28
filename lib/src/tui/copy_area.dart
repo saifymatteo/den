@@ -1,13 +1,15 @@
 import 'package:nocterm/nocterm.dart';
 
-/// Copies the text in [child] that a mouse drag selects, when the button is
-/// released. The text goes to the clipboard as OSC 52, so it works over SSH.
+/// Gives [onCopy] the text in [child] that a mouse drag selects, when the
+/// button is released.
 ///
 /// Nocterm's [SelectionArea] marks the text, but the string it reports has a
 /// line break at each soft wrap and no blank lines. So this reads the marked
 /// text itself.
 class CopyArea extends StatefulComponent {
-  const CopyArea({super.key, required this.child});
+  const CopyArea({super.key, required this.onCopy, required this.child});
+
+  final void Function(String text) onCopy;
 
   final Component child;
 
@@ -16,10 +18,10 @@ class CopyArea extends StatefulComponent {
 }
 
 class _CopyAreaState extends State<CopyArea> {
-  void _copy(String _) {
+  void _onReleased(String _) {
     final text = _selectedText();
     // A click selects nothing and keeps the clipboard.
-    if (text.trim().isNotEmpty) ClipboardManager.copy(text);
+    if (text.trim().isNotEmpty) component.onCopy(text);
   }
 
   /// The marked text from top to bottom, with the line breaks and blank rows of the screen
@@ -62,5 +64,5 @@ class _CopyAreaState extends State<CopyArea> {
   }
 
   @override
-  Component build(BuildContext context) => SelectionArea(onSelectionCompleted: _copy, child: component.child);
+  Component build(BuildContext context) => SelectionArea(onSelectionCompleted: _onReleased, child: component.child);
 }
