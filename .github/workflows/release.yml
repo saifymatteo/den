@@ -30,7 +30,7 @@ jobs:
         with:
           sdk: 3.13.7
       - run: dart pub get
-      - run: bash tool/package.sh
+      - run: DEN_VERSION=$GITHUB_REF_NAME bash tool/package.sh
       - run: gh release upload "$GITHUB_REF_NAME" dist/*
   publish:
     needs: build
