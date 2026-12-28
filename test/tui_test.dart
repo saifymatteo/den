@@ -159,6 +159,7 @@ void main() {
         await end('reload', 'Reloaded 17 extensions.');
         expect(tester.terminalState, isNot(containsText('Reloaded 16')));
         final at = tester.terminalState.findText('· Reloaded 17 extensions.').single;
+        expect(tester.terminalState.getText().split('\n')[at.y + 1].trim(), '', reason: 'off the rule');
         expect(tester.terminalState.getCellAt(at.x, at.y)!.style.color, Colors.grey);
 
         await end('jobs', 'job 1\njob 2');
@@ -1124,6 +1125,57 @@ void main() {
           if (text == 'Memory ready') expect(background('Memory'), isNot(plain));
         }
         expect(background('Memory'), plain);
+      });
+    });
+    group('buttons on a block of a reply', () {
+      const text =
+          '# Plan\n\nSome **bold** text.\n- one\n\n  more\n- two\n\n```sh\nls -l\n\npwd\n```\n'
+          '| a | b |\n|---|---|\n| 1,5 | x |';
+
+      Future<void> copies(NoctermTester tester, String on, String button, String copied) async {
+        final row = tester.terminalState.findText(on).first;
+        await tester.hover(row.x, row.y);
+        final at = tester.terminalState.findText('\u00a0$button\u00a0').single;
+        await tester.tap(at.x + 1, at.y);
+        expect(ClipboardManager.paste(), copied);
+      }
+
+      test('each block has its own; a list and a code block with blank lines are one block', () async {
+        await testNocterm('cells', (tester) async {
+          await drag(tester, text, 'Plan', 'Plan');
+          await tester.hover(0, 0);
+          expect(tester.terminalState, isNot(containsText('\u00a0copy')));
+          await copies(tester, 'Plan', 'copy', '# Plan');
+          await copies(tester, 'bold', 'copy', 'Some **bold** text.');
+          await copies(tester, 'two', 'copy', '- one\n\n  more\n- two');
+          await copies(tester, 'pwd', 'copy', 'ls -l\n\npwd');
+          await copies(tester, '1,5', 'copy', '| a | b |\n|---|---|\n| 1,5 | x |');
+          await copies(tester, '1,5', 'TSV', 'a\tb\n1,5\tx');
+          await copies(tester, '1,5', 'CSV', 'a,b\n"1,5",x');
+        });
+      });
+
+      test('a framed code block has one; a double click on it does not copy the label', () async {
+        const style = {
+          'code': {'border': 'rounded'},
+        };
+        await testNocterm('framed', (tester) async {
+          await drag(tester, '```sh\nls -l\n```', 'ls', 'ls', style: style);
+          await copies(tester, 'ls -l', 'copy', 'ls -l');
+          await copies(tester, 'ls -l', 'copy', 'ls -l');
+        });
+      });
+
+      test('a drag over a block with buttons copies only the text', () async {
+        await testNocterm('drag', (tester) async {
+          await drag(tester, 'First one.\n\nSecond one.', 'First', 'First');
+          final from = tester.terminalState.findText('First').single;
+          final to = tester.terminalState.findText('Second one.').single;
+          await tester.hover(from.x, from.y);
+          expect(tester.terminalState, containsText('\u00a0copy\u00a0'));
+          await tester.mouseMove(from.x, from.y, to.x + 11, to.y);
+          expect(ClipboardManager.paste(), 'First one.\n\nSecond one.');
+        });
       });
     });
     test('a click copies nothing', () async {

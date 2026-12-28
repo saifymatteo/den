@@ -1,6 +1,8 @@
 import 'package:markdown/markdown.dart' as md;
 import 'package:nocterm/nocterm.dart';
 
+import 'copy_cell.dart' show CopyAction;
+
 /// The colors of a markdown reply. The defaults are pi's dark theme
 /// (`mdHeading`, `mdCode`, `mdListBullet`, `mdLink`, `mdCodeBlock`, `muted`),
 /// converted from okhsl.
@@ -25,22 +27,113 @@ class MarkdownColors {
 /// Nocterm 0.9.0 has `MarkdownText`, but it keeps `## `, puts no blank line
 /// after a list and has no way to change bullets; den renders on its own.
 class Markdown extends StatelessComponent {
-  const Markdown(this.data, {super.key, this.colors = const MarkdownColors()});
+  const Markdown(this.data, {super.key, this.colors = const MarkdownColors(), this.cell});
 
   final String data;
   final MarkdownColors colors;
 
+  /// Wraps each block, with what a user can copy of it. Null: no wrapper.
+  final Component Function(Component block, List<CopyAction> actions)? cell;
+
+  static List<md.Node> _parse(String text) =>
+      md.Document(extensionSet: md.ExtensionSet.gitHubFlavored, encodeHtml: false).parse(text);
+
   @override
   Component build(BuildContext context) {
-    final nodes = md.Document(extensionSet: md.ExtensionSet.gitHubFlavored, encodeHtml: false).parse(data);
-    final blocks = _Blocks(colors).blocks(nodes, 0);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final (i, block) in blocks.indexed) ...[if (i > 0) const Text(''), block],
-      ],
-    );
+    final nodes = _parse(data);
+    if (cell == null) return _column(nodes);
+    final cells = [for (final (source, nodes) in _sources(nodes)) cell!(_column(nodes), _actions(source, nodes))];
+    return _spaced(cells);
   }
+
+  Component _column(List<md.Node> nodes) => _spaced(_Blocks(colors).blocks(nodes, 0));
+
+  static Component _spaced(List<Component> blocks) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      for (final (i, block) in blocks.indexed) ...[if (i > 0) const Text(''), block],
+    ],
+  );
+
+  /// [nodes] by the part of [data] they come from. The parser gives no places,
+  /// so each part of [splitBlocks] is parsed alone. When that does not give the
+  /// same blocks, all of it is one part.
+  List<(String, List<md.Node>)> _sources(List<md.Node> nodes) {
+    String tag(md.Node node) => node is md.Element ? node.tag : '';
+    final parts = <(String, List<md.Node>)>[];
+    var at = 0;
+    for (final source in splitBlocks(data)) {
+      final alone = _parse(source);
+      // A link definition gives no block.
+      if (alone.isEmpty) continue;
+      final end = at + alone.length;
+      if (end > nodes.length || [for (var i = at; i < end; i++) tag(nodes[i]) == tag(alone[i - at])].contains(false)) {
+        return [(data, nodes)];
+      }
+      parts.add((source, nodes.sublist(at, end)));
+      at = end;
+    }
+    return at == nodes.length ? parts : [(data, nodes)];
+  }
+
+  static List<CopyAction> _actions(String source, List<md.Node> nodes) => switch (nodes) {
+    [final md.Element code] when code.tag == 'pre' => [
+      (label: 'copy', text: code.textContent.replaceFirst(RegExp(r'\n$'), '')),
+    ],
+    [final md.Element table] when table.tag == 'table' => [
+      (label: 'copy', text: source),
+      (label: 'TSV', text: _Blocks._rows(table).map((row) => row.join('\t')).join('\n')),
+      (label: 'CSV', text: _Blocks._rows(table).map((row) => row.map(_csv).join(',')).join('\n')),
+    ],
+    _ => [(label: 'copy', text: source)],
+  };
+
+  static String _csv(String cell) => cell.contains(RegExp('[",\n]')) ? '"${cell.replaceAll('"', '""')}"' : cell;
+}
+
+/// The source of each top-level block of the markdown [text]: a paragraph, a
+/// heading, a whole list, a quote, a code block or a table.
+List<String> splitBlocks(String text) {
+  final item = RegExp(r'^ {0,3}([-*+]|\d{1,9}[.)])(\s|$)');
+  final heading = RegExp(r'^ {0,3}#{1,6}(\s|$)');
+  final fence = RegExp(r'^\s*(`{3,}|~{3,})');
+  final blocks = <List<String>>[[]];
+  void next() {
+    if (blocks.last.isNotEmpty) blocks.add([]);
+  }
+
+  String? open;
+  var blank = false;
+  for (final line in text.split('\n')) {
+    if (open != null) {
+      blocks.last.add(line);
+      if (line.trim().startsWith(open) && line.trim().replaceAll(open[0], '').isEmpty) {
+        open = null;
+        if (!item.hasMatch(blocks.last.first)) next();
+      }
+      continue;
+    }
+    if (line.trim().isEmpty) {
+      blank = true;
+      if (blocks.last.isNotEmpty) blocks.last.add(line);
+      continue;
+    }
+    final inList = blocks.last.isNotEmpty && item.hasMatch(blocks.last.first);
+    final inQuote = blocks.last.isNotEmpty && blocks.last.first.startsWith('>');
+    final indented = line.startsWith(RegExp(r' {2}|\t'));
+    open = fence.firstMatch(line)?[1];
+    final continues = inList && (item.hasMatch(line) || indented);
+    final starts =
+        blank || open != null || heading.hasMatch(line) || item.hasMatch(line) || (line.startsWith('>') && !inQuote);
+    if (!continues && starts) next();
+    blank = false;
+    blocks.last.add(line);
+    if (heading.hasMatch(line)) next();
+  }
+  return [
+    for (final block in blocks)
+      if (block.join('\n').trimRight() case final source when source.isNotEmpty) source,
+  ];
 }
 
 /// Turns markdown nodes into one component per block.

@@ -164,6 +164,7 @@ The keys follow pi's keymap.
 | `/` | Open a popup of the commands under the input: Up and Down move, Tab completes, Enter runs, Esc closes. Inside a text it offers the skills; Enter completes there |
 | Esc | Cancel the running turn |
 | Mouse drag | Select text of the transcript, the header, a status item or the footer; it is copied when the button is released, and `Copied` shows for 2 seconds |
+| Mouse over a block of a reply | Show its `copy` button: the Markdown source, only the code of a code block; a table also copies as TSV or CSV |
 | Double click | Select and copy a word; a drag from the second press selects by word |
 | Ctrl+C | Copy the selected input text; with no selection, clear the input; a second Ctrl+C exits |
 | Ctrl+D | Exit, when the input is empty |

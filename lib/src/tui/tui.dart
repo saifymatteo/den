@@ -6,6 +6,7 @@ import 'package:nocterm/nocterm.dart';
 
 import 'backend.dart';
 import 'copy_area.dart';
+import 'copy_cell.dart';
 import 'markdown.dart';
 import '../core/extensions.dart' show clientCommands;
 import '../core/settings.dart' show Option, lastUsed;
@@ -1051,7 +1052,12 @@ class _DenTuiState extends State<DenTui> {
                         itemCount: _blocks.length,
                         // One column of left padding, as in pi; one blank line between blocks.
                         itemBuilder: (context, i) => Padding(
-                          padding: EdgeInsets.only(left: _hasOwnEdge(_blocks[i]) ? 0 : 1, top: 1),
+                          padding: EdgeInsets.only(
+                            left: _hasOwnEdge(_blocks[i]) ? 0 : 1,
+                            top: 1,
+                            // A hint at the end keeps off the rule above the input.
+                            bottom: i == _blocks.length - 1 && _blocks[i] is _Hint ? 1 : 0,
+                          ),
                           child: _render(_blocks[i]),
                         ),
                       ),
@@ -1375,32 +1381,38 @@ class _DenTuiState extends State<DenTui> {
     _Compaction() => _renderCompaction(block),
   };
 
+  /// A block of a reply, with buttons that copy it while the mouse is on it.
+  Component _cell(Component block, List<CopyAction> actions) => CopyCell(actions: actions, onCopy: _copy, child: block);
+
   /// Markdown ([Markdown]), or with a `code` style, markdown parts between framed code
   /// blocks. A frame has the border and color of the style, and the language
   /// as its title when `label` is true. A fence still open while the reply
   /// streams frames the rest.
   Component _renderReply(String text) {
     final code = _style['code'];
-    if (code == null) return Markdown(text.trimRight());
+    if (code == null) return Markdown(text.trimRight(), cell: _cell);
     final color = _color('code', 'color') ?? Colors.grey;
     final border = BoxBorder.all(color: color, style: BoxBorderStyle.values.byName('${code['border'] ?? 'solid'}'));
     final parts = [
       for (final part in _splitFences(text))
         if (part.lang == null)
-          if (part.body.trim().isNotEmpty) Markdown(part.body.trimRight()) else ...[]
+          if (part.body.trim().isNotEmpty) Markdown(part.body.trimRight(), cell: _cell) else ...[]
         else
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 1),
-            decoration: BoxDecoration(
-              border: border,
-              title: code['label'] == true && part.lang!.isNotEmpty
-                  ? BorderTitle(
-                      text: part.lang!,
-                      style: TextStyle(color: color),
-                    )
-                  : null,
+          _cell(
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 1),
+              decoration: BoxDecoration(
+                border: border,
+                title: code['label'] == true && part.lang!.isNotEmpty
+                    ? BorderTitle(
+                        text: part.lang!,
+                        style: TextStyle(color: color),
+                      )
+                    : null,
+              ),
+              child: Text(part.body.trimRight(), style: TextStyle(color: const MarkdownColors().codeBlock)),
             ),
-            child: Text(part.body.trimRight(), style: TextStyle(color: const MarkdownColors().codeBlock)),
+            [(label: 'copy', text: part.body.trimRight())],
           ),
     ];
     // One blank line between parts, as between markdown blocks.
