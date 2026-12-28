@@ -28,9 +28,6 @@ const _noProvider =
 /// Thinking levels, from least to most reasoning. Each provider maps them to its API.
 const thinkingLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
 
-/// Share of the context window at which the core compacts before it asks the provider.
-const compactThreshold = 0.8;
-
 /// How long [Core.close] waits for the `shutdown` handlers.
 const shutdownTimeout = Duration(seconds: 3);
 
@@ -86,7 +83,9 @@ class CoreOptions {
 /// the provider's default), `{type: sessions}` (asks for the sessions to resume),
 /// `{type: models}` (asks for the models of every provider), `{type: commands}`
 /// (asks for the command names), `{type: extensions}` (asks for the extensions), `{type: extensions, set: {name: bool}}`
-/// (turns extensions on or off in the settings and reloads; answers with `command_end`).
+/// (turns extensions on or off in the settings and reloads; answers with `command_end`),
+/// `{type: settings}` (asks for the options), `{type: settings, set: [{extension, key, value}]}` (saves options,
+/// and reloads when one of an extension changed; answers with `command_end`).
 /// Core to client: `session` {id, log, provider (null: none selected yet), model, level, name, cwd, branch,
 /// status, status_positions, status_colors, style, keys, meter, warnings} (model, name and branch can be null;
 /// also after `/new`; after `/resume` with `transcript`, the entries of the old
@@ -112,6 +111,8 @@ class CoreOptions {
 /// `commands` {commands: [name]} (core and extension commands, sorted, without `/`),
 /// `extensions` {extensions: [{name, origin, enabled, flag, problem}]} (flag: the command-line flag that decides
 /// `enabled`; problem: why an enabled one does not load; both can be null),
+/// `settings` {settings: [{extension, key, type, label, description, default, choices, min, max, value}]}
+/// (extension `den`: the core; see [Option]),
 /// `error` {message}.
 class Core {
   final CoreOptions options;
@@ -190,7 +191,10 @@ class Core {
       // new session on the last model of the newest session (as pi does).
       final previous = resume == null && options.provider == null ? EventLog.lastModel(options.dataDir) : null;
       final log = resume == null ? EventLog.create(options.dataDir) : EventLog.open(options.dataDir, resume);
-      final last = _lastModel(log) ?? previous;
+      final fixed = previous == null && (resume != null || options.provider != null)
+          ? null
+          : _modelNamed(loaded.option('model') as String, previous);
+      final last = _lastModel(log) ?? fixed ?? previous;
       final known = registry.providers.keys.join(', ');
       // A session that never set a model still names its provider at its start.
       final started = log.entries.firstOrNull?['data'];
@@ -203,12 +207,16 @@ class Core {
       }
       if (provider == null && !canWait) {
         log.close();
-        final from = options.provider == null ? ' (from the last session; use --provider <name>)' : '';
+        final from = options.provider != null
+            ? ''
+            : ' (from ${fixed == null ? 'the last session' : '/settings'}; use --provider <name>)';
         throw StateError('unknown provider "$name"$from; known: $known');
       }
       core = loaded.core = Core._(options, log, loaded, provider);
       core._model = options.model;
       core._restoreModel(last, log.warnings, keepModel: true);
+      final level = loaded.option('level') as String;
+      if (resume == null && level != lastUsed) core._level = level;
       if (provider == null) log.warnings.add(_noProvider);
       log.warnings.addAll(loaded.warnings);
     } catch (_) {
@@ -217,6 +225,21 @@ class Core {
     }
     await core._startSession(resumed: options.resume != null);
     return core;
+  }
+
+  /// The option value [model] (`provider/model`) as the data of a `model` entry, with what
+  /// [previous] knows of the same model. Null for [lastUsed].
+  static Map<Object?, Object?>? _modelNamed(String model, Map<Object?, Object?>? previous) {
+    if (model == lastUsed) return null;
+    final slash = model.indexOf('/');
+    final (provider, name) = (model.substring(0, slash), model.substring(slash + 1));
+    final same = previous?['provider'] == provider && previous?['model'] == name;
+    return {
+      'provider': provider,
+      'model': name,
+      'level': previous?['level'],
+      if (same) 'context_window': previous!['context_window'],
+    };
   }
 
   /// The data of the last `model` entry of [log], or null.
@@ -364,6 +387,70 @@ class Core {
     _out.add({'type': 'command_end', 'name': 'extensions', 'text': text});
   }
 
+  /// Every option that `/settings` can change, with the extension that has it.
+  Iterable<(String, Option)> get _options sync* {
+    for (final option in denOptions) {
+      yield ('den', option);
+    }
+    for (final e in _extensions.where((e) => e.loads)) {
+      for (final option in e.source!.manifest.options) {
+        yield (e.name, option);
+      }
+    }
+  }
+
+  void _sendSettings() {
+    try {
+      final settings = Settings.read(options.dataDir);
+      _out.add({
+        'type': 'settings',
+        'settings': [
+          for (final (owner, option) in _options)
+            {'extension': owner, ...option.toJson(), 'value': settings.valueOf(owner, option)},
+        ],
+      });
+    } catch (e) {
+      _error('$e');
+    }
+  }
+
+  /// Saves [changes], a list of `{extension, key, value}`. Extensions read their options while they
+  /// load, so a change of theirs reloads; when that fails, the old values come back.
+  Future<void> _setSettings(List<Object?> changes) async {
+    String? text;
+    try {
+      final settings = Settings.read(options.dataDir);
+      final next = <(String, Option), Object?>{};
+      for (final {'extension': owner, 'key': key, 'value': value} in changes.cast<Map<Object?, Object?>>()) {
+        final found = _options.where((o) => o.$1 == owner && o.$2.key == key).firstOrNull;
+        if (found == null) throw StateError('no setting "$key" of $owner');
+        if (!found.$2.accepts(value)) throw StateError('"$value" does not fit ${found.$2.label}');
+        next[found] = value;
+      }
+      final old = {for (final (owner, option) in next.keys) (owner, option): settings.valueOf(owner, option)};
+      void save(Map<(String, Option), Object?> values) => Settings.change(options.dataDir, (settings) {
+        for (final MapEntry(key: (owner, option), :value) in values.entries) {
+          settings.setOption(owner, option, value);
+        }
+      });
+      save(next);
+      if (next.keys.any((o) => o.$1 != 'den')) {
+        try {
+          text = await _reload();
+        } catch (_) {
+          save(old);
+          rethrow;
+        }
+      } else {
+        _loaded.settings = Settings.read(options.dataDir);
+        text = 'Saved the settings.';
+      }
+    } catch (e) {
+      _error('/settings: $e');
+    }
+    _out.add({'type': 'command_end', 'name': 'settings', 'text': text});
+  }
+
   /// `/new`: closes the current log and starts a new session in the same
   /// working directory. Sends a new `session` message.
   Future<void> _newSession() async {
@@ -425,6 +512,9 @@ class Core {
       case 'extensions':
         final changes = message['set'];
         changes is Map ? _enqueue(() => _setExtensions(changes)) : _sendExtensions();
+      case 'settings':
+        final changes = message['set'];
+        changes is List ? _enqueue(() => _setSettings(changes)) : _sendSettings();
       case 'commands':
         final names = [...coreCommands.keys, ...registry.commands.keys]..sort();
         _out.add({
@@ -731,17 +821,20 @@ class Core {
     _out.add({'type': 'name', 'name': text});
   }
 
-  /// Compacts when the meter reaches [compactThreshold] of the context window.
+  /// Compacts when the meter reaches the option `compact_at` (percent) of the context window.
   /// A failed compaction is reported; the turn goes on.
   Future<void> _autoCompact() async {
     final m = meter(log.entries, _contextWindow);
-    if (m['used']! < compactThreshold * m['limit']!) return;
+    if (m['used']! < (_option('compact_at') as int) / 100 * m['limit']!) return;
     try {
       await _compact();
     } catch (e) {
       _error('compaction failed: $e');
     }
   }
+
+  /// The value of the core option [key].
+  Object? _option(String key) => _loaded.option(key);
 
   /// Replaces everything before the last user prompt with a summary from the
   /// provider, changed by the `compact` hook. Appends one `compact` entry.
@@ -1019,13 +1112,19 @@ class _Loaded {
   /// The core the extensions talk to. Null while they load.
   Core? core;
 
-  _Loaded._(this.procs, this.images) : http = HttpStreams(images);
+  /// The settings as they were when this set loaded, or when the user last saved a core option.
+  Settings settings;
+
+  _Loaded._(this.procs, this.images, this.settings) : http = HttpStreams(images);
+
+  /// The value of the core option [key].
+  Object? option(String key) => settings.valueOf('den', denOptions.firstWhere((o) => o.key == key));
 
   /// Loads the extensions of [findExtensions] that are on.
   static Future<_Loaded> load(CoreOptions options) async {
     final dotenv = readDotEnv(options.dataDir, options.env);
-    final loaded = _Loaded._(Processes(dotenv), ImageStore(options.dataDir));
     final settings = Settings.read(options.dataDir);
+    final loaded = _Loaded._(Processes(dotenv), ImageStore(options.dataDir), settings);
     final known = {for (final src in ExtensionSource.bundled()) src.manifest.name, ...settings.installed.keys};
     final unknown = options.disabled.difference(known);
     if (unknown.isNotEmpty) throw StateError('cannot disable "${unknown.join('", "')}": no such extension');
@@ -1047,6 +1146,7 @@ class _Loaded {
           ext = await LuaExtension.load(src.manifest.name, src.source, (e, op, args) {
             if (op == 'register') return Future.sync(() => loaded.registry.register(e, args));
             if (op == 'unregister') return Future.sync(() => loaded.registry.unregister(e, args));
+            if (op == 'setting') return Future.sync(() => _setting(src.manifest, settings, args['key']));
             if (!_granted(src.manifest, op)) return _denied(e, op);
             return loaded._serve(options, dotenv, e, op, _confined(src.manifest, op, args, options.cwd));
           });
@@ -1061,6 +1161,12 @@ class _Loaded {
       rethrow;
     }
     return loaded;
+  }
+
+  static Object? _setting(Manifest manifest, Settings settings, Object? key) {
+    final option = manifest.options.where((o) => o.key == key).firstOrNull;
+    if (option == null) throw HostError('den.setting: extension.json has no setting "$key"');
+    return settings.valueOf(manifest.name, option);
   }
 
   /// Serves a host function. Those that need the [core] fail while the extensions load.

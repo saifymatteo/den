@@ -8,6 +8,7 @@ import 'backend.dart';
 import 'copy_area.dart';
 import 'markdown.dart';
 import '../core/extensions.dart' show clientCommands;
+import '../core/settings.dart' show Option, lastUsed;
 import 'picker.dart';
 import 'prompt_history.dart';
 import 'spinner.dart';
@@ -30,7 +31,8 @@ const shortResultLines = 4;
 /// closes it; a drag or a double click on any text copies it ([CopyArea]).
 /// A `/` opens a popup of the commands, inside a text one of the skills: Up and Down move the mark,
 /// Tab completes, Enter runs, Esc closes. `/resume` opens a [Picker] of the sessions to continue;
-/// `/model` opens one of the models of every provider, `/extensions` one to turn extensions on or off.
+/// `/model` opens one of the models of every provider, `/extensions` one to turn extensions on or off,
+/// `/settings` one of the options.
 class DenTui extends StatefulComponent {
   const DenTui({
     super.key,
@@ -59,6 +61,9 @@ class DenTui extends StatefulComponent {
   @override
   State<DenTui> createState() => _DenTuiState();
 }
+
+/// An option in `/settings`: the extension that has it, and its saved value.
+typedef _Setting = ({String owner, Option option, Object? value});
 
 /// A command the popup can complete. An [inline] one also works inside a prompt.
 typedef _Command = ({String name, String? description, bool inline});
@@ -187,8 +192,11 @@ class _DenTuiState extends State<DenTui> {
   /// The current model, from each `session` and `model` message.
   late Map<String, Object?> _model;
 
-  /// The open picker, which takes the keys; null when none shows.
-  Picker? _picker;
+  /// The open [Picker] or [LineInput], which takes the keys; null when none shows.
+  Component? _picker;
+
+  /// Gets the next `models` message in place of `/model`.
+  void Function(List<Object?> models)? _onModels;
 
   /// The `/command` before the cursor that the completion popup matches; null while it is closed.
   String? _query;
@@ -354,6 +362,96 @@ class _DenTuiState extends State<DenTui> {
     );
   }
 
+  /// Opens the picker of the options. Enter changes the marked one: it flips a
+  /// `bool`, and opens a list or a line for the others. Esc saves the
+  /// [changes] (by position in [settings]) at once, because an option of an
+  /// extension needs a reload. [marked] is the position to start on.
+  void _pickSetting(List<_Setting> settings, {Map<int, Object?> changes = const {}, int marked = 0}) {
+    Object? now(int i) => changes.containsKey(i) ? changes[i] : settings[i].value;
+    String shown(Object? value) => switch (value) {
+      true => 'on',
+      false => 'off',
+      '' => '(not set)',
+      _ => '$value',
+    };
+    void open(int i, [Map<int, Object?>? next]) =>
+        setState(() => _pickSetting(settings, changes: next ?? changes, marked: i));
+    void change(int i, Object? value) =>
+        open(i, value == settings[i].value ? ({...changes}..remove(i)) : {...changes, i: value});
+    void choose(int i, List<PickerItem> items) => setState(
+      () => _picker = Picker(
+        key: const ValueKey('choice'),
+        title: settings[i].option.label,
+        keys: 'enter takes it · esc goes back',
+        initial: '${now(i)}',
+        items: items,
+        onSelect: (id) => change(i, id),
+        onClose: () => open(i),
+      ),
+    );
+
+    final labels = [for (final s in settings) '${s.owner} · ${s.option.label}'];
+    _picker = Picker(
+      key: const ValueKey('settings'),
+      title: 'settings',
+      keys: 'enter changes · esc saves',
+      labelWidth: labels.fold<int>(0, (longest, label) => max(longest, label.length)),
+      initial: '$marked',
+      items: [
+        for (final (i, s) in settings.indexed)
+          (id: '$i', label: labels[i], detail: [shown(now(i)), ?s.option.description].join(' · ')),
+      ],
+      onSelect: (id) {
+        final i = int.parse(id);
+        final option = settings[i].option;
+        switch (option.type) {
+          case 'bool':
+            change(i, now(i) != true);
+          case 'choice':
+            choose(i, [for (final c in option.choices) (id: c, label: c, detail: null)]);
+          case 'model':
+            _onModels = (models) => choose(i, [
+              (id: lastUsed, label: lastUsed, detail: null),
+              for (final m in models.cast<Map>())
+                if (m['model'] != null)
+                  (id: '${m['provider']}/${m['model']}', label: '${m['provider']}/${m['model']}', detail: null),
+            ]);
+            component.send({'type': 'models'});
+          default:
+            final number = option.type == 'number';
+            Object? parse(String text) => number ? int.tryParse(text) : text;
+            setState(
+              () => _picker = LineInput(
+                title: [option.label, ?option.description].join(' · '),
+                text: '${now(i)}',
+                check: (text) => option.accepts(parse(text))
+                    ? null
+                    : 'a whole number${option.min == null ? '' : ' from ${option.min}'}'
+                          '${option.max == null ? '' : ' to ${option.max}'}, please',
+                onSubmit: (text) => change(i, parse(text)),
+                onClose: () => open(i),
+              ),
+            );
+        }
+      },
+      onClose: () {
+        _onModels = null;
+        setState(() {
+          _picker = null;
+          if (changes.keys.any((i) => settings[i].owner != 'den')) _progress = _slowCommands['reload'];
+        });
+        if (changes.isEmpty) return;
+        component.send({
+          'type': 'settings',
+          'set': [
+            for (final MapEntry(key: i, :value) in changes.entries)
+              {'extension': settings[i].owner, 'key': settings[i].option.key, 'value': value},
+          ],
+        });
+      },
+    );
+  }
+
   @override
   void dispose() {
     _sub.cancel();
@@ -370,9 +468,16 @@ class _DenTuiState extends State<DenTui> {
       case 'sessions':
         _pickSession(m['sessions'] as List? ?? const []);
       case 'models':
-        _pickModel(m['models'] as List? ?? const []);
+        final show = _onModels ?? _pickModel;
+        _onModels = null;
+        show(m['models'] as List? ?? const []);
       case 'extensions':
         _pickExtensions(m['extensions'] as List? ?? const []);
+      case 'settings':
+        _pickSetting([
+          for (final s in (m['settings'] as List? ?? const []).cast<Map>())
+            (owner: '${s['extension']}', option: Option.fromJson('${s['key']}', s), value: s['value']),
+        ]);
       case 'commands':
         _commands = [
           for (final MapEntry(:key, :value) in clientCommands.entries) (name: key, description: value, inline: false),
@@ -471,6 +576,8 @@ class _DenTuiState extends State<DenTui> {
         component.send({'type': 'models'});
       } else if (text == '/extensions') {
         component.send({'type': 'extensions'});
+      } else if (text == '/settings') {
+        component.send({'type': 'settings'});
       } else if (text.startsWith('/')) {
         final space = text.indexOf(' ');
         final name = space < 0 ? text.substring(1) : text.substring(1, space);

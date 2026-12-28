@@ -16,6 +16,7 @@ class Picker extends StatefulComponent {
     required this.onClose,
     this.keys = 'enter opens · esc closes',
     this.labelWidth,
+    this.initial,
   });
 
   final String title;
@@ -29,6 +30,9 @@ class Picker extends StatefulComponent {
   /// The width of the label column, for details that start right after it; null puts them at the right edge.
   final int? labelWidth;
 
+  /// The id of the item that is marked first; null: the first one.
+  final String? initial;
+
   /// Rows of items that show at once.
   static const rows = 10;
 
@@ -38,7 +42,7 @@ class Picker extends StatefulComponent {
 
 class _PickerState extends State<Picker> {
   final _filter = TextEditingController();
-  var _marked = 0;
+  late var _marked = component.items.indexWhere((i) => i.id == component.initial).clamp(0, component.items.length);
 
   List<PickerItem> get _shown {
     final words = _filter.text.toLowerCase().split(' ').where((w) => w.isNotEmpty);
@@ -121,4 +125,68 @@ class _PickerState extends State<Picker> {
       ],
     );
   }
+}
+
+/// A line to type a value into: Enter calls [onSubmit], Esc calls [onClose].
+/// [check] gives what is wrong with the text, which then stays open.
+class LineInput extends StatefulComponent {
+  const LineInput({
+    super.key,
+    required this.title,
+    required this.text,
+    required this.check,
+    required this.onSubmit,
+    required this.onClose,
+  });
+
+  final String title;
+  final String text;
+  final String? Function(String text) check;
+  final void Function(String text) onSubmit;
+  final void Function() onClose;
+
+  @override
+  State<LineInput> createState() => _LineInputState();
+}
+
+class _LineInputState extends State<LineInput> {
+  late final _line = TextEditingController(text: component.text);
+  String? _problem;
+
+  @override
+  void dispose() {
+    _line.dispose();
+    super.dispose();
+  }
+
+  bool _onKey(KeyboardEvent event) {
+    switch (event.logicalKey) {
+      case LogicalKey.escape:
+        component.onClose();
+      case LogicalKey.enter:
+        final text = _line.text.trim();
+        final problem = component.check(text);
+        problem == null ? component.onSubmit(text) : setState(() => _problem = problem);
+      default:
+        return false;
+    }
+    return true;
+  }
+
+  @override
+  Component build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text('${component.title} · enter takes it · esc goes back', style: TextStyle(color: Colors.grey)),
+      Row(
+        children: [
+          Text('› ', style: TextStyle(color: Colors.green)),
+          Expanded(
+            child: TextField(controller: _line, focused: true, maxLines: 1, onKeyEvent: _onKey),
+          ),
+        ],
+      ),
+      if (_problem case final problem?) Text('  $problem', style: TextStyle(color: Colors.red)),
+    ],
+  );
 }

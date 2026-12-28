@@ -405,6 +405,11 @@ end
 --- data dir's .env included. Needs the `env` capability.
 function den.env(name) return host("env", { name = name }) end
 
+--- The value of an option that `settings` of extension.json declares: {"<key>": {type, label, description,
+--- default, choices, min, max}} with type "bool", "text", "number" or "choice". The user changes it in
+--- /settings, which reloads the extensions. Works while the extension loads. Needs no capability.
+function den.setting(key) return host("setting", { key = key }) end
+
 --- Sends an HTTP request: {method = "GET", url, headers = {}, body, timeout = ms}.
 --- A table body is sent as JSON. Returns {status, body}; any status is a result.
 --- Raises on a network failure or the timeout (default 30000). Needs `http`.

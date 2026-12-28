@@ -61,6 +61,7 @@ Both transports use the same extension API.
 | `den.ui.message(...)` (planned) | `registerMessageRenderer` | 5 |
 | `den.key(...)` | `registerShortcut` | 9 |
 | `den.ui.insert(...)` | `ctx.ui.pasteToEditor` | new |
+| `den.setting(...)` | settings of packages | new |
 
 - Events: `session_start`, `prompt` (changes the text the model gets), `before_turn`, `steer` (a prompt joined the running turn), `tool_call`, `tool_result`, `compact`, `stop` (the agent stops; for example retain to memory).
   - A `tool_call` handler that returns `{block = "reason"}` blocks the call: the tool does not run and the model gets an error result with the reason. The first block wins.
@@ -184,6 +185,7 @@ The keys follow pi's keymap.
 - `/resume` opens a picker of the sessions of the working directory, newest first. The label is the session name, or the first prompt. The TUI replays the history of the selected session.
 - `/reload` loads the extensions and `.env` again without a restart; the session goes on. A broken extension changes nothing. The core itself (Dart) needs `den update` and a restart.
 - `/extensions` turns extensions on or off, for every project. `den install`, `den remove`, `den list` and `den update` manage third-party ones.
+- `/settings` changes the options of den (model and thinking level of a new den, when to compact) and those that extensions declare ([ADR 0010](docs/adr/0010-settings-screen.md)). Secrets stay in `.env`.
 - `/name <text>` names the session. It appends a `name` entry to the event log.
 
 #### Models and providers

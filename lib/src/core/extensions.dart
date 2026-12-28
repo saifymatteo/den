@@ -23,7 +23,17 @@ class Manifest {
   /// Whether the lists of extensions leave it out: it is there for tests, not for users.
   final bool hidden;
 
-  Manifest(this.name, this.capabilities, {this.description, this.onByDefault = true, this.hidden = false});
+  /// What `/settings` can change, for `den.setting`.
+  final List<Option> options;
+
+  Manifest(
+    this.name,
+    this.capabilities, {
+    this.description,
+    this.onByDefault = true,
+    this.hidden = false,
+    this.options = const [],
+  });
 
   factory Manifest.fromJson(Map<String, Object?> json) => Manifest(
     json['name'] as String,
@@ -31,6 +41,10 @@ class Manifest {
     description: json['description'] as String?,
     onByDefault: json['default'] != false,
     hidden: json['hidden'] == true,
+    options: [
+      for (final MapEntry(:key, :value) in (json['settings'] as Map? ?? const {}).entries)
+        Option.fromJson(key as String, value as Map),
+    ],
   );
 }
 
@@ -232,7 +246,11 @@ const coreCommands = {
 };
 
 /// Commands the TUI runs itself. Extensions cannot register these names either.
-const clientCommands = {'extensions': 'Turn extensions on or off', 'model': 'Switch the model'};
+const clientCommands = {
+  'extensions': 'Turn extensions on or off',
+  'model': 'Switch the model',
+  'settings': 'Change the options of den and its extensions',
+};
 
 /// Everything the loaded extensions registered.
 class Registry {
