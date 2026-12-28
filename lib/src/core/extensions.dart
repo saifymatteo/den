@@ -20,13 +20,17 @@ class Manifest {
   /// Whether a bundled extension is on until the user chooses.
   final bool onByDefault;
 
-  Manifest(this.name, this.capabilities, {this.description, this.onByDefault = true});
+  /// Whether the lists of extensions leave it out: it is there for tests, not for users.
+  final bool hidden;
+
+  Manifest(this.name, this.capabilities, {this.description, this.onByDefault = true, this.hidden = false});
 
   factory Manifest.fromJson(Map<String, Object?> json) => Manifest(
     json['name'] as String,
     {...(json['capabilities'] as List? ?? []).cast<String>()},
     description: json['description'] as String?,
     onByDefault: json['default'] != false,
+    hidden: json['hidden'] == true,
   );
 }
 
@@ -90,6 +94,9 @@ class Extension {
   });
 
   bool get loads => enabled && problem == null;
+
+  /// Whether to leave it out of the lists. Only a bundled one can hide: the user must see the others.
+  bool get hidden => origin == 'bundled' && source!.manifest.hidden;
 }
 
 /// The directory of an installed git extension.

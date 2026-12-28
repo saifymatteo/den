@@ -320,7 +320,7 @@ class Core {
       _out.add({
         'type': 'extensions',
         'extensions': [
-          for (final e in _extensions)
+          for (final e in _extensions.where((e) => !e.hidden))
             {
               'name': e.name,
               'description': e.source?.manifest.description,
