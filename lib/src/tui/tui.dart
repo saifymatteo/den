@@ -97,14 +97,14 @@ class _Extra extends _Block {
 
 /// A prompt or a command that the user sent and the core did not take yet.
 class _Sent {
-  _Sent(this.text, {this.command, this.shown = false});
+  _Sent(this.text, {this.command, this.block});
   final String text;
 
   /// The name of a command; null for a prompt.
   final String? command;
 
-  /// Whether the transcript has it already; else it shows above the input.
-  bool shown;
+  /// Its block when the transcript has it already; else it shows above the input.
+  _Prompt? block;
 }
 
 /// A prompt the user sent. A command does not show, only its result, as in pi.
@@ -284,7 +284,7 @@ class _DenTuiState extends State<DenTui> {
     _scroll.scrollToBottom();
     _blocks.clear();
     for (final sent in _sent) {
-      sent.shown = false;
+      sent.block = null;
     }
     _tools.clear();
     _expanded = false;
@@ -348,11 +348,16 @@ class _DenTuiState extends State<DenTui> {
   }
 
   /// The core took the oldest prompt of [_sent]: it moves to the transcript.
-  void _taken() {
+  /// With [received] it was no prompt of the user, so it leaves the transcript.
+  void _taken({bool received = false}) {
     final prompt = _sent.where((s) => s.command == null).firstOrNull;
     if (prompt == null) return;
     _sent.remove(prompt);
-    if (!prompt.shown) _blocks.add(_Prompt(prompt.text));
+    if (received) {
+      _blocks.remove(prompt.block);
+    } else if (prompt.block == null) {
+      _blocks.add(_Prompt(prompt.text));
+    }
   }
 
   /// Opens the picker of the sessions in a `sessions` message.
@@ -617,7 +622,8 @@ class _DenTuiState extends State<DenTui> {
         if (_tabDue && _matches.isNotEmpty) _complete(_matches.first);
         _tabDue = false;
       case 'prompt':
-        if (m['from'] == null) _taken();
+        final received = m['received'] == true;
+        if (m['from'] == null || received) _taken(received: received);
         _addExtra(m);
         if (m['steered'] == true) return;
         _begun = _busy = true;
@@ -735,9 +741,10 @@ class _DenTuiState extends State<DenTui> {
         component.send({'type': 'command', 'name': name, 'args': args});
       } else {
         final waits = _waits;
-        _sent.add(_Sent(text, shown: !waits));
-        if (!waits) {
-          _blocks.add(_Prompt(text));
+        final block = waits ? null : _Prompt(text);
+        _sent.add(_Sent(text, block: block));
+        if (block != null) {
+          _blocks.add(block);
           _busy = true;
           _turnStart = DateTime.now();
         }
@@ -1113,7 +1120,7 @@ class _DenTuiState extends State<DenTui> {
   /// tool calls. A command waits for the end of the turn, and what follows it too.
   List<Component> _queue() {
     final grey = TextStyle(color: Colors.grey);
-    final waiting = _sent.where((s) => !s.shown).toList();
+    final waiting = _sent.where((s) => s.block == null).toList();
     final command = waiting.indexWhere((s) => s.command != null);
     return [
       for (final (i, sent) in waiting.indexed)

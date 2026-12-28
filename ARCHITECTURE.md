@@ -252,6 +252,14 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 - `--seq` is a millisecond timestamp, bumped when two reports share one. Reports run in the background; failures are ignored.
 
 ## Program status
+## Messages between agents
+
+`message_agents` in [extensions/herdr/init.lua](extensions/herdr/init.lua) adds the tool `message_agent` in a terminal of herdr-core, in the TUI only ([ADR 0013](docs/adr/0013-messages-between-agents.md)).
+
+- `list` shows the other terminals whose program reports a status. `send` finds one by address, session id, tab, folder or title, and pastes the message with `herdr-core send`.
+- A new message goes only to an agent that is `idle` or `done`. `reply: true` also reaches a busy one, but only the agent that messaged last.
+- The text is pi's wire format: `[agent message from t7, folder (session id). …]`, then the message. The `prompt` handler reads it, also inside `<hc from="t7">…</hc>`, and `hc send` texts and notes of herdr-core without it. It returns `received = true`, so clients show a block of its own and not a prompt of the user, and the text tells the model that it is not from the user.
+
 
 [program_status.dart](lib/src/tui/program_status.dart) tells the terminal what den does. It uses open escape sequences, so any terminal app can read them; the Herdr GUI (`herdr-app` with `herdr-core`, a different program from the herdr above) does. Only the TUI sends them. It is part of the TUI and not an extension, because the TUI owns the terminal.
 

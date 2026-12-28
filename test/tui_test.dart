@@ -150,6 +150,26 @@ void main() {
       });
     });
 
+    test('a message that an extension received takes the place of the prompt', () async {
+      await testNocterm('received', (tester) async {
+        final messages = await pump(tester);
+        await tester.enterText('[wire] Look here.');
+        await tester.sendEnter();
+        expect(tester.terminalState, containsText('> [wire]'));
+        await send(tester, messages, {
+          'type': 'prompt',
+          'text': 'Message from t7. Look here.',
+          'label': '[wire] Look here.',
+          'from': 'herdr',
+          'received': true,
+          'notes': ['message from t7'],
+          'steered': false,
+        });
+        expect(tester.terminalState, containsText('▸ message from t7'));
+        expect(tester.terminalState, isNot(containsText('[wire]')));
+      });
+    });
+
     test('results of commands are hints: one replaces the last, but the list of another command stays', () async {
       await testNocterm('hints', (tester) async {
         final messages = await pump(tester);

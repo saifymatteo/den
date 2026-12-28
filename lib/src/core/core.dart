@@ -114,7 +114,7 @@ class CoreOptions {
 /// `insert` {text} (text to put into the input at the cursor),
 /// `prompt` {text, label, from, notes, request, steered} when a prompt enters the history (label: what to show for
 /// a long text; notes: what extensions added to it; request: the part of an extension's prompt that the user typed;
-/// from: the extension that sent it; steered: the running turn took it, so it has no `turn_end` of its own),
+/// from: the extension that sent it; received: a client sent it, but it is a message that `from` received; steered: the running turn took it, so it has no `turn_end` of its own),
 /// `text_delta` {text}, `thinking_delta` {text},
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
 /// a running tool), `tool_result` {id, content, is_error, images} (images: references
@@ -632,6 +632,7 @@ class Core {
   Future<_Prompt> _rewritten(_Prompt prompt) async {
     var text = prompt.text;
     final notes = [...prompt.notes];
+    String? receiver;
     for (final handler in registry.handlers['prompt'] ?? const <Handler>[]) {
       try {
         final answer = await handler.call([
@@ -641,13 +642,21 @@ class Core {
         if (answer is Map && answer['text'] is String) {
           text = answer['text'] as String;
           if (answer['note'] case final String note) notes.add(note);
+          if (answer['received'] == true) receiver = handler.extension.name;
         }
       } on LuaError catch (e) {
         _error('${handler.extension.name}: prompt handler failed: $e');
       }
     }
     if (text == prompt.text) return prompt;
-    return _Prompt(text, label: prompt.label ?? prompt.text, from: prompt.from, notes: notes, request: prompt.request);
+    return _Prompt(
+      text,
+      label: prompt.label ?? prompt.text,
+      from: receiver ?? prompt.from,
+      notes: notes,
+      request: prompt.request,
+      received: receiver != null,
+    );
   }
 
   void _logPrompt(_Prompt prompt, {required bool steered}) {
@@ -659,7 +668,7 @@ class Core {
       'request': ?prompt.request,
     };
     log.append(EntryType.user, data);
-    _out.add({'type': 'prompt', ...data, 'steered': steered});
+    _out.add({'type': 'prompt', ...data, 'steered': steered, if (prompt.received) 'received': true});
   }
 
   /// Sends the `models` message: the models of every provider, in load order.
@@ -1341,13 +1350,16 @@ class _Prompt {
   /// The part of an extension's prompt that the user typed, if any.
   final String? request;
 
+  /// Whether a client sent it, but [from] knows it as a message from elsewhere, not of the user.
+  final bool received;
+
   /// The session that was open when [from] sent it.
   final String? session;
 
   /// A running turn took it, so it starts no turn of its own.
   var taken = false;
 
-  _Prompt(this.text, {this.label, this.from, this.session, this.notes = const [], this.request});
+  _Prompt(this.text, {this.label, this.from, this.session, this.notes = const [], this.request, this.received = false});
 }
 
 class _Reply {

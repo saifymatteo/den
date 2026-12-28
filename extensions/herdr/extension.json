@@ -1,1 +1,1 @@
-{"name": "herdr", "description": "Shows the state of den in herdr, and reopens the session there and in the Herdr GUI", "capabilities": ["env", "proc"], "default": false}
+{"name": "herdr", "description": "herdr and the Herdr GUI: shows the state of den, reopens the session, messages other agents", "capabilities": ["env", "proc"], "default": false}

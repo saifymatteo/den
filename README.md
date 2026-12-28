@@ -49,7 +49,7 @@ A new den has only the basics on. These are off until you turn them on:
 - `web`: the `fetch` and `search` tools. For `search`, choose a service in `/settings` and enter its key there.
 - `den-look`: a richer look.
 - `hindsight`: memory over a [Hindsight](https://hindsight.vectorize.io) server, set up in `~/.hindsight/coding-agent.json`.
-- `herdr`: shows den in [herdr](https://herdr.dev), and reopens the session there and in the Herdr GUI.
+- `herdr`: shows den in [herdr](https://herdr.dev), and reopens the session there and in the Herdr GUI. In the Herdr GUI, agents can also message each other.
 
 ⚠ An extension can read and change the whole session. Read its `init.lua` before you install it.
 
