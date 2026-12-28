@@ -8,12 +8,22 @@ typedef PickerItem = ({String id, String label, String? detail});
 /// Up and Down move the mark, Enter calls [onSelect] with the marked id, and
 /// Esc calls [onClose]. It takes the keys while it shows.
 class Picker extends StatefulComponent {
-  const Picker({super.key, required this.title, required this.items, required this.onSelect, required this.onClose});
+  const Picker({
+    super.key,
+    required this.title,
+    required this.items,
+    required this.onSelect,
+    required this.onClose,
+    this.keys = 'enter opens · esc closes',
+  });
 
   final String title;
   final List<PickerItem> items;
   final void Function(String id) onSelect;
   final void Function() onClose;
+
+  /// What Enter and Esc do, for the title line.
+  final String keys;
 
   /// Rows of items that show at once.
   static const rows = 10;
@@ -67,7 +77,7 @@ class _PickerState extends State<Picker> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('${component.title} · type to filter · enter opens · esc closes', style: grey),
+        Text('${component.title} · type to filter · ${component.keys}', style: grey),
         Row(
           children: [
             Text('/ ', style: TextStyle(color: Colors.green)),

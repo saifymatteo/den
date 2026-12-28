@@ -24,7 +24,7 @@ const shortResultLines = 4;
 /// then the draft. A click on a group line or a call line opens or
 /// closes it. A `/` opens a popup of the commands: Up and Down move the mark,
 /// Tab completes, Enter runs, Esc closes. `/resume` opens a [Picker] of the sessions to continue;
-/// `/model` opens one of the models of every provider.
+/// `/model` opens one of the models of every provider, `/extensions` one to turn extensions on or off.
 class DenTui extends StatefulComponent {
   const DenTui({
     super.key,
@@ -168,8 +168,8 @@ class _DenTuiState extends State<DenTui> {
   /// The `/command` text the completion popup matches; null while it is closed.
   String? _query;
 
-  /// The commands of the last `commands` message, and `/model`, which the TUI
-  /// runs itself.
+  /// The commands of the last `commands` message, and `/model` and `/extensions`,
+  /// which the TUI runs itself.
   List<_Command> _commands = const [];
 
   /// The marked row of the popup.
@@ -287,6 +287,38 @@ class _DenTuiState extends State<DenTui> {
     );
   }
 
+  /// Opens the picker of the extensions in an `extensions` message. Enter
+  /// turns the marked one on or off; Esc saves the changes in one reload,
+  /// because each reload ends the background jobs.
+  void _pickExtensions(List<Object?> extensions, [Map<String, bool> changes = const {}]) {
+    final all = extensions.cast<Map>();
+    final byName = {for (final e in all) '${e['name']}': e};
+    bool on(Map e) => changes[e['name']] ?? e['enabled'] == true;
+    String detail(Map e) => [
+      '${e['origin']}',
+      if (e['flag'] != null) 'set by ${e['flag']}',
+      if (on(e) && e['problem'] != null) '${e['problem']}',
+    ].join(' · ');
+    _picker = Picker(
+      title: 'extensions',
+      keys: 'enter turns on or off · esc saves',
+      items: [
+        for (final e in all) (id: '${e['name']}', label: '${on(e) ? '[x]' : '[ ]'} ${e['name']}', detail: detail(e)),
+      ],
+      onSelect: (id) {
+        final extension = byName[id]!;
+        if (extension['flag'] != null) return;
+        final next = {...changes, id: !on(extension)};
+        if (next[id] == extension['enabled']) next.remove(id);
+        setState(() => _pickExtensions(extensions, next));
+      },
+      onClose: () {
+        setState(() => _picker = null);
+        if (changes.isNotEmpty) component.send({'type': 'extensions', 'set': changes});
+      },
+    );
+  }
+
   @override
   void dispose() {
     _sub.cancel();
@@ -304,8 +336,11 @@ class _DenTuiState extends State<DenTui> {
         _pickSession(m['sessions'] as List? ?? const []);
       case 'models':
         _pickModel(m['models'] as List? ?? const []);
+      case 'extensions':
+        _pickExtensions(m['extensions'] as List? ?? const []);
       case 'commands':
         _commands = [
+          (name: 'extensions', description: 'Turn extensions on or off'),
           (name: 'model', description: 'Switch the model'),
           for (final c in (m['commands'] as List? ?? const []).cast<Map>())
             (name: '${c['name']}', description: c['description'] as String?),
@@ -395,6 +430,8 @@ class _DenTuiState extends State<DenTui> {
         component.send({'type': 'sessions'});
       } else if (text == '/model') {
         component.send({'type': 'models'});
+      } else if (text == '/extensions') {
+        component.send({'type': 'extensions'});
       } else if (text.startsWith('/')) {
         final space = text.indexOf(' ');
         final name = space < 0 ? text.substring(1) : text.substring(1, space);

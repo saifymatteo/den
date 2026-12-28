@@ -1,0 +1,108 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:den/den.dart';
+import 'package:nocterm/nocterm_test.dart' hide isEmpty;
+import 'package:test/test.dart';
+
+import 'commands_test.dart' show commands;
+import 'support/harness.dart';
+import 'tui_test.dart' show pumpTui;
+
+/// Turns extensions on or off; returns the text of `command_end` and the errors.
+Future<(Object?, List<Object?>)> set(Core core, Map<String, bool> changes) async {
+  final errors = <Object?>[];
+  final sub = core.messages.where((m) => m['type'] == 'error').listen((m) => errors.add(m['message']));
+  final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+  core.send({'type': 'extensions', 'set': changes});
+  final text = (await done)['text'];
+  await sub.cancel();
+  return (text, errors);
+}
+
+void main() {
+  File file(Harness h) => File('${h.dataDir}/settings.json');
+  List<Object?> disabled(Harness h) => (jsonDecode(file(h).readAsStringSync()) as Map)['disabled'] as List;
+
+  test('an extension that is turned off stays off in the next den, until it is turned on', () async {
+    final h = Harness.create();
+    final core = await h.core();
+    expect((await commands(core)).keys, contains('claude-code-status'));
+
+    final (text, errors) = await set(core, {'claude-code': false});
+    expect(text, startsWith('Reloaded '));
+    expect(errors, isEmpty);
+    expect((await commands(core)).keys, isNot(contains('claude-code-status')));
+
+    final next = await h.core();
+    expect((await commands(next)).keys, isNot(contains('claude-code-status')));
+    await set(next, {'claude-code': true});
+    expect((await commands(next)).keys, contains('claude-code-status'));
+  });
+
+  test('a change that cannot load is not saved', () async {
+    final h = Harness.create();
+    final core = await h.core();
+    final (_, errors) = await set(core, {'echo': false});
+    expect(errors.single, contains('provider "echo" is gone'));
+    expect(disabled(h), isEmpty);
+
+    // The harness starts den with --disable den-look.
+    expect((await set(core, {'den-look': true})).$2.single, contains('--disable decides'));
+    expect((await set(core, {'nope': false})).$2.single, contains('no extension "nope"'));
+  });
+
+  test('a write keeps unknown keys and a linked file', () async {
+    final h = Harness.create();
+    final real = File('${h.root.path}/dotfiles.json')..writeAsStringSync('{"later": 1}');
+    Link(file(h).path).createSync(real.path);
+    await set(await h.core(), {'web': false});
+    expect(FileSystemEntity.isLinkSync(file(h).path), isTrue);
+    expect(jsonDecode(real.readAsStringSync()), {
+      'later': 1,
+      'disabled': ['web'],
+      'extensions': <String, Object?>{},
+    });
+  }, testOn: '!windows'); // Links need a special right there.
+
+  test('a settings file that is not valid stops the start and stays as it is', () async {
+    final h = Harness.create();
+    file(h).writeAsStringSync('{"disabled": "web"}');
+    final (code, _, err) = await h.cli(['--provider', 'echo', '-p', 'hi']);
+    expect(code, 1);
+    expect(err, contains('settings.json is not valid'));
+    expect(file(h).readAsStringSync(), '{"disabled": "web"}');
+  });
+
+  test('/extensions turns several off with enter and saves them in one reload on esc', () async {
+    final h = Harness.create();
+    final core = await h.core();
+    var reloads = 0;
+    core.messages.where((m) => m['type'] == 'command_end').listen((_) => reloads++);
+
+    await testNocterm('extensions', (tester) async {
+      await pumpTui(tester, core);
+      final listed = core.messages.firstWhere((m) => m['type'] == 'extensions');
+      await tester.enterText('/extensions');
+      await tester.sendEnter();
+      await listed;
+      await tester.pump();
+      expect(tester.terminalState, containsText('[x] bash'));
+
+      await tester.sendEnter();
+      expect(tester.terminalState, containsText('› [ ] bash'));
+      await tester.sendArrowDown();
+      await tester.sendEnter();
+      expect(tester.terminalState, containsText('› [ ] claude-code'));
+      expect(file(h).existsSync(), isFalse, reason: 'nothing is saved before esc');
+
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      await tester.sendEscape();
+      await done;
+      await tester.pump();
+      expect(tester.terminalState, containsText('Reloaded '));
+      expect(disabled(h), ['bash', 'claude-code']);
+      expect(reloads, 1);
+    });
+  });
+}

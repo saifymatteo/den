@@ -11,6 +11,7 @@ import 'http.dart';
 import 'images.dart';
 import 'meter.dart';
 import 'proc.dart';
+import 'settings.dart';
 
 const systemPrompt =
     '''You are an agent working in a project directory. Use the tools to inspect and change it. Decide the workflow yourself. Be brief.''';
@@ -48,7 +49,7 @@ class CoreOptions {
   /// Model name for the provider, sent as `model` in each request. Null: the provider's default.
   final String? model;
 
-  /// Names of bundled extensions that do not load, such as `den-look`.
+  /// Names of extensions that do not load in this run, such as `den-look`. The settings can turn off more.
   final Set<String> disabled;
 
   /// True when a person drives the session (the TUI); false for `den -p`. Extensions get it in
@@ -79,7 +80,8 @@ class CoreOptions {
 /// `{type: model, provider, model}` (switches both from the next turn; model null:
 /// the provider's default), `{type: sessions}` (asks for the sessions to resume),
 /// `{type: models}` (asks for the models of every provider), `{type: commands}`
-/// (asks for the command names).
+/// (asks for the command names), `{type: extensions}` (asks for the extensions), `{type: extensions, set: {name: bool}}`
+/// (turns extensions on or off in the settings and reloads; answers with `command_end`).
 /// Core to client: `session` {id, log, provider, model, level, name, cwd, branch,
 /// status, status_positions, status_colors, style, keys, meter, warnings} (model, name and branch can be null;
 /// also after `/new`; after `/resume` with `transcript`, the entries of the old
@@ -102,6 +104,8 @@ class CoreOptions {
 /// `compact` {from, to, summary} after a compaction, `command_end` {name, text, prompted} (prompted: the
 /// command sent a prompt, so a turn follows),
 /// `commands` {commands: [name]} (core and extension commands, sorted, without `/`),
+/// `extensions` {extensions: [{name, origin, enabled, flag, problem}]} (flag: the command-line flag that decides
+/// `enabled`; problem: why an enabled one does not load; both can be null),
 /// `error` {message}.
 class Core {
   final CoreOptions options;
@@ -196,6 +200,7 @@ class Core {
       core = loaded.core = Core._(options, log, loaded, provider);
       core._model = options.model;
       core._restoreModel(last, log.warnings, keepModel: true);
+      log.warnings.addAll(loaded.warnings);
     } catch (_) {
       await loaded.close();
       rethrow;
@@ -288,7 +293,57 @@ class Core {
     _out.add({'type': 'style', 'style': <String, Object?>{}});
     _out.add({'type': 'keys', 'keys': registry.keys.keys.toList()});
     await _fireSessionStart(resumed: true);
-    return 'Reloaded ${next.registry.count} extensions.';
+    return ['Reloaded ${next.registry.count} extensions.', ...next.warnings].join('\n');
+  }
+
+  List<Extension> get _extensions => findExtensions(
+    options.dataDir,
+    Settings.read(options.dataDir),
+    disabled: options.disabled,
+    extraDirs: options.extensionDirs,
+  );
+
+  void _sendExtensions() {
+    try {
+      _out.add({
+        'type': 'extensions',
+        'extensions': [
+          for (final e in _extensions)
+            {'name': e.name, 'origin': e.origin, 'enabled': e.enabled, 'flag': e.flag, 'problem': e.problem},
+        ],
+      });
+    } catch (e) {
+      _error('$e');
+    }
+  }
+
+  /// Saves which extensions are on, then reloads. When the reload fails, the old choice comes back.
+  Future<void> _setExtensions(Map<Object?, Object?> changes) async {
+    String? text;
+    try {
+      final byName = {for (final e in _extensions) e.name: e};
+      for (final name in changes.keys) {
+        final extension = byName[name];
+        if (extension == null) throw StateError('no extension "$name"');
+        if (extension.flag != null) throw StateError('${extension.flag} decides on "$name" in this run');
+      }
+      final settings = Settings.read(options.dataDir);
+      final before = {...settings.disabled};
+      changes.forEach((name, on) => on == true ? settings.disabled.remove(name) : settings.disabled.add('$name'));
+      settings.write();
+      try {
+        text = await _reload();
+      } catch (_) {
+        settings.disabled
+          ..clear()
+          ..addAll(before);
+        settings.write();
+        rethrow;
+      }
+    } catch (e) {
+      _error('/extensions: $e');
+    }
+    _out.add({'type': 'command_end', 'name': 'extensions', 'text': text});
   }
 
   /// `/new`: closes the current log and starts a new session in the same
@@ -349,6 +404,9 @@ class Core {
         _out.add({'type': 'sessions', 'sessions': sessions});
       case 'models':
         _sendModels();
+      case 'extensions':
+        final changes = message['set'];
+        changes is Map ? _enqueue(() => _setExtensions(changes)) : _sendExtensions();
       case 'commands':
         final names = [...coreCommands.keys, ...registry.commands.keys]..sort();
         _out.add({
@@ -911,33 +969,46 @@ class _Loaded {
   final HttpStreams http;
   final Processes procs;
 
+  /// The enabled extensions that did not load, and why.
+  final warnings = <String>[];
+
   /// The core the extensions talk to. Null while they load.
   Core? core;
 
   _Loaded._(this.procs, this.images) : http = HttpStreams(images);
 
-  /// Loads the bundled extensions, then those of [CoreOptions.extensionDirs].
-  /// An extra extension replaces a bundled one of the same name.
+  /// Loads the extensions of [findExtensions] that are on.
   static Future<_Loaded> load(CoreOptions options) async {
     final dotenv = readDotEnv(options.dataDir, options.env);
     final loaded = _Loaded._(Processes(dotenv), ImageStore(options.dataDir));
-    final bundled = ExtensionSource.bundled();
-    final unknown = options.disabled.difference({for (final src in bundled) src.manifest.name});
-    if (unknown.isNotEmpty) throw StateError('cannot disable "${unknown.join('", "')}": no such bundled extension');
-    final extra = options.extensionDirs.map(ExtensionSource.fromDir).toList();
-    final skipped = {...options.disabled, for (final src in extra) src.manifest.name};
-    final sources = [
-      for (final src in bundled)
-        if (!skipped.contains(src.manifest.name)) src,
-      ...extra,
-    ];
+    final settings = Settings.read(options.dataDir);
+    final known = {for (final src in ExtensionSource.bundled()) src.manifest.name, ...settings.installed.keys};
+    final unknown = options.disabled.difference(known);
+    if (unknown.isNotEmpty) throw StateError('cannot disable "${unknown.join('", "')}": no such extension');
+    final extensions = findExtensions(
+      options.dataDir,
+      settings,
+      disabled: options.disabled,
+      extraDirs: options.extensionDirs,
+    );
     try {
-      for (final src in sources) {
-        final ext = await LuaExtension.load(src.manifest.name, src.source, (e, op, args) {
-          if (op == 'register') return Future.sync(() => loaded.registry.register(e, args));
-          if (!_granted(src.manifest, op)) return _denied(e, op);
-          return loaded._serve(options, dotenv, e, op, _confined(src.manifest, op, args, options.cwd));
-        });
+      for (final extension in extensions) {
+        if (extension.enabled && extension.problem != null) {
+          loaded.warnings.add('extension "${extension.name}" is not loaded: ${extension.problem}');
+        }
+        if (!extension.loads) continue;
+        final src = extension.source!;
+        final LuaExtension ext;
+        try {
+          ext = await LuaExtension.load(src.manifest.name, src.source, (e, op, args) {
+            if (op == 'register') return Future.sync(() => loaded.registry.register(e, args));
+            if (!_granted(src.manifest, op)) return _denied(e, op);
+            return loaded._serve(options, dotenv, e, op, _confined(src.manifest, op, args, options.cwd));
+          });
+        } catch (e) {
+          if (!settings.installed.containsKey(extension.name)) rethrow;
+          throw StateError('$e; to start without it, use --disable ${extension.name}');
+        }
         loaded.registry.track(ext);
       }
     } catch (_) {
