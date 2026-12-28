@@ -1495,7 +1495,7 @@ void main() {
       expect(await command(g, 'claude-code-status'), contains('not installed'));
     });
 
-    test('the provider lists the models of the initialize response, with their windows', () async {
+    test('the provider lists the models of the initialize response by full id, without default', () async {
       final h = Harness.create();
       _fakeClaude(
         h,
@@ -1507,6 +1507,13 @@ void main() {
               'resolvedModel': 'claude-opus-5-6',
               'displayName': 'Default (recommended)',
               'description': 'Opus 5.6',
+            },
+            {'value': 'opus', 'resolvedModel': 'claude-opus-5-6', 'displayName': 'Opus 5.6', 'description': ''},
+            {
+              'value': 'claude-opus-5-6',
+              'resolvedModel': 'claude-opus-5-6',
+              'displayName': 'Opus 5.6 again',
+              'description': '',
             },
             {
               'value': 'claude-haiku-4-5-20251001',
@@ -1525,7 +1532,7 @@ void main() {
       core.send({'type': 'models'});
       final models = (await reply)['models'] as List;
       expect(models.where((m) => (m as Map)['provider'] == 'claude-code'), [
-        {'provider': 'claude-code', 'model': 'default', 'name': 'Default (recommended)', 'context_window': 1000000},
+        {'provider': 'claude-code', 'model': 'claude-opus-5-6', 'name': 'Opus 5.6', 'context_window': 1000000},
         {
           'provider': 'claude-code',
           'model': 'claude-haiku-4-5-20251001',
@@ -1555,6 +1562,7 @@ void main() {
       await reply;
       final probe = jsonDecode(File('${calls.path.replaceFirst('.calls.jsonl', '')}.probe').readAsStringSync()) as Map;
       expect(probe['env'], '${h.root.path}/cfg');
+      expect(probe['quiet'], isEmpty, reason: 'with these flags Claude Code lists fewer models, without numbers');
     });
   });
 }

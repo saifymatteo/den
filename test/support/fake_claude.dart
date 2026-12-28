@@ -43,7 +43,14 @@ Future<void> main(List<String> args) async {
     exit((config['authExit'] as int?) ?? 0);
   }
   if (!args.contains('--system-prompt-file')) {
-    File('$exe.probe').writeAsStringSync(jsonEncode({'args': args, 'env': Platform.environment['CLAUDE_CONFIG_DIR']}));
+    const quiet = ['DISABLE_TELEMETRY', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'];
+    File('$exe.probe').writeAsStringSync(
+      jsonEncode({
+        'args': args,
+        'env': Platform.environment['CLAUDE_CONFIG_DIR'],
+        'quiet': quiet.where(Platform.environment.containsKey).toList(),
+      }),
+    );
     await for (final raw in stdin.transform(utf8.decoder).transform(const LineSplitter())) {
       final line = jsonDecode(raw) as Map;
       if (line['type'] == 'control_request') {

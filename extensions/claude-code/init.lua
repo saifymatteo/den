@@ -1104,6 +1104,8 @@ end, { description = "Show if Claude Code is installed and logged in" })
 
 -- Asks Claude Code for the selectable models: a control `initialize` on a probe process (claude-cli.ts:317-413).
 local function discover_models(path, env)
+  -- With these flags Claude Code lists fewer models, and names them without the version.
+  env.DISABLE_TELEMETRY, env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = nil, nil
   local args = { "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model",
     "default", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
     "--permission-mode", "dontAsk", "--permission-prompts", "none", "--no-session-persistence",
@@ -1162,13 +1164,18 @@ local function model_window(m)
   return model_windows[m.resolvedModel or m.value] or 200000
 end
 
--- The model list of the provider (`/model`): the selectable models of Claude Code.
+-- The model list of the provider (`/model`): the selectable models of Claude Code, by the full id that
+-- an alias such as `opus` stands for. `default` is left out: it is one of the others.
 local function list_models()
   local path = claude_path()
   if not path then error(INSTALL_HINT, 0) end
-  local list = {}
+  local list, seen = {}, {}
   for _, m in ipairs(discover_models(path, child_environment())) do
-    list[#list + 1] = { id = m.value, name = m.displayName, context_window = model_window(m) }
+    local id = m.resolvedModel or m.value
+    if m.value ~= "default" and not seen[id] then
+      seen[id] = true
+      list[#list + 1] = { id = id, name = m.displayName, context_window = model_window(m) }
+    end
   end
   return list
 end
