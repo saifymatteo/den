@@ -378,6 +378,9 @@ function den.proc.which(cmd) return host("proc.which", { cmd = cmd }) end
 --- The operating system: "linux", "macos", "windows", ...
 function den.platform() return host("platform") end
 
+--- The path of the running den binary, to start another den.
+function den.executable() return host("executable") end
+
 --- The absolute working directory of the session.
 function den.cwd() return host("cwd") end
 

@@ -153,6 +153,7 @@ void main() {
       await tester.pump();
       expect(tester.terminalState, matchesDescription('bash', 'Tool: runs shell commands'));
 
+      await tester.sendArrowDown(); // past agents
       await tester.sendEnter();
       expect(tester.terminalState, containsText('› [ ] bash'));
       await tester.sendArrowDown();

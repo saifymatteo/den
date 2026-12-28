@@ -31,6 +31,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
    skills       before_turn: the list of Agent Skills; a /skill:<name> command for each
    web          tools: fetch and search, through Exa or a server of the user
    clipboard    Alt+V: puts the image on the clipboard into the prompt
+   agents       tool: delegate, which runs a subagent as a den of its own
    echo         provider: plays a scripted reply list (tests, smoke runs)
    claude-code  provider: `claude -p` through a loopback relay
    http-providers  providers: the endpoints of ~/.den/providers.json
@@ -147,12 +148,13 @@ Each extension declares capabilities in `extension.json`. The gate in [core.dart
 | `http` | `den.http`, `den.http.open` and its response methods |
 | `http.serve` | `den.http.serve` and its request methods |
 | `prompt` | `den.prompt` |
-| none | `den.tool`, `den.remove_tool`, `den.cancelled`, `den.provider`, `den.on`, `den.command`, `den.key`, `den.ui.status`, `den.ui.style`, `den.ui.insert`, `den.setting`, `den.platform`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, `den.task`, tool output, provider `emit` |
+| none | `den.tool`, `den.remove_tool`, `den.cancelled`, `den.provider`, `den.on`, `den.command`, `den.key`, `den.ui.status`, `den.ui.style`, `den.ui.insert`, `den.setting`, `den.platform`, `den.executable`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, `den.task`, tool output, provider `emit` |
 
-Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, fs; `skills` env, fs, prompt; `web` env, http; `clipboard` env, fs, proc; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` and `mcp` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env; `herdr` env, proc; `den-look` none.
+Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, fs; `skills` env, fs, prompt; `web` env, http; `clipboard` env, fs, proc; `agents` env, fs, proc, prompt; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` and `mcp` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env; `herdr` env, proc; `den-look` none.
 
 ## Event log and sessions
 
+- `--session-dir` (`CoreOptions.sessionDir`) replaces the data dir for the event logs only, so the sessions of subagents stay out of `--continue`, `/resume` and the last model.
 - One session is one file: `<data-dir>/sessions/<UTC start time>-<random id>.jsonl`. The default data dir is `~/.den`.
 - Each line is one entry: `{id, parent, type, ts, data}`. `ts` is UTC ISO 8601.
 - Entry types: `session_start`, `user`, `assistant`, `tool_call`, `tool_result`, `compact`, `error`, `name`, `model`.
@@ -231,6 +233,7 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 - **skills** ([extensions/skills/init.lua](extensions/skills/init.lua)): reads each `<place>/<name>/SKILL.md` once per load. Places in order, the first skill of a name wins: `.agents/skills` from the working directory up to the repository root, `~/.den/skills`, `skills` in pi's agent directory, `~/.agents/skills`. A `-<path>` entry in `skills` of pi's `settings.json` turns off the global skill at that path, never one of the project. `/skill:<name>` inside a prompt adds the instructions after the text (a `prompt` handler).
 - **web** ([extensions/web/init.lua](extensions/web/init.lua)): the option `service` is `off` (`fetch` reads pages directly, no `search`), `exa`, or `custom` with the option `url`. The key is `$WEB_API_KEY`. It reads nothing of pi or 9router. A status item says what is missing. When the service fails, `fetch` reads the page directly.
 - **mcp** ([extensions/mcp/init.lua](extensions/mcp/init.lua), [ADR 0009](docs/adr/0009-mcp-servers.md)): connects in tasks from `session_start`; `before_turn` waits up to 10 s for servers that still start. A stdio server is a `background` process, so a cancel stops the call and not the server. One that stopped starts again at the next call; den never repeats a call that was running. `shutdown` closes the input of each server and waits 500 ms.
+- **agents** ([extensions/agents/init.lua](extensions/agents/init.lua), [ADR 0011](docs/adr/0011-subagents.md)): `delegate` starts `den -p` with `--tools`, `--level`, `--session-dir <data dir>/agents` and `--disable agents`. In the TUI a `den.task` waits for the end and sends the report as a prompt; a headless run waits in the call. Agent files: `~/.den/agents`, then `agents` in pi's agent directory. The status item `agents` shows what runs; `/agents` lists the runs and `/agents stop <number>` ends one. After `/new`, a report is dropped.
 - **clipboard** ([extensions/clipboard/init.lua](extensions/clipboard/init.lua)): on Alt+V a clipboard program writes a PNG to `<data-dir>/clipboard/`, and `[Image #<n>] ` goes into the input. A `prompt` handler adds the path of each image the prompt still names, and the model uses `read`. The numbers live until `/reload` or the exit.
 
 ## The herdr extension

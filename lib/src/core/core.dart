@@ -58,6 +58,15 @@ class CoreOptions {
   /// `session_start`, so one that claims the terminal (herdr) can stay quiet in a headless run.
   final bool interactive;
 
+  /// The thinking level to start on. Null: the one of the session or of `/settings`.
+  final String? level;
+
+  /// The only tools the model gets. Null: all.
+  final Set<String>? tools;
+
+  /// Holds `sessions/`, the event logs. Default: [dataDir].
+  final String sessionDir;
+
   CoreOptions({
     required this.dataDir,
     required this.cwd,
@@ -67,8 +76,12 @@ class CoreOptions {
     this.extensionDirs = const [],
     this.disabled = const {},
     this.interactive = false,
+    this.level,
+    this.tools,
+    String? sessionDir,
     Map<String, String>? env,
-  }) : env = env ?? Platform.environment;
+  }) : sessionDir = sessionDir ?? dataDir,
+       env = env ?? Platform.environment;
 }
 
 /// The core: runs the agent loop and talks to clients through the client
@@ -189,8 +202,8 @@ class Core {
       final resume = options.resume;
       // Without --provider, a session continues on its own last model, and a
       // new session on the last model of the newest session (as pi does).
-      final previous = resume == null && options.provider == null ? EventLog.lastModel(options.dataDir) : null;
-      final log = resume == null ? EventLog.create(options.dataDir) : EventLog.open(options.dataDir, resume);
+      final previous = resume == null && options.provider == null ? EventLog.lastModel(options.sessionDir) : null;
+      final log = resume == null ? EventLog.create(options.sessionDir) : EventLog.open(options.sessionDir, resume);
       final fixed = previous == null && (resume != null || options.provider != null)
           ? null
           : _modelNamed(loaded.option('model') as String, previous);
@@ -217,6 +230,7 @@ class Core {
       core._restoreModel(last, log.warnings, keepModel: true);
       final level = loaded.option('level') as String;
       if (resume == null && level != lastUsed) core._level = level;
+      core._level = options.level ?? core._level;
       if (provider == null) log.warnings.add(_noProvider);
       log.warnings.addAll(loaded.warnings);
     } catch (_) {
@@ -457,7 +471,7 @@ class Core {
     // `stop` work of the old session finishes first, so it cannot reach the new log.
     await Future.wait(List.of(_stops));
     _log.close();
-    _log = EventLog.create(options.dataDir);
+    _log = EventLog.create(options.sessionDir);
     await _startSession(resumed: false);
     _out.add(info);
   }
@@ -466,7 +480,7 @@ class Core {
   /// Sends a `session` message with the `transcript` of the old session.
   Future<void> _resume(String id) async {
     if (id.isEmpty) return _error('/resume: give a session id');
-    final next = EventLog.open(options.dataDir, id);
+    final next = EventLog.open(options.sessionDir, id);
     await Future.wait(List.of(_stops));
     _log.close();
     _log = next;
@@ -479,7 +493,7 @@ class Core {
   /// current one: `{id, label, ts}`. The label is the session name, or the
   /// first prompt. A session with neither is left out.
   List<Map<String, Object?>> get sessions => [
-    for (final (:id, :cwd, :label, :ts) in EventLog.summaries(options.dataDir))
+    for (final (:id, :cwd, :label, :ts) in EventLog.summaries(options.sessionDir))
       if (cwd == options.cwd && label != null && id != log.sessionId) {'id': id, 'label': label, 'ts': ts},
   ];
 
@@ -920,7 +934,9 @@ class Core {
         {
           'system': system,
           'messages': messages,
-          'tools': stream ? [for (final t in registry.tools.values) t.schema] : const <Object?>[],
+          'tools': stream
+              ? [for (final t in registry.tools.values.where((t) => _offers(t.name))) t.schema]
+              : const <Object?>[],
           'purpose': purpose,
           'model': ?_model,
           'level': _level,
@@ -934,6 +950,8 @@ class Core {
     return reply;
   }
 
+  bool _offers(Object? tool) => options.tools?.contains(tool) ?? true;
+
   Future<void> _runTool(Map<String, Object?> call) async {
     log.append(EntryType.toolCall, call);
     _out.add({'type': 'tool_call', ...call});
@@ -944,7 +962,7 @@ class Core {
         blocked = '${answer['block']}';
       }
     }
-    final tool = registry.tools[call['name']];
+    final tool = _offers(call['name']) ? registry.tools[call['name']] : null;
     Map<String, Object?> result;
     if (blocked != null) {
       result = {'content': 'blocked: $blocked', 'is_error': true};
@@ -1178,6 +1196,7 @@ class _Loaded {
     Map<String, Object?> args,
   ) async => switch (op) {
     'platform' => Platform.operatingSystem,
+    'executable' => Platform.resolvedExecutable,
     'cwd' => _absolute(options.cwd),
     'now' => DateTime.now().millisecondsSinceEpoch,
     'date' => DateTime.now().toIso8601String().substring(0, 10),

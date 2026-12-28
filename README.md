@@ -45,6 +45,7 @@ Type `/extensions` in den to turn extensions on or off. Enter changes one, Esc s
 
 A new den has only the basics on. These are off until you turn them on:
 
+- `agents`: the model can delegate a task to a subagent with its own context. Agents are markdown files in `~/.den/agents` or `~/.pi/agent/agents`.
 - `web`: the `fetch` and `search` tools. For `search`, choose a service in `/settings` and put its key into `~/.den/.env` as `WEB_API_KEY=...`.
 - `den-look`: a richer look.
 - `hindsight`: memory over a [Hindsight](https://hindsight.vectorize.io) server, set up in `~/.hindsight/coding-agent.json`.
