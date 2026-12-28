@@ -1,1 +1,1 @@
-{"name": "write", "capabilities": ["fs"]}
+{"name": "write", "description": "Tool: creates or replaces a file", "capabilities": ["fs"]}

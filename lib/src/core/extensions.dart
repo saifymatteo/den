@@ -9,6 +9,9 @@ import 'settings.dart';
 class Manifest {
   final String name;
 
+  /// What it does, in one line, for `/extensions`.
+  final String? description;
+
   /// Host function groups the extension may use: `fs`, `fs:cwd` (fs limited
   /// to the working directory), `env`, `proc`, `http` (`den.http`,
   /// `den.http.open`), `http.serve` (`den.http.serve`) and `prompt` (`den.prompt`).
@@ -17,11 +20,14 @@ class Manifest {
   /// Whether a bundled extension is on until the user chooses.
   final bool onByDefault;
 
-  Manifest(this.name, this.capabilities, {this.onByDefault = true});
+  Manifest(this.name, this.capabilities, {this.description, this.onByDefault = true});
 
-  factory Manifest.fromJson(Map<String, Object?> json) => Manifest(json['name'] as String, {
-    ...(json['capabilities'] as List? ?? []).cast<String>(),
-  }, onByDefault: json['default'] != false);
+  factory Manifest.fromJson(Map<String, Object?> json) => Manifest(
+    json['name'] as String,
+    {...(json['capabilities'] as List? ?? []).cast<String>()},
+    description: json['description'] as String?,
+    onByDefault: json['default'] != false,
+  );
 }
 
 /// The source of one extension: manifest plus `init.lua`.

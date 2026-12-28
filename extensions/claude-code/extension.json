@@ -1,1 +1,1 @@
-{"name": "claude-code", "capabilities": ["env", "fs", "proc", "http", "http.serve"]}
+{"name": "claude-code", "description": "Provider: your Claude subscription, through the claude CLI", "capabilities": ["env", "fs", "proc", "http", "http.serve"]}

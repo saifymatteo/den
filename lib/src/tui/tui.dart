@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show max;
 
 import 'package:nocterm/nocterm.dart';
 
@@ -306,14 +307,18 @@ class _DenTuiState extends State<DenTui> {
     final all = extensions.cast<Map>();
     final byName = {for (final e in all) '${e['name']}': e};
     bool on(Map e) => changes[e['name']] ?? e['enabled'] == true;
+    // The description comes last: a narrow screen cuts the end.
     String detail(Map e) => [
-      '${e['origin']}',
-      if (e['flag'] != null) 'set by ${e['flag']}',
       if (on(e) && e['problem'] != null) '${e['problem']}',
+      if (e['flag'] != null) 'set by ${e['flag']}',
+      ?e['description'],
+      if (e['origin'] != 'bundled') '${e['origin']}',
     ].join(' · ');
+    final longestName = byName.keys.fold(0, (longest, name) => max(longest, name.length));
     _picker = Picker(
       title: 'extensions',
       keys: 'enter turns on or off · esc saves',
+      labelWidth: '[x] '.length + longestName,
       items: [
         for (final e in all) (id: '${e['name']}', label: '${on(e) ? '[x]' : '[ ]'} ${e['name']}', detail: detail(e)),
       ],

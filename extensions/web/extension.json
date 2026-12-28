@@ -1,1 +1,1 @@
-{"name": "web", "capabilities": ["env", "fs", "http"], "default": false}
+{"name": "web", "description": "Tools: read web pages and search the web, through 9router", "capabilities": ["env", "fs", "http"], "default": false}
