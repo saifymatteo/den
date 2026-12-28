@@ -27,7 +27,7 @@ const shortResultLines = 4;
 /// PageUp/PageDown scroll, Ctrl+End jumps to the newest text, Up on the top line of the input shows the
 /// previous prompt of [history] and Down on the bottom line the next one,
 /// then the draft. A click on a group line or a call line opens or
-/// closes it; a drag or a double click in the transcript copies the text ([CopyArea]).
+/// closes it; a drag or a double click on any text copies it ([CopyArea]).
 /// A `/` opens a popup of the commands, inside a text one of the skills: Up and Down move the mark,
 /// Tab completes, Enter runs, Esc closes. `/resume` opens a [Picker] of the sessions to continue;
 /// `/model` opens one of the models of every provider, `/extensions` one to turn extensions on or off.
@@ -777,7 +777,7 @@ class _DenTuiState extends State<DenTui> {
   Component build(BuildContext context) {
     return Column(
       children: [
-        _header(),
+        _copyable(_header()),
         Expanded(
           child: Stack(
             fit: StackFit.expand,
@@ -802,13 +802,15 @@ class _DenTuiState extends State<DenTui> {
         // While a turn runs, as pi: the state shows here, not in the input (#23).
         // Left-aligned: the outer column centres a line narrower than the screen.
         if (_busy)
-          const Align(alignment: Alignment.centerLeft, child: Spinner())
+          _copyable(const Align(alignment: Alignment.centerLeft, child: Spinner()))
         else if (_progress case final label?)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Spinner(label: label),
+          _copyable(
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Spinner(label: label),
+            ),
           ),
-        _rule(),
+        _copyable(_rule()),
         ?_picker,
         if (_picker == null)
           TextField(
@@ -821,11 +823,16 @@ class _DenTuiState extends State<DenTui> {
             onKeyEvent: _onKey,
           ),
         const Divider(),
-        if (_picker == null) ..._popup(),
-        _footer(),
+        if (_picker == null)
+          if (_popup() case final rows when rows.isNotEmpty) _copyable(Column(children: rows)),
+        _copyable(_footer()),
       ],
     );
   }
+
+  /// Makes the text of a part outside the transcript selectable. Each part has
+  /// its own area: in one with the transcript, a drag over the footer would scroll it.
+  Component _copyable(Component part) => CopyArea(onCopy: _copy, child: part);
 
   /// The completion popup under the input, as in pi: at most [Picker.rows]
   /// commands around the marked one, then `(marked/all)` when more match.
@@ -981,6 +988,8 @@ class _DenTuiState extends State<DenTui> {
               children: [
                 const TextSpan(text: ' '),
                 ...join(right),
+                // A drag cannot select the last column of the screen.
+                const TextSpan(text: ' '),
               ],
             ),
           ),

@@ -162,8 +162,8 @@ The keys follow pi's keymap.
 | Up, Down | Earlier and later prompts, at the top and bottom line of the input |
 | `/` | Open a popup of the commands under the input: Up and Down move, Tab completes, Enter runs, Esc closes. Inside a text it offers the skills; Enter completes there |
 | Esc | Cancel the running turn |
-| Mouse drag | Select text of the transcript; it is copied when the button is released, and `Copied` shows for 2 seconds |
-| Double click | Select and copy a word of the transcript; a drag from the second press selects by word |
+| Mouse drag | Select text of the transcript, the header, a status item or the footer; it is copied when the button is released, and `Copied` shows for 2 seconds |
+| Double click | Select and copy a word; a drag from the second press selects by word |
 | Ctrl+C | Copy the selected input text; with no selection, clear the input; a second Ctrl+C exits |
 | Ctrl+D | Exit, when the input is empty |
 | Ctrl+Left/Right, Alt+Left/Right, Alt+B/F | Move by word |

@@ -982,6 +982,33 @@ void main() {
         expect(tester.terminalState, isNot(containsText('Copied')));
       });
     });
+    test('the header, the rule and the footer copy too; a new selection clears the old one', () async {
+      final h = Harness.create();
+      final ext = h.extension('items', '''
+        den.on("session_start", function()
+          den.ui.status("memory", "Memory ready")
+          den.ui.status("state", "Bar item", { position = "bar" })
+        end)
+      ''');
+      final core = await h.core(extensions: [ext]);
+      await testNocterm('status', (tester) async {
+        await pumpTui(tester, core);
+        Color? background(String text) {
+          final at = tester.terminalState.findText(text).first;
+          return tester.terminalState.getCellAt(at.x, at.y)!.style.backgroundColor;
+        }
+
+        final plain = background('Memory');
+        for (final text in ['Memory ready', 'Bar item', 'medium', 'den ']) {
+          final at = tester.terminalState.findText(text).first;
+          await tester.mouseMove(at.x, at.y, at.x + text.length, at.y);
+          await tester.pump();
+          expect(ClipboardManager.paste(), text);
+          if (text == 'Memory ready') expect(background('Memory'), isNot(plain));
+        }
+        expect(background('Memory'), plain);
+      });
+    });
     test('a click copies nothing', () async {
       await testNocterm('click', (tester) async {
         await drag(tester, 'Some text.', 'Some', 'Some');
