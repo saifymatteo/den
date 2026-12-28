@@ -666,6 +666,44 @@ void main() {
       expect(tester.terminalState, isNot(containsText('✓ read')));
     });
   });
+  for (final framed in [false, true]) {
+    test('a click right of the text or on the output counts too${framed ? ', in a frame' : ''}', () async {
+      final h = Harness.create()
+        ..file('a.txt', 'alpha\nbeta')
+        ..script([
+          {
+            'tool_calls': [readCall('c1', 'a.txt'), readCall('c2', 'a.txt')],
+          },
+          {'text': 'Done.'},
+        ]);
+      final frame = h.extension('frame', '''
+        den.on("session_start", function() den.ui.style({ tool = { border = "rounded" } }) end)
+      ''');
+      final core = await h.core(extensions: [if (framed) frame]);
+
+      await testNocterm('click area', (tester) async {
+        await pumpTui(tester, core);
+        await submit(tester, core, 'read them');
+        const right = 70;
+
+        final group = tester.terminalState.findText('Read 2 files').single;
+        await tester.tap(right, group.y);
+        expect(tester.terminalState.findText('read a.txt'), hasLength(2));
+
+        await tester.tap(right, tester.terminalState.findText('read a.txt').first.y);
+        expect(tester.terminalState.findText('beta'), hasLength(1));
+        expect(tester.terminalState.findText('read a.txt'), hasLength(2), reason: 'the group stays open');
+
+        final output = tester.terminalState.findText('beta').single;
+        await tester.tap(output.x, output.y);
+        expect(tester.terminalState, isNot(containsText('beta')));
+        expect(tester.terminalState.findText('read a.txt'), hasLength(2));
+
+        await tester.tap(right, group.y);
+        expect(tester.terminalState, isNot(containsText('read a.txt')));
+      });
+    });
+  }
   test('text between tool calls starts a new group', () async {
     final h = Harness.create()
       ..file('a.txt', 'alpha')

@@ -1062,12 +1062,14 @@ class _DenTuiState extends State<DenTui> {
 
   /// A group: its summary line, then the call lines that show. With a `tool`
   /// style the group sits in a frame with the border and color of the style.
+  /// A click anywhere on a row counts, also right of its text. The click areas
+  /// lie side by side: of two nested ones, Nocterm would run both.
   Component _renderGroup(_ToolGroup group) {
     final accent = _color('tool', 'color') ?? Colors.magenta;
     // A closed group still shows the calls that run or failed.
     final shown = group.open ? group.tools : group.tools.where((t) => t.result == null || t.isError);
     final column = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         GestureDetector(
           onTap: () => setState(() => group.open = !group.open),
@@ -1102,7 +1104,7 @@ class _DenTuiState extends State<DenTui> {
 
   /// A call line, `▸ ✓ read a.txt`; under it the output: all of it when the
   /// call is open, the first lines while it runs, the first error line when
-  /// it failed.
+  /// it failed. A click on any of it opens or closes the call.
   Component _renderTool(_Tool tool) {
     final result = tool.result;
     final body = result ?? '${tool.output}'.trimRight();
@@ -1116,12 +1118,12 @@ class _DenTuiState extends State<DenTui> {
       _ => ('✓', Colors.green),
     };
     final output = tool.isError ? Colors.red : Colors.grey;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        GestureDetector(
-          onTap: () => setState(() => tool.open = !tool.open),
-          child: RichText(
+    return GestureDetector(
+      onTap: () => setState(() => tool.open = !tool.open),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          RichText(
             text: TextSpan(
               children: [
                 TextSpan(text: '  ${tool.open ? '▾' : '▸'} '),
@@ -1141,12 +1143,12 @@ class _DenTuiState extends State<DenTui> {
             ),
             maxLines: tool.open ? null : 1,
           ),
-        ),
-        if (result == null) Text('    running…', style: TextStyle(color: Colors.grey)),
-        for (final line in shown) Text('    $line', style: TextStyle(color: output)),
-        if (cut && limit > 0)
-          Text('    … ${lines.length - limit} more lines (click to open)', style: TextStyle(color: Colors.grey)),
-      ],
+          if (result == null) Text('    running…', style: TextStyle(color: Colors.grey)),
+          for (final line in shown) Text('    $line', style: TextStyle(color: output)),
+          if (cut && limit > 0)
+            Text('    … ${lines.length - limit} more lines (click to open)', style: TextStyle(color: Colors.grey)),
+        ],
+      ),
     );
   }
 }
