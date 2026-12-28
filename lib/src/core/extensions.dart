@@ -278,6 +278,11 @@ class Registry {
     }
   }
 
+  /// Removes the tool `args.name` when [ext] registered it.
+  void unregister(LuaExtension ext, Map<String, Object?> args) {
+    if (tools[args['name']]?.run.extension == ext) tools.remove(args['name']);
+  }
+
   /// How many extensions are loaded.
   int get count => _loaded.length;
 
