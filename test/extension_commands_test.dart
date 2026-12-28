@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:den/den.dart' show runCli;
 import 'package:den/src/extension_commands.dart' show parseGitSource;
 import 'package:test/test.dart';
 
@@ -101,6 +102,39 @@ void main() {
     expect(await loadedCommands(h), contains('one'));
   });
 
+  test('update repairs damaged files, and keeps the old ones when it cannot save the settings', () async {
+    final h = Harness.create();
+    await h.cli(['install', commit(h, 'one'), '--yes']);
+    File('${h.dataDir}/extensions/mine/init.lua').deleteSync();
+    await h.cli(['update', 'mine']);
+    expect(await loadedCommands(h), contains('one'));
+
+    commit(h, 'two');
+    // A directory in the place of the temporary file makes the write fail, for root too.
+    final block = Directory('${h.dataDir}/settings.json.new-$pid')..createSync();
+    expect((await h.cli(['update', 'mine'])).$1, 1);
+    block.deleteSync();
+    expect(await loadedCommands(h), contains('one'));
+  });
+
+  test('a change of the settings during the question of install is kept', () async {
+    final h = Harness.create();
+    final dir = h.extension('local', '');
+    final code = await runCli(
+      ['--data-dir', h.dataDir, 'install', dir],
+      env: h.env,
+      out: StringBuffer(),
+      err: StringBuffer(),
+      confirm: (_) {
+        File('${h.dataDir}/settings.json').writeAsStringSync('{"disabled": ["web"]}');
+        return true;
+      },
+    );
+    expect(code, 0);
+    expect(settings(h)['disabled'], ['web']);
+    expect(settings(h)['extensions'], contains('local'));
+  });
+
   test('one extension that fails does not stop the others', () async {
     final h = Harness.create();
     final local = h.extension('local', '');
@@ -157,6 +191,10 @@ void main() {
 
     await h.cli(['install', commit(h, 'one'), '--yes']);
     expect(await refused('${h.dataDir}/extensions/mine'), contains('belongs to den'));
+    final sibling = Directory('${h.dataDir}/extensions-src')..createSync();
+    File('$bad/init.lua').copySync('${sibling.path}/init.lua');
+    File('${sibling.path}/extension.json').writeAsStringSync('{"name": "sibling"}');
+    expect((await h.cli(['install', sibling.path, '--yes'])).$1, 0);
     expect(await loadedCommands(h), contains('one'));
   });
 

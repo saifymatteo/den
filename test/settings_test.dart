@@ -53,6 +53,20 @@ void main() {
     expect((await set(core, {'nope': false})).$2.single, contains('no extension "nope"'));
   });
 
+  test('a link to a file that does not exist yet stays a link', () async {
+    final h = Harness.create();
+    Link(file(h).path).createSync('../dotfiles.json');
+    await set(await h.core(), {'web': false});
+    expect(FileSystemEntity.isLinkSync(file(h).path), isTrue);
+    expect(File('${h.root.path}/dotfiles.json').existsSync(), isTrue);
+  }, testOn: '!windows');
+
+  test('an extension cannot take the name of a command of the TUI', () async {
+    final h = Harness.create();
+    final ext = h.extension('mine', 'den.command("extensions", function() end)');
+    await expectLater(h.core(extensions: [ext]), throwsA(anything));
+  });
+
   test('a write keeps unknown keys and a linked file', () async {
     final h = Harness.create();
     final real = File('${h.root.path}/dotfiles.json')..writeAsStringSync('{"later": 1}');

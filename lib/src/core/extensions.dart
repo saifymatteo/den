@@ -195,6 +195,9 @@ const coreCommands = {
   'resume': 'Continue another session of this directory',
 };
 
+/// Commands the TUI runs itself. Extensions cannot register these names either.
+const clientCommands = {'extensions': 'Turn extensions on or off', 'model': 'Switch the model'};
+
 /// Everything the loaded extensions registered.
 class Registry {
   final tools = <String, Tool>{};
@@ -230,7 +233,7 @@ class Registry {
         );
       case 'command':
         if (name == null || name.isEmpty) throw HostError('den.command: name is required');
-        if (commands.containsKey(name) || coreCommands.containsKey(name)) {
+        if ([commands, coreCommands, clientCommands].any((taken) => taken.containsKey(name))) {
           throw HostError('den.command: command "$name" already exists');
         }
         final description = args['description'];

@@ -327,17 +327,16 @@ class Core {
         if (extension == null) throw StateError('no extension "$name"');
         if (extension.flag != null) throw StateError('${extension.flag} decides on "$name" in this run');
       }
-      final settings = Settings.read(options.dataDir);
-      final before = {...settings.disabled};
-      changes.forEach((name, on) => on == true ? settings.disabled.remove(name) : settings.disabled.add('$name'));
-      settings.write();
+      void save(bool Function(String name) on) => Settings.change(options.dataDir, (settings) {
+        for (final name in changes.keys.cast<String>()) {
+          on(name) ? settings.disabled.remove(name) : settings.disabled.add(name);
+        }
+      });
+      save((name) => changes[name] == true);
       try {
         text = await _reload();
       } catch (_) {
-        settings.disabled
-          ..clear()
-          ..addAll(before);
-        settings.write();
+        save((name) => byName[name]!.enabled);
         rethrow;
       }
     } catch (e) {

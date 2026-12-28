@@ -5,6 +5,7 @@ import 'package:nocterm/nocterm.dart';
 
 import 'backend.dart';
 import 'markdown.dart';
+import '../core/extensions.dart' show clientCommands;
 import 'picker.dart';
 import 'prompt_history.dart';
 
@@ -168,8 +169,7 @@ class _DenTuiState extends State<DenTui> {
   /// The `/command` text the completion popup matches; null while it is closed.
   String? _query;
 
-  /// The commands of the last `commands` message, and `/model` and `/extensions`,
-  /// which the TUI runs itself.
+  /// The commands of the last `commands` message, and [clientCommands].
   List<_Command> _commands = const [];
 
   /// The marked row of the popup.
@@ -340,8 +340,7 @@ class _DenTuiState extends State<DenTui> {
         _pickExtensions(m['extensions'] as List? ?? const []);
       case 'commands':
         _commands = [
-          (name: 'extensions', description: 'Turn extensions on or off'),
-          (name: 'model', description: 'Switch the model'),
+          for (final MapEntry(:key, :value) in clientCommands.entries) (name: key, description: value),
           for (final c in (m['commands'] as List? ?? const []).cast<Map>())
             (name: '${c['name']}', description: c['description'] as String?),
         ]..sort((a, b) => a.name.compareTo(b.name));

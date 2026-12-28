@@ -11,7 +11,7 @@ den could turn off a bundled extension only with `--disable`, and load another o
 - `<data dir>/settings.json` holds `disabled` (names) and `extensions` (name to `source` and approved `capabilities`). It counts for every project. `/extensions` in the TUI changes `disabled`; the commands below change the rest.
 - `den install <source>`, `den remove <name>` and `den list` manage third-party extensions. A source is a directory, which loads in place, or a git repository with an optional `@<branch, tag or commit>`. The root of the source holds `extension.json` and `init.lua`.
 - `den update` updates den itself, `den update --extensions` the extensions, `den update <name>` one of them, and `den update --all` everything, as in pi.
-- den asks before it gives an extension its capabilities. It saves the answer. An extension that later declares more does not load until `den update <name>` got a new yes. `--yes` agrees without a question; without a terminal and without `--yes`, den changes nothing.
+- den asks before it gives an extension its capabilities. It saves the answer. An extension that later declares more does not load until `den update <name>` got a new yes. `--yes` agrees without a question. When there is a question but no terminal and no `--yes`, den leaves that extension as it is. An update that wants no more access asks nothing, so a script can run it.
 - The start of den never uses the network. An installed extension whose files are missing gives a warning.
 
 ## Why

@@ -52,11 +52,13 @@ class ExtensionCommands {
       out.writeln('It can read and change the whole session: prompts, tool calls and their results.');
       _explain(manifest.capabilities);
       if (!_agreed('Install it?')) return 1;
+      // The settings go first: when they cannot be saved, the old files stay.
+      Settings.change(dataDir, (settings) {
+        // Who installs an extension wants it on, also when the bundled one of that name was off.
+        if (old == null) settings.disabled.remove(manifest.name);
+        settings.installed[manifest.name] = (source: source, capabilities: manifest.capabilities);
+      });
       _keep(files, manifest.name);
-      // Who installs an extension wants it on, also when the bundled one of that name was off.
-      if (old == null) settings.disabled.remove(manifest.name);
-      settings.installed[manifest.name] = (source: source, capabilities: manifest.capabilities);
-      settings.write();
       out.writeln('installed ${manifest.name}; use /reload in a running den');
       return 0;
     } finally {
@@ -65,12 +67,13 @@ class ExtensionCommands {
   });
 
   int remove(String name) => _reported(() {
-    final settings = Settings.read(dataDir);
-    if (settings.installed.remove(name) == null) {
+    if (!Settings.read(dataDir).installed.containsKey(name)) {
       throw StateError('"$name" is not installed; to turn off a bundled extension, use /extensions in den');
     }
-    settings.disabled.remove(name);
-    settings.write();
+    Settings.change(dataDir, (settings) {
+      settings.installed.remove(name);
+      settings.disabled.remove(name);
+    });
     if (_name.hasMatch(name)) _delete(Directory(installedDir(dataDir, name)));
     out.writeln('removed $name');
     return 0;
@@ -103,14 +106,15 @@ class ExtensionCommands {
         if (!_agreed('Update it?')) return 1;
       }
       final old = files.commit == null ? null : await _commit(installedDir(dataDir, name));
-      final changed = files.commit != old;
-      if (changed) _keep(files, name);
       // Access that an extension gave up needs a new approval later.
-      settings.installed[name] = (source: source, capabilities: manifest.capabilities);
-      settings.write();
+      Settings.change(dataDir, (settings) {
+        settings.installed[name] = (source: source, capabilities: manifest.capabilities);
+      });
+      // Also for the same commit: the installed files can be damaged.
+      if (files.commit != null) _keep(files, name);
       out.writeln(switch (files.commit) {
         null => '$name: loads from $source, nothing to download',
-        final commit when !changed => '$name: up to date (${_short(commit)})',
+        final commit when commit == old => '$name: up to date (${_short(commit)})',
         final commit => '$name: updated ${old == null ? '' : '${_short(old)} '}to ${_short(commit)}',
       });
       return 0;
@@ -157,7 +161,8 @@ class ExtensionCommands {
     final real = dir.resolveSymbolicLinksSync();
     // den deletes and replaces what is in its own directory.
     final own = Directory(installedDir(dataDir, ''));
-    if (own.existsSync() && '$real${Platform.pathSeparator}'.startsWith(own.resolveSymbolicLinksSync())) {
+    if (own.existsSync() &&
+        '$real${Platform.pathSeparator}'.startsWith('${own.resolveSymbolicLinksSync()}${Platform.pathSeparator}')) {
       throw StateError('"$path" belongs to den; install from another directory');
     }
     return real;

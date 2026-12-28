@@ -40,16 +40,29 @@ class Settings {
     }
   }
 
-  /// Replaces the file in one step. A link stays a link: the file can live in a dotfiles repository.
-  void write() {
+  /// Applies [edit] to the settings as they are now and saves them. Another den
+  /// can have changed them since the caller read them.
+  static void change(String dataDir, void Function(Settings settings) edit) {
+    final settings = Settings.read(dataDir);
+    edit(settings);
+    settings._write();
+  }
+
+  /// Replaces the file in one step. A link stays a link, also when its target
+  /// does not exist yet: the file can live in a dotfiles repository.
+  void _write() {
     _json['disabled'] = disabled.toList()..sort();
     _json['extensions'] = {
       for (final name in installed.keys.toList()..sort())
         name: {'source': installed[name]!.source, 'capabilities': installed[name]!.capabilities.toList()..sort()},
     };
     _file.parent.createSync(recursive: true);
-    final path = _file.existsSync() ? _file.resolveSymbolicLinksSync() : _file.path;
-    File('$path.new')
+    var path = _file.path;
+    while (FileSystemEntity.isLinkSync(path)) {
+      final target = Link(path).targetSync();
+      path = File(target).isAbsolute ? target : '${File(path).parent.path}${Platform.pathSeparator}$target';
+    }
+    File('$path.new-$pid')
       ..writeAsStringSync('${const JsonEncoder.withIndent('  ').convert(_json)}\n')
       ..renameSync(path);
   }
