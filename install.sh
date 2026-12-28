@@ -32,8 +32,10 @@ download() {
   else
     url=https://github.com/$repo/releases/latest/download
   fi
-  curl -fsSL -o "$2/$1.sha256" "$url/$1.sha256" || fail "cannot download $url/$1.sha256"
-  curl -fL --progress-bar -o "$2/$1" "$url/$1" || fail "cannot download $url/$1"
+  # Give up when nothing arrives for 30 seconds.
+  stall="--connect-timeout 30 --speed-limit 1 --speed-time 30"
+  curl $stall -fsSL -o "$2/$1.sha256" "$url/$1.sha256" || fail "cannot download $url/$1.sha256"
+  curl $stall -fL --progress-bar -o "$2/$1" "$url/$1" || fail "cannot download $url/$1"
 }
 
 # verify <archive>: compares the archive with the .sha256 file beside it.
@@ -50,8 +52,9 @@ verify() {
 # A running den has its files mapped into memory. Writing into them crashes it
 # (SIGBUS), so each file goes in as a new file and then takes the old name:
 # a running den keeps the old file until it exits.
+# The version goes last: after a failed copy, `den update` must try again.
 copy_files() {
-  (cd "$1" && find . -type f) | while read -r file; do
+  (cd "$1" && find . -type f ! -name den-version && find . -type f -name den-version) | while read -r file; do
     mkdir -p "$2/$(dirname "$file")"
     cp "$1/$file" "$2/$file.new"
     mv -f "$2/$file.new" "$2/$file"

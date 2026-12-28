@@ -10,6 +10,7 @@ import 'tui/backend.dart';
 import 'tui/program_status.dart';
 import 'tui/prompt_history.dart';
 import 'tui/tui.dart';
+import 'update.dart';
 
 final _parser = ArgParser()
   ..addOption('print', abbr: 'p', help: 'Run one prompt headless and print the final answer.')
@@ -30,6 +31,7 @@ final _parser = ArgParser()
     help: 'Load an extra extension from this directory. It replaces a bundled one of the same name.',
   )
   ..addMultiOption('disable', help: 'Do not load this bundled extension, such as den-look (the plain look).')
+  ..addFlag('version', negatable: false, help: 'Print the version of den.')
   ..addFlag('help', abbr: 'h', negatable: false);
 
 /// Runs den with [args]. Returns the exit code.
@@ -44,8 +46,19 @@ Future<int> runCli(List<String> args, {Map<String, String>? env, StringSink? out
     return 64;
   }
   if (opts.flag('help')) {
-    out.writeln('Usage: den [-p "<prompt>"] [--provider <name>]\n${_parser.usage}');
+    out.writeln(
+      'Usage: den [-p "<prompt>"] [--provider <name>]\n       den update   Install the latest release.\n${_parser.usage}',
+    );
     return 0;
+  }
+  if (opts.flag('version')) {
+    out.writeln('den ${installedVersion(installedRoot()) ?? '(not packaged)'}');
+    return 0;
+  }
+  if (opts.rest case ['update']) return update(installedRoot(), out: out, err: err);
+  if (opts.rest.isNotEmpty) {
+    err.writeln('den: unknown command: ${opts.rest.join(' ')}');
+    return 64;
   }
   final prompt = opts.option('print');
 

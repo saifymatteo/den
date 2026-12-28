@@ -56,11 +56,13 @@ function Get-DenArchive($repo, $name, $to) {
 
 # Windows locks the files of a running den against writing, but lets them take
 # another name. The old files go away on the next install.
+# The version goes last: after a failed copy, `den update` must try again.
 function Copy-DenFiles($from, $to) {
   if (Test-Path $to) {
     Get-ChildItem $to -Recurse -Filter '*.den-old' | Remove-Item -Force -ErrorAction SilentlyContinue
   }
-  foreach ($file in Get-ChildItem $from -Recurse -File) {
+  $files = Get-ChildItem $from -Recurse -File | Sort-Object { $_.Name -eq 'den-version' }
+  foreach ($file in $files) {
     $target = Join-Path $to $file.FullName.Substring($from.Length + 1)
     New-Item -ItemType Directory (Split-Path $target) -Force | Out-Null
     if (Test-Path $target) { Move-Item $target "$target.$([Guid]::NewGuid()).den-old" }
