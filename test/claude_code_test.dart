@@ -1556,6 +1556,9 @@ void main() {
         },
       );
       h.vars['DEN_CLAUDE_CONFIG_DIR'] = '${h.root.path}/cfg';
+      // The child must not inherit them either.
+      Directory(h.dataDir).createSync(recursive: true);
+      File('${h.dataDir}/.env').writeAsStringSync('DISABLE_TELEMETRY=1\nCLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1\n');
       final core = await h.core(provider: 'claude-code');
       final reply = core.messages.firstWhere((m) => m['type'] == 'models');
       core.send({'type': 'models'});

@@ -1106,7 +1106,8 @@ end, { description = "Show if Claude Code is installed and logged in" })
 -- Asks Claude Code for the selectable models: a control `initialize` on a probe process (claude-cli.ts:317-413).
 local function discover_models(path, env)
   -- With these flags Claude Code lists fewer models, and names them without the version.
-  env.DISABLE_TELEMETRY, env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = nil, nil
+  -- json.null also removes a flag that den inherits.
+  env.DISABLE_TELEMETRY, env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = json.null, json.null
   local args = { "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model",
     "default", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
     "--permission-mode", "dontAsk", "--permission-prompts", "none", "--no-session-persistence",
