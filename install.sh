@@ -50,8 +50,9 @@ verify() {
 # A running den has its files mapped into memory. Writing into them crashes it
 # (SIGBUS), so each file goes in as a new file and then takes the old name:
 # a running den keeps the old file until it exits.
+# The version goes last: after a failed copy, `den update` must try again.
 copy_files() {
-  (cd "$1" && find . -type f) | while read -r file; do
+  (cd "$1" && find . -type f ! -name den-version && find . -type f -name den-version) | while read -r file; do
     mkdir -p "$2/$(dirname "$file")"
     cp "$1/$file" "$2/$file.new"
     mv -f "$2/$file.new" "$2/$file"

@@ -85,6 +85,34 @@ void main() {
     expect(err, contains('no release found'));
   });
 
+  test('an install that fails halfway keeps the old version, so the next update tries again', () async {
+    installed('v0.2.1');
+    // A file where install.sh needs a directory makes the copy fail.
+    File('${root.path}/lib').writeAsStringSync('');
+    final den = Directory('${h.root.path}/package/den')..createSync(recursive: true);
+    File('${den.path}/den-version').writeAsStringSync('v0.3.0\n');
+    File('${den.path}/lib/library').createSync(recursive: true);
+    File('${den.path}/bin/den')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('#!/bin/sh\n');
+    final script = File('install.sh').absolute.path;
+    final result = await Process.run(
+      'sh',
+      [
+        '-c',
+        r'chmod +x den/bin/den && tar -czf den.tar.gz den && '
+            r'{ sha256sum den.tar.gz 2>/dev/null || shasum -a 256 den.tar.gz; } > den.tar.gz.sha256 && '
+            r'DEN_ARCHIVE=$PWD/den.tar.gz sh "$0"',
+        script,
+      ],
+      workingDirectory: den.parent.path,
+      environment: {'DEN_INSTALL_DIR': root.path, 'DEN_BIN_DIR': '${h.root.path}/bin'},
+    );
+    expect(result.exitCode, isNot(0));
+    expect('${result.stderr}', contains('lib'), reason: 'the copy failed, not an earlier step');
+    expect(installedVersion(root), 'v0.2.1');
+  }, testOn: '!windows');
+
   test('the CLI has update and --version, and refuses other words', () async {
     // `dart test` runs no packaged den, so update stops before the network.
     final (updateCode, _, updateErr) = await h.cli(['update']);
