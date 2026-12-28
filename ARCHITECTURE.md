@@ -222,6 +222,7 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 - Tools: `hindsight_search_pages`, `hindsight_list_pages`, `hindsight_read_page`, `hindsight_reflect`, and the write tools `hindsight_capture_initiative` and `hindsight_ingest_document`.
 - A new initiative page refreshes on `pageTriggerCron` (default `H * * * *`). The API rejects Jenkins' `H`, so each `H` or `H(lo-hi)` field becomes a number hashed from the bank and page name, as the coding-agent client does (with FNV-1a, not its SHA-256).
 - A failure shows in the status item `hindsight`. Memory never blocks a turn.
+- In the TUI, the status item also counts the paused pages of all banks (`● Hindsight · 5 paused`), as in pi: `paused_mental_models` of `GET /banks/<bank>/stats`, read in tasks at `session_start` and after each turn. The server pauses a page after a failed refresh. A server that does not answer at the start shows as a problem; a retain that works clears a problem.
 
 ## The daily-use extensions
 

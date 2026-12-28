@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:den/den.dart';
 import 'package:test/test.dart';
 
 import 'core_test.dart' show prompt;
@@ -735,6 +736,70 @@ void main() {
 
     expect(errors, isEmpty);
     expect(core.info['status'], {'hindsight': '● Hindsight'});
+  });
+
+  group('the chip in the TUI', () {
+    Future<void> chip(Core core, Object matcher) async {
+      Object? text() => (core.info['status'] as Map)['hindsight'];
+      final deadline = DateTime.now().add(const Duration(seconds: 5));
+      while (!wrapMatcher(matcher).matches(text(), {}) && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(text(), matcher);
+    }
+
+    Answer stats(int paused) => answer({'paused_mental_models': paused});
+    const banks = '/v1/default/banks';
+    Map<String, Answer> routes() => {
+      ...pagesRoutes(),
+      banks: answer({
+        'banks': [
+          {'bank_id': 'coding-agent::myproj'},
+          {'bank_id': 'other'},
+          {'bank_id': 'broken'},
+        ],
+      }),
+      '$_bankPath/stats': stats(1),
+      '$banks/other/stats': stats(2),
+      '$_bankPath/memories': answer(<String, Object?>{}),
+    };
+
+    Harness replies(int count) => Harness.create()
+      ..script([
+        for (var i = 0; i < count; i++) {'text': 'Hi.'},
+      ]);
+
+    test('counts the paused pages of all banks, again after each turn', () async {
+      final server = await FakeHttp.start(routes());
+      final h = replies(1);
+      final core = await h.core(env: hindsightHome(h, selfHosted(server, _quiet)), interactive: true);
+      await chip(core, '● Hindsight · 3 paused');
+
+      server.routes['$_bankPath/stats'] = stats(0);
+      server.routes['$banks/other/stats'] = stats(0);
+      await prompt(core, 'hello');
+      await chip(core, '● Hindsight');
+    });
+
+    test('shows a failed retain until one works again', () async {
+      final server = await FakeHttp.start(routes()..['$_bankPath/memories'] = answer('down', status: 503));
+      final h = replies(2);
+      final core = await h.core(env: hindsightHome(h, selfHosted(server, _quiet)), interactive: true);
+      await prompt(core, 'one');
+      await chip(core, allOf(contains('retain failed: HTTP 503'), endsWith(' · 3 paused')));
+
+      server.routes['$_bankPath/memories'] = answer(<String, Object?>{});
+      await prompt(core, 'two');
+      await chip(core, '● Hindsight · 3 paused');
+    });
+
+    test('says at the start that the server does not answer', () async {
+      final server = await FakeHttp.start();
+      final h = replies(0);
+      final config = selfHosted(server, {'apiUrl': 'http://127.0.0.1:1'});
+      final core = await h.core(env: hindsightHome(h, config), interactive: true);
+      await chip(core, contains('server check failed'));
+    });
   });
 
   test('without a Hindsight config the extension stays silent and sends nothing', () async {
