@@ -32,8 +32,10 @@ download() {
   else
     url=https://github.com/$repo/releases/latest/download
   fi
-  curl -fsSL -o "$2/$1.sha256" "$url/$1.sha256" || fail "cannot download $url/$1.sha256"
-  curl -fL --progress-bar -o "$2/$1" "$url/$1" || fail "cannot download $url/$1"
+  # Give up when nothing arrives for 30 seconds.
+  stall="--connect-timeout 30 --speed-limit 1 --speed-time 30"
+  curl $stall -fsSL -o "$2/$1.sha256" "$url/$1.sha256" || fail "cannot download $url/$1.sha256"
+  curl $stall -fL --progress-bar -o "$2/$1" "$url/$1" || fail "cannot download $url/$1"
 }
 
 # verify <archive>: compares the archive with the .sha256 file beside it.
