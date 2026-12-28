@@ -109,7 +109,7 @@ void main() {
       environment: {'DEN_INSTALL_DIR': root.path, 'DEN_BIN_DIR': '${h.root.path}/bin'},
     );
     expect(result.exitCode, isNot(0));
-    expect('${result.stderr}', contains('lib'), reason: 'the copy failed, not an earlier step');
+    expect('${result.stderr}', contains('mkdir'), reason: 'the copy failed, not an earlier step');
     expect(installedVersion(root), 'v0.2.1');
   }, testOn: '!windows');
 
