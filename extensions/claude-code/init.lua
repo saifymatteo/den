@@ -146,9 +146,10 @@ local function supports_adaptive(model)
   return not (model or ""):lower():find("haiku", 1, true)
 end
 
--- Thinking level to effort (transcript.ts buildExtraBody). `off` and `medium`
--- (the default) take pi's no-reasoning branch, the body before levels existed.
-local efforts = { minimal = "low", low = "low", high = "high", xhigh = "xhigh" }
+-- Thinking level to effort (transcript.ts buildExtraBody). `off` takes pi's no-reasoning
+-- branch, which hides the thinking. `medium` (the default) has the effort of that branch,
+-- but shows the thinking.
+local efforts = { minimal = "low", low = "low", medium = "low", high = "high", xhigh = "xhigh" }
 
 -- transcript.ts buildExtraBody. A model without adaptive thinking (Haiku) keeps
 -- thinking disabled at every level: it accepts no effort.

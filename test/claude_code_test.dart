@@ -932,22 +932,22 @@ void main() {
       expect(pids(calls), hasLength(2));
     });
 
-    test('each thinking level maps to its extra body; medium keeps the no-reasoning body', () async {
+    test('each thinking level maps to its extra body; only off hides the thinking', () async {
       Map<String, Object?> body(String effort, {bool shown = true}) => {
         'thinking': {'type': 'adaptive', 'display': ?(shown ? 'summarized' : null)},
         'output_config': {'effort': effort},
       };
-      final today = body('low', shown: false);
+      final hidden = body('low', shown: false);
       final disabled = {
         'thinking': {'type': 'disabled'},
         'context_management': {'edits': <Object?>[]},
       };
       final expected = <String?, Map<String, Map<String, Object?>>>{
         null: {
-          'off': today,
+          'off': hidden,
           'minimal': body('low'),
           'low': body('low'),
-          'medium': today,
+          'medium': body('low'),
           'high': body('high'),
           'xhigh': body('xhigh'),
         },

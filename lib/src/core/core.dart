@@ -780,8 +780,11 @@ class Core {
           reply.text += delta;
           if (stream) _out.add({'type': 'text_delta', 'text': delta});
         case 'thinking':
-          reply.thinking += event['text'] as String? ?? '';
-          if (stream) _out.add({'type': 'thinking_delta', 'text': event['text'] as String? ?? ''});
+          // Hidden thinking arrives as empty deltas: there is nothing to show.
+          final delta = event['text'] as String? ?? '';
+          if (delta.isEmpty) return;
+          reply.thinking += delta;
+          if (stream) _out.add({'type': 'thinking_delta', 'text': delta});
         case 'tool_call':
           reply.toolCalls.add({
             'id': event['id'] ?? 'call_${reply.toolCalls.length + 1}',

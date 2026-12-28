@@ -188,7 +188,7 @@ Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, 
 
 A switch to another provider drops the signed thinking and the tool tracking of the session: after a switch back, the provider replays den's neutral history only (ADR 0005). Its `models` list comes from the `initialize` answer of a probe process. It shows the full model ids (`claude-opus-5-6`, not `opus`), without `default`. That answer has no context window, so the extension keeps a table of windows by model id; an unknown model counts as 200k until its first reply reports the real window.
 
-The thinking level goes into `CLAUDE_CODE_EXTRA_BODY` (pi's `buildExtraBody`). `off` and `medium` send adaptive thinking with effort `low` (the body from before levels). `minimal` and `low` send effort `low`, `high` and `xhigh` their own effort, all with summarized thinking. Haiku keeps thinking disabled at every level. A level change starts a fresh worker.
+The thinking level goes into `CLAUDE_CODE_EXTRA_BODY` (pi's `buildExtraBody`). `off` sends adaptive thinking with effort `low` and no summary, so no thinking shows. `minimal`, `low` and `medium` send effort `low`, `high` and `xhigh` their own effort, all with summarized thinking. The core drops empty thinking deltas, so hidden thinking makes no block. Haiku keeps thinking disabled at every level. A level change starts a fresh worker.
 
 The core answers 404 for any path outside the prefix and for any request with an `Origin` header. Auth headers pass through in memory only. The tests use [test/support/fake_claude.dart](test/support/fake_claude.dart) and [test/support/fake_upstream.dart](test/support/fake_upstream.dart).
 
