@@ -22,7 +22,7 @@ Windows (x64):
 irm https://raw.githubusercontent.com/saifymatteo/den/main/install.ps1 | iex
 ```
 
-Run the same command again to update. You can also download an archive from the [releases page](https://github.com/saifymatteo/den/releases), unpack it and run `den/bin/den`.
+Run `den update` to install the latest release, and `den --version` to see yours. den v0.2.1 and older have no `den update`: run the install command again. You can also download an archive from the [releases page](https://github.com/saifymatteo/den/releases), unpack it and run `den/bin/den`.
 
 The installer compares the SHA-256 of the download. It needs no admin rights.
 

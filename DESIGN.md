@@ -178,7 +178,7 @@ The keys follow pi's keymap.
 
 - `/new` starts a new session in the same working directory.
 - `/resume` opens a picker of the sessions of the working directory, newest first. The label is the session name, or the first prompt. The TUI replays the history of the selected session.
-- `/reload` loads the extensions and `.env` again without a restart; the session goes on. A broken extension changes nothing. The core itself (Dart) needs an install and a restart.
+- `/reload` loads the extensions and `.env` again without a restart; the session goes on. A broken extension changes nothing. The core itself (Dart) needs `den update` and a restart.
 - `/name <text>` names the session. It appends a `name` entry to the event log.
 
 #### Models and providers

@@ -46,12 +46,19 @@ Future<int> runCli(List<String> args, {Map<String, String>? env, StringSink? out
     return 64;
   }
   if (opts.flag('help')) {
-    out.writeln('Usage: den [-p "<prompt>"] [--provider <name>]\n${_parser.usage}');
+    out.writeln(
+      'Usage: den [-p "<prompt>"] [--provider <name>]\n       den update   Install the latest release.\n${_parser.usage}',
+    );
     return 0;
   }
   if (opts.flag('version')) {
     out.writeln('den ${installedVersion(installedRoot()) ?? '(not packaged)'}');
     return 0;
+  }
+  if (opts.rest case ['update']) return update(installedRoot(), out: out, err: err);
+  if (opts.rest.isNotEmpty) {
+    err.writeln('den: unknown command: ${opts.rest.join(' ')}');
+    return 64;
   }
   final prompt = opts.option('print');
 
