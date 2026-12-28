@@ -172,17 +172,18 @@ end
 -- supportsNativeToolChanges). pi reads the support from pi-ai's model data; den keeps
 -- a table of the models that accept the beta (those with supportsMidConvoToolChanges).
 local native_beta = "mid-conversation-tool-changes-2026-07-01"
--- Aliases as the installed Claude Code resolves them (checked with `claude -p --model <alias>`, 2026-12-13).
-local model_aliases = { sonnet = "claude-sonnet-5-5", haiku = "claude-haiku-5-5",
-  ["claude-haiku-4-5"] = "claude-haiku-4-5-20251001", opus = "claude-opus-5-5", fable = "claude-fable-5-1" }
-local native_tool_change_models = { ["claude-fable-5"] = true, ["claude-fable-5-1"] = true, ["claude-haiku-5-5"] = true,
-  ["claude-opus-4-8"] = true, ["claude-opus-5"] = true, ["claude-opus-5-5"] = true, ["claude-sonnet-5-5"] = true }
+-- Aliases as the installed Claude Code resolves them (checked with `claude -p --model <alias>`, 2026-12-28).
+local model_aliases = { sonnet = "claude-sonnet-5-6", haiku = "claude-haiku-5-5",
+  ["claude-haiku-4-5"] = "claude-haiku-4-5-20251001", opus = "claude-opus-5-6", fable = "claude-fable-5-2" }
+local native_tool_change_models = { ["claude-fable-5"] = true, ["claude-fable-5-1"] = true, ["claude-fable-5-2"] = true,
+  ["claude-haiku-5-5"] = true, ["claude-opus-4-8"] = true, ["claude-opus-5"] = true, ["claude-opus-5-5"] = true,
+  ["claude-opus-5-6"] = true, ["claude-sonnet-5-5"] = true, ["claude-sonnet-5-6"] = true }
 
 local function supports_native_tool_changes(model)
   -- Without --model the model is unknown: stay on today's behaviour.
   if not model then return false end
   local id = model:gsub("%[1m%]$", "")
-  if id == "default" then id = "claude-opus-5-5" end
+  if id == "default" then id = model_aliases.opus end
   return native_tool_change_models[model_aliases[id] or id] == true
 end
 
