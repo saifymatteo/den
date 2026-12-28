@@ -2,7 +2,7 @@
 -- prompt boxes, framed code blocks with a language label, tool groups as
 -- framed cards, time and duration under each reply, and pi's `● READY > model · level`
 -- status in the rule above the input.
--- Run den with `--disable den-look` for the plain default look.
+-- Off by default; `/extensions` turns it on.
 
 local state, label, model = "READY", "READY", {}
 

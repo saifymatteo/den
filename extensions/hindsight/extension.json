@@ -1,1 +1,1 @@
-{"name": "hindsight", "capabilities": ["env", "fs", "http", "proc"]}
+{"name": "hindsight", "capabilities": ["env", "fs", "http", "proc"], "default": false}

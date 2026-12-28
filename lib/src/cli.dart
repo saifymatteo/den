@@ -31,7 +31,7 @@ final _parser = ArgParser()
     abbr: 'e',
     help: 'Load an extra extension from this directory. It replaces a bundled one of the same name.',
   )
-  ..addMultiOption('disable', help: 'Do not load this extension in this run, such as den-look (the plain look).')
+  ..addMultiOption('disable', help: 'Do not load this extension in this run.')
   ..addFlag('version', negatable: false, help: 'Print the version of den.')
   ..addFlag('help', abbr: 'h', negatable: false)
   ..addCommand('list')

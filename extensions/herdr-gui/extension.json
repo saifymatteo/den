@@ -1,1 +1,1 @@
-{"name": "herdr-gui", "capabilities": ["env", "proc"]}
+{"name": "herdr-gui", "capabilities": ["env", "proc"], "default": false}

@@ -76,6 +76,47 @@ void main() {
     );
   });
 
+  test('an interactive den starts without a provider: a prompt says what to do, and /model selects one', () async {
+    final h = Harness.create();
+    final core = await h.core(provider: null, interactive: true);
+    expect(core.info, containsPair('provider', null));
+    expect(core.info['warnings'], [contains('/model')]);
+
+    final seen = <Map<String, Object?>>[];
+    core.messages.listen(seen.add);
+    Future<void> prompt(String text) async {
+      final end = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+      core.send({'type': 'prompt', 'text': text});
+      await end;
+    }
+
+    await prompt('hi');
+    expect(seen.where((m) => m['type'] == 'error').single['message'], contains('/model'));
+    expect(h.entries.where((e) => e['type'] == 'user'), isEmpty);
+    core.send({'type': 'command', 'name': 'reload', 'args': ''});
+    expect((await core.messages.firstWhere((m) => m['type'] == 'command_end'))['text'], startsWith('Reloaded'));
+
+    h.script([
+      {'text': 'Hello.'},
+    ]);
+    core.send({'type': 'model', 'provider': 'echo', 'model': null});
+    await prompt('hi');
+    expect(seen.last, containsPair('text', 'Hello.'));
+
+    final next = await h.core(provider: null, interactive: true);
+    expect(next.info, containsPair('provider', 'echo'));
+  });
+
+  test('an interactive den starts when the last provider is gone, but not when --provider names a wrong one', () async {
+    final h = Harness.create();
+    await h.core(provider: 'first', extensions: [h.extension('two', _providers)]);
+
+    final core = await h.core(provider: null, interactive: true);
+    expect(core.info, containsPair('provider', null));
+    expect(core.info['warnings'], [contains('"first"'), contains('/model')]);
+    await expectLater(h.core(provider: 'wrong', interactive: true), throwsStateError);
+  });
+
   test('with no model set, the model that answered becomes the session model', () async {
     final h = Harness.create()
       ..script([
