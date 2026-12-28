@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:den/den.dart';
+import 'package:den/src/tui/markdown.dart';
 import 'package:nocterm/nocterm.dart' show Color, Colors, FontStyle, FontWeight, ListView;
 import 'package:nocterm/nocterm_test.dart';
 import 'package:test/test.dart';
@@ -765,6 +766,35 @@ void main() {
       await tester.pump();
       expect(frame(), isNot(first));
       expect(tester.findComponent<ListView>(), same(transcript));
+    });
+  });
+  test('new output does not parse the replies before it again', () async {
+    final core = await Harness.create().core();
+    final messages = StreamController<Map<String, Object?>>.broadcast();
+    await testNocterm('cache', (tester) async {
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info));
+      Future<void> send(Map<String, Object?> message) async {
+        messages.add(message);
+        await Future<void>.delayed(Duration.zero);
+        await tester.pump();
+      }
+
+      await send({'type': 'text_delta', 'text': 'One '});
+      await send({'type': 'text_delta', 'text': '**two**'});
+      expect(tester.terminalState, containsText('One two'));
+      final reply = tester.findComponent<Markdown>();
+      await send({'type': 'tool_call', 'id': 'c1', 'name': 'bash', 'input': <String, Object?>{}});
+      await send({'type': 'tool_output', 'id': 'c1', 'text': 'line'});
+      expect(tester.terminalState, containsText('line'));
+      expect(tester.findComponent<Markdown>(), same(reply));
+
+      await send({
+        'type': 'style',
+        'style': {
+          'code': {'border': 'rounded'},
+        },
+      });
+      expect(tester.findComponent<Markdown>(), isNot(same(reply)), reason: 'a new style renders again');
     });
   });
   test('ctrl+d exits only when the input is empty', () async {

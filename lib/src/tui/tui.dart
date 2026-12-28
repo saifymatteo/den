@@ -82,6 +82,20 @@ class _Stamp extends _Block {
 
 class _Reply extends _Block {
   final text = StringBuffer();
+
+  /// The rendered text, kept until the text or the style changes. Nocterm
+  /// skips a component that is the same object, so new output does not parse
+  /// the markdown of every old reply again.
+  Component? _view;
+  int _length = 0;
+  Object? _style;
+
+  Component view(Object style, Component Function(String text) render) {
+    if (_view case final view? when _length == text.length && identical(_style, style)) return view;
+    _length = text.length;
+    _style = style;
+    return _view = render('$text');
+  }
 }
 
 /// Thinking text. Closed, it shows as one `Thinking...` line, as in pi.
@@ -902,7 +916,7 @@ class _DenTuiState extends State<DenTui> {
       '${(took.inMilliseconds / 1000).toStringAsFixed(1)}s',
       style: TextStyle(color: _color('reply', 'color') ?? Colors.grey),
     ),
-    _Reply(:final text) => _renderReply('$text'),
+    _Reply() => block.view(_style, _renderReply),
     _ToolGroup() => _renderGroup(block),
     _Thinking() => _renderThinking(block),
   };
