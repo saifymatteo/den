@@ -17,6 +17,7 @@ class Picker extends StatefulComponent {
     this.keys = 'enter opens · esc closes',
     this.labelWidth,
     this.initial,
+    this.onKey,
   });
 
   final String title;
@@ -32,6 +33,9 @@ class Picker extends StatefulComponent {
 
   /// The id of the item that is marked first; null: the first one.
   final String? initial;
+
+  /// Gets the keys that the picker does not use; true when it took one.
+  final bool Function(KeyboardEvent event)? onKey;
 
   /// Rows of items that show at once.
   static const rows = 10;
@@ -70,7 +74,7 @@ class _PickerState extends State<Picker> {
       case LogicalKey.arrowDown:
         setState(() => _marked = (_marked + 1).clamp(0, shown.length - 1));
       default:
-        return false;
+        return component.onKey?.call(event) ?? false;
     }
     return true;
   }

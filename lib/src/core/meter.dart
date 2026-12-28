@@ -60,8 +60,10 @@ int estimateTokens(Entry entry) {
     _ => '',
   };
   final images = data['images'];
-  return (text.length + 3) ~/ 4 + (images is List ? images.length * _imageTokens : 0);
+  return estimateText(text) + (images is List ? images.length * _imageTokens : 0);
 }
+
+int estimateText(String text) => (text.length + 3) ~/ 4;
 
 /// About what Claude counts for an image of 1100 x 1100 pixels; larger ones cost little more.
 const _imageTokens = 1600;

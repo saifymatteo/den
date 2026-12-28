@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import '../lua/host.dart';
@@ -97,7 +98,7 @@ class CoreOptions {
 /// `{type: models}` (asks for the models of every provider), `{type: commands}`
 /// (asks for the command names), `{type: extensions}` (asks for the extensions), `{type: extensions, set: {name: bool}}`
 /// (turns extensions on or off in the settings and reloads; answers with `command_end`),
-/// `{type: settings}` (asks for the options), `{type: settings, set: [{extension, key, value}]}` (saves options,
+/// `{type: context}` (asks for what the model gets), `{type: settings}` (asks for the options), `{type: settings, set: [{extension, key, value}]}` (saves options,
 /// and reloads when one of an extension changed; answers with `command_end`).
 /// Core to client: `session` {id, log, provider (null: none selected yet), model, level, name, cwd, branch,
 /// status, status_positions, status_colors, style, keys, meter, warnings} (model, name and branch can be null;
@@ -125,6 +126,8 @@ class CoreOptions {
 /// `commands` {commands: [name]} (core and extension commands, sorted, without `/`),
 /// `extensions` {extensions: [{name, origin, enabled, flag, problem}]} (flag: the command-line flag that decides
 /// `enabled`; problem: why an enabled one does not load; both can be null),
+/// `context` {parts: [{title, text, tokens}], sent, meter} (tokens: an estimate; sent false: no turn ran yet, so
+/// what some extensions add is not known),
 /// `settings` {settings: [{extension, key, type, label, description, default, choices, min, max, value}]}
 /// (extension `den`: the core; see [Option]),
 /// `error` {message}.
@@ -300,7 +303,12 @@ class Core {
     await _fireSessionStart(resumed: resumed);
   }
 
-  Future<void> _fireSessionStart({required bool resumed}) => _fire('session_start', {
+  Future<void> _fireSessionStart({required bool resumed}) {
+    _contributions = null;
+    return _fire('session_start', _sessionStart(resumed: resumed));
+  }
+
+  Map<String, Object?> _sessionStart({required bool resumed}) => {
     'session_id': log.sessionId,
     'cwd': options.cwd,
     'interactive': options.interactive,
@@ -311,7 +319,7 @@ class Core {
     'level': _level,
     // The derived history of a resumed session; empty for a new one.
     'history': resumed ? deriveHistory(log.entries) : <Object?>[],
-  });
+  };
 
   /// `/reload`: loads every extension and the `.env` file again; the session
   /// goes on. The new set loads before the old one stops, so a broken
@@ -524,6 +532,8 @@ class Core {
         _out.add({'type': 'sessions', 'sessions': sessions});
       case 'models':
         _sendModels();
+      case 'context':
+        unawaited(_sendContext());
       case 'extensions':
         final changes = message['set'];
         changes is Map ? _enqueue(() => _setExtensions(changes)) : _sendExtensions();
@@ -758,12 +768,12 @@ class Core {
     try {
       final prompt = await _rewritten(sent);
       _logPrompt(prompt, steered: false);
-      final context = await _fire('before_turn', {'prompt': prompt.text});
+      final context = _contributions = await _contribute(prompt.text);
       var text = '';
       while (true) {
         await _autoCompact();
         final reply = await _ask(
-          [systemPrompt, ...context.whereType<String>()].join('\n\n'),
+          [systemPrompt, for (final c in context) c.text].join('\n\n'),
           deriveHistory(log.entries),
         );
         text = reply.text;
@@ -794,6 +804,76 @@ class Core {
       _procs.turn = null;
       _http.turn = null;
     }
+  }
+
+  /// What the `before_turn` handlers add to the system prompt, in load order.
+  /// With [preview], only those run that change nothing.
+  Future<List<_Contribution>> _contribute(String prompt, {bool preview = false}) async {
+    final added = <_Contribution>[];
+    for (final handler in registry.handlers['before_turn'] ?? const <Handler>[]) {
+      if (preview && !registry.previews.contains(handler)) continue;
+      try {
+        final answer = await handler.call([
+          {'prompt': prompt},
+        ]);
+        if (answer is String) added.add((extension: handler.extension.name, text: answer));
+      } on LuaError catch (e) {
+        _error('${handler.extension.name}: before_turn handler failed: $e');
+      }
+    }
+    return added;
+  }
+
+  /// What the running or the last turn added to the system prompt. Null before the first turn of a
+  /// session, and after a change of the extensions.
+  List<_Contribution>? _contributions;
+
+  /// Sends the `context` message: all that the model gets, in parts.
+  Future<void> _sendContext() async {
+    final sent = _contributions;
+    final system = sent ?? await _contribute('', preview: true);
+    final parts = <Map<String, Object?>>[];
+    void add(String title, String text, {int? tokens}) {
+      if (text.isNotEmpty) parts.add({'title': title, 'text': text, 'tokens': tokens ?? estimateText(text)});
+    }
+
+    add('system · den', systemPrompt);
+    for (final part in system) {
+      add('system · ${part.extension}', part.text);
+    }
+    final tools = <String, List<Tool>>{};
+    for (final tool in registry.tools.values.where((t) => _offers(t.name))) {
+      tools.putIfAbsent(tool.run.extension.name, () => []).add(tool);
+    }
+    const json = JsonEncoder.withIndent('  ');
+    for (final MapEntry(key: extension, value: list) in tools.entries) {
+      add(
+        'tools · $extension (${list.length})',
+        [for (final t in list) '${t.name}\n${t.description}\n${json.convert(t.parameters)}'].join('\n\n'),
+        tokens: list.fold<int>(0, (sum, t) => sum + estimateText(jsonEncode(t.schema))),
+      );
+    }
+
+    // The conversation by kind, each in order, as derived for the next call.
+    final path = compactedPath(log.entries);
+    void addEntries(String title, Set<String> types, String Function(Map<Object?, Object?> data) text) {
+      final entries = path.where((e) => types.contains(e['type'])).toList();
+      add(
+        '$title (${entries.length})',
+        [for (final e in entries) text(e['data'] as Map)].where((t) => t.isNotEmpty).join('\n\n───\n\n'),
+        tokens: entries.fold<int>(0, (sum, e) => sum + estimateTokens(e)),
+      );
+    }
+
+    addEntries('summary of what came before', {EntryType.compact}, (d) => '${d['summary']}');
+    addEntries('prompts', {EntryType.user}, (d) => '${d['text']}');
+    addEntries('replies', {EntryType.assistant}, (d) => '${d['text']}');
+    addEntries('tool calls', {EntryType.toolCall}, (d) => '${d['name']} ${json.convert(d['input'])}');
+    addEntries('tool results', {EntryType.toolResult}, (d) {
+      final images = d['images'];
+      return '${d['content']}${images is List ? '\n[${images.length} images]' : ''}';
+    });
+    _out.add({'type': 'context', 'parts': parts, 'sent': sent != null, 'meter': meter(log.entries, _contextWindow)});
   }
 
   /// Fires `stop` after a turn, a failed one too. Slow `stop` work (memory retain) must not hold
@@ -1234,6 +1314,9 @@ class _Loaded {
     registry.close();
   }
 }
+
+/// Text that [extension] adds to the system prompt.
+typedef _Contribution = ({String extension, String text});
 
 /// A prompt of a client, or of the extension [from]. Clients show [label], if any, in place of [text].
 class _Prompt {

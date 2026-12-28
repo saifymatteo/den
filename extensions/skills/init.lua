@@ -137,7 +137,7 @@ local function listing()
 end
 
 local text = listing()
-if text then den.on("before_turn", function() return text end) end
+if text then den.on("before_turn", function() return text end, { preview = true }) end
 
 local function instructions(skill)
   local _, body = parse(den.fs.read(skill.path))

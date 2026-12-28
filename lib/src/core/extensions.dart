@@ -247,6 +247,7 @@ const coreCommands = {
 
 /// Commands the TUI runs itself. Extensions cannot register these names either.
 const clientCommands = {
+  'context': 'Show what the model gets',
   'extensions': 'Turn extensions on or off',
   'model': 'Switch the model',
   'settings': 'Change the options of den and its extensions',
@@ -258,6 +259,9 @@ class Registry {
   final providers = <String, Provider>{};
   final handlers = <String, List<Handler>>{};
   final commands = <String, Handler>{};
+
+  /// The `before_turn` handlers that may run without a turn, to show their text in `/context`.
+  final previews = <Handler>{};
 
   /// Handlers by key, such as `alt+v`.
   final keys = <String, Handler>{};
@@ -308,6 +312,7 @@ class Registry {
         final event = args['event'] as String;
         if (!events.contains(event)) throw HostError('den.on: unknown event "$event"');
         handlers.putIfAbsent(event, () => []).add(handler);
+        if (args['preview'] == true) previews.add(handler);
       default:
         throw HostError('unknown registration ${args['kind']}');
     }

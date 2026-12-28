@@ -32,7 +32,7 @@ const shortResultLines = 4;
 /// A `/` opens a popup of the commands, inside a text one of the skills: Up and Down move the mark,
 /// Tab completes, Enter runs, Esc closes. `/resume` opens a [Picker] of the sessions to continue;
 /// `/model` opens one of the models of every provider, `/extensions` one to turn extensions on or off,
-/// `/settings` one of the options.
+/// `/settings` one of the options, `/context` one of all that the model gets.
 class DenTui extends StatefulComponent {
   const DenTui({
     super.key,
@@ -231,6 +231,10 @@ class _DenTuiState extends State<DenTui> {
   /// The open [Picker] or [LineInput], which takes the keys; null when none shows.
   Component? _picker;
 
+  /// A text that shows in place of the transcript, as lines; null shows the transcript.
+  List<String>? _page;
+  final _pageScroll = ScrollController();
+
   /// Gets the next `models` message in place of `/model`.
   void Function(List<Object?> models)? _onModels;
 
@@ -424,6 +428,53 @@ class _DenTuiState extends State<DenTui> {
     );
   }
 
+  /// Opens the picker of the parts in a `context` message. Enter shows the
+  /// text of the marked one in place of the transcript.
+  void _showContext(Map<String, Object?> m) {
+    final parts = (m['parts'] as List).cast<Map>();
+    final meter = m['meter'] as Map;
+    final all = parts.fold<int>(0, (sum, p) => sum + (p['tokens'] as int));
+    final longest = parts.fold<int>(0, (longest, p) => max(longest, '${p['title']}'.length));
+    _picker = Picker(
+      title: [
+        'context',
+        if (m['sent'] == true)
+          '${formatTokens(meter['used'] as int)} of ${formatTokens(meter['limit'] as int)} tokens, the parts are estimates'
+        else
+          'before the first turn; extensions such as memory can add more',
+      ].join(' · '),
+      keys: 'enter shows · esc closes',
+      labelWidth: longest,
+      items: [
+        for (final (i, p) in parts.indexed)
+          (
+            id: '$i',
+            label: '${p['title']}',
+            detail:
+                '${formatTokens(p['tokens'] as int).padLeft(5)}  '
+                '${(100 * (p['tokens'] as int) / max(1, all)).round().toString().padLeft(3)}%',
+          ),
+      ],
+      onSelect: (id) => setState(() {
+        final part = parts[int.parse(id)];
+        _page = ['${part['title']}', '', ...'${part['text']}'.split('\n')];
+        _pageScroll.jumpTo(0);
+      }),
+      onKey: (event) {
+        switch (event.logicalKey) {
+          case LogicalKey.pageUp:
+            _pageScroll.pageUp();
+          case LogicalKey.pageDown:
+            _pageScroll.pageDown();
+          default:
+            return false;
+        }
+        return true;
+      },
+      onClose: () => setState(() => _picker = _page = null),
+    );
+  }
+
   /// Opens the picker of the options. Enter changes the marked one: it flips a
   /// `bool`, and opens a list or a line for the others. Esc saves the
   /// [changes] (by position in [settings]) at once, because an option of an
@@ -520,6 +571,7 @@ class _DenTuiState extends State<DenTui> {
     _copied?.cancel();
     _input.dispose();
     _scroll.dispose();
+    _pageScroll.dispose();
     super.dispose();
   }
 
@@ -535,6 +587,8 @@ class _DenTuiState extends State<DenTui> {
         show(m['models'] as List? ?? const []);
       case 'extensions':
         _pickExtensions(m['extensions'] as List? ?? const []);
+      case 'context':
+        _showContext(m);
       case 'settings':
         _pickSetting([
           for (final s in (m['settings'] as List? ?? const []).cast<Map>())
@@ -651,6 +705,8 @@ class _DenTuiState extends State<DenTui> {
         component.send({'type': 'models'});
       } else if (text == '/extensions') {
         component.send({'type': 'extensions'});
+      } else if (text == '/context') {
+        component.send({'type': 'context'});
       } else if (text == '/settings') {
         component.send({'type': 'settings'});
       } else if (text.startsWith('/')) {
@@ -975,17 +1031,19 @@ class _DenTuiState extends State<DenTui> {
             children: [
               CopyArea(
                 onCopy: _copy,
-                child: ListView.builder(
-                  controller: _scroll,
-                  itemCount: _blocks.length,
-                  // One column of left padding, as in pi; one blank line between blocks.
-                  itemBuilder: (context, i) => Padding(
-                    padding: EdgeInsets.only(left: _hasOwnEdge(_blocks[i]) ? 0 : 1, top: 1),
-                    child: _render(_blocks[i]),
-                  ),
-                ),
+                child: _page != null
+                    ? _renderPage(_page!)
+                    : ListView.builder(
+                        controller: _scroll,
+                        itemCount: _blocks.length,
+                        // One column of left padding, as in pi; one blank line between blocks.
+                        itemBuilder: (context, i) => Padding(
+                          padding: EdgeInsets.only(left: _hasOwnEdge(_blocks[i]) ? 0 : 1, top: 1),
+                          child: _render(_blocks[i]),
+                        ),
+                      ),
               ),
-              if (!_following) _jumpLabel(),
+              if (!_following && _page == null) _jumpLabel(),
               if (_copied != null) Positioned(top: 0, right: 0, child: const Text(' Copied ', style: _labelStyle)),
             ],
           ),
@@ -1021,6 +1079,15 @@ class _DenTuiState extends State<DenTui> {
       ],
     );
   }
+
+  Component _renderPage(List<String> lines) => ListView.builder(
+    controller: _pageScroll,
+    itemCount: lines.length,
+    itemBuilder: (context, i) => Padding(
+      padding: const EdgeInsets.only(left: 1),
+      child: Text(lines[i], style: i == 0 ? const TextStyle(fontWeight: FontWeight.bold) : null),
+    ),
+  );
 
   /// One row above the input for each prompt or command that waits. A prompt
   /// joins the running turn after this step: the reply that streams, with its
