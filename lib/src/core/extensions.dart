@@ -237,6 +237,9 @@ class Registry {
   /// Handlers by key, such as `alt+v`.
   final keys = <String, Handler>{};
 
+  /// The [commands] that also work inside a prompt, not only at its start.
+  final inlineCommands = <String>{};
+
   /// The descriptions of [commands] that gave one.
   final commandDescriptions = <String, String>{};
   final List<LuaExtension> _loaded = [];
@@ -268,6 +271,7 @@ class Registry {
         final description = args['description'];
         if (description is! String?) throw HostError('den.command: description must be a string');
         commands[name] = handler;
+        if (args['inline'] == true) inlineCommands.add(name);
         if (description != null) commandDescriptions[name] = description;
       case 'key':
         if (name == null || !_keyName.hasMatch(name)) {

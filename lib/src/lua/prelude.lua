@@ -283,7 +283,8 @@ end
 --- text after the name; a string it returns goes to the client.
 --- `opts.description`: one line for the completion popup.
 function den.command(name, fn, opts)
-  host("register", { kind = "command", name = name, handler = handler(fn), description = opts and opts.description })
+  host("register", { kind = "command", name = name, handler = handler(fn), description = opts and opts.description,
+    inline = opts and opts.inline })
 end
 
 --- Runs `fn()` when the user presses `key` in the TUI, also during a turn: "alt+v", "ctrl+g" or "ctrl+alt+x"

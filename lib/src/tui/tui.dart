@@ -28,7 +28,7 @@ const shortResultLines = 4;
 /// previous prompt of [history] and Down on the bottom line the next one,
 /// then the draft. A click on a group line or a call line opens or
 /// closes it; a drag or a double click in the transcript copies the text ([CopyArea]).
-/// A `/` opens a popup of the commands: Up and Down move the mark,
+/// A `/` opens a popup of the commands, inside a text one of the skills: Up and Down move the mark,
 /// Tab completes, Enter runs, Esc closes. `/resume` opens a [Picker] of the sessions to continue;
 /// `/model` opens one of the models of every provider, `/extensions` one to turn extensions on or off.
 class DenTui extends StatefulComponent {
@@ -60,8 +60,8 @@ class DenTui extends StatefulComponent {
   State<DenTui> createState() => _DenTuiState();
 }
 
-/// A command the popup can complete.
-typedef _Command = ({String name, String? description});
+/// A command the popup can complete. An [inline] one also works inside a prompt.
+typedef _Command = ({String name, String? description, bool inline});
 
 sealed class _Block {}
 
@@ -190,7 +190,7 @@ class _DenTuiState extends State<DenTui> {
   /// The open picker, which takes the keys; null when none shows.
   Picker? _picker;
 
-  /// The `/command` text the completion popup matches; null while it is closed.
+  /// The `/command` before the cursor that the completion popup matches; null while it is closed.
   String? _query;
 
   /// The commands of the last `commands` message, and [clientCommands].
@@ -204,6 +204,10 @@ class _DenTuiState extends State<DenTui> {
 
   /// The input text of the last change, to tell an edit from a cursor move.
   String _lastText = '';
+
+  /// The input changed in this key press. Nocterm reports the new text with the
+  /// cursor at its end, then once more when it puts the cursor in its place.
+  bool _cursorDue = false;
 
   late final _history = component.history ?? PromptHistory.memory();
 
@@ -371,11 +375,11 @@ class _DenTuiState extends State<DenTui> {
         _pickExtensions(m['extensions'] as List? ?? const []);
       case 'commands':
         _commands = [
-          for (final MapEntry(:key, :value) in clientCommands.entries) (name: key, description: value),
+          for (final MapEntry(:key, :value) in clientCommands.entries) (name: key, description: value, inline: false),
           for (final c in (m['commands'] as List? ?? const []).cast<Map>())
-            (name: '${c['name']}', description: c['description'] as String?),
+            (name: '${c['name']}', description: c['description'] as String?, inline: c['inline'] == true),
         ]..sort((a, b) => a.name.compareTo(b.name));
-        if (_tabDue && _matches.isNotEmpty) _setInput('/${_matches.first.name} ');
+        if (_tabDue && _matches.isNotEmpty) _complete(_matches.first);
         _tabDue = false;
       case 'prompt':
         // The user's own prompts show when they are sent.
@@ -484,21 +488,41 @@ class _DenTuiState extends State<DenTui> {
     });
   }
 
-  /// Called on each change of the input. An edit that leaves a `/command`
-  /// name without arguments opens the popup, as in pi; any other closes it.
+  /// Called on each change of the input. An edit that leaves the cursor at the
+  /// end of a `/command` name opens the popup, as in pi; any other closes it.
   void _onEdit(String text) {
-    if (text == _lastText) return;
+    if (text == _lastText && !_cursorDue) return;
+    _cursorDue = text != _lastText;
     _lastText = text;
-    if (_query == null && !_isCommandName(text)) return;
-    setState(() => _isCommandName(text) ? _openPopup(text) : _query = null);
+    final typed = _typedCommand;
+    if (_query == null && typed == null) return;
+    setState(() => typed == null ? _query = null : _openPopup(typed));
   }
 
-  static bool _isCommandName(String text) => text.startsWith('/') && !text.contains(RegExp(r'\s'));
+  /// The text of the input before the cursor.
+  String get _beforeCursor => _input.text.substring(0, _input.selection.extentOffset);
 
-  void _openPopup(String text) {
+  /// The word before the cursor when it starts with `/`, else null.
+  String? get _typedCommand => RegExp(r'(?:^|\s)(/\S*)$').firstMatch(_beforeCursor)?[1];
+
+  /// Whether [_query] starts the input, where every command works. Later in
+  /// the text only the inline ones do.
+  bool get _queryLeads => _beforeCursor.trimLeft() == _query;
+
+  void _openPopup(String typed) {
     if (_query == null) component.send({'type': 'commands'});
-    _query = text;
+    _query = typed;
     _marked = 0;
+  }
+
+  /// Puts [command] in place of the `/` word at the cursor; the other text stays.
+  void _complete(_Command command) {
+    final (text, cursor) = (_input.text, _input.selection.extentOffset);
+    final start = cursor - _query!.length;
+    final rest = text.substring(cursor).replaceFirst(RegExp(r'^\S+'), '');
+    final head = '${text.substring(0, start)}/${command.name} ';
+    _setInput(head + (rest.startsWith(' ') ? rest.substring(1) : rest));
+    _input.selection = TextSelection.collapsed(offset: head.length);
   }
 
   /// Replaces the input from code, which closes the popup.
@@ -513,14 +537,16 @@ class _DenTuiState extends State<DenTui> {
   List<_Command> get _matches {
     final typed = _query?.substring(1).toLowerCase();
     if (typed == null) return const [];
+    final usable = _queryLeads ? _commands : _commands.where((c) => c.inline);
     return [
-      ..._commands.where((c) => c.name.startsWith(typed)),
-      ..._commands.where((c) => !c.name.startsWith(typed) && c.name.contains(typed)),
+      ...usable.where((c) => c.name.startsWith(typed)),
+      ...usable.where((c) => !c.name.startsWith(typed) && c.name.contains(typed)),
     ];
   }
 
   /// Handles [event] while the popup shows [matches]; false when the input
-  /// gets the key. Enter completes and runs the command, as in pi.
+  /// gets the key. Enter completes and runs a command that stands alone, as in
+  /// pi; with other text around it, Enter only completes, and the next one sends.
   bool _onPopupKey(KeyboardEvent event, List<_Command> matches) {
     switch (event.logicalKey) {
       case LogicalKey.arrowUp:
@@ -530,9 +556,16 @@ class _DenTuiState extends State<DenTui> {
       case LogicalKey.escape:
         setState(() => _query = null);
       case LogicalKey.tab when !event.isShiftPressed:
-        setState(() => _setInput('/${matches[_marked].name} '));
+        setState(() => _complete(matches[_marked]));
       case LogicalKey.enter when !event.isShiftPressed:
-        _submit('/${matches[_marked].name}');
+        final command = '/${matches[_marked].name}';
+        if (_input.text.trim() == _query) {
+          _submit(command);
+        } else if (command == _query) {
+          return false;
+        } else {
+          setState(() => _complete(matches[_marked]));
+        }
       default:
         return false;
     }
@@ -547,6 +580,7 @@ class _DenTuiState extends State<DenTui> {
   }
 
   bool _onKey(KeyboardEvent event) {
+    _cursorDue = false;
     final ctrlCBefore = _ctrlC;
     _ctrlC = event.matches(LogicalKey.keyC, ctrl: true);
     if (_ctrlC) {
@@ -583,10 +617,10 @@ class _DenTuiState extends State<DenTui> {
       return true;
     }
     if (event.matches(LogicalKey.tab)) {
-      // Only a `/command` name without its arguments completes.
-      if (_isCommandName(_input.text)) {
+      // Only a `/command` name completes, not its arguments.
+      if (_typedCommand case final typed?) {
         _tabDue = true;
-        setState(() => _openPopup(_input.text));
+        setState(() => _openPopup(typed));
       }
       return true;
     }

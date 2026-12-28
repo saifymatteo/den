@@ -75,7 +75,7 @@ A new den has a minimal set on. `"default": false` in `extension.json` keeps a b
 
 - `bash`, `read`, `edit`, `write`: Lua scripts on top of the host functions. If `edit` is hard to write in Lua, the API is wrong. `bash` also runs background jobs, and a prompt tells the model when one ends. `read` also shows images.
 - `context`: adds the working directory, platform, date and the instructions to the system prompt before each turn: the global `AGENTS.md` (or `CLAUDE.md`) of `~/.den`, else of pi, then those of the parent directories and of the working directory.
-- `skills`: lists [Agent Skills](https://agentskills.io) in the system prompt and adds `/skill:<name>` for each. It reads the places pi reads.
+- `skills`: lists [Agent Skills](https://agentskills.io) in the system prompt and adds `/skill:<name>` for each, which also works inside a prompt. It reads the places pi reads.
 - `web`: the `fetch` and `search` tools, through the 9router server set up for pi.
 - `mcp`: the tools of MCP servers, from `mcp.json` of den and of pi ([ADR 0009](docs/adr/0009-mcp-servers.md)). `/mcp` turns a server on or off.
 - `clipboard`: Alt+V puts the image on the clipboard into the prompt as `[Image #1]`, as often as needed.
@@ -160,7 +160,7 @@ The keys follow pi's keymap.
 | Enter | Send the prompt; during a turn, it reaches the model after the running tool calls |
 | Shift+Enter, Ctrl+J | New line (Ctrl+J also works in tmux without `extended-keys`) |
 | Up, Down | Earlier and later prompts, at the top and bottom line of the input |
-| `/` | Open a popup of the commands under the input: Up and Down move, Tab completes, Enter runs, Esc closes |
+| `/` | Open a popup of the commands under the input: Up and Down move, Tab completes, Enter runs, Esc closes. Inside a text it offers the skills; Enter completes there |
 | Esc | Cancel the running turn |
 | Mouse drag | Select text of the transcript; it is copied when the button is released, and `Copied` shows for 2 seconds |
 | Double click | Select and copy a word of the transcript; a drag from the second press selects by word |

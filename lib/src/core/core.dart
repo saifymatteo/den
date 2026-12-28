@@ -431,7 +431,11 @@ class Core {
           'type': 'commands',
           'commands': [
             for (final name in names)
-              {'name': name, 'description': ?(coreCommands[name] ?? registry.commandDescriptions[name])},
+              {
+                'name': name,
+                'description': ?(coreCommands[name] ?? registry.commandDescriptions[name]),
+                if (registry.inlineCommands.contains(name)) 'inline': true,
+              },
           ],
         });
       case 'cancel':

@@ -1616,6 +1616,43 @@ void main() {
       });
     });
 
+    test('inside a text it offers the inline commands only; Enter completes, the next Enter sends', () async {
+      final h = Harness.create()
+        ..script([
+          {'text': 'Done.'},
+        ]);
+      final ext = h.extension('two', '''
+        den.command("help:me", function() end, { inline = true })
+        den.command("helpless", function() end)
+      ''');
+      final core = await h.core(extensions: [ext]);
+
+      await testNocterm('inline', (tester) async {
+        await pumpTui(tester, core);
+        await type(tester, core, 'check this /help');
+        expect(tester.terminalState, containsText('→ help:me'));
+        expect(tester.terminalState, isNot(containsText('helpless')));
+        await tester.sendEnter();
+        expect(inputLine(tester), 'check this /help:me');
+        expect(tester.terminalState, isNot(containsText('→')));
+
+        // In front of a text that is already there.
+        await tester.sendKeyEvent(ctrl(LogicalKey.keyA));
+        await type(tester, core, '/helple');
+        expect(tester.terminalState, containsText('→ helpless'), reason: 'at the start every command works');
+        await key(tester, LogicalKey.escape);
+        await tester.sendKeyEvent(ctrl(LogicalKey.keyW));
+        await tester.sendKeyEvent(ctrl(LogicalKey.keyU));
+        await tester.sendKeyEvent(ctrl(LogicalKey.keyE));
+
+        final done = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+        await tester.sendEnter();
+        await done;
+        final sent = h.entries.singleWhere((e) => e['type'] == 'user')['data'] as Map;
+        expect(sent['text'], 'check this /help:me');
+      });
+    });
+
     test('more than 10 matches show 10 rows and scroll', () async {
       final h = Harness.create();
       final ext = h.extension('many', '''
