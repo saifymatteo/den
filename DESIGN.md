@@ -159,7 +159,8 @@ The keys follow pi's keymap.
 | Up, Down | Earlier and later prompts, at the top and bottom line of the input |
 | `/` | Open a popup of the commands under the input: Up and Down move, Tab completes, Enter runs, Esc closes |
 | Esc | Cancel the running turn |
-| Ctrl+C | Clear the input; a second Ctrl+C exits |
+| Mouse drag | Select text of the transcript; it is copied when the button is released |
+| Ctrl+C | Copy the selected input text; with no selection, clear the input; a second Ctrl+C exits |
 | Ctrl+D | Exit, when the input is empty |
 | Ctrl+Left/Right, Alt+Left/Right, Alt+B/F | Move by word |
 | Ctrl+A, Ctrl+E | Go to the start and end of the line |

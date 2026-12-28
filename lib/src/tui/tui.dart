@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:nocterm/nocterm.dart';
 
 import 'backend.dart';
+import 'copy_area.dart';
 import 'markdown.dart';
 import 'picker.dart';
 import 'prompt_history.dart';
@@ -17,13 +18,15 @@ const shortResultLines = 4;
 /// `session` message).
 ///
 /// Keys: Enter sends, Shift+Enter or Ctrl+J adds a line, Esc cancels the
-/// turn, Ctrl+C clears the input and a second Ctrl+C in a row quits,
+/// turn, Ctrl+C copies the selected input text, else clears the input, and a
+/// second Ctrl+C in a row quits,
 /// Ctrl+D on an empty input quits, Ctrl+O opens or closes thinking text and
 /// all tool groups and calls, Shift+Tab sets the next thinking level,
 /// PageUp/PageDown scroll, Ctrl+End jumps to the newest text, Up on the top line of the input shows the
 /// previous prompt of [history] and Down on the bottom line the next one,
 /// then the draft. A click on a group line or a call line opens or
-/// closes it. A `/` opens a popup of the commands: Up and Down move the mark,
+/// closes it; a drag over the transcript copies the text ([CopyArea]).
+/// A `/` opens a popup of the commands: Up and Down move the mark,
 /// Tab completes, Enter runs, Esc closes. `/resume` opens a [Picker] of the sessions to continue;
 /// `/model` opens one of the models of every provider.
 class DenTui extends StatefulComponent {
@@ -471,6 +474,14 @@ class _DenTuiState extends State<DenTui> {
     final ctrlCBefore = _ctrlC;
     _ctrlC = event.matches(LogicalKey.keyC, ctrl: true);
     if (_ctrlC) {
+      final selection = _input.selection;
+      if (!selection.isCollapsed) {
+        ClipboardManager.copy(_input.text.substring(selection.start, selection.end));
+        setState(() => _input.selection = TextSelection.collapsed(offset: selection.end));
+        // It copied: the next Ctrl+C clears and does not exit.
+        _ctrlC = false;
+        return true;
+      }
       ctrlCBefore ? (component.onQuit ?? shutdownApp)() : setState(() => _setInput(''));
       _shown = null;
       return true;
@@ -658,13 +669,15 @@ class _DenTuiState extends State<DenTui> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              ListView.builder(
-                controller: _scroll,
-                itemCount: _blocks.length,
-                // One column of left padding, as in pi; one blank line between blocks.
-                itemBuilder: (context, i) => Padding(
-                  padding: EdgeInsets.only(left: _hasOwnEdge(_blocks[i]) ? 0 : 1, top: 1),
-                  child: _render(_blocks[i]),
+              CopyArea(
+                child: ListView.builder(
+                  controller: _scroll,
+                  itemCount: _blocks.length,
+                  // One column of left padding, as in pi; one blank line between blocks.
+                  itemBuilder: (context, i) => Padding(
+                    padding: EdgeInsets.only(left: _hasOwnEdge(_blocks[i]) ? 0 : 1, top: 1),
+                    child: _render(_blocks[i]),
+                  ),
                 ),
               ),
               if (!_following) _jumpLabel(),

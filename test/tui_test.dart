@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:den/den.dart';
 import 'package:den/src/tui/markdown.dart';
-import 'package:nocterm/nocterm.dart' show Color, Colors, FontStyle, FontWeight, ListView;
+import 'package:nocterm/nocterm.dart' show ClipboardManager, Color, Colors, FontStyle, FontWeight, ListView;
 import 'package:nocterm/nocterm_test.dart';
 import 'package:test/test.dart';
 
@@ -795,6 +795,80 @@ void main() {
         },
       });
       expect(tester.findComponent<Markdown>(), isNot(same(reply)), reason: 'a new style renders again');
+    });
+  });
+  group('copy', () {
+    /// Shows [text] as a reply and drags from [from] to the end of [to].
+    Future<void> drag(NoctermTester tester, String text, String from, String to, {Object? style}) async {
+      final core = await Harness.create().core();
+      final messages = StreamController<Map<String, Object?>>.broadcast();
+      final info = {...core.info, 'style': style};
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: info));
+      messages.add({'type': 'text_delta', 'text': text});
+      await Future<void>.delayed(Duration.zero);
+      await tester.pump();
+      final start = tester.terminalState.findText(from).first;
+      final end = tester.terminalState.findText(to).first;
+      await tester.mouseMove(start.x, start.y, end.x + to.length, end.y);
+      await tester.pump();
+    }
+
+    setUp(() => ClipboardManager.copy('before'));
+
+    test('a drag over the transcript copies the text, with its blank lines', () async {
+      await testNocterm('drag', (tester) async {
+        await drag(tester, 'First one.\n\nSecond **bold** one.', 'one.', 'bold');
+        expect(ClipboardManager.paste(), 'one.\n\nSecond bold');
+      });
+    });
+    test('a long line that wraps is copied as one line', () async {
+      final line = [for (var i = 10; i < 50; i++) 'word$i'].join(' ');
+      await testNocterm('wrap', (tester) async {
+        await drag(tester, line, 'word10', 'word49');
+        expect(ClipboardManager.paste(), line);
+      });
+    });
+    test('a list keeps its bullets', () async {
+      await testNocterm('list', (tester) async {
+        await drag(tester, '- first\n- second', '- first', 'second');
+        expect(ClipboardManager.paste(), '- first\n- second');
+      });
+    });
+    test('a framed code block is copied without its frame', () async {
+      const style = {
+        'code': {'border': 'rounded'},
+      };
+      await testNocterm('code', (tester) async {
+        await drag(tester, '```sh\ncd den\n  dart test\n```', 'cd den', 'dart test', style: style);
+        expect(ClipboardManager.paste(), 'cd den\n  dart test');
+      });
+    });
+    test('a click copies nothing', () async {
+      await testNocterm('click', (tester) async {
+        await drag(tester, 'Some text.', 'Some', 'Some');
+        ClipboardManager.copy('before');
+        final at = tester.terminalState.findText('text').single;
+        await tester.tap(at.x, at.y);
+        expect(ClipboardManager.paste(), 'before');
+      });
+    });
+    test('ctrl+c copies selected input text and keeps it; the next ctrl+c clears', () async {
+      final core = await Harness.create().core();
+      var quits = 0;
+      await testNocterm('input', (tester) async {
+        await tester.pumpComponent(
+          DenTui(messages: core.messages, send: core.send, info: core.info, onQuit: () => quits++),
+        );
+        await tester.enterText('my draft');
+        final at = tester.terminalState.findText('draft').single;
+        await tester.mouseMove(at.x, at.y, at.x + 5, at.y);
+        await tester.sendKeyEvent(ctrl(LogicalKey.keyC));
+        expect(ClipboardManager.paste(), 'draft');
+        expect(inputLine(tester), 'my draft');
+        await tester.sendKeyEvent(ctrl(LogicalKey.keyC));
+        expect(inputLine(tester), '');
+        expect(quits, 0);
+      });
     });
   });
   test('ctrl+d exits only when the input is empty', () async {
