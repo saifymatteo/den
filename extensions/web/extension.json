@@ -1,1 +1,21 @@
-{"name": "web", "description": "Tools: read web pages and search the web, through 9router", "capabilities": ["env", "fs", "http"], "default": false}
+{
+  "name": "web",
+  "description": "Tools: read web pages and search the web; /settings sets the service",
+  "capabilities": ["env", "http"],
+  "default": false,
+  "settings": {
+    "service": {
+      "type": "choice",
+      "label": "Service",
+      "choices": ["off", "exa", "custom"],
+      "default": "off",
+      "description": "For search and fetch; the key is WEB_API_KEY in ~/.den/.env. off: fetch only"
+    },
+    "url": {
+      "type": "text",
+      "label": "Server URL",
+      "default": "",
+      "description": "For custom: a server with /search and /web/fetch"
+    }
+  }
+}

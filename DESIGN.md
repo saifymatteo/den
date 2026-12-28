@@ -77,7 +77,7 @@ A new den has a minimal set on. `"default": false` in `extension.json` keeps a b
 - `bash`, `read`, `edit`, `write`: Lua scripts on top of the host functions. If `edit` is hard to write in Lua, the API is wrong. `bash` also runs background jobs: the footer shows them, `/jobs` lists them, and a prompt tells the model when one ends. `read` also shows images.
 - `context`: adds the working directory, platform, date and the instructions to the system prompt before each turn: the global `AGENTS.md` (or `CLAUDE.md`) of `~/.den`, else of pi, then those of the parent directories and of the working directory.
 - `skills`: lists [Agent Skills](https://agentskills.io) in the system prompt and adds `/skill:<name>` for each, which also works inside a prompt. It reads the places pi reads.
-- `web`: the `fetch` and `search` tools, through the 9router server set up for pi.
+- `web`: the `fetch` and `search` tools, through Exa or a server of the user. `/settings` chooses it ([ADR 0010](docs/adr/0010-settings-screen.md)).
 - `mcp`: the tools of MCP servers, from `mcp.json` of den and of pi ([ADR 0009](docs/adr/0009-mcp-servers.md)). `/mcp` turns a server on or off.
 - `clipboard`: Alt+V puts the image on the clipboard into the prompt as `[Image #1]`, as often as needed.
 - `herdr`: inside a [herdr](https://herdr.dev) pane, reports den's state (`idle`, `working`), its resume command and its exit, so herdr shows den in its sidebar and reopens the session after a restart. In a tab of the Herdr GUI, records the session on the terminal, so the shell profile reopens it after a restart, as for pi.

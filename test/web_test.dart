@@ -1,13 +1,29 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:test/test.dart';
 
 import 'support/fake_http.dart';
 import 'support/harness.dart';
 
+/// Turns `web` on with [options] and the key [key].
+Harness _web({Map<String, Object?> options = const {}, String? key}) {
+  final h = Harness.create();
+  if (key != null) h.vars['WEB_API_KEY'] = key;
+  File('${h.dataDir}/settings.json').writeAsStringSync(
+    jsonEncode({
+      'enabled': ['web'],
+      'options': {'web': options},
+    }),
+  );
+  return h;
+}
+
+Harness _custom(FakeHttp server, {String? key}) =>
+    _web(options: {'service': 'custom', 'url': '${server.url}/v1/'}, key: key);
+
 /// Runs one call of [tool] and returns its tool_result data.
 Future<Map> _run(Harness h, String tool, Map<String, Object?> input) async {
-  h.enableOptional();
   h.script([
     {
       'tool_calls': [
@@ -27,14 +43,14 @@ const _page = '''
 room.</p><ul><li>one</li><li>two</li></ul></body></html>''';
 
 void main() {
-  test('fetch asks the server and returns the page as markdown', () async {
+  test('fetch asks the custom server and returns the page as markdown', () async {
     final up = await FakeHttp.start({
       '/v1/web/fetch': answer({
         'title': 'Den',
         'content': {'format': 'markdown', 'text': 'A *room*.'},
       }),
     });
-    final h = Harness.create()..vars.addAll({'ROUTER_API_BASE': '${up.url}/v1/', 'ROUTER_API_KEY': 'k-1'});
+    final h = _custom(up, key: 'k-1');
 
     final result = await _run(h, 'fetch', {'url': 'https://den.example'});
 
@@ -48,15 +64,15 @@ void main() {
     });
   });
 
-  test('without a server fetch reads the page itself, and there is no search', () async {
+  test('with no service fetch reads the page itself, and there is no search', () async {
     final site = await FakeHttp.start();
     site.routes['/page'] = answer(_page);
-    final h = Harness.create();
+    final h = _web();
 
     final result = await _run(h, 'fetch', {'url': '${site.url}/page', 'format': 'html'});
     expect(result['content'], _page);
 
-    final other = Harness.create();
+    final other = _web();
     expect((await _run(other, 'search', {'query': 'den'}))['content'], 'unknown tool "search"');
   });
 
@@ -64,20 +80,20 @@ void main() {
     final up = await FakeHttp.start({'/v1/web/fetch': answer('down', status: 503)});
     final site = await FakeHttp.start({'/page': answer(_page)});
     site.html.add('/page');
-    final h = Harness.create()..vars['ROUTER_API_BASE'] = '${up.url}/v1';
+    final h = _custom(up);
 
     final result = await _run(h, 'fetch', {'url': '${site.url}/page'});
 
     expect(
       result['content'],
-      '[the fetch server failed: status 503: down; read directly]\n\nDen & co\n\nA small room.\n\n- one\n- two',
+      '[the web service failed: status 503: down; read directly]\n\nDen & co\n\nA small room.\n\n- one\n- two',
     );
   });
 
   test('fetch reports the error of a page', () async {
     final site = await FakeHttp.start();
 
-    final result = await _run(Harness.create(), 'fetch', {'url': '${site.url}/gone'});
+    final result = await _run(_web(), 'fetch', {'url': '${site.url}/gone'});
 
     expect(result, {'id': 'w1', 'content': 'fetch: status 404', 'is_error': true});
   });
@@ -96,7 +112,7 @@ void main() {
         ],
       }),
     });
-    final h = Harness.create()..vars['ROUTER_API_BASE'] = '${up.url}/v1';
+    final h = _custom(up);
 
     final result = await _run(h, 'search', {'query': 'den', 'max_results': 50});
 
@@ -109,11 +125,63 @@ void main() {
 
   test('a server that echoes the key does not bring it into the result', () async {
     final up = await FakeHttp.start({'/v1/search': answer('bad key k-secret-1', status: 401)});
-    final h = Harness.create()..vars.addAll({'ROUTER_API_BASE': '${up.url}/v1', 'ROUTER_API_KEY': 'k-secret-1'});
+    final h = _custom(up, key: 'k-secret-1');
 
     final result = await _run(h, 'search', {'query': 'den'});
 
     // `redact` masks variables too; the extension's own mark shows that it came first.
     expect(result['content'], 'search: status 401: bad key [redacted]');
+  });
+
+  test('exa: search and fetch use its API and the key', () async {
+    final up = await FakeHttp.start({
+      '/search': answer({
+        'results': [
+          {
+            'title': 'Den',
+            'url': 'https://den.example',
+            'publishedDate': '2026-12-01T10:00:00Z',
+            'highlights': ['A room.', 'More.'],
+          },
+        ],
+      }),
+      '/contents': answer({
+        'results': [
+          {'title': 'Den', 'url': 'https://den.example', 'text': 'A *room*.'},
+        ],
+      }),
+    });
+    Harness exa() => _web(options: {'service': 'exa'}, key: 'k-1')..vars['WEB_EXA_URL'] = up.url;
+
+    final found = await _run(exa(), 'search', {'query': 'den', 'search_type': 'news'});
+    expect(found['content'], '1. Den\n   https://den.example\n   2026-12-01\n   A room.');
+    final page = await _run(exa(), 'fetch', {'url': 'https://den.example'});
+    expect(page['content'], '# Den\n\nA *room*.');
+
+    expect([for (final r in up.received) r.headers['authorization']], ['Bearer k-1', 'Bearer k-1']);
+    expect(jsonDecode(up.received.first.body), {
+      'query': 'den',
+      'numResults': 5,
+      'category': 'news',
+      'contents': {'highlights': true},
+    });
+    expect(jsonDecode(up.received.last.body), {
+      'urls': ['https://den.example'],
+      'text': {'maxCharacters': 10000},
+    });
+  });
+
+  test('a service that is not set up says what is missing; nothing of pi or 9router counts', () async {
+    Future<Object?> status(Map<String, Object?> options) async {
+      final h = _web(options: options)
+        ..vars.addAll({'ROUTER_API_BASE': 'http://127.0.0.1:1/v1', 'ROUTER_API_KEY': 'k'});
+      final core = await h.core();
+      expect(core.registry.tools, allOf(contains('fetch'), isNot(contains('search'))));
+      return (core.info['status'] as Map)['web'];
+    }
+
+    expect(await status({'service': 'exa'}), contains('WEB_API_KEY'));
+    expect(await status({'service': 'custom'}), contains('/settings'));
+    expect(await status({}), isNull);
   });
 }

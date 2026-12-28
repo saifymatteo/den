@@ -45,7 +45,7 @@ Type `/extensions` in den to turn extensions on or off. Enter changes one, Esc s
 
 A new den has only the basics on. These are off until you turn them on:
 
-- `web`: the `fetch` and `search` tools.
+- `web`: the `fetch` and `search` tools. For `search`, choose a service in `/settings` and put its key into `~/.den/.env` as `WEB_API_KEY=...`.
 - `den-look`: a richer look.
 - `hindsight`: memory over a [Hindsight](https://hindsight.vectorize.io) server, set up in `~/.hindsight/coding-agent.json`.
 - `herdr`: shows den in [herdr](https://herdr.dev), and reopens the session there and in the Herdr GUI.

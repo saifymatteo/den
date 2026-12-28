@@ -1,48 +1,33 @@
--- Bundled `web` extension: the `fetch` and `search` tools, through a 9router server, as in pi.
--- The server: $ROUTER_API_BASE (with its /v1), else `baseUrl` of extensions/9router.json in pi's
--- agent directory. The key: $ROUTER_API_KEY, else the `9router` entry of pi's auth.json. Both
--- variables may stand in ~/.den/.env. Without a server there is no `search`, and `fetch` reads
--- pages directly, as it does when the server fails.
+-- Bundled `web` extension: the `fetch` and `search` tools. /settings chooses the service:
+--   off     `fetch` reads pages directly, and there is no `search` (the default)
+--   exa     https://exa.ai
+--   custom  a server of your own at the URL from /settings: POST <url>/search
+--           {query, search_type, max_results, model} and POST <url>/web/fetch {url, format, max_characters, model}
+-- The key is $WEB_API_KEY, best set in ~/.den/.env. When the service fails, `fetch` reads the page directly.
 
 local json = den.json
 local TIMEOUT = 30000
 -- The most a page may send, and the most a result holds.
 local MAX_BODY, MAX_RESULT = 5 * 1024 * 1024, 50 * 1024
 
-local sep = den.platform() == "windows" and "\\" or "/"
-
-local function pi_dir()
-  local dir = den.env("PI_CODING_AGENT_DIR")
-  if dir and dir ~= "" then return dir end
-  local home = den.env("HOME") or den.env("USERPROFILE")
-  return home and table.concat({ home, ".pi", "agent" }, sep)
-end
-
--- An object from pi's agent directory; {} when it is missing or broken.
-local function pi_file(...)
-  local dir = pi_dir()
-  if not dir then return {} end
-  local path = table.concat({ dir, ... }, sep)
-  local ok, value = pcall(function() return json.decode(den.fs.read(path)) end)
-  return ok and type(value) == "table" and value or {}
-end
-
 local function text_or_nil(value) return type(value) == "string" and value ~= "" and value or nil end
 
-local base = text_or_nil(den.env("ROUTER_API_BASE")) or text_or_nil(pi_file("extensions", "9router.json").baseUrl)
-base = base and base:gsub("/+$", "")
+local service, key = den.setting("service"), text_or_nil(den.env("WEB_API_KEY"))
+local base = service == "exa" and "https://api.exa.ai" or den.setting("url"):gsub("/+$", "")
+-- Only for the tests, which must not reach the real service.
+if service == "exa" then base = den.env("WEB_EXA_URL") or base end
 
--- Read for each call: pi's /login can change it. The order is that of http-providers (ADR 0006).
-local function api_key()
-  local login = pi_file("auth.json")["9router"]
-  if type(login) ~= "table" then login = {} end
-  local expired = math.type(login.expires) and login.expires <= den.now()
-  return text_or_nil(den.env("ROUTER_API_KEY")) or text_or_nil(login.key)
-    or not expired and text_or_nil(login.access) or nil
+-- What the user must still set, or nil.
+local missing
+if service == "exa" and not key then missing = "set WEB_API_KEY in ~/.den/.env, then /reload" end
+if service == "custom" and not base:match("^https?://") then missing = "set the server URL in /settings" end
+local ready = service ~= "off" and not missing
+if missing then
+  den.on("session_start", function() den.ui.status("web", "web: " .. missing, { color = "#ff9f43" }) end)
 end
 
 -- `text` without the key: a server may echo it in an error.
-local function without_key(text, key)
+local function without_key(text)
   local at = 1
   while key do
     local i, j = text:find(key, at, true)
@@ -70,13 +55,13 @@ local function send(request)
   return response, table.concat(parts)
 end
 
-local function router(path, body)
+-- Both services take the key as a bearer token.
+local function ask(path, body)
   local headers = { ["content-type"] = "application/json" }
-  local key = api_key()
   if key then headers.authorization = "Bearer " .. key end
   local response, text = send({ method = "POST", url = base .. path, headers = headers, body = json.encode(body) })
   if response.status ~= 200 then
-    error("status " .. response.status .. ": " .. without_key(text, key):sub(1, 300), 0)
+    error("status " .. response.status .. ": " .. without_key(text):sub(1, 300), 0)
   end
   local ok, value = pcall(json.decode, text)
   if not ok or type(value) ~= "table" then error("the answer is not JSON", 0) end
@@ -119,9 +104,15 @@ local function fetch_direct(url, format)
   return html and format ~= "html" and page_text(body) or body
 end
 
-local function fetch_router(url, format, limit)
-  local page = router("/web/fetch", { model = "exa", url = url, format = format, max_characters = limit })
-  local text = type(page.content) == "table" and page.content.text or page.content
+local function fetch_service(url, format, limit)
+  local page, text
+  if service == "exa" then
+    page = (ask("/contents", { urls = { url }, text = { maxCharacters = limit } }).results or {})[1] or {}
+    text = page.text
+  else
+    page = ask("/web/fetch", { model = "exa", url = url, format = format, max_characters = limit })
+    text = type(page.content) == "table" and page.content.text or page.content
+  end
   if type(text) ~= "string" then error("the answer has no text", 0) end
   local title = text_or_nil(page.title)
   return title and "# " .. title .. "\n\n" .. text or text
@@ -147,10 +138,11 @@ den.tool({
     if limit < 1 then limit = MAX_RESULT end
 
     local note = ""
-    if base then
-      local ok, text = pcall(fetch_router, url, format, limit)
+    -- Exa has no HTML.
+    if ready and not (service == "exa" and format == "html") then
+      local ok, text = pcall(fetch_service, url, format, limit)
       if ok then return clip(text, limit) end
-      note = "[the fetch server failed: " .. tostring(text) .. "; read directly]\n\n"
+      note = "[the web service failed: " .. tostring(text) .. "; read directly]\n\n"
     end
     local ok, text = pcall(fetch_direct, url, format)
     if not ok then error(note .. "fetch: " .. tostring(text), 0) end
@@ -158,13 +150,32 @@ den.tool({
   end,
 })
 
-if not base then return end
+if not ready then return end
+
+-- The results as {title, url, date, snippet}.
+local function find(query, kind, count)
+  local results = {}
+  if service == "exa" then
+    local answer = ask("/search", { query = query, numResults = count, category = kind == "news" and "news" or nil,
+      contents = { highlights = true } })
+    for i, r in ipairs(answer.results or {}) do
+      local quotes = type(r.highlights) == "table" and r.highlights or {}
+      results[i] = { title = r.title, url = r.url, date = r.publishedDate, snippet = quotes[1] }
+    end
+  else
+    local answer = ask("/search", { model = "exa", query = query, search_type = kind, max_results = count })
+    for i, r in ipairs(type(answer.results) == "table" and answer.results or {}) do
+      results[i] = { title = r.title, url = r.url, date = r.published_at, snippet = r.snippet }
+    end
+  end
+  return results
+end
 
 local function result_lines(i, result)
   local url = text_or_nil(result.url)
   local lines = { i .. ". " .. (text_or_nil(result.title) or url or "(no title)") }
   if url then lines[#lines + 1] = "   " .. url end
-  if text_or_nil(result.published_at) then lines[#lines + 1] = "   " .. result.published_at:sub(1, 10) end
+  if text_or_nil(result.date) then lines[#lines + 1] = "   " .. result.date:sub(1, 10) end
   if text_or_nil(result.snippet) then
     lines[#lines + 1] = "   " .. clip(result.snippet:gsub("%s+", " "), 300):gsub("\n\n%[cut.*$", "…")
   end
@@ -185,10 +196,9 @@ den.tool({
   },
   run = function(input)
     if type(input.query) ~= "string" or input.query == "" then error("search: query is required", 0) end
-    local ok, answer = pcall(router, "/search", { model = "exa", query = input.query,
-      search_type = input.search_type or "web", max_results = math.max(1, math.min(input.max_results or 5, 10)) })
-    if not ok then error("search: " .. tostring(answer), 0) end
-    local results = type(answer.results) == "table" and answer.results or {}
+    local count = math.max(1, math.min(input.max_results or 5, 10))
+    local ok, results = pcall(find, input.query, input.search_type or "web", count)
+    if not ok then error("search: " .. tostring(results), 0) end
     if #results == 0 then return "No results." end
     local out = {}
     for i, result in ipairs(results) do out[i] = result_lines(i, result) end
