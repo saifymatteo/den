@@ -506,10 +506,20 @@ local function set_cache_breakpoint(message)
   end
 end
 
--- claude-cli.ts setReplayCacheBreakpoints: with 3 or more user messages, the
+-- claude-cli.ts setReplayCacheBreakpoints: den's marks replace those of Claude Code, or a request
+-- with an injected system message has 5 and the API refuses it (4 at most). Only the environment
+-- message, the second one, keeps its mark. With 3 or more user messages, the
 -- native system messages lose their markers and the previous queried user
 -- message gets one; the final message always gets one.
 local function set_message_breakpoints(messages)
+  for i, message in ipairs(messages) do
+    local environment = message.role == "system" and i == 2 and i < #messages
+    if not environment and type(message.content) == "table" then
+      for _, block in ipairs(message.content) do
+        if type(block) == "table" then block.cache_control = nil end
+      end
+    end
+  end
   local users = {}
   for i, message in ipairs(messages) do
     if message.role == "user" then users[#users + 1] = i end
