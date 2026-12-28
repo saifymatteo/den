@@ -112,6 +112,17 @@ class _Thinking extends _Block {
   bool open;
 }
 
+/// A compaction: what it did, and the summary that the model now has instead.
+class _Compaction extends _Block {
+  _Compaction(this.data, {required this.open});
+
+  /// The `compact` message, or the data of the log entry, which has only the summary.
+  final Map<String, Object?> data;
+
+  /// Whether the summary shows. A click or Ctrl+O flips it.
+  bool open;
+}
+
 class _Tool {
   _Tool(this.name, this.input);
   final String name;
@@ -260,7 +271,7 @@ class _DenTuiState extends State<DenTui> {
       case 'assistant':
         if (data['thinking'] case final String thinking) _receive({'type': 'thinking_delta', 'text': thinking});
         if (data['text'] case final String text when text.isNotEmpty) _receive({'type': 'text_delta', 'text': text});
-      case 'tool_call' || 'tool_result' || 'error':
+      case 'tool_call' || 'tool_result' || 'error' || 'compact':
         _receive({...data, 'type': entry['type']});
     }
   }
@@ -411,7 +422,7 @@ class _DenTuiState extends State<DenTui> {
       case 'error':
         _blocks.add(_Note('error: ${m['message']}', Colors.red));
       case 'compact':
-        _blocks.add(_Note('Compacted the context.', Colors.white));
+        _blocks.add(_Compaction(m, open: _expanded));
       case 'command_end':
         _progress = null;
         final text = m['text'];
@@ -711,9 +722,12 @@ class _DenTuiState extends State<DenTui> {
     return true;
   }
 
-  /// Ctrl+O: opens or closes thinking text and every tool group and call.
+  /// Ctrl+O: opens or closes thinking text, compaction summaries and every tool group and call.
   void _toggleAll() {
     _expanded = !_expanded;
+    for (final compaction in _blocks.whereType<_Compaction>()) {
+      compaction.open = _expanded;
+    }
     for (final thinking in _blocks.whereType<_Thinking>()) {
       thinking.open = _expanded;
     }
@@ -1011,6 +1025,7 @@ class _DenTuiState extends State<DenTui> {
     _Reply() => block.view(_style, _renderReply),
     _ToolGroup() => _renderGroup(block),
     _Thinking() => _renderThinking(block),
+    _Compaction() => _renderCompaction(block),
   };
 
   /// Markdown ([Markdown]), or with a `code` style, markdown parts between framed code
@@ -1057,6 +1072,41 @@ class _DenTuiState extends State<DenTui> {
     return GestureDetector(
       onTap: () => setState(() => thinking.open = !thinking.open),
       child: Text(thinking.open ? '${thinking.text}'.trimRight() : 'Thinking...', style: style),
+    );
+  }
+
+  /// `▸ Compacted the context: 249k → about 107k tokens`, then what the summary
+  /// replaced; open, the summary too. A click opens or closes it.
+  Component _renderCompaction(_Compaction compaction) {
+    final grey = TextStyle(color: Colors.grey);
+    final data = compaction.data;
+    String count(Object? n, String noun) => '$n $noun${n == 1 ? '' : 's'}';
+    final size = switch ((data['before'], data['after'])) {
+      (final int before, final int after) => ': ${formatTokens(before)} → about ${formatTokens(after)} tokens',
+      _ => '',
+    };
+    return GestureDetector(
+      onTap: () => setState(() => compaction.open = !compaction.open),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          RichText(
+            text: TextSpan(
+              children: [
+                TextSpan(text: '${compaction.open ? '▾' : '▸'} Compacted the context$size'),
+                TextSpan(text: ' (ctrl+o to ${compaction.open ? 'collapse' : 'show the summary'})', style: grey),
+              ],
+            ),
+          ),
+          if (data['prompts'] != null)
+            Text(
+              '  A summary replaces ${count(data['prompts'], 'prompt')} and ${count(data['tool_calls'], 'tool call')}. '
+              'The last prompt and all after it stay in full.',
+              style: grey,
+            ),
+          if (compaction.open) Padding(padding: const EdgeInsets.all(1), child: Markdown('${data['summary']}'.trim())),
+        ],
+      ),
     );
   }
 

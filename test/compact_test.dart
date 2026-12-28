@@ -59,6 +59,21 @@ void main() {
     expect(unknown.first, {'type': 'error', 'message': 'unknown command /nope'});
   });
 
+  test('a second /compact does not summarize the summary again', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'One.'},
+        {'text': 'Two.'},
+      ]);
+    final core = await h.core();
+    await prompt(core, 'one');
+    await prompt(core, 'two');
+    await _command(core, 'compact');
+
+    expect((await _command(core, 'compact')).first['message'], '/compact: nothing to compact');
+    expect(h.entries.where((e) => e['type'] == 'compact'), hasLength(1));
+  });
+
   test('/compact with only the current prompt reports that there is nothing to compact', () async {
     final h = Harness.create()
       ..script([
@@ -147,7 +162,10 @@ void main() {
     expect(compact['type'], 'compact');
     // The range runs from the root to the reply before the last prompt.
     expect(compact['data'], {'from': entries[0]['id'], 'to': entries[2]['id'], 'summary': 'SUMMARY of 3 messages'});
-    expect(seen, contains(equals({'type': 'compact', ...compact['data'] as Map})));
+    final told = seen.singleWhere((m) => m['type'] == 'compact');
+    expect(told, containsPair('summary', 'SUMMARY of 3 messages'));
+    expect(told, allOf(containsPair('prompts', 1), containsPair('tool_calls', 0)));
+    expect(told['after'], seen.lastWhere((m) => m['type'] == 'meter')['used']);
 
     final reply = await prompt(core, 'three');
     final received = jsonDecode(reply.last['text'] as String) as List;

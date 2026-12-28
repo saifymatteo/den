@@ -496,8 +496,13 @@ void main() {
 
       await done;
       await tester.pump();
-      expect(tester.terminalState, containsText('Compacted the context.'));
+      expect(tester.terminalState, containsText('▸ Compacted the context: '));
+      expect(tester.terminalState, containsText('A summary replaces 1 prompt and 0 tool calls.'));
       expect(tester.terminalState, isNot(containsText('Compacting')));
+
+      expect(tester.terminalState, isNot(containsText('Summary of 3 messages.')));
+      await ctrlO(tester);
+      expect(tester.terminalState, containsText('Summary of 3 messages.'));
     });
   });
   test('a key of an extension inserts text at the cursor, also during a turn; keys of den stay', () async {

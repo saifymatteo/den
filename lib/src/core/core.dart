@@ -106,7 +106,8 @@ class CoreOptions {
 /// a running tool), `tool_result` {id, content, is_error, images} (images: references
 /// `{id, media_type}` to files in `<data dir>/images`, when the result has any),
 /// `meter` {used, limit} after each provider reply, `turn_end` {text},
-/// `compact` {from, to, summary} after a compaction, `command_end` {name, text, prompted} (prompted: the
+/// `compact` {from, to, summary, before, after, prompts, tool_calls} after a compaction (the used tokens before
+/// and after it, and what the summary replaces), `command_end` {name, text, prompted} (prompted: the
 /// command sent a prompt, so a turn follows),
 /// `commands` {commands: [name]} (core and extension commands, sorted, without `/`),
 /// `extensions` {extensions: [{name, origin, enabled, flag, problem}]} (flag: the command-line flag that decides
@@ -740,13 +741,15 @@ class Core {
 
   /// Replaces everything before the last user prompt with a summary from the
   /// provider, changed by the `compact` hook. Appends one `compact` entry.
-  /// Returns false when there is nothing before the last prompt.
+  /// Returns false when no prompt came before the last one since the last compaction.
   Future<bool> _compact() async {
     final path = compactedPath(log.entries);
     final kept = path.lastIndexWhere((e) => e['type'] == EntryType.user);
     final range = path.sublist(0, kept < 0 ? path.length : kept);
+    // Without a prompt, the range holds at most an earlier summary.
+    if (!range.any((e) => e['type'] == EntryType.user)) return false;
     final messages = messagesOf(range);
-    if (messages.isEmpty) return false;
+    final before = meter(log.entries, _contextWindow);
     final request = [
       ...messages,
       {
@@ -762,8 +765,17 @@ class Core {
     summary = changed.whereType<String>().lastOrNull ?? summary;
     final data = {'from': from, 'to': to, 'summary': summary};
     log.append(EntryType.compact, data);
-    _out.add({'type': 'compact', ...data});
-    _out.add({'type': 'meter', ...meter(log.entries, _contextWindow)});
+    final after = meter(log.entries, _contextWindow);
+    int count(String type) => range.where((e) => e['type'] == type).length;
+    _out.add({
+      'type': 'compact',
+      ...data,
+      'before': before['used'],
+      'after': after['used'],
+      'prompts': count(EntryType.user),
+      'tool_calls': count(EntryType.toolCall),
+    });
+    _out.add({'type': 'meter', ...after});
     return true;
   }
 

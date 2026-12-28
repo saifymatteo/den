@@ -93,7 +93,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
    4. appends a `tool_result` entry and sends it to the client.
 9. If the reply had tool calls, the core adds the prompts that arrived meanwhile and goes back to step 4.
 10. The core sends `turn_end`. Then it fires `stop` in the background, so slow work (memory retain) does not hold the next prompt. A failed turn fires `stop` too, with `error`.
-11. Compaction ([`_compact`](lib/src/core/core.dart)): the provider summarizes everything before the last user prompt (`purpose: compact`, no tools). The `compact` hook can replace the summary. The core appends one `compact` entry `{from, to, summary}`. `/compact` runs the same code.
+11. Compaction ([`_compact`](lib/src/core/core.dart)): the provider summarizes everything before the last user prompt (`purpose: compact`, no tools). The `compact` hook can replace the summary. The core appends one `compact` entry `{from, to, summary}`. The client message adds the used tokens `before` and `after`, and the `prompts` and `tool_calls` that the summary replaces; the TUI shows them, and the summary on a click or Ctrl+O. With no new prompt to summarize, nothing happens. `/compact` runs the same code.
 
 A `cancel` message kills the processes and closes the HTTP streams that the running turn started. Handler errors become `error` messages; the other handlers still run.
 
@@ -172,7 +172,7 @@ Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, 
 - The `session` client message (`Core.info`) gives a client the `cwd`, the git `branch` (null outside git), the `model`, the thinking `level`, the `levels` in Shift+Tab order and the session `name` (null until `/name`). The core reads the branch from `.git/HEAD`, also through the `gitdir:` file of a worktree, so it needs no git binary. The TUI header shows the place and the name, the footer the rest.
 - The transcript of the TUI shows no `/command`, only its result, as in pi. `/compact` and `/reload` show a spinner while they run. A prompt that a command sends (`/skill:<name>`) shows with its label.
 - The prompt history is TUI state, not core state: the TUI appends each sent prompt or command to [prompt_history.dart](lib/src/tui/prompt_history.dart). Up on the top line of the input shows the previous prompt, Down on the bottom line the next one, then the draft.
-- [meter.dart](lib/src/core/meter.dart) takes the usage of the last reply and adds about one token per 4 characters for later entries.
+- [meter.dart](lib/src/core/meter.dart) takes the usage of the last reply and adds about one token per 4 characters for later entries. After a compaction it estimates the whole history, corrected by the last usage: the system prompt and the tools count, and code takes more tokens than plain text.
 
 ## The claude-code provider
 
