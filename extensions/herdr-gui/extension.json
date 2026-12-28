@@ -1,1 +1,0 @@
-{"name": "herdr-gui", "description": "Reopens the session in its Herdr GUI tab after a restart", "capabilities": ["env", "proc"], "default": false}

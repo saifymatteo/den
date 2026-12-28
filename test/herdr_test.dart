@@ -168,7 +168,7 @@ void main() {
     expect(calls.existsSync(), isFalse);
   });
 
-  group('herdr-gui', () {
+  group('Herdr GUI', () {
     /// A fake herdr-core whose terminal has [labels]. Returns the file of its calls.
     File gui(Harness h, {Map<String, String> labels = const {'herdr.space': 's', 'herdr.tab': 't'}}) {
       final exe = '${h.root.path}/herdr-core';

@@ -5,7 +5,7 @@ import 'package:den/den.dart';
 import 'package:test/test.dart';
 
 /// The bundled extensions that are off by default.
-const optionalExtensions = ['den-look', 'herdr', 'herdr-gui', 'hindsight', 'web'];
+const optionalExtensions = ['den-look', 'herdr', 'hindsight', 'web'];
 
 /// A temporary den setup: data dir, working dir and an echo script.
 class Harness {

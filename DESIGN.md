@@ -71,7 +71,7 @@ Both transports use the same extension API.
 
 ### Bundled extensions
 
-A new den has a minimal set on. `"default": false` in `extension.json` keeps a bundled extension off until `/extensions` turns it on: `web`, `den-look`, `hindsight`, `herdr` and `herdr-gui`.
+A new den has a minimal set on. `"default": false` in `extension.json` keeps a bundled extension off until `/extensions` turns it on: `web`, `den-look`, `hindsight` and `herdr`.
 
 - `bash`, `read`, `edit`, `write`: Lua scripts on top of the host functions. If `edit` is hard to write in Lua, the API is wrong. `bash` also runs background jobs: the footer shows them, `/jobs` lists them, and a prompt tells the model when one ends. `read` also shows images.
 - `context`: adds the working directory, platform, date and the instructions to the system prompt before each turn: the global `AGENTS.md` (or `CLAUDE.md`) of `~/.den`, else of pi, then those of the parent directories and of the working directory.
@@ -79,8 +79,7 @@ A new den has a minimal set on. `"default": false` in `extension.json` keeps a b
 - `web`: the `fetch` and `search` tools, through the 9router server set up for pi.
 - `mcp`: the tools of MCP servers, from `mcp.json` of den and of pi ([ADR 0009](docs/adr/0009-mcp-servers.md)). `/mcp` turns a server on or off.
 - `clipboard`: Alt+V puts the image on the clipboard into the prompt as `[Image #1]`, as often as needed.
-- `herdr`: inside a [herdr](https://herdr.dev) pane, reports den's state (`idle`, `working`), its resume command and its exit, so herdr shows den in its sidebar and reopens the session after a restart.
-- `herdr-gui`: in a tab of the Herdr GUI, records the session on the terminal, so the shell profile reopens it after a restart, as for pi.
+- `herdr`: inside a [herdr](https://herdr.dev) pane, reports den's state (`idle`, `working`), its resume command and its exit, so herdr shows den in its sidebar and reopens the session after a restart. In a tab of the Herdr GUI, records the session on the terminal, so the shell profile reopens it after a restart, as for pi.
 - `redact`: masks secrets in tool output (secret-named variables, the data dir's `.env`, known token formats) before the model, the log and the screen get it. It is a safety net, not a sandbox.
 - `den-look`: Matteo's pi look on top of `den.ui.style` and `den.ui.status` (ADR 0004). `/extensions` turns it off.
 

@@ -37,8 +37,8 @@ This file is a map of the code as it is today. It does not describe plans. For t
    mcp          tools of the MCP servers in mcp.json
    hindsight    memory: autoInject, retain on stop, hindsight_* tools
    redact       tool_output, tool_result: masks secrets in tool output
-   herdr        reports idle/working, the resume command and release to a herdr pane
-   herdr-gui    keeps the session in a Herdr GUI terminal label, for the shell profile to reopen
+   herdr        reports idle/working, the resume command and release to a herdr pane;
+                keeps the session in a Herdr GUI terminal label, for the shell profile to reopen
    den-look     look: den.ui.style and the `● READY > model · level` status in the rule
 ```
 
@@ -149,7 +149,7 @@ Each extension declares capabilities in `extension.json`. The gate in [core.dart
 | `prompt` | `den.prompt` |
 | none | `den.tool`, `den.remove_tool`, `den.cancelled`, `den.provider`, `den.on`, `den.command`, `den.key`, `den.ui.status`, `den.ui.style`, `den.ui.insert`, `den.platform`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, `den.task`, tool output, provider `emit` |
 
-Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, fs; `skills` env, fs, prompt; `web` env, fs, http; `clipboard` env, fs, proc; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` and `mcp` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env; `herdr` and `herdr-gui` env, proc; `den-look` none.
+Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, fs; `skills` env, fs, prompt; `web` env, fs, http; `clipboard` env, fs, proc; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` and `mcp` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env; `herdr` env, proc; `den-look` none.
 
 ## Event log and sessions
 
@@ -249,7 +249,7 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 - State ([OSC 7501](https://www.superlogical.com/rex/docs/build/program-status)), `app=den`: `idle` at the start and after a cancel, `working` during a turn or `/compact`, `done` after a turn, `error` after a failed one. The message is the session name or the first line of the error, never a prompt or a reply. den sends it without asking for support: a terminal must ignore an unknown sequence.
 - Resume command ([OSC 7577](https://control-codes.page/proposals/osc-7577/)): `den [--data-dir <dir>] [-e <dir>] [--disable <name>] -r <id>`, signed with `OSC7577_TOKEN`; without that variable den sends none. `/new` and `/resume` replace it.
 - A quit clears all three. SIGTERM and SIGHUP do not, so the terminal can reopen the session after a reboot.
-- A shell profile that replaces the shell (Lig) loses the resume command. So [extensions/herdr-gui/init.lua](extensions/herdr-gui/init.lua) also writes `{version, agent: "den", scope, session, file, cwd, owner}` to the label `settings.pi-resume` of the terminal, with `herdr-core label` (`DEN_HERDR_CORE_BIN` replaces the binary). Matteo's shell profile reads it, as it does for pi and Claude Code. It runs only in the TUI, in a kept terminal in a GUI tab, on Linux and macOS, and not in tmux or under pi. The `shutdown` event has a `reason`: only `quit` removes the record; `signal` and `reload` keep it.
+- A shell profile that replaces the shell (Lig) loses the resume command. So the `herdr` extension ([extensions/herdr/init.lua](extensions/herdr/init.lua), `record_tab`) also writes `{version, agent: "den", scope, session, file, cwd, owner}` to the label `settings.pi-resume` of the terminal, with `herdr-core label` (`DEN_HERDR_CORE_BIN` replaces the binary). Matteo's shell profile reads it, as it does for pi and Claude Code. It runs only in the TUI, in a kept terminal in a GUI tab, on Linux and macOS, and not in tmux or under pi. The `shutdown` event has a `reason`: only `quit` removes the record; `signal` and `reload` keep it.
 - `den.proc` removes `OSC7577_TOKEN` from the environment of every child process.
 
 ## The look
