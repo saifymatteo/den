@@ -5,7 +5,7 @@ import 'package:den/den.dart';
 import 'package:test/test.dart';
 
 /// The bundled extensions that are off by default.
-const optionalExtensions = ['agents', 'den-look', 'herdr', 'hindsight', 'web'];
+const optionalExtensions = ['agents', 'den-look', 'herdr', 'hindsight', 'session-rename', 'web'];
 
 /// Deletes [dir]. On Windows a child process that just ended can still hold a file for a moment, so a failed
 /// delete runs again for about 5 s; then its error counts.
@@ -67,12 +67,13 @@ class Harness {
 
   /// Turns on the extensions that are off by default, unless the data dir has
   /// settings. [core] does it itself; [cli] runs with the defaults of a new user.
+  /// `session-rename` stays off: it would start a den in each interactive test.
   void enableOptional([String? dataDir]) {
     final settings = File('${dataDir ?? this.dataDir}/settings.json');
     if (settings.existsSync()) return;
     settings
       ..createSync(recursive: true)
-      ..writeAsStringSync(jsonEncode({'enabled': optionalExtensions}));
+      ..writeAsStringSync(jsonEncode({'enabled': optionalExtensions.where((e) => e != 'session-rename').toList()}));
   }
 
   /// Runs the CLI in process and returns (exit code, stdout, stderr).

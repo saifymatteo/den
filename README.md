@@ -49,6 +49,7 @@ A new den has only the basics on. These are off until you turn them on:
 
 - `agents`: the model can delegate a task to a subagent with its own context. Agents are markdown files in `~/.den/agents` or `~/.pi/agent/agents`.
 - `web`: the `fetch` and `search` tools. For `search`, choose a service in `/settings` and enter its key there.
+- `session-rename`: names each session from its first prompt. Choose a small, fast model for it in `/settings`. That model gets the prompt. A name from `/name` always stays.
 - `den-look`: a richer look.
 - `hindsight`: memory over a [Hindsight](https://hindsight.vectorize.io) server, set up in `~/.hindsight/coding-agent.json`.
 - `herdr`: shows den in [herdr](https://herdr.dev), and reopens the session there and in the Herdr GUI.

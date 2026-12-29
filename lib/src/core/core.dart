@@ -561,6 +561,13 @@ class Core {
   /// Whether the user typed the prompt in [data]; false for one of an extension, such as a report.
   static bool _isTyped(Map<Object?, Object?> data) => data['from'] == null || '${data['label']}'.startsWith('/');
 
+  /// The first prompt of the session that the user typed, as clients show it. Null before one.
+  String? get _firstTyped {
+    final prompts = log.entries.where((e) => e['type'] == EntryType.user).map((e) => e['data'] as Map);
+    final first = prompts.where(_isTyped).firstOrNull;
+    return (first?['label'] ?? first?['text']) as String?;
+  }
+
   /// Sends the `tree` message: what `/tree` can go to, over all branches.
   void _sendTree() {
     final calls = <Object?, Map<Object?, Object?>>{};
@@ -989,7 +996,7 @@ class Core {
       if (_cancelled && !preview) break;
       try {
         final answer = await handler.call([
-          {'prompt': prompt},
+          {'prompt': prompt, 'name': log.name, 'first_prompt': _firstTyped},
         ]);
         if (answer is String) added.add((extension: handler.extension.name, text: answer));
       } on LuaError catch (e) {
@@ -1110,8 +1117,12 @@ class Core {
   /// Names the session: appends a `name` entry and tells clients.
   void _name(String text) {
     if (text.isEmpty) return _fail('/name: give a name, as in /name fix the footer');
-    log.append(EntryType.name, {'name': text});
-    _out.add({'type': 'name', 'name': text});
+    _setName(text);
+  }
+
+  void _setName(String name) {
+    log.append(EntryType.name, {'name': name});
+    _out.add({'type': 'name', 'name': name});
   }
 
   /// Compacts when the meter reaches the option `compact_at` (percent) of the context window.
@@ -1369,6 +1380,19 @@ class Core {
         // An extension that /reload replaced has no say any more.
         if (registry == this.registry) log.append(EntryType.record, {'extension': ext.name, 'data': data});
         return null;
+      case 'name':
+        final text = args['text'];
+        // The name goes to the terminal: no control or text direction characters.
+        final name = text is String
+            ? text.replaceAll(RegExp(r'[\s\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]+'), ' ').trim()
+            : '';
+        if (name.isEmpty) throw HostError('den.name: text must be a string with content');
+        // The text can be for a session that `/new` replaced meanwhile.
+        if (args['session'] case final id? when id != log.sessionId) return false;
+        // A name that is there can be the one of the user. A replaced extension has no say any more.
+        if (log.name != null || registry != this.registry) return false;
+        _setName(name);
+        return true;
       case 'sleep':
         final ms = args['ms'];
         if (ms is! num) throw HostError('den.sleep: ms must be a number');
@@ -1724,7 +1748,7 @@ Object? _checkField(String name, String? kind, Object? value) {
   });
 }
 
-/// Host functions each capability grants. `register`, `emit`, `ui.status`, `ui.style`, `ui.insert`, `record`,
+/// Host functions each capability grants. `register`, `emit`, `ui.status`, `ui.style`, `ui.insert`, `record`, `name`,
 /// `platform`, `cwd`, `date`, `now`, `sleep`, `task`, `unregister`, `cancelled` and `tool.output` need none.
 const _capabilityOf = {
   'fs.read': 'fs',
