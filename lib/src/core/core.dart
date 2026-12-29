@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import '../lua/host.dart';
@@ -7,15 +6,17 @@ import 'confine.dart';
 import 'core_options.dart';
 import 'event_log.dart';
 import 'extension_set.dart';
+import 'extension_ui.dart';
 import 'extensions.dart';
 import 'git.dart';
 import 'history.dart';
 import 'http.dart';
 import 'images.dart';
 import 'meter.dart';
+import 'preferences.dart';
 import 'proc.dart';
+import 'session_views.dart';
 import 'settings.dart';
-import 'widgets.dart';
 
 const systemPrompt =
     '''You are an agent working in a project directory. Use the tools to inspect and change it. Decide the workflow yourself. Be brief.''';
@@ -64,7 +65,7 @@ const shutdownTimeout = Duration(seconds: 3);
 /// level (context_window only when the model list gave one), `name` {name} after `/name`,
 /// `status` {id, text, position, color} (text null removes the item and has no position;
 /// color is `#rrggbb` when the extension gave one),
-/// `widget` {id, widget} (id: `<extension>/<id>`; widget: see [checkWidget], null removes it; `session` has all
+/// `widget` {id, widget} (id: `<extension>/<id>`; widget: see `checkWidget`, null removes it; `session` has all
 /// as `widgets` {id: widget}), `widget_places` {places: [{id, visible}]} (the choice of the user, in order),
 /// `style` {style: {section: {field: value}}} (all sections set so far; `session` has `style` too),
 /// `keys` {keys: [{key, action, description}]} after `/reload`: the keys that extensions take, such as `alt+v`
@@ -127,18 +128,14 @@ class Core {
   var _cancelled = false;
   final _stops = <Future<void>>[];
 
-  /// Status items by id, as set with `den.ui.status`.
-  final _status = <String, String>{};
-
-  /// Position of each status item: `left`, `right` or `bar`.
-  final _statusPositions = <String, String>{};
-  final _statusColors = <String, String>{};
-
-  /// The widgets of `den.ui.widget` by `<extension>/<id>`, as [checkWidget] gives them.
-  final _widgets = <String, Map<String, Object?>>{};
-
-  /// The look sections set with `den.ui.style`; a later call replaces a section.
-  final _style = <String, Map<String, Object?>>{};
+  late final _ui = ExtensionUi(_out.add);
+  late final _preferences = Preferences(
+    options,
+    loaded: () => _loaded,
+    reload: _reload,
+    send: _out.add,
+    onError: _error,
+  );
 
   /// The model and thinking level of the next provider call. A resumed session
   /// starts on its last `model` entry.
@@ -337,159 +334,10 @@ class Core {
     await old.close();
     // What the old extensions showed goes; `session_start` shows the new.
     _lists.clear();
-    for (final id in _status.keys.toList()) {
-      _setStatus(id, null);
-    }
-    for (final id in _widgets.keys.toList()) {
-      _setWidget(id, null);
-    }
-    _style.clear();
-    _out.add({'type': 'style', 'style': <String, Object?>{}});
+    _ui.clear();
     _out.add({'type': 'keys', 'keys': registry.keyInfo});
     await _fireSessionStart(resumed: true);
     return ['Reloaded ${next.registry.count} extensions.', ...next.warnings].join('\n');
-  }
-
-  List<Extension> get _extensions => findExtensions(
-    options.dataDir,
-    Settings.read(options.dataDir),
-    disabled: options.disabled,
-    extraDirs: options.extensionDirs,
-  );
-
-  void _sendExtensions() {
-    try {
-      _out.add({
-        'type': 'extensions',
-        'extensions': [
-          for (final e in _extensions.where((e) => !e.hidden))
-            {
-              'name': e.name,
-              'description': e.source?.manifest.description,
-              'origin': e.origin,
-              'enabled': e.enabled,
-              'flag': e.flag,
-              'problem': e.problem,
-            },
-        ],
-      });
-    } catch (e) {
-      _error('$e');
-    }
-  }
-
-  /// Saves which extensions are on, then reloads. When the reload fails, the old choice comes back.
-  Future<void> _setExtensions(Map<Object?, Object?> changes) async {
-    String? text;
-    try {
-      final byName = {for (final e in _extensions) e.name: e};
-      for (final name in changes.keys) {
-        final extension = byName[name];
-        if (extension == null) throw StateError('no extension "$name"');
-        if (extension.flag != null) throw StateError('${extension.flag} decides on "$name" in this run');
-      }
-      void save(bool Function(String name) on) => Settings.change(options.dataDir, (settings) {
-        for (final name in changes.keys.cast<String>()) {
-          settings.turn(name, on: on(name), byDefault: byName[name]!.onByDefault);
-        }
-      });
-      save((name) => changes[name] == true);
-      try {
-        text = await _reload();
-      } catch (_) {
-        save((name) => byName[name]!.enabled);
-        rethrow;
-      }
-    } catch (e) {
-      _error('/extensions: $e');
-    }
-    _out.add({'type': 'command_end', 'name': 'extensions', 'text': text});
-  }
-
-  /// Every option that `/settings` can change, with the extension that has it.
-  Iterable<(String, Option)> get _options sync* {
-    for (final option in denOptions) {
-      yield ('den', option);
-    }
-    for (final e in _extensions.where((e) => e.loads)) {
-      for (final option in e.source!.manifest.options) {
-        yield (e.name, option);
-      }
-    }
-  }
-
-  void _sendSettings() {
-    try {
-      final settings = Settings.read(options.dataDir);
-      _out.add({
-        'type': 'settings',
-        'settings': [
-          for (final (owner, option) in _options)
-            {
-              'extension': owner,
-              ...option.toJson(),
-              'value': switch (settings.valueOf(owner, option)) {
-                // Clients learn only whether there is one.
-                final String secret when option.type == 'secret' => secret.isNotEmpty,
-                final value => value,
-              },
-            },
-        ],
-      });
-    } catch (e) {
-      _error('$e');
-    }
-  }
-
-  /// Saves [changes], a list of `{extension, key, value}`. Extensions read their options while they
-  /// load, so a change of theirs reloads; when that fails, the old values come back.
-  Future<void> _setSettings(List<Object?> changes) async {
-    String? text;
-    try {
-      final settings = Settings.read(options.dataDir);
-      final next = <(String, Option), Object?>{};
-      for (final {'extension': owner, 'key': key, 'value': value} in changes.cast<Map<Object?, Object?>>()) {
-        final found = _options.where((o) => o.$1 == owner && o.$2.key == key).firstOrNull;
-        if (found == null) throw StateError('no setting "$key" of $owner');
-        if (!found.$2.accepts(value)) {
-          throw StateError('${found.$2.type == 'secret' ? 'the value' : '"$value"'} does not fit ${found.$2.label}');
-        }
-        next[found] = value;
-      }
-      final old = {for (final (owner, option) in next.keys) (owner, option): settings.valueOf(owner, option)};
-      void save(Map<(String, Option), Object?> values) => Settings.change(options.dataDir, (settings) {
-        for (final MapEntry(key: (owner, option), :value) in values.entries) {
-          settings.setOption(owner, option, value);
-        }
-      });
-      save(next);
-      if (next.keys.any((o) => o.$1 != 'den')) {
-        try {
-          text = await _reload();
-        } catch (_) {
-          save(old);
-          rethrow;
-        }
-      } else {
-        _loaded.settings = Settings.read(options.dataDir);
-        text = 'Saved the settings.';
-      }
-    } catch (e) {
-      _error('/settings: $e');
-    }
-    _out.add({'type': 'command_end', 'name': 'settings', 'text': text});
-  }
-
-  /// Saves [places], the order and visibility of the widgets.
-  void _placeWidgets(Object? places) {
-    try {
-      final next = widgetPlaces(places);
-      Settings.change(options.dataDir, (settings) => settings.widgets = next);
-      _loaded.settings.widgets = next;
-    } catch (e) {
-      _error('/widgets: $e');
-    }
-    _out.add({'type': 'widget_places', 'places': widgetPlacesJson(_loaded.settings.widgets)});
   }
 
   /// `/new`: closes the current log and starts a new session in the same
@@ -536,49 +384,6 @@ class Core {
     _out.add(info);
   }
 
-  /// Whether the user typed the prompt in [data]; false for one of an extension, such as a report.
-  static bool _isTyped(Map<Object?, Object?> data) => data['from'] == null || '${data['label']}'.startsWith('/');
-
-  /// The first prompt of the session that the user typed, as clients show it. Null before one.
-  String? get _firstTyped {
-    final prompts = log.entries.where((e) => e['type'] == EntryType.user).map((e) => e['data'] as Map);
-    final first = prompts.where(_isTyped).firstOrNull;
-    return (first?['label'] ?? first?['text']) as String?;
-  }
-
-  /// Sends the `tree` message: what `/tree` can go to, over all branches.
-  void _sendTree() {
-    final calls = <Object?, Map<Object?, Object?>>{};
-    final nodes = <Map<String, Object?>>[];
-    // The entry that stands for each entry that is no node: its nearest ancestor that is one.
-    final standIn = <Object?, Object?>{};
-    for (final entry in log.entries) {
-      final data = entry['data'] as Map;
-      if (entry['type'] == EntryType.toolCall) calls[data['id']] = data;
-      final (String, Object?)? shown = switch (entry['type']) {
-        EntryType.user => (_isTyped(data) ? 'prompt' : 'note', data['label'] ?? data['text']),
-        EntryType.assistant when '${data['text'] ?? ''}'.trim().isNotEmpty => ('reply', data['text']),
-        // A call and its result are one step.
-        EntryType.toolResult => ('tool', jsonEncode(calls[data['id']]?['input'])),
-        EntryType.compact => ('compact', data['summary']),
-        EntryType.branch when data['summary'] != null => ('branch', data['summary']),
-        _ => null,
-      };
-      final parent = standIn[entry['parent']];
-      standIn[entry['id']] = shown == null ? parent : entry['id'];
-      if (shown == null) continue;
-      final text = '${shown.$2}'.trim();
-      nodes.add({
-        'id': entry['id'],
-        'parent': parent,
-        'kind': shown.$1,
-        'text': text.length > 300 ? text.substring(0, 300) : text,
-        if (shown.$1 == 'tool') 'tool': calls[data['id']]?['name'],
-      });
-    }
-    _out.add({'type': 'tree', 'nodes': nodes, 'leaf': standIn[log.leaf]});
-  }
-
   /// Goes to the entry [id]: before a prompt of the user, whose text the client
   /// gets as `draft` to edit it, or after any other entry. The next prompt starts
   /// a new branch there. With [summarize], the model first sums up what is left.
@@ -588,7 +393,7 @@ class Core {
       final entry = log.entries.where((e) => e['id'] == id).firstOrNull;
       if (entry == null) throw StateError('no entry "$id" in this session');
       final data = entry['data'] as Map;
-      final again = entry['type'] == EntryType.user && _isTyped(data);
+      final again = entry['type'] == EntryType.user && isTyped(data);
       final target = (again ? entry['parent'] : id) as String?;
       if (target == null) throw StateError('nothing comes before that prompt');
       if (target == log.leaf) {
@@ -658,17 +463,19 @@ class Core {
         _sendModels();
       case 'tree':
         final id = message['go'];
-        id == null ? _sendTree() : _enqueue(() => _go(id, summarize: message['summarize'] == true));
+        id == null
+            ? _out.add({'type': 'tree', ...treeOf(log.entries, log.leaf)})
+            : _enqueue(() => _go(id, summarize: message['summarize'] == true));
       case 'context':
         unawaited(_sendContext());
       case 'extensions':
         final changes = message['set'];
-        changes is Map ? _enqueue(() => _setExtensions(changes)) : _sendExtensions();
+        changes is Map ? _enqueue(() => _preferences.setExtensions(changes)) : _preferences.sendExtensions();
       case 'settings':
         final changes = message['set'];
-        changes is List ? _enqueue(() => _setSettings(changes)) : _sendSettings();
+        changes is List ? _enqueue(() => _preferences.setOptions(changes)) : _preferences.sendOptions();
       case 'widgets':
-        _placeWidgets(message['set']);
+        _preferences.placeWidgets(message['set']);
       case 'commands':
         final names = [...coreCommands.keys, ...registry.commands.keys]..sort();
         _out.add({
@@ -870,12 +677,8 @@ class Core {
     'name': log.name,
     'cwd': options.cwd,
     'branch': gitBranch(options.cwd),
-    'status': Map.of(_status),
-    'status_positions': Map.of(_statusPositions),
-    'status_colors': Map.of(_statusColors),
-    'style': Map.of(_style),
-    'widgets': Map.of(_widgets),
-    'widget_places': widgetPlacesJson(_loaded.settings.widgets),
+    ..._ui.info,
+    'widget_places': _preferences.places,
     'keys': registry.keyInfo,
     'meter': _meter,
     if (_resumed) 'transcript': log.path.where((e) => e['type'] != EntryType.record).toList(),
@@ -974,14 +777,14 @@ class Core {
 
   /// What the `before_turn` handlers add to the system prompt, in load order.
   /// With [preview], only those run that change nothing.
-  Future<List<_Contribution>> _contribute(String prompt, {bool preview = false}) async {
-    final added = <_Contribution>[];
+  Future<List<Contribution>> _contribute(String prompt, {bool preview = false}) async {
+    final added = <Contribution>[];
     for (final handler in registry.handlers['before_turn'] ?? const <Handler>[]) {
       if (preview && !registry.previews.contains(handler)) continue;
       if (_cancelled && !preview) break;
       try {
         final answer = await handler.call([
-          {'prompt': prompt, 'name': log.name, 'first_prompt': _firstTyped},
+          {'prompt': prompt, 'name': log.name, 'first_prompt': firstTyped(log.entries)},
         ]);
         if (answer is String) added.add((extension: handler.extension.name, text: answer));
       } on LuaError catch (e) {
@@ -993,54 +796,17 @@ class Core {
 
   /// What the running or the last turn added to the system prompt. Null before the first turn of a
   /// session, and after a change of the extensions.
-  List<_Contribution>? _contributions;
+  List<Contribution>? _contributions;
 
   /// Sends the `context` message: all that the model gets, in parts.
   Future<void> _sendContext() async {
     final sent = _contributions;
     final system = sent ?? await _contribute('', preview: true);
-    final parts = <Map<String, Object?>>[];
-    void add(String title, String text, {int? tokens}) {
-      if (text.isNotEmpty) parts.add({'title': title, 'text': text, 'tokens': tokens ?? estimateText(text)});
-    }
-
-    add('system · den', systemPrompt);
-    for (final part in system) {
-      add('system · ${part.extension}', part.text);
-    }
-    final tools = <String, List<Tool>>{};
-    for (final tool in registry.tools.values.where((t) => _offers(t.name))) {
-      tools.putIfAbsent(tool.run.extension.name, () => []).add(tool);
-    }
-    const json = JsonEncoder.withIndent('  ');
-    for (final MapEntry(key: extension, value: list) in tools.entries) {
-      add(
-        'tools · $extension (${list.length})',
-        [for (final t in list) '${t.name}\n${t.description}\n${json.convert(t.parameters)}'].join('\n\n'),
-        tokens: list.fold<int>(0, (sum, t) => sum + estimateText(jsonEncode(t.schema))),
-      );
-    }
-
-    // The conversation by kind, each in order, as derived for the next call.
-    final path = compactedPath(log.path);
-    void addEntries(String title, Set<String> types, String Function(Map<Object?, Object?> data) text) {
-      final entries = path.where((e) => types.contains(e['type'])).toList();
-      add(
-        '$title (${entries.length})',
-        [for (final e in entries) text(e['data'] as Map)].where((t) => t.isNotEmpty).join('\n\n───\n\n'),
-        tokens: entries.fold<int>(0, (sum, e) => sum + estimateTokens(e)),
-      );
-    }
-
-    addEntries('summary of what came before', {EntryType.compact}, (d) => '${d['summary']}');
-    addEntries('summary of other branches', {EntryType.branch}, (d) => '${d['summary'] ?? ''}');
-    addEntries('prompts', {EntryType.user}, (d) => '${d['text']}');
-    addEntries('replies', {EntryType.assistant}, (d) => '${d['text']}');
-    addEntries('tool calls', {EntryType.toolCall}, (d) => '${d['name']} ${json.convert(d['input'])}');
-    addEntries('tool results', {EntryType.toolResult}, (d) {
-      final images = d['images'];
-      return '${d['content']}${images is List ? '\n[${images.length} images]' : ''}';
-    });
+    final parts = contextParts(
+      system: [(extension: 'den', text: systemPrompt), ...system],
+      tools: registry.tools.values.where((t) => _offers(t.name)),
+      path: log.path,
+    );
     _out.add({'type': 'context', 'parts': parts, 'sent': sent != null, 'meter': _meter});
   }
 
@@ -1324,26 +1090,6 @@ class Core {
     _out.add({'type': 'error', 'message': message});
   }
 
-  /// Sets the status item [id], or removes it when [text] is null.
-  void _setStatus(String id, String? text, {String position = 'left', String? color}) {
-    if (text == null) {
-      _status.remove(id);
-      _statusPositions.remove(id);
-      _statusColors.remove(id);
-    } else {
-      _status[id] = text;
-      _statusPositions[id] = position;
-      color == null ? _statusColors.remove(id) : _statusColors[id] = color;
-    }
-    _out.add({'type': 'status', 'id': id, 'text': text, if (text != null) 'position': position, 'color': ?color});
-  }
-
-  /// Shows [widget] under [id], or removes it when null.
-  void _setWidget(String id, Map<String, Object?>? widget) {
-    widget == null ? _widgets.remove(id) : _widgets[id] = widget;
-    _out.add({'type': 'widget', 'id': id, 'widget': widget});
-  }
-
   Future<Object?> _serveHost(LuaExtension ext, String op, Map<String, Object?> args, Registry registry) async {
     switch (op) {
       case 'emit':
@@ -1408,44 +1154,14 @@ class Core {
         }
         if (text.isNotEmpty) _out.add({'type': 'tool_output', 'id': args['id'], 'text': text});
         return null;
-      case 'ui.status':
-        final (id, text) = (args['id'], args['text']);
-        if (id is! String) throw HostError('den.ui.status: id must be a string');
-        if (text is! String?) throw HostError('den.ui.status: text must be a string or nil');
-        final position = args['position'] ?? 'left';
-        if (position is! String || !statusPositions.contains(position)) {
-          throw HostError('den.ui.status: position must be left, right or bar');
-        }
-        final color = args['color'];
-        if (color != null && (color is! String || !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(color))) {
-          throw HostError('den.ui.status: color must be a #rrggbb color');
-        }
-        _setStatus(id, text, position: position, color: color as String?);
-        return null;
-      case 'ui.widget':
-        final (id, widget) = (args['id'], args['widget']);
-        if (id is! String || id.isEmpty) throw HostError('den.ui.widget: id must be a string');
-        final checked = widget == null ? null : checkWidget(widget);
-        // An extension that /reload replaced has no say any more.
-        if (registry == this.registry) _setWidget('${ext.name}/$id', checked);
-        return null;
-      case 'ui.insert':
-        final text = args['text'];
-        if (text is! String) throw HostError('den.ui.insert: text must be a string');
-        _out.add({'type': 'insert', 'text': text});
-        return null;
-      case 'ui.style':
-        _style.addAll(_checkStyle(args['style']));
-        _out.add({'type': 'style', 'style': Map.of(_style)});
+      case _ when op.startsWith('ui.'):
+        _ui.serve(ext.name, op, args, replaced: registry != this.registry);
         return null;
       default:
         throw HostError('unknown host function $op');
     }
   }
 }
-
-/// Text that [extension] adds to the system prompt.
-typedef _Contribution = ({String extension, String text});
 
 /// A prompt of a client, or of the extension [from]. Clients show [label], if any, in place of [text].
 class _Prompt {
@@ -1480,56 +1196,4 @@ class _Reply {
 
   /// The model that answered, from the `usage` event, if the provider names it.
   String? model;
-}
-
-/// Places of a status item: the left or right of the footer, or the bar above the input.
-const statusPositions = {'left', 'right', 'bar'};
-
-/// The fields of each `den.ui.style` section and the kind of value each takes:
-/// `color` (`#rrggbb`), `border` (one of [borderStyles]), `text` or `bool`.
-const styleFields = {
-  'prompt': {'background': 'color', 'color': 'color'},
-  'code': {'border': 'border', 'color': 'color', 'label': 'bool'},
-  'bar': {'background': 'color', 'color': 'color'},
-  'reply': {'time': 'bool', 'color': 'color'},
-  'tool': {'border': 'border', 'color': 'color'},
-  'footer': {'model': 'bool', 'separator': 'text'},
-};
-
-/// Border styles of a code block frame.
-const borderStyles = {'solid', 'rounded', 'double', 'bold', 'dashed', 'dotted'};
-
-/// Checks a `den.ui.style` table against [styleFields]; throws [HostError].
-Map<String, Map<String, Object?>> _checkStyle(Object? style) {
-  if (style is! Map) throw HostError('den.ui.style: expected a table');
-  return {
-    for (final MapEntry(key: section, value: fields) in style.entries)
-      '$section': {
-        for (final MapEntry(key: field, value: value) in _section(section, fields).entries)
-          '$field': _checkField('$section.$field', styleFields[section]![field], value),
-      },
-  };
-}
-
-Map<Object?, Object?> _section(Object? section, Object? fields) {
-  if (!styleFields.containsKey(section)) throw HostError('den.ui.style: unknown section $section');
-  if (fields is! Map) throw HostError('den.ui.style: $section must be a table');
-  return fields;
-}
-
-Object? _checkField(String name, String? kind, Object? value) {
-  final ok = switch (kind) {
-    null => throw HostError('den.ui.style: unknown field $name'),
-    'color' => value is String && RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(value),
-    'border' => borderStyles.contains(value),
-    'text' => value is String,
-    _ => value is bool,
-  };
-  if (ok) return value;
-  throw HostError(switch (kind) {
-    'color' => 'den.ui.style: $name must be a #rrggbb color',
-    'border' => 'den.ui.style: $name must be one of ${borderStyles.join(', ')}',
-    'text' => 'den.ui.style: $name must be a string',
-    _ => 'den.ui.style: $name must be a boolean',
-  });
 }

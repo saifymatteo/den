@@ -1,0 +1,107 @@
+/// What clients see of a session, made from its log. Pure functions.
+library;
+
+import 'dart:convert';
+
+import 'event_log.dart';
+import 'extensions.dart' show Tool;
+import 'history.dart';
+import 'meter.dart';
+
+/// Whether the user typed the prompt in [data]; false for one of an extension, such as a report.
+bool isTyped(Map<Object?, Object?> data) => data['from'] == null || '${data['label']}'.startsWith('/');
+
+/// The first prompt in [entries] that the user typed, as clients show it. Null before one.
+String? firstTyped(Iterable<Entry> entries) {
+  final prompts = entries.where((e) => e['type'] == EntryType.user).map((e) => e['data'] as Map);
+  final first = prompts.where(isTyped).firstOrNull;
+  return (first?['label'] ?? first?['text']) as String?;
+}
+
+/// What `/tree` can go to in [entries], over all branches: `{nodes, leaf}` of the `tree` message.
+/// [leaf] is the id of the last entry of the active branch.
+Map<String, Object?> treeOf(Iterable<Entry> entries, String? leaf) {
+  final calls = <Object?, Map<Object?, Object?>>{};
+  final nodes = <Map<String, Object?>>[];
+  // The entry that stands for each entry that is no node: its nearest ancestor that is one.
+  final standIn = <Object?, Object?>{};
+  for (final entry in entries) {
+    final data = entry['data'] as Map;
+    if (entry['type'] == EntryType.toolCall) calls[data['id']] = data;
+    final (String, Object?)? shown = switch (entry['type']) {
+      EntryType.user => (isTyped(data) ? 'prompt' : 'note', data['label'] ?? data['text']),
+      EntryType.assistant when '${data['text'] ?? ''}'.trim().isNotEmpty => ('reply', data['text']),
+      // A call and its result are one step.
+      EntryType.toolResult => ('tool', jsonEncode(calls[data['id']]?['input'])),
+      EntryType.compact => ('compact', data['summary']),
+      EntryType.branch when data['summary'] != null => ('branch', data['summary']),
+      _ => null,
+    };
+    final parent = standIn[entry['parent']];
+    standIn[entry['id']] = shown == null ? parent : entry['id'];
+    if (shown == null) continue;
+    final text = '${shown.$2}'.trim();
+    nodes.add({
+      'id': entry['id'],
+      'parent': parent,
+      'kind': shown.$1,
+      'text': text.length > 300 ? text.substring(0, 300) : text,
+      if (shown.$1 == 'tool') 'tool': calls[data['id']]?['name'],
+    });
+  }
+  return {'nodes': nodes, 'leaf': standIn[leaf]};
+}
+
+/// Text that [extension] adds to the system prompt.
+typedef Contribution = ({String extension, String text});
+
+/// All that the model gets, as the `parts` of the `context` message: the [system] prompt and the [tools] by
+/// extension, then the conversation of [path], the active branch, by kind.
+List<Map<String, Object?>> contextParts({
+  required List<Contribution> system,
+  required Iterable<Tool> tools,
+  required List<Entry> path,
+}) {
+  final parts = <Map<String, Object?>>[];
+  void add(String title, String text, {int? tokens}) {
+    if (text.isNotEmpty) parts.add({'title': title, 'text': text, 'tokens': tokens ?? estimateText(text)});
+  }
+
+  for (final part in system) {
+    add('system · ${part.extension}', part.text);
+  }
+  final byExtension = <String, List<Tool>>{};
+  for (final tool in tools) {
+    byExtension.putIfAbsent(tool.run.extension.name, () => []).add(tool);
+  }
+  const json = JsonEncoder.withIndent('  ');
+  for (final MapEntry(key: extension, value: list) in byExtension.entries) {
+    add(
+      'tools · $extension (${list.length})',
+      [for (final t in list) '${t.name}\n${t.description}\n${json.convert(t.parameters)}'].join('\n\n'),
+      tokens: list.fold<int>(0, (sum, t) => sum + estimateText(jsonEncode(t.schema))),
+    );
+  }
+
+  // The conversation by kind, each in order, as derived for the next call.
+  final compacted = compactedPath(path);
+  void addEntries(String title, String type, String Function(Map<Object?, Object?> data) text) {
+    final entries = compacted.where((e) => e['type'] == type).toList();
+    add(
+      '$title (${entries.length})',
+      [for (final e in entries) text(e['data'] as Map)].where((t) => t.isNotEmpty).join('\n\n───\n\n'),
+      tokens: entries.fold<int>(0, (sum, e) => sum + estimateTokens(e)),
+    );
+  }
+
+  addEntries('summary of what came before', EntryType.compact, (d) => '${d['summary']}');
+  addEntries('summary of other branches', EntryType.branch, (d) => '${d['summary'] ?? ''}');
+  addEntries('prompts', EntryType.user, (d) => '${d['text']}');
+  addEntries('replies', EntryType.assistant, (d) => '${d['text']}');
+  addEntries('tool calls', EntryType.toolCall, (d) => '${d['name']} ${json.convert(d['input'])}');
+  addEntries('tool results', EntryType.toolResult, (d) {
+    final images = d['images'];
+    return '${d['content']}${images is List ? '\n[${images.length} images]' : ''}';
+  });
+  return parts;
+}
