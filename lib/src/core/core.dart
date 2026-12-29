@@ -208,7 +208,7 @@ class Core {
   /// session is missing, or the provider: the one the caller names, or any in a
   /// headless run. An interactive session starts without one, with a warning.
   static Future<Core> start(CoreOptions options) async {
-    final loaded = await _Loaded.load(options);
+    final loaded = await _Loaded.load(options, skipBroken: true);
     final registry = loaded.registry;
     final Core core;
     try {
@@ -233,10 +233,12 @@ class Core {
       }
       if (provider == null && !canWait) {
         log.close();
+        // The extension that has the provider may be the one that did not load.
+        final skipped = [for (final warning in loaded.warnings) '\n$warning'].join();
         final from = options.provider != null
             ? ''
             : ' (from ${fixed == null ? 'the last session' : '/settings'}; use --provider <name>)';
-        throw StateError('unknown provider "$name"$from; known: $known');
+        throw StateError('unknown provider "$name"$from; known: $known$skipped');
       }
       core = loaded.core = Core._(options, log, loaded, provider);
       core._model = options.model;
@@ -349,7 +351,7 @@ class Core {
   Future<String> _reload() async {
     final _Loaded next;
     try {
-      next = await _Loaded.load(options);
+      next = await _Loaded.load(options, skipBroken: false);
     } catch (e) {
       throw StateError('$e; the old extensions stay');
     }
@@ -1402,8 +1404,9 @@ class _Loaded {
   /// The value of the core option [key].
   Object? option(String key) => settings.valueOf('den', denOptions.firstWhere((o) => o.key == key));
 
-  /// Loads the extensions of [findExtensions] that are on.
-  static Future<_Loaded> load(CoreOptions options) async {
+  /// Loads the extensions of [findExtensions] that are on. With [skipBroken], one of
+  /// the user that fails gives a warning; a bundled one that fails always throws.
+  static Future<_Loaded> load(CoreOptions options, {required bool skipBroken}) async {
     final dotenv = readDotEnv(options.dataDir, options.env);
     final settings = Settings.read(options.dataDir);
     final loaded = _Loaded._(Processes(options.env, dotenv), ImageStore(options.dataDir), settings);
@@ -1423,9 +1426,10 @@ class _Loaded {
         }
         if (!extension.loads) continue;
         final src = extension.source!;
-        final LuaExtension ext;
+        LuaExtension? partial;
         try {
-          ext = await LuaExtension.load(src.manifest.name, src.source, (e, op, args) {
+          final ext = await LuaExtension.load(src.manifest.name, src.source, (e, op, args) {
+            partial = e;
             if (op == 'register') return Future.sync(() => loaded.registry.register(e, args));
             if (op == 'unregister') return Future.sync(() => loaded.registry.unregister(e, args));
             if (op == 'setting') return Future.sync(() => _setting(src.manifest, settings, args['key']));
@@ -1433,11 +1437,17 @@ class _Loaded {
             if (op == 'secrets') return Future.value(settings.secrets);
             return loaded._serve(options, dotenv, e, op, _confined(src.manifest, op, args, options.cwd));
           });
+          loaded.registry.track(ext);
         } catch (e) {
-          if (!settings.installed.containsKey(extension.name)) rethrow;
-          throw StateError('$e; to start without it, use --disable ${extension.name}');
+          if (extension.origin == 'bundled') rethrow;
+          if (!skipBroken) throw StateError('extension "${extension.name}": $e');
+          loaded.warnings.add('extension "${extension.name}" is not loaded: $e');
+          if (partial case final ext?) {
+            loaded.registry.drop(ext);
+            await loaded.procs.killOf(ext);
+            await loaded.http.closeAll(ext);
+          }
         }
-        loaded.registry.track(ext);
       }
     } catch (_) {
       await loaded.close();

@@ -340,6 +340,21 @@ class Registry {
     if (tools[args['name']]?.run.extension == ext) tools.remove(args['name']);
   }
 
+  /// Removes everything that [ext] registered, after it failed to load.
+  void drop(LuaExtension ext) {
+    tools.removeWhere((_, tool) => tool.run.extension == ext);
+    providers.removeWhere((_, provider) => provider.stream.extension == ext);
+    commands.removeWhere((_, handler) => handler.extension == ext);
+    keys.removeWhere((_, handler) => handler.extension == ext);
+    previews.removeWhere((handler) => handler.extension == ext);
+    for (final list in handlers.values) {
+      list.removeWhere((handler) => handler.extension == ext);
+    }
+    keyInfo.removeWhere((info) => !keys.containsKey(info['key']));
+    inlineCommands.removeWhere((name) => !commands.containsKey(name));
+    commandDescriptions.removeWhere((name, _) => !commands.containsKey(name));
+  }
+
   /// How many extensions are loaded.
   int get count => _loaded.length;
 

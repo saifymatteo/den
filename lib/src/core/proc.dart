@@ -58,6 +58,12 @@ class Processes {
   /// Kills the processes of the running turn; one that is still starting dies as soon as it runs.
   Future<void> cancel() => kill(_cancelled = turn ?? {});
 
+  /// Kills the processes that [owner] started.
+  Future<void> killOf(Object owner) => kill([
+    for (final MapEntry(key: id, value: proc) in _procs.entries)
+      if (proc.owner == owner) id,
+  ]);
+
   /// Kills the processes in [ids], or all processes, with their children.
   Future<void> kill([Iterable<int>? ids]) =>
       Future.wait([for (final id in (ids ?? _procs.keys).toList()) ?_procs[id]?.kill()]);

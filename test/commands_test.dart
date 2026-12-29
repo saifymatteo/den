@@ -32,9 +32,7 @@ void main() {
     final h = Harness.create();
     final ext = h.extension('dup', 'den.command("name", function() return "x" end)');
 
-    await expectLater(
-      h.core(extensions: [ext]),
-      throwsA(predicate((e) => '$e'.contains('command "name" already exists'))),
-    );
+    final core = await h.core(extensions: [ext]);
+    expect(core.info['warnings'], [contains('command "name" already exists')]);
   });
 }

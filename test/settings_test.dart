@@ -112,7 +112,8 @@ void main() {
   test('an extension cannot take the name of a command of the TUI', () async {
     final h = Harness.create();
     final ext = h.extension('mine', 'den.command("extensions", function() end)');
-    await expectLater(h.core(extensions: [ext]), throwsA(anything));
+    final core = await h.core(extensions: [ext]);
+    expect(core.info['warnings'], [contains('command "extensions" already exists')]);
   });
 
   test('a write keeps unknown keys and a linked file', () async {

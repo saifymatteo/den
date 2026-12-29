@@ -203,7 +203,7 @@ void hostErrors() {
 
     final (code, _, err) = await h.cli(['--provider', 'echo', '--extension', ext, '-p', 'hi']);
 
-    expect(code, isNot(0));
-    expect(err, contains('early:1: proc.spawn'));
+    expect(code, 0, reason: 'den starts without it');
+    expect(err, contains('extension "early" is not loaded: early:1: proc.spawn'));
   });
 }
