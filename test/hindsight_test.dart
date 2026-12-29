@@ -670,6 +670,26 @@ void main() {
   });
 
   group('config keys', () {
+    test('requireGitRepo turns memory off outside a git repository, and only there', () async {
+      Future<List<String>> pathsAfterAPrompt({required bool inRepo}) async {
+        final server = await FakeHttp.start(pagesRoutes());
+        final h = Harness.create()
+          ..script([
+            {'text': 'ok'},
+          ]);
+        final env = hindsightHome(h, selfHosted(server, {'autoInject': 'pages', 'requireGitRepo': true}));
+        if (!inRepo) File('${h.workDir}/.git').deleteSync();
+        final core = await h.core(env: env);
+        final seen = await prompt(core, 'hi');
+        expect(seen.last, containsPair('text', 'ok'));
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        return [for (final r in server.received) r.path];
+      }
+
+      expect(await pathsAfterAPrompt(inRepo: false), isEmpty);
+      expect(await pathsAfterAPrompt(inRepo: true), contains('$_bankPath/memories'));
+    });
+
     test('recallTags and recallTagsMatch go on recall and reflect', () async {
       final server = await FakeHttp.start({
         '$_bankPath/memories/recall': answer({'results': []}),

@@ -171,7 +171,7 @@ local function parent(dir) return dir:match("^(.+)[/\\][^/\\]+$") end
 local function basename(dir) return dir:match("([^/\\]+)[/\\]*$") or dir end
 
 --- Name of the git project of `dir`: the main worktree for a linked worktree,
---- else the directory that holds `.git`, else `dir` itself.
+--- else the directory that holds `.git`, else `dir` itself. The second value is true in a git repository.
 local function git_project(dir)
   local at = dir:gsub("[/\\]+$", "")
   while at and at ~= "" do
@@ -179,9 +179,9 @@ local function git_project(dir)
     if link then
       local gitdir = link:match("^gitdir:%s*(.-)%s*$")
       local main = gitdir and gitdir:match("^(.*)[/\\]%.git[/\\]worktrees[/\\]")
-      return basename(main or at)
+      return basename(main or at), true
     end
-    if try_read(at .. "/.git/HEAD") then return basename(at) end
+    if try_read(at .. "/.git/HEAD") then return basename(at), true end
     at = parent(at)
   end
   return basename(dir)
@@ -285,6 +285,14 @@ den.on("session_start", function(event)
   config = read_config()
   session = {}
   if not config then return end
+  if config.requireGitRepo then
+    local _, in_repo = git_project(event.cwd)
+    if not in_repo then
+      -- Memory stays off, so a scratch directory gets no bank.
+      config = nil
+      return
+    end
+  end
   if config.serverMode == "daemon" and not healthy() then
     local err = start_daemon()
     if err then
