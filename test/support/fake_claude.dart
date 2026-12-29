@@ -16,6 +16,9 @@
 // false` user line before each zero-turn result, for the last user line before
 // the model reply, and for the end of stdin before it exits.
 //
+// Config `dieWith`: at the last user line the process prints this text to stdout and to stderr, and exits with
+// code 3 without a reply.
+//
 // Config `dieOnContinue`: a further real user line makes the process exit with code 3, with no output.
 //
 // `claude auth status`: prints config `auth` (default a logged-in JSON) and exits with `authExit` (default 0);
@@ -168,6 +171,13 @@ Future<void> main(List<String> args) async {
             'the last user line',
             () => received.where((l) => isUser(l) && l['shouldQuery'] == null).length > playsHere,
           );
+          if (config['dieWith'] case final String text) {
+            stdout.writeln(text);
+            stderr.writeln(text);
+            await stdout.flush();
+            await stderr.flush();
+            exit(3);
+          }
           if (!relayedThisPlay) {
             relayedThisPlay = true;
             await relay();

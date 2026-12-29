@@ -290,6 +290,34 @@ void main() {
     expect(err, contains('Run `claude auth login`'));
   });
 
+  test('output of claude in an error is short and names no account (#24)', () async {
+    final noise = [
+      'far away ${'x' * 1000}',
+      'user: someone@example.com',
+      '{"Organization_id": "org-id-1"',
+      'socket hang up',
+    ].join('\n');
+    final h = Harness.create();
+    _fakeClaude(h, ['plain.jsonl'], extra: {'dieWith': noise});
+
+    final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+
+    expect(code, 1);
+    expect(err, contains('claude exited with code 3 before its reply: ...'));
+    expect(err, contains('socket hang up'));
+    expect(err.length, lessThan(700));
+    for (final text in [err, h.logFile.readAsStringSync()]) {
+      expect(text, isNot(anyOf(contains('example.com'), contains('org-id-1'), contains('far away'))));
+    }
+
+    // The login check quotes the output too.
+    final check = Harness.create();
+    _fakeClaude(check, ['plain.jsonl'], extra: {'auth': noise, 'authExit': 1});
+    final (_, _, failed) = await check.cli(['--provider', 'claude-code', '-p', 'hi']);
+    expect(failed, contains('socket hang up'));
+    expect(failed, isNot(anyOf(contains('example.com'), contains('org-id-1'), contains('far away'))));
+  });
+
   test('overage billing in a rate limit event is an error', () async {
     final h = Harness.create();
     _fakeClaude(h, ['plain.jsonl'], overage: true);

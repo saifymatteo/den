@@ -1028,10 +1028,17 @@ local function launch(path, args, env)
   return path, args
 end
 
-local function tail(text, limit)
-  text = text:gsub("^%s+", ""):gsub("%s+$", "")
-  if #text > limit then return "..." .. text:sub(-limit) end
-  return text
+-- The end of some output of `claude`, for an error text, which also goes to the event log. Lines that can name
+-- the account (its email or organization) are left out.
+local function tail(output)
+  local lines = {}
+  for line in output:gmatch("[^\r\n]+") do
+    if not line:find("@", 1, true) and not line:lower():find("organization", 1, true) then lines[#lines + 1] = line end
+  end
+  local text = table.concat(lines, "\n"):gsub("^%s+", ""):gsub("%s+$", "")
+  if #text <= 500 then return text end
+  -- Starts on a whole UTF-8 character.
+  return "..." .. text:sub(-500):gsub("^[\128-\191]+", "")
 end
 
 -- Parses the `claude auth status` payload, tolerating leading noise (claude-cli.ts:201-218).
@@ -1056,9 +1063,9 @@ local function auth_status(path, env)
   local payload = status_payload(stdout)
   if not payload then
     -- A launch or CLI failure must not pass for a logout.
-    local output = tail(stdout, 500)
-    if output == "" then output = tail(stderr, 500) end
-    if output == "" then output = "(no output)" end
+    local output = tail(stdout)
+    if output == "" then output = tail(stderr) end
+    if output == "" then output = "(no output to show)" end
     return { message = "Claude Code status check failed (exit " .. tostring(event.exit)
       .. "): unexpected auth status output: " .. output }
   end
@@ -1112,7 +1119,7 @@ local function discover_models(path, env)
     if event.exit ~= nil then
       if event.timed_out then error("Claude Code model discovery timed out", 0) end
       if event.exit ~= 0 then
-        error("Claude Code model discovery failed" .. (#stderr > 0 and ": " .. tail(table.concat(stderr, "\n"), 500) or ""), 0)
+        error("Claude Code model discovery failed" .. (#stderr > 0 and ": " .. tail(table.concat(stderr, "\n")) or ""), 0)
       end
       break
     end
@@ -1378,7 +1385,7 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
           error("claude-code: cancelled", 0)
         end
         if relay.rewrite_error then error("claude-code: " .. relay.rewrite_error, 0) end
-        local detail = table.concat(stderr, "\n")
+        local detail = tail(table.concat(stderr, "\n"))
         error("claude-code: claude exited with code " .. event.exit .. " before its reply"
           .. (detail ~= "" and ": " .. detail or ""), 0)
       end
