@@ -193,7 +193,7 @@ Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, 
 
 [extensions/claude-code/init.lua](extensions/claude-code/init.lua) uses the Claude subscription through `claude -p`. Claude Code acts only as the model ([ADR 0002](docs/adr/0002-claude-p-as-pure-model.md), [ADR 0003](docs/adr/0003-claude-code-relay.md)).
 
-1. The provider refuses to start when a variable that changes billing is set.
+1. The provider refuses to start when a variable that changes billing is set. After a reply that Claude billed as overage, it sends nothing until the reset time of the limit (without one, until `/reload`), unless `DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS` is on.
 2. It starts a loopback relay with `den.http.serve`: `http://127.0.0.1:<port>/<random 256-bit path>`.
 3. It starts `claude -p` with `ANTHROPIC_BASE_URL` set to the relay. A worker (process plus relay) is kept warm between calls when the next request exactly continues its history; see ADR 0003, "Process reuse". Any other request replays on a fresh worker.
    The system prompt and the settings (the tools and the thinking level) go to `claude` in two files of `den.fs.temp`, so no other user can read them and they are gone after den closes.

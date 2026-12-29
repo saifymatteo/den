@@ -1341,6 +1341,25 @@ den.on("model", function(e)
   end
 end)
 
+-- After a reply on overage billing den sends nothing more until this time (ms since the epoch): the event
+-- comes with the billed reply, so the next request would cost again. Without a reset time it is
+-- math.huge, and /reload clears it.
+local overage_until = 0
+
+local function overage_allowed() return flag_on(den.env("DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS")) end
+
+local function overage_error()
+  local wait = "Wait for the limit to reset"
+  if overage_until == math.huge then
+    wait = wait .. ", then run /reload"
+  elseif overage_until > den.now() then
+    wait = wait .. " in " .. time_left(overage_until / 1000)
+  end
+  error("claude-code: the plan limit is used up, and Claude bills requests as overage (usage credits); den stops. "
+    .. wait .. ", or switch to another provider with /model. To allow usage credits, put "
+    .. "DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS=1 into ~/.den/.env and run /reload.", 0)
+end
+
 -- The model that answers with no --model. The core pins it as the session
 -- model after the first reply; a request for it then counts as no model, so
 -- the warm process and the tool handling stay as they were.
@@ -1527,9 +1546,10 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
     show_usage(rate_limit)
   end
 
-  if rate_limit and rate_limit.isUsingOverage and not flag_on(den.env("DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS")) then
-    error("claude-code: the request uses overage billing (usage credits); den stops. Wait for the limit to reset, "
-      .. "or set DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS=1 to allow it.", 0)
+  if rate_limit and rate_limit.isUsingOverage and not overage_allowed() then
+    local resets_at = tonumber(rate_limit.resetsAt)
+    overage_until = resets_at and resets_at * 1000 or math.huge
+    overage_error()
   end
 
   -- error_max_turns after a tool call is the normal stop: dontAsk refused the call.
@@ -1558,6 +1578,7 @@ end
 local function stream_turn(request, emit)
   if request.model and request.model == default_model then request.model = nil end
   check_billing()
+  if den.now() < overage_until and not overage_allowed() then overage_error() end
   local upstream = upstream_url()
   local prepared, native_tools = prepare_tools(request.tools)
   local lines, natives = history_lines(request.messages, session_id, request.model)

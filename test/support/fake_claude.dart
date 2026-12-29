@@ -16,6 +16,8 @@
 // false` user line before each zero-turn result, for the last user line before
 // the model reply, and for the end of stdin before it exits.
 //
+// Config `overage` bills the reply as overage; `resetsAt` (epoch seconds, null for none) is then the reset time.
+//
 // Config `dieWith`: at the last user line the process prints this text to stdout and to stderr, and exits with
 // code 3 without a reply.
 //
@@ -183,7 +185,9 @@ Future<void> main(List<String> args) async {
             await relay();
           }
         case 'rate_limit_event' when config['overage'] == true:
-          (line['rate_limit_info'] as Map)['isUsingOverage'] = true;
+          final info = line['rate_limit_info'] as Map;
+          info['isUsingOverage'] = true;
+          if (config.containsKey('resetsAt')) info['resetsAt'] = config['resetsAt'];
         case 'result':
           exitCode = line['is_error'] == true ? 1 : 0;
       }

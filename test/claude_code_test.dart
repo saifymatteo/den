@@ -328,6 +328,69 @@ void main() {
     expect(err, contains('overage'));
   });
 
+  group('after overage billing', () {
+    /// The error of a prompt, or null.
+    Future<String?> ask(Core core, String text) async {
+      String? error;
+      final end = core.messages.firstWhere((m) {
+        if (m['type'] == 'error') error = m['message'] as String;
+        return m['type'] == 'turn_end';
+      });
+      core.send({'type': 'prompt', 'text': text});
+      await end;
+      return error;
+    }
+
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+    test('den sends nothing until the limit resets (#24)', () async {
+      final h = Harness.create();
+      // 30 s of slack, so a slow run still rounds up to the same minute.
+      final calls = _fakeClaude(
+        h,
+        ['plain.jsonl', 'plain.jsonl'],
+        overage: true,
+        extra: {'resetsAt': now + 2 * 3600 + 330},
+      );
+      final core = await h.core(provider: 'claude-code');
+
+      expect(await ask(core, 'one'), contains('overage'));
+      final refused = await ask(core, 'two');
+
+      expect(refused, contains('Wait for the limit to reset in 2h06m'));
+      expect(refused, contains('/model'));
+      expect(refused, contains('DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS=1'));
+      expect(_calls(calls), hasLength(1));
+    });
+
+    test('without a reset time den sends nothing until /reload (#24)', () async {
+      final h = Harness.create();
+      final calls = _fakeClaude(h, ['plain.jsonl', 'plain.jsonl'], overage: true, extra: {'resetsAt': null});
+      final core = await h.core(provider: 'claude-code');
+
+      await ask(core, 'one');
+      expect(await ask(core, 'two'), contains('then run /reload'));
+      expect(_calls(calls), hasLength(1));
+
+      final reloaded = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      core.send({'type': 'command', 'name': 'reload', 'args': ''});
+      await reloaded;
+      await ask(core, 'three');
+      expect(_calls(calls), hasLength(2));
+    });
+
+    test('a reset time that passed stops nothing (#24)', () async {
+      final h = Harness.create();
+      final calls = _fakeClaude(h, ['plain.jsonl', 'plain.jsonl'], overage: true, extra: {'resetsAt': now - 60});
+      final core = await h.core(provider: 'claude-code');
+
+      await ask(core, 'one');
+      await ask(core, 'two');
+
+      expect(_calls(calls), hasLength(2));
+    });
+  });
+
   test('a missing claude executable says to install Claude Code', () async {
     final h = Harness.create();
     h.vars['DEN_CLAUDE_BIN'] = '${h.root.path}/no-claude';
