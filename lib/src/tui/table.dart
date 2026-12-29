@@ -1,0 +1,105 @@
+import 'dart:math' show max;
+
+import 'package:nocterm/nocterm.dart';
+// Nocterm does not export how wide a text is on the screen.
+// ignore: implementation_imports
+import 'package:nocterm/src/utils/unicode_width.dart';
+
+/// The cells of a row.
+typedef TableCells = List<List<InlineSpan>>;
+
+/// A table in a grid. On a narrow screen the widest columns shrink and their cells wrap; then a line stands
+/// between the rows too. The lines are no text, so a drag copies only the cells.
+class TableView extends StatelessComponent {
+  const TableView({super.key, required this.header, required this.rows, required this.aligns});
+
+  final TableCells header;
+  final List<TableCells> rows;
+  final List<TextAlign> aligns;
+
+  static const _color = Colors.brightBlack;
+
+  /// A line from border to border: the ends reach into the border, where Nocterm draws a tee.
+  static const _line = Divider(color: _color, indent: -1, endIndent: -1);
+
+  @override
+  Component build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final count = header.length;
+      final natural = [
+        for (var i = 0; i < count; i++)
+          [header, ...rows].map((row) => i < row.length ? _widthOf(row[i]) : 0).reduce(max),
+      ];
+      // Each column has a space at both sides and a line after it, and the first one also a line before it.
+      final lines = 3 * count + 1;
+      final widths = columnWidths(natural, constraints.maxWidth.toInt() - lines);
+      final total = widths.fold(0, (sum, width) => sum + width) + lines;
+      final wraps = [for (final (i, width) in widths.indexed) width < natural[i]].contains(true);
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: SizedBox(
+          width: total.toDouble(),
+          child: Stack(
+            children: [
+              Container(
+                decoration: BoxDecoration(
+                  border: BoxBorder.all(color: _color, style: BoxBorderStyle.rounded),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _row(header, widths, const TextStyle(fontWeight: FontWeight.bold)),
+                    _line,
+                    for (final (i, row) in rows.indexed) ...[if (wraps && i > 0) _line, _row(row, widths, null)],
+                  ],
+                ),
+              ),
+              for (var i = 1; i < count; i++)
+                Positioned(
+                  left: widths.take(i).fold(0, (sum, width) => sum + width + 3).toDouble(),
+                  top: 1,
+                  bottom: 1,
+                  child: const VerticalDivider(color: _color, indent: -1, endIndent: -1),
+                ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+
+  Component _row(TableCells row, List<int> widths, TextStyle? style) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      for (final (i, width) in widths.indexed) ...[
+        SizedBox(width: i == 0 ? 1 : 3),
+        SizedBox(
+          width: width.toDouble(),
+          child: RichText(
+            textAlign: aligns[i],
+            text: TextSpan(style: style, children: i < row.length ? row[i] : const []),
+          ),
+        ),
+      ],
+    ],
+  );
+
+  static int _widthOf(List<InlineSpan> spans) =>
+      spans.map(_textOf).join().split('\n').map(UnicodeWidth.stringWidth).reduce(max);
+
+  static String _textOf(InlineSpan span) =>
+      span is TextSpan ? '${span.text ?? ''}${(span.children ?? const []).map(_textOf).join()}' : '';
+}
+
+/// The [natural] widths, with the widest columns cut until all fit into [room]. No column gets below 3.
+List<int> columnWidths(List<int> natural, int room) {
+  final widths = [for (final width in natural) max(1, width)];
+  var over = widths.fold(0, (sum, width) => sum + width) - room;
+  while (over > 0) {
+    final widest = widths.indexOf(widths.reduce(max));
+    if (widths[widest] <= 3) break;
+    widths[widest]--;
+    over--;
+  }
+  return widths;
+}

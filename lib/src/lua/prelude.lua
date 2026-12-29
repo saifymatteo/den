@@ -316,8 +316,8 @@ end
 den.ui = {}
 
 --- Shows a status item. A later call with the same id replaces the item; text
---- nil removes it. `opts.position`: "left" (default) or "right" in the footer,
---- "bar" in the status bar above the input. `opts.color`: "#rrggbb" for the text.
+--- nil removes it. It stands at the bottom of the sidebar, or in the last line of a narrow screen.
+--- `opts.position`: "left" (default) or "right" in that line. `opts.color`: "#rrggbb" for the text.
 --- Needs no capability.
 function den.ui.status(id, text, opts)
   opts = opts or {}
@@ -329,7 +329,7 @@ end
 --- show, but /widgets lists it, so an extension registers its widget in session_start.
 --- widget = {title, count, summary, color, replaces, rows}: `count` stands beside the title, `summary` is the
 --- short text for a narrow screen (without it: title and count), `color` colors both. `replaces` is the id of
---- the status item with the same data ("meter": the context use), which the footer hides while the widget shows.
+--- the status item with the same data ("meter": the context use), which hides while the widget shows.
 --- A row = {mark, label, values, color, cut, since} or {bar, values, color}: `mark` is one sign in `color`;
 --- `values` stand at the right end, each a text or {text, color}; `cut = "start"` keeps the end of a long label,
 --- such as a path; `since` (a time of den.now()) shows the time that passed; `bar` is 0 to 1. At most 50 rows.
@@ -339,13 +339,11 @@ function den.ui.widget(id, widget) host("ui.widget", { id = id, widget = widget 
 --- Puts text into the input of the client, at the cursor. Needs no capability.
 function den.ui.insert(text) host("ui.insert", { text = text }) end
 
---- Sets the look of the TUI. Each section of `style` replaces the same section of earlier calls:
---- prompt = {background, color} (each sent prompt, a padded box when it has a background), code = {border, color, label}
---- (a frame around code blocks; border solid|rounded|double|bold|dashed|dotted; label shows the
---- language), bar = {background, color} (the status bar), reply = {time, color} (time and duration
---- under each reply), tool = {border, color} (a frame around each tool group), footer =
---- {model, separator} (model = false hides the model and level; separator goes between the
---- chips). Colors are "#rrggbb". Needs no capability.
+--- Changes parts of the look of the TUI. Each section of `style` replaces the same section of earlier calls:
+--- prompt = {background, color} (the band of each sent prompt), code = {color} (the text of code blocks),
+--- reply = {time, color} (the line with time and duration after each turn; time = false hides it),
+--- tool = {background, color} (the band of each tool group and its summary).
+--- Colors are "#rrggbb". Needs no capability.
 function den.ui.style(style)
   host("ui.style", { style = style })
 end

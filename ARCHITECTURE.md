@@ -44,7 +44,6 @@ This file is a map of the code as it is today. It does not describe plans. For t
    redact       tool_output, tool_result: masks secrets in tool output
    herdr        reports idle/working, the resume command and release to a herdr pane;
                 keeps the session in a Herdr GUI terminal label, for the shell profile to reopen
-   den-look     look: den.ui.style and the `● READY > model · level` status in the rule
 ```
 
 `findExtensions` in [extensions.dart](lib/src/core/extensions.dart) gives the load order: bundled, installed (`den install`), then each `--extension <dir>`. A later one replaces an earlier one of the same name. An extension does not load when its name is in `disabled` of `<data dir>/settings.json`, when its manifest has `"default": false` and its name is not in `enabled` there, or when it is in `--disable <name>` (repeatable; `CoreOptions.disabled`; an unknown name stops the start). An installed one that is missing, or that declares more capabilities than the user approved, gives a warning, and a bundled one of its name loads instead. At the start, one of these two kinds whose Lua code fails to load is skipped with a warning, and nothing that it registered stays; a bundled one that fails stops the start. One from `--extension` always loads, also when its name is disabled ([ADR 0008](docs/adr/0008-extension-settings-and-installs.md)).
@@ -63,17 +62,19 @@ This file is a map of the code as it is today. It does not describe plans. For t
 | [lib/src/tui/block_view.dart](lib/src/tui/block_view.dart) | Draws one block of the transcript. |
 | [lib/src/tui/prompt_editor.dart](lib/src/tui/prompt_editor.dart) | The input: editor keys, the prompts sent before, and the completion popup. |
 | [lib/src/tui/menus.dart](lib/src/tui/menus.dart) | The commands that open a menu, such as `/model` and `/settings`: `run` starts one, `receive` opens it when the core answers, `current` is the open one. |
-| [lib/src/tui/status.dart](lib/src/tui/status.dart) | The status items, and the header, the rule above the input and the footer. |
-| [lib/src/tui/look.dart](lib/src/tui/look.dart) | The sections of `den.ui.style`. |
+| [lib/src/tui/status.dart](lib/src/tui/status.dart) | The status items, the context meter, and the last line of a screen without a sidebar. |
+| [lib/src/tui/look.dart](lib/src/tui/look.dart) | The colors of den, and the sections of `den.ui.style`. |
 | [lib/src/tui/format.dart](lib/src/tui/format.dart) | Short texts for token counts, tool groups and call arguments. |
 | [lib/src/tui/picker.dart](lib/src/tui/picker.dart) | Picker: a filtered list of items `(id, label, detail)` to choose one from. `/resume`, `/model` and `/extensions` use it. |
-| [lib/src/tui/widgets.dart](lib/src/tui/widgets.dart) | Holds the widgets of extensions with their places, and draws them: the list of the sidebar and the panel, and the summary row. |
+| [lib/src/tui/widgets.dart](lib/src/tui/widgets.dart) | Holds the widgets of extensions with their places, and draws them: the sidebar with the session above them, the panel, and the summary row. |
 | [lib/src/tui/prompt_history.dart](lib/src/tui/prompt_history.dart) | Prompt history of the TUI: `<data-dir>/prompts/<key>.jsonl` per working directory, one JSON string per line. The key is a 64-bit FNV-1a hash of the absolute path (on Windows with `/` and in lower case). Not part of the event log. |
-| [lib/src/tui/markdown.dart](lib/src/tui/markdown.dart) | Markdown replies as pi renders them, on the `markdown` package; colors from pi's dark theme. |
+| [lib/src/tui/markdown.dart](lib/src/tui/markdown.dart) | Markdown replies, on the `markdown` package. `splitBlocks` finds the source of a table. |
+| [lib/src/tui/table.dart](lib/src/tui/table.dart) | A table in a grid, whose cells wrap on a narrow screen. |
+| [lib/src/tui/band.dart](lib/src/tui/band.dart) | The tinted band with a bar, for prompts, messages of extensions and tool groups. |
 | [lib/src/tui/keymap.dart](lib/src/tui/keymap.dart) | The actions with their default keys, and `keybindings.json`, which `/keys` writes and `/reload` reads again. TUI state, not core state. |
-| [lib/src/tui/copy_cell.dart](lib/src/tui/copy_cell.dart) | The copy buttons on a block of a reply while the mouse is on it. `splitBlocks` in `markdown.dart` finds the source of each block. |
+| [lib/src/tui/copy_button.dart](lib/src/tui/copy_button.dart) | The copy buttons, and the line above a code block. |
 | [lib/src/tui/spinner.dart](lib/src/tui/spinner.dart) | The `Working` line. It has its own state, so a frame does not rebuild the transcript. |
-| [lib/src/tui/copy_area.dart](lib/src/tui/copy_area.dart) | Reads the text that a mouse drag or a double click selects, in the transcript or in one other part of the screen (header, rule, popup, footer); the TUI copies it through OSC 52. |
+| [lib/src/tui/copy_area.dart](lib/src/tui/copy_area.dart) | Reads the text that a mouse drag or a double click selects, in the transcript or in one other part of the screen (sidebar, popup, last line); the TUI copies it through OSC 52. |
 | [lib/src/tui/backend.dart](lib/src/tui/backend.dart) | Nocterm stdio backend for the TUI: turns off `icrnl` so Ctrl+J differs from Enter, gives each Enter outside a bracketed paste a read of its own (Nocterm reads one read as one paste), translates Ctrl+End and old-style Alt+Backspace (Nocterm reads neither), drops sideways wheel reports and the modifiers of the others (Nocterm reads both as a held button), and restores the saved tty settings on exit. |
 | [lib/src/tui/program_status.dart](lib/src/tui/program_status.dart) | Window title, state (OSC 7501) and resume command (OSC 7577) for the terminal. See "Program status". |
 | [lib/src/core/core.dart](lib/src/core/core.dart) | Agent loop, client protocol, sessions, choice of the model, and the host functions that need a running core. |
@@ -188,7 +189,7 @@ Each extension declares capabilities in `extension.json`. The gate in [capabilit
 
 With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` for an extension with `"confinable": true` in its `extension.json`: `read`, `write` and `edit`. `bash` stays free, so this is no sandbox ([ADR 0015](docs/adr/0015-confine-file-tools.md)).
 
-Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, fs; `skills` env, fs, prompt; `web` env, http; `clipboard` env, fs, proc; `agents` env, fs, proc, prompt; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` and `mcp` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env, secrets; `herdr`, `agent-messages` and `session-rename` env, proc; `changes` proc; `den-look` and `meter` none.
+Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, fs; `skills` env, fs, prompt; `web` env, http; `clipboard` env, fs, proc; `agents` env, fs, proc, prompt; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` and `mcp` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env, secrets; `herdr`, `agent-messages` and `session-rename` env, proc; `changes` proc; `meter` none.
 
 ## Event log and sessions
 
@@ -215,7 +216,7 @@ Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, 
 - The `commands` client message asks for the commands. The core answers `commands` `{commands: [{name, description, inline}]}`: the core commands and the `den.command` ones, sorted by name, without the `/`; a command with no description has no such field. The TUI sends it when the word at the cursor starts with `/` and shows the matches in a popup under the input. Inside a text it shows only commands registered with `inline = true`, because the others work only at the start.
 - `--resume <id|path>` opens a session; `--continue` opens the session of the working directory that was used last: the one with the latest prompt or name. One that was only opened does not count. Two paths are the same directory when their absolute forms are, on Windows without case (`isSameDirectory` in [confine.dart](lib/src/core/confine.dart)); symlinks are not resolved. A cut line is skipped with a warning.
 - [history.dart](lib/src/core/history.dart) derives the model history: the path from the root to the last entry, with each `compact` entry in place of its range. Compactions nest.
-- The `session` client message (`Core.info`) gives a client the `cwd`, the git `branch` (null outside git), the `model`, the thinking `level`, the `levels` in Shift+Tab order and the session `name` (null until `/name`). The core reads the branch from `.git/HEAD`, also through the `gitdir:` file of a worktree, so it needs no git binary. The TUI header shows the place and the name, the footer the rest.
+- The `session` client message (`Core.info`) gives a client the `cwd`, the git `branch` (null outside git), the `model`, the thinking `level`, the `levels` in Shift+Tab order and the session `name` (null until `/name`). The core reads the branch from `.git/HEAD`, also through the `gitdir:` file of a worktree, so it needs no git binary. The sidebar of the TUI shows them, or the last line.
 - The transcript of the TUI shows no `/command`, only its result, as in pi: a grey hint, which replaces the hint right before it. A list of another command stays. `/compact` and `/reload` show a spinner while they run.
 - The prompt history is TUI state, not core state: the TUI appends each sent prompt or command to [prompt_history.dart](lib/src/tui/prompt_history.dart). Up on the top line of the input shows the previous prompt, Down on the bottom line the next one, then the draft.
 - [meter.dart](lib/src/core/meter.dart) takes the usage of the last reply and adds about one token per 4 characters for later entries. After a compaction it estimates the whole history, corrected by the last usage: the system prompt and the tools count, and code takes more tokens than plain text.
@@ -315,17 +316,16 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 
 ## The look
 
-The TUI draws a plain look; extensions change it with look APIs (ADR 0004). The core only checks and forwards the data; the TUI renders it.
+The TUI has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md)); extensions add status items and widgets, and change parts of the look. The core only checks and forwards the data; the TUI renders it.
 
-- `den.ui.status(id, text, {position, color})`: `left` and `right` sit in the footer, without the id, so the text names itself, `bar` inside the rule above the input (`── item item ───`). `color` (`#rrggbb`) colors the item; without it a bar item takes the `bar` style. The `session` message has the colors as `status_colors`.
-- `den.ui.style(table)`: sections `prompt` {background, color} (each sent prompt; with a background it is a padded box without the `>`), `code` {border, color, label} (a frame around each code block of a reply, with the language as title), `bar` {background, color} `reply` {time, color} (a `HH:MM · 1.2s` line after each turn), `tool` {border, color} (a frame around each tool group, in the color of its summary line) and `footer` {model, separator} (`model = false` hides the model and level, for an extension that shows them itself; `separator` goes between the chips). Colors are `#rrggbb`; borders are `solid`, `rounded`, `double`, `bold`, `dashed` or `dotted`. Each call replaces the sections it names. The core refuses unknown sections, fields and values with an error.
-- The core sends `style` `{style}` with every section set so far; the `session` message has `style` too. A section that was never set keeps the plain look.
+- `den.ui.status(id, text, {position, color})`: the item stands at the bottom of the sidebar, or at the `left` or `right` of the last line, without the id, so the text names itself. `color` (`#rrggbb`) colors the item. The `session` message has the colors as `status_colors`.
+- `den.ui.style(table)`: sections `prompt` {background, color} (the band of each sent prompt), `code` {color} (the text of code blocks), `reply` {time, color} (the `HH:MM · 1.2s` line after each turn; `time = false` hides it) and `tool` {background, color} (the band of each tool group and its summary). Colors are `#rrggbb`. Each call replaces the sections it names. The core refuses unknown sections, fields and values with an error.
+- The core sends `style` `{style}` with every section set so far; the `session` message has `style` too. A section that was never set keeps the look of den.
 - `den.ui.widget(id, widget)` ([ADR 0017](docs/adr/0017-widgets.md)): the core checks the table, removes control characters and sends `widget` `{id, widget}`, with the id as `<extension>/<id>`; the `session` message has all as `widgets`. `/reload` removes them. The client message `widgets` `{set: [{id, visible}]}` saves their order and visibility under `widgets` in `settings.json`; the core answers `widget_places`, and the `session` message has it too.
 - The TUI builds its screen in a `LayoutBuilder`, because the width decides between the sidebar and the summary row. Nocterm unmounts what a `LayoutBuilder` drops only in the next frame, so the TUI calls `finalizeTree` after each frame; without it, the timer of a dropped spinner hits an inactive element.
 - The `meter` event gives extensions `{used, limit}` after `session_start` and `branch`, and with each `meter` message.
 - While an extension loads, only `den.env`, `den.fs`, `den.http`, `den.proc`, `den.http.open`, `den.setting`, `den.platform`, `den.cwd`, `den.date` and `den.now` serve it (capabilities still apply); the others wait for the core, so a look extension calls `den.ui.style` in `session_start`. The `session_start` payload has `provider`, `model` and `level`.
-- [extensions/den-look/init.lua](extensions/den-look/init.lua) sets Matteo's pi style and keeps the bar items `● READY > model · level` current (a random phrase replaces READY while a turn runs; the colors are pi-atelier's) through `session_start`, `before_turn`, `stop` and `model`. It is off by default; `/extensions` turns it on.
-- `den -p` prints `left` and `right` status items to stderr, never `bar` items.
+- `den -p` prints the status items to stderr.
 
 ## Build and bundling
 

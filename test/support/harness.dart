@@ -5,7 +5,7 @@ import 'package:den/den.dart';
 import 'package:test/test.dart';
 
 /// The bundled extensions that are off by default.
-const optionalExtensions = ['agents', 'den-look', 'herdr', 'hindsight', 'session-rename', 'web'];
+const optionalExtensions = ['agents', 'herdr', 'hindsight', 'session-rename', 'web'];
 
 /// Deletes [dir]. On Windows a child process that just ended can still hold a file for a moment, so a failed
 /// delete runs again for about 5 s; then its error counts.
@@ -92,16 +92,15 @@ class Harness {
   }
 
   /// Starts a core with the echo provider. [env] adds to [Harness.env];
-  /// [cwd] replaces [workDir]. A null [provider] lets den pick one. [disabled] bundled extensions do not load; by
-  /// default `den-look` is off, so tests see the plain look. The others are on, also those that are off by
-  /// default, unless the test wrote its own settings.
+  /// [cwd] replaces [workDir]. A null [provider] lets den pick one. [disabled] bundled extensions do not load;
+  /// the others are on, also those that are off by default, unless the test wrote its own settings.
   Future<Core> core({
     String? cwd,
     List<String> extensions = const [],
     String? provider = 'echo',
     Map<String, String> env = const {},
     String? resume,
-    Set<String> disabled = const {'den-look'},
+    Set<String> disabled = const {},
     bool interactive = false,
     String? dataDir,
   }) async {

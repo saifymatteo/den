@@ -152,7 +152,7 @@ void main() {
       'none': _stdio(null, 'modern', env: {'SECRET': r'${NOT_THERE}'}),
     });
     h.vars['TOKEN'] = 'abc';
-    final core = await h.core(disabled: const {'den-look', 'redact'});
+    final core = await h.core(disabled: const {'redact'});
     expect(await _mcp(core), contains('none: failed\n  environment variable NOT_THERE is not set'));
     expect((await _call(h, core, 'mcp__fake__env', {}))['content'], startsWith('x-abc '));
     expect((await _call(h, core, 'mcp__shell__env', {}))['content'], startsWith('from-command '));

@@ -8,6 +8,7 @@ import 'package:nocterm/src/utils/unicode_width.dart';
 
 import '../core/widgets.dart' show WidgetPlace, widgetPlaces;
 import 'look.dart';
+import 'status.dart';
 
 /// From this width on the sidebar shows; the transcript keeps 80 columns next to it.
 const wideScreen = 80 + sidebarWidth;
@@ -73,6 +74,85 @@ class WidgetBoard {
 
 List<Map<Object?, Object?>> _rows(Map<String, Object?> widget) =>
     (widget['rows'] as List).cast<Map<Object?, Object?>>();
+
+/// The column at the right of a wide screen, [sidebarWidth] - 1 wide: the session and its model at the top, the
+/// [widgets], and at the bottom the status items that no widget replaces. It has no background, because the
+/// terminal can have a color or a picture of its own.
+class Sidebar extends StatelessComponent {
+  const Sidebar({
+    super.key,
+    required this.session,
+    required this.home,
+    required this.widgets,
+    required this.status,
+    required this.meter,
+    required this.replaced,
+  });
+
+  final Map<String, Object?> session;
+
+  /// The home directory, which shows as `~`; null shows full paths.
+  final String? home;
+  final WidgetList widgets;
+  final StatusItems status;
+  final Map<String, Object?>? meter;
+  final Set<Object?> replaced;
+
+  static const _bold = TextStyle(fontWeight: FontWeight.bold);
+
+  @override
+  Component build(BuildContext context) {
+    const width = sidebarWidth - 3;
+    final (provider, model, level) = (session['provider'], session['model'], session['level']);
+    final levels = (session['levels'] as List?) ?? const [];
+    final at = levels.indexOf(level);
+    final chips = [
+      ...status.chips('left', replaced),
+      ...status.chips('right', replaced),
+      if (!replaced.contains('meter')) ?meterChip(meter),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 1, right: 1, bottom: 1),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _line(width, [('${session['name'] ?? 'new session'}', _bold)], const []),
+              _line(width, [(tilde('${session['cwd']}', home), _grey)], const [], keepEnd: true),
+              if (session['branch'] case final branch?) _line(width, [('on $branch', _grey)], const []),
+              const Text(''),
+              _line(
+                width,
+                [('${model ?? provider ?? 'no model'}', _bold)],
+                [
+                  if (at >= 0) (_gauge(at, levels.length - 1), const TextStyle(color: Palette.accent)),
+                  if (level != null) (' $level', _grey),
+                ],
+              ),
+              if (model != null) _line(width, [('$provider', _grey)], const []),
+            ],
+          ),
+        ),
+        Expanded(child: widgets),
+        if (chips.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(left: 1, right: 1, top: 1),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final chip in chips) RichText(text: TextSpan(children: [chip])),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// The thinking level as signs: `▰▰▰▱▱`.
+  static String _gauge(int level, int most) => '▰' * level + '▱' * (most - level);
+}
 
 /// The widgets in [columns] of a part of the screen that is [width] wide. A click on a title calls [onFold]
 /// with the id; only the title of a widget in [folded] shows.

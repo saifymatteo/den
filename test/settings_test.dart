@@ -91,13 +91,12 @@ void main() {
 
   test('a change that cannot load is not saved', () async {
     final h = Harness.create();
-    final core = await h.core();
+    final core = await h.core(disabled: const {'web'});
     final (_, errors) = await set(core, {'echo': false});
     expect(errors.single, contains('provider "echo" is gone'));
     expect(disabled(h), isEmpty);
 
-    // The harness starts den with --disable den-look.
-    expect((await set(core, {'den-look': true})).$2.single, contains('--disable decides'));
+    expect((await set(core, {'web': true})).$2.single, contains('--disable decides'));
     expect((await set(core, {'nope': false})).$2.single, contains('no extension "nope"'));
   });
 

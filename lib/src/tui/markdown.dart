@@ -1,59 +1,56 @@
 import 'package:markdown/markdown.dart' as md;
 import 'package:nocterm/nocterm.dart';
 
-import 'copy_cell.dart' show CopyAction;
+import 'copy_button.dart';
+import 'look.dart';
+import 'table.dart';
 
-/// The colors of a markdown reply. The defaults are pi's dark theme
-/// (`mdHeading`, `mdCode`, `mdListBullet`, `mdLink`, `mdCodeBlock`, `muted`),
-/// converted from okhsl.
+/// The colors of a markdown reply.
 class MarkdownColors {
   const MarkdownColors({
-    this.heading = const Color(0xcd9a22),
-    this.code = const Color(0xa798d7),
-    this.bullet = const Color(0xa798d7),
-    this.link = const Color(0x69add0),
-    this.codeBlock = const Color(0x68b78d),
-    this.muted = const Color(0x9da5a9),
+    this.heading = Palette.accent,
+    this.code = Palette.code,
+    this.bullet = Palette.accent,
+    this.link = Palette.link,
+    this.codeBlock = Palette.good,
+    this.muted = Colors.grey,
   });
 
   final Color heading, code, bullet, link, codeBlock, muted;
 }
 
-/// A markdown reply as pi renders it: headings without their `#` (from h3
+/// A markdown reply: headings without their `#` (from h3
 /// on, with it), `- ` bullets, inline code in color, links underlined with
-/// the URL after them when it differs from the text, code blocks between
-/// their fences, and one blank line between blocks.
+/// the URL after them when it differs from the text, code blocks between two lines,
+/// tables in a grid ([TableView]), and one blank line between blocks. A code block has a button above that
+/// copies it, a table has its buttons below.
 ///
 /// Nocterm 0.9.0 has `MarkdownText`, but it keeps `## `, puts no blank line
 /// after a list and has no way to change bullets; den renders on its own.
 class Markdown extends StatelessComponent {
-  const Markdown(this.data, {super.key, this.colors = const MarkdownColors(), this.cell});
+  const Markdown(this.data, {super.key, this.colors = const MarkdownColors(), this.onCopy});
 
   final String data;
   final MarkdownColors colors;
 
-  /// Wraps each block, with what a user can copy of it. Null: no wrapper.
-  final Component Function(Component block, List<CopyAction> actions)? cell;
+  /// Gets what a button copies. Null: no buttons.
+  final void Function(String text)? onCopy;
 
   static List<md.Node> _parse(String text) =>
       md.Document(extensionSet: md.ExtensionSet.gitHubFlavored, encodeHtml: false).parse(text);
 
   @override
   Component build(BuildContext context) {
-    final nodes = _parse(data);
-    if (cell == null) return _column(nodes);
-    final cells = [for (final (source, nodes) in _sources(nodes)) cell!(_column(nodes), _actions(source, nodes))];
-    return _spaced(cells);
+    final blocks = [
+      for (final (source, nodes) in _sources(_parse(data))) ..._Blocks(colors, source, onCopy).blocks(nodes, 0),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (i, block) in blocks.indexed) ...[if (i > 0) const Text(''), block],
+      ],
+    );
   }
-
-  Component _column(List<md.Node> nodes) => _spaced(_Blocks(colors).blocks(nodes, 0));
-
-  static Component _spaced(List<Component> blocks) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      for (final (i, block) in blocks.indexed) ...[if (i > 0) const Text(''), block],
-    ],
-  );
 
   /// [nodes] by the part of [data] they come from. The parser gives no places,
   /// so each part of [splitBlocks] is parsed alone. When that does not give the
@@ -75,20 +72,6 @@ class Markdown extends StatelessComponent {
     }
     return at == nodes.length ? parts : [(data, nodes)];
   }
-
-  static List<CopyAction> _actions(String source, List<md.Node> nodes) => switch (nodes) {
-    [final md.Element code] when code.tag == 'pre' => [
-      (label: 'copy', text: code.textContent.replaceFirst(RegExp(r'\n$'), '')),
-    ],
-    [final md.Element table] when table.tag == 'table' => [
-      (label: 'copy', text: source),
-      (label: 'TSV', text: _Blocks._rows(table).map((row) => row.join('\t')).join('\n')),
-      (label: 'CSV', text: _Blocks._rows(table).map((row) => row.map(_csv).join(',')).join('\n')),
-    ],
-    _ => [(label: 'copy', text: source)],
-  };
-
-  static String _csv(String cell) => cell.contains(RegExp('[",\n]')) ? '"${cell.replaceAll('"', '""')}"' : cell;
 }
 
 /// The source of each top-level block of the markdown [text]: a paragraph, a
@@ -138,8 +121,12 @@ List<String> splitBlocks(String text) {
 
 /// Turns markdown nodes into one component per block.
 class _Blocks {
-  _Blocks(this.colors);
+  _Blocks(this.colors, this.source, this.onCopy);
   final MarkdownColors colors;
+
+  /// The markdown that the nodes come from.
+  final String source;
+  final void Function(String text)? onCopy;
 
   List<Component> blocks(List<md.Node> nodes, int depth) => [for (final node in nodes) ?block(node, depth)];
 
@@ -168,13 +155,12 @@ class _Blocks {
       case 'pre':
         final code = node.textContent.replaceFirst(RegExp(r'\n$'), '');
         final lang = (node.children?.firstOrNull as md.Element?)?.attributes['class']?.replaceFirst('language-', '');
-        final fence = TextStyle(color: colors.muted);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('```${lang ?? ''}', style: fence),
-            for (final line in code.split('\n')) Text('  $line', style: TextStyle(color: colors.codeBlock)),
-            Text('```', style: fence),
+            CodeHeader(label: lang ?? 'code', code: code, onCopy: onCopy),
+            for (final line in code.split('\n')) Text(line, style: TextStyle(color: colors.codeBlock)),
+            const Divider(color: Colors.brightBlack),
           ],
         );
       case 'ul' || 'ol':
@@ -195,20 +181,74 @@ class _Blocks {
       case 'hr':
         return Text('─' * 40, style: TextStyle(color: colors.muted));
       case 'table':
-        // Rare in replies: the rows as plain lines, cells split by │.
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (final row in _rows(node))
-              Text(
-                row.join(' │ '),
-                style: row == _rows(node).first ? const TextStyle(fontWeight: FontWeight.bold) : null,
-              ),
-          ],
-        );
+        return table(node);
       default:
         return RichText(text: TextSpan(children: inline([node])));
     }
+  }
+
+  Component table(md.Element node) {
+    final rows = [
+      for (final section in (node.children ?? const []).whereType<md.Element>())
+        for (final row in (section.children ?? const []).whereType<md.Element>())
+          (row.children ?? const []).whereType<md.Element>().toList(),
+    ];
+    final texts = [
+      for (final row in rows) [for (final cell in row) cell.textContent.trim()],
+    ];
+    String csv(String cell) => cell.contains(RegExp('[",\n]')) ? '"${cell.replaceAll('"', '""')}"' : cell;
+    final cells = [
+      for (final row in rows) [for (final cell in row) inline(cell.children)],
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TableView(
+          header: cells.first,
+          rows: cells.sublist(1),
+          aligns: [
+            for (final cell in rows.first)
+              switch (cell.attributes['align']) {
+                'right' => TextAlign.right,
+                'center' => TextAlign.center,
+                _ => TextAlign.left,
+              },
+          ],
+        ),
+        if (onCopy case final onCopy?)
+          Row(
+            children: [
+              for (final action in [
+                (label: 'copy', text: source),
+                (label: 'TSV', text: texts.map((row) => row.join('\t')).join('\n')),
+                (label: 'CSV', text: texts.map((row) => row.map(csv).join(',')).join('\n')),
+              ])
+                CopyButton(action: action, onCopy: onCopy),
+            ],
+          ),
+      ],
+    );
+  }
+
+  /// The parts of a list item under each other: its text, and blocks such as a code block.
+  List<Component> itemParts(List<md.Node> nodes) {
+    final parts = <Component>[];
+    var text = <md.Node>[];
+    void endText() {
+      if (text.isNotEmpty) parts.add(RichText(text: TextSpan(children: inline(text))));
+      text = [];
+    }
+
+    for (final node in nodes) {
+      if (node is md.Element && const {'p', 'pre', 'table', 'blockquote'}.contains(node.tag)) {
+        endText();
+        if (block(node, 0) case final part?) parts.add(part);
+      } else {
+        text.add(node);
+      }
+    }
+    endText();
+    return parts;
   }
 
   /// A list: one row per item, the marker (`- ` or `1. `) in the bullet
@@ -222,17 +262,13 @@ class _Blocks {
       final children = item.children ?? const <md.Node>[];
       final nested = children.whereType<md.Element>().where((e) => e.tag == 'ul' || e.tag == 'ol');
       final own = children.where((c) => !nested.contains(c)).toList();
-      // A loose item wraps its text in <p>; take the inline content either way.
-      final content = <md.Node>[
-        for (final c in own) ...(c is md.Element && c.tag == 'p' ? c.children ?? const <md.Node>[] : [c]),
-      ];
       rows.add(
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('${'    ' * depth}$marker', style: TextStyle(color: colors.bullet)),
             Expanded(
-              child: RichText(text: TextSpan(children: inline(content))),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: itemParts(own)),
             ),
           ],
         ),
@@ -295,10 +331,4 @@ class _Blocks {
     ],
     _ => inline(node.children),
   };
-
-  static List<List<String>> _rows(md.Element table) => [
-    for (final section in (table.children ?? const []).whereType<md.Element>())
-      for (final row in (section.children ?? const []).whereType<md.Element>())
-        [for (final cell in (row.children ?? const []).whereType<md.Element>()) cell.textContent.trim()],
-  ];
 }

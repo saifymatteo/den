@@ -1,6 +1,6 @@
 import 'package:nocterm/nocterm.dart';
 
-import 'copy_cell.dart' show CopyCell;
+import 'copy_button.dart' show isUnselectable;
 
 /// Gives [onCopy] the text in [child] that the mouse selects, when the button
 /// is released. A drag selects by character. A double click selects a word,
@@ -98,7 +98,7 @@ class _CopyAreaState extends State<CopyArea> {
   List<Selectable> _marked() {
     final marked = <Selectable>[];
     void visit(RenderObject node) {
-      if (node is Selectable && node.selectionStart != null && !CopyCell.isButton(node.selectableText)) {
+      if (node is Selectable && node.selectionStart != null && !isUnselectable(node.selectableText)) {
         marked.add(node);
       }
       node.visitChildren(visit);

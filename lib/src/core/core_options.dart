@@ -25,7 +25,7 @@ class CoreOptions {
   /// Model name for the provider, sent as `model` in each request. Null: the provider's default.
   final String? model;
 
-  /// Names of extensions that do not load in this run, such as `den-look`. The settings can turn off more.
+  /// Names of extensions that do not load in this run, such as `web`. The settings can turn off more.
   final Set<String> disabled;
 
   /// True when a person drives the session (the TUI); false for `den -p`. Extensions get it in

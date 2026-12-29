@@ -325,8 +325,6 @@ Future<int> _headless(
       case 'status':
         final id = m['id'] as String;
         final text = m['text'] as String?;
-        // The status bar is part of the TUI look; -p has no bar.
-        if (m['position'] == 'bar') break;
         if (text == null) {
           statuses.remove(id);
         } else if (statuses[id] != text) {

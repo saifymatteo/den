@@ -23,7 +23,7 @@ abstract interface class Foldable {
   abstract bool open;
 }
 
-/// Text that an extension gave to the model: a skill, the end of a background
+/// A message of an extension to the model: a skill, the end of a background
 /// job, the report of a subagent. Closed, it shows only its [title].
 class Extra extends Block implements Foldable {
   Extra(this.title, this.text, {required this.open});
@@ -43,9 +43,12 @@ class Prompt extends Block {
 /// The local time at the end of a turn and how long the turn took. A turn
 /// adds one only while [Transcript.stamps] is on.
 class Stamp extends Block {
-  Stamp(this.at, this.took);
+  Stamp(this.at, this.took, this.reply);
   final DateTime at;
   final Duration took;
+
+  /// The markdown of the last reply of the turn; null when it had none.
+  final String? reply;
 }
 
 class Reply extends Block {
@@ -147,7 +150,7 @@ class Transcript {
   String? progress;
 
   /// Whether each turn ends with a [Stamp].
-  bool stamps = false;
+  bool stamps = true;
 
   /// Whether new blocks start open.
   bool _expanded = false;
@@ -263,7 +266,10 @@ class Transcript {
         _begun = _busy = false;
         final start = _turnStart;
         _turnStart = null;
-        if (start != null && stamps) blocks.add(Stamp(DateTime.now(), DateTime.now().difference(start)));
+        if (start == null || !stamps) return;
+        final reply = blocks.reversed.takeWhile((b) => b is! Prompt).whereType<Reply>().firstOrNull;
+        final now = DateTime.now();
+        blocks.add(Stamp(now, now.difference(start), reply?.text.toString().trimRight()));
     }
   }
 

@@ -34,19 +34,18 @@ void main() {
     expect(core.info['status'], {'memory': '3 memories'});
   });
 
-  test('den.ui.status takes a position: left (default), right or bar', () async {
+  test('den.ui.status takes a position: left (default) or right', () async {
     final h = Harness.create();
     final ext = h.extension('look', '''
       den.on("session_start", function()
         den.ui.status("plain", "a")
         den.ui.status("usage", "b", { position = "right" })
-        den.ui.status("ready", "c", { position = "bar" })
       end)
     ''');
     final core = await h.core(extensions: [ext]);
 
-    expect(core.info['status'], {'plain': 'a', 'usage': 'b', 'ready': 'c'});
-    expect(core.info['status_positions'], {'plain': 'left', 'usage': 'right', 'ready': 'bar'});
+    expect(core.info['status'], {'plain': 'a', 'usage': 'b'});
+    expect(core.info['status_positions'], {'plain': 'left', 'usage': 'right'});
   });
 
   test('a status message carries its position; an unknown position is an error', () async {
@@ -69,7 +68,7 @@ void main() {
       {'type': 'status', 'id': 'usage', 'text': 'b', 'position': 'right'},
       {'type': 'status', 'id': 'plain', 'text': 'a', 'position': 'left'},
     ]);
-    expect(seen, contains(containsPair('message', contains('position must be left, right or bar'))));
+    expect(seen, contains(containsPair('message', contains('position must be left or right'))));
   });
 
   test('turn_end arrives while a slow stop handler is still running', () async {

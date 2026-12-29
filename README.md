@@ -48,7 +48,7 @@ Type `/settings` to change the options of den and of the extensions that are on.
 
 Type `/keys` to change a key, or to give a command a key. The keys stay in `~/.den/keybindings.json`, in pi's format.
 
-Widgets of extensions show at the right of a wide terminal, or in one row above the input of a narrow one. Ctrl+P shows or hides them. Type `/widgets` to order them and to turn one off. An extension adds its own with `den.ui.widget`; see [prelude.lua](lib/src/lua/prelude.lua).
+From 120 columns, a sidebar shows the session, the model and the widgets of extensions. On a narrower terminal, the widgets are one row above the input. Ctrl+P shows or hides them. Type `/widgets` to order them and to turn one off. An extension adds its own with `den.ui.widget`; see [prelude.lua](lib/src/lua/prelude.lua).
 
 ## Extensions
 
@@ -59,7 +59,6 @@ A new den has only the basics on. These are off until you turn them on:
 - `agents`: the model can delegate a task to a subagent with its own context. Agents are markdown files in `~/.den/agents` or `~/.pi/agent/agents`.
 - `web`: the `fetch` and `search` tools. For `search`, choose a service in `/settings` and enter its key there.
 - `session-rename`: names each session from its first prompt. Choose a small, fast model for it in `/settings`. That model gets the prompt. A name from `/name` always stays.
-- `den-look`: a richer look.
 - `hindsight`: memory over a [Hindsight](https://hindsight.vectorize.io) server, set up in `~/.hindsight/coding-agent.json`.
 - `herdr`: shows den in [herdr](https://herdr.dev), and reopens the session there and in the Herdr GUI.
 

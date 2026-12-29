@@ -50,7 +50,7 @@ class ExtensionUi {
         if (text is! String?) throw HostError('den.ui.status: text must be a string or nil');
         final position = args['position'] ?? 'left';
         if (position is! String || !_statusPositions.contains(position)) {
-          throw HostError('den.ui.status: position must be left, right or bar');
+          throw HostError('den.ui.status: position must be left or right');
         }
         final color = args['color'];
         if (color != null && !_isColor(color)) throw HostError('den.ui.status: color must be a #rrggbb color');
@@ -85,22 +85,17 @@ class ExtensionUi {
   }
 }
 
-/// Places of a status item: the left or right of the footer, or the bar above the input.
-const _statusPositions = {'left', 'right', 'bar'};
+/// Places of a status item: the left or right end of the last line.
+const _statusPositions = {'left', 'right'};
 
 /// The fields of each `den.ui.style` section and the kind of value each takes:
-/// `color` (`#rrggbb`), `border` (one of [_borderStyles]), `text` or `bool`.
+/// `color` (`#rrggbb`) or `bool`.
 const _styleFields = {
   'prompt': {'background': 'color', 'color': 'color'},
-  'code': {'border': 'border', 'color': 'color', 'label': 'bool'},
-  'bar': {'background': 'color', 'color': 'color'},
+  'code': {'color': 'color'},
   'reply': {'time': 'bool', 'color': 'color'},
-  'tool': {'border': 'border', 'color': 'color'},
-  'footer': {'model': 'bool', 'separator': 'text'},
+  'tool': {'background': 'color', 'color': 'color'},
 };
-
-/// Border styles of a code block frame.
-const _borderStyles = {'solid', 'rounded', 'double', 'bold', 'dashed', 'dotted'};
 
 bool _isColor(Object? value) => value is String && RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(value);
 
@@ -126,15 +121,8 @@ Object? _checkField(String name, String? kind, Object? value) {
   final ok = switch (kind) {
     null => throw HostError('den.ui.style: unknown field $name'),
     'color' => _isColor(value),
-    'border' => _borderStyles.contains(value),
-    'text' => value is String,
     _ => value is bool,
   };
   if (ok) return value;
-  throw HostError(switch (kind) {
-    'color' => 'den.ui.style: $name must be a #rrggbb color',
-    'border' => 'den.ui.style: $name must be one of ${_borderStyles.join(', ')}',
-    'text' => 'den.ui.style: $name must be a string',
-    _ => 'den.ui.style: $name must be a boolean',
-  });
+  throw HostError('den.ui.style: $name must be ${kind == 'color' ? 'a #rrggbb color' : 'a boolean'}');
 }

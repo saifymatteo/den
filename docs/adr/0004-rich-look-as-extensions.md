@@ -1,6 +1,6 @@
 # 0004: The rich look lives in extensions
 
-Status: accepted (2026-12-17, #56: `den.ui.style` and `den-look`; proposed 2026-12-13, milestone 2 grilling)
+Status: replaced by [ADR 0018](0018-a-look-of-its-own.md) (2026-12-29). Was accepted (2026-12-17, #56: `den.ui.style` and `den-look`; proposed 2026-12-13, milestone 2 grilling)
 
 ## Context
 

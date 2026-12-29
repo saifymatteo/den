@@ -44,6 +44,11 @@ Map<String, Object?> _info({
   List<Object?> places = const [],
 }) => {
   'cwd': '/w',
+  'branch': 'main',
+  'provider': 'echo',
+  'model': 'big',
+  'level': 'low',
+  'levels': ['off', 'low', 'high'],
   'status': {'bash': 'job 1 runs'},
   'meter': {'used': 100000, 'limit': 200000},
   'widgets': widgets,
@@ -76,23 +81,39 @@ KeyboardEvent _ctrl(LogicalKey key) => KeyboardEvent(logicalKey: key, modifiers:
 List<String> _lines(NoctermTester tester) => tester.terminalState.getText().split('\n');
 
 void main() {
-  test('from 120 columns the widgets show in a sidebar; Ctrl+P hides it', () async {
+  test('from 120 columns a sidebar shows the session, the widgets and the status items; Ctrl+P hides it', () async {
     await _tui(120, _info(), (tester, receive, sent) async {
+      await receive({'type': 'name', 'name': 'fix the footer'});
       final lines = _lines(tester);
-      expect(lines[0], matches(RegExp(r'^ den /w +│ Changed files +2 *$')));
+      final at = lines[0].indexOf('fix the footer');
+      expect(at, 82);
+      expect(
+        [for (final l in lines.skip(1).take(6)) l.substring(at).trimRight()],
+        ['/w', 'on main', '', matches(RegExp(r'^big +▰▱ low$')), 'echo', ''],
+      );
+      final widgets = lines.skip(7).toList();
+      expect(widgets[0], matches(RegExp(r'[│ ] Changed files +2 *$')));
       // The path keeps its file name.
-      expect(lines[1], matches(RegExp(r'│ M …\S*tree/widgets\.dart \+42 -7 *$')));
-      expect(lines[2], matches(RegExp(r'│ A new\.dart *$')));
-      expect(lines[4], matches(RegExp(r'│ Context +50% *$')));
-      expect(lines[5], matches(RegExp(r'│ ━+ 100k of 200k *$')));
+      expect(widgets[1], matches(RegExp(r'M …\S*tree/widgets\.dart \+42 -7 *$')));
+      expect(widgets[2], matches(RegExp(r'A new\.dart *$')));
+      expect(widgets[4], matches(RegExp(r'Context +50% *$')));
+      expect(widgets[5], matches(RegExp(r'━+ 100k of 200k *$')));
       expect(tester.terminalState, isNot(containsText('Jobs')));
-      // A widget that shows replaces its footer item; an empty one does not.
+      // A widget that shows takes the place of its status item; an empty one does not.
       expect(tester.terminalState, isNot(containsText('50.0%')));
-      expect(tester.terminalState, containsText('job 1 runs'));
+      expect(tester.terminalState.findText('job 1 runs').single.x, 82);
+      // No background: the terminal can have one of its own.
+      expect(tester.terminalState.getCellAt(100, 3)?.style.backgroundColor, isNull);
+      // The input goes over the whole width and ends the screen.
+      expect(lines.last, '─' * 120);
+      expect(lines[lines.length - 3], '─' * 120);
 
       await tester.sendKeyEvent(_ctrl(LogicalKey.keyP));
       expect(tester.terminalState, isNot(containsText('Changed files')));
-      expect(tester.terminalState, containsText('50.0%'));
+      expect(
+        _lines(tester).last,
+        matches(RegExp(r'^ w · main · fix the footer · job 1 runs · .* 50\.0% .*\(echo\) big • low ')),
+      );
       await tester.sendKeyEvent(_ctrl(LogicalKey.keyP));
       expect(tester.terminalState, containsText('Changed files'));
     });
@@ -128,7 +149,6 @@ void main() {
       expect(tester.terminalState, containsText(' 2 files +130 …'));
       await tester.sendKeyEvent(_ctrl(LogicalKey.keyP));
       expect(tester.terminalState, containsText('Changed files'));
-      expect(tester.terminalState, containsText('den /w'));
       expect(_lines(tester).where((l) => l.startsWith('──')), hasLength(2));
     });
   });
@@ -144,9 +164,10 @@ void main() {
     });
   });
 
-  test('the widgets follow the messages of the core; with none the screen is as before', () async {
+  test('the widgets follow the messages of the core; with none the sidebar still names the session', () async {
     await _tui(130, _info(widgets: const {}), (tester, receive, sent) async {
-      expect(tester.terminalState, isNot(containsText('│')));
+      expect(tester.terminalState, containsText('new session'));
+      expect(tester.terminalState, containsText('50.0%'));
       final started = DateTime.now().millisecondsSinceEpoch - 124000;
       await receive({
         'type': 'widget',
@@ -162,12 +183,12 @@ void main() {
       expect(tester.terminalState.getText(), matches(RegExp(r'│ ● dart test +2m0\ds')));
       expect(tester.terminalState, isNot(containsText('job 1 runs')));
       await receive({'type': 'widget', 'id': 'bash/jobs', 'widget': null});
-      expect(tester.terminalState, isNot(containsText('│')));
+      expect(tester.terminalState, isNot(containsText('dart test')));
       expect(tester.terminalState, containsText('job 1 runs'));
     });
   });
 
-  test('the user decides on the order; a hidden widget gives its data back to the footer', () async {
+  test('the user decides on the order; a hidden widget gives its data back to the status items', () async {
     const places = [
       {'id': 'x/context', 'visible': false},
       {'id': 'gone/one', 'visible': true},
@@ -181,8 +202,8 @@ void main() {
           {'id': 'x/context', 'visible': true},
         ],
       });
-      expect(_lines(tester)[0], contains('│ Context'));
-      expect(_lines(tester)[3], contains('│ Changed files'));
+      expect(_lines(tester)[7], contains('│ Context'));
+      expect(_lines(tester)[10], contains('│ Changed files'));
     });
   });
 
@@ -198,9 +219,9 @@ void main() {
 
       await tester.sendKeyEvent(alt(LogicalKey.arrowDown));
       expect(tester.terminalState, containsText('› [x] Changed files'));
-      expect(_lines(tester)[0], contains('│ Context'));
+      expect(_lines(tester)[7], contains('│ Context'));
       await tester.sendKeyEvent(alt(LogicalKey.arrowUp));
-      expect(_lines(tester)[0], contains('│ Changed files'));
+      expect(_lines(tester)[7], contains('│ Changed files'));
       await tester.sendKeyEvent(alt(LogicalKey.arrowDown));
       await tester.sendEnter();
       expect(tester.terminalState, containsText('› [ ] Changed files'));

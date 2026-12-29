@@ -26,7 +26,7 @@ import 'widgets.dart';
 /// second Ctrl+C in a row quits,
 /// Ctrl+D on an empty input quits, Ctrl+O opens or closes thinking text and
 /// all tool groups and calls, Ctrl+T only thinking text, Shift+Tab sets the next thinking level,
-/// Ctrl+P shows or hides the widgets ([WidgetList], [SummaryRow]), PageUp/PageDown scroll, Ctrl+End jumps to the newest text, Up on the top line of the input shows the
+/// Ctrl+P shows or hides the sidebar ([Sidebar]), or the widgets on a narrow screen ([SummaryRow]), PageUp/PageDown scroll, Ctrl+End jumps to the newest text, Up on the top line of the input shows the
 /// previous prompt of [history] and Down on the bottom line the next one,
 /// then the draft. A click on a group line or a call line opens or
 /// closes it; a drag or a double click on any text copies it ([CopyArea]).
@@ -58,7 +58,7 @@ class DenTui extends StatefulComponent {
   /// The keys of the user. Default: the default keys.
   final Keymap? keymap;
 
-  /// The home directory, which the header shows as `~`; null shows full paths.
+  /// The home directory, which the sidebar shows as `~`; null shows full paths.
   final String? home;
 
   @override
@@ -184,7 +184,7 @@ class _DenTuiState extends State<DenTui> {
 
   void _setLook(Object? style) {
     _look = Look(style);
-    _transcript.stamps = _look['reply']?['time'] == true;
+    _transcript.stamps = _look['reply']?['time'] != false;
   }
 
   void _setKeys(Object? keys) {
@@ -314,51 +314,71 @@ class _DenTuiState extends State<DenTui> {
       final widgets = _board.shown;
       final width = constraints.maxWidth.toInt();
       _wide = width >= wideScreen;
-      final beside = _wide && _sidebar && widgets.isNotEmpty;
+      final beside = _wide && _sidebar;
       final narrow = !_wide && widgets.isNotEmpty;
+      // A widget that shows takes the place of the status item with the same data.
       final replaced = {
         if (beside || narrow)
           for (final item in widgets) ?item.widget['replaces'],
       };
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      final menu = _menus.current;
+      // The input and what belongs to it go over the whole width: a selection of the terminal there gets no sidebar.
+      return Column(
         children: [
           Expanded(
-            child: _main(replaced, [
-              // The picker needs the rows of the panel.
-              if (narrow && _panel && _menus.current == null)
-                ConstrainedBox(
-                  constraints: BoxConstraints(maxHeight: panelHeight(constraints.maxHeight).toDouble()),
-                  child: _widgetList(widgets, width, columns: width >= 100 ? 3 : 1),
-                ),
-              if (narrow)
-                SummaryRow(widgets: widgets, width: width, open: _panel, onTap: () => setState(() => _panel = !_panel)),
-            ]),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: _conversation()),
+                if (beside) ...[
+                  const VerticalDivider(color: Colors.brightBlack),
+                  SizedBox(
+                    width: sidebarWidth - 1,
+                    child: _copyable(
+                      Sidebar(
+                        session: _session,
+                        home: component.home,
+                        widgets: _widgetList(widgets, sidebarWidth - 1),
+                        status: _status,
+                        meter: _meter,
+                        replaced: replaced,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
-          if (beside) ...[
-            const VerticalDivider(color: Colors.brightBlack),
-            SizedBox(width: sidebarWidth - 1, child: _widgetList(widgets, sidebarWidth - 1)),
-          ],
+          // The picker needs the rows of the panel.
+          if (narrow && _panel && menu == null)
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: panelHeight(constraints.maxHeight).toDouble()),
+              child: _copyable(_widgetList(widgets, width, columns: width >= 100 ? 3 : 1)),
+            ),
+          if (narrow)
+            SummaryRow(widgets: widgets, width: width, open: _panel, onTap: () => setState(() => _panel = !_panel)),
+          const Divider(),
+          menu ?? _editor.field(_onKey),
+          const Divider(),
+          if (menu == null)
+            if (_editor.popup() case final rows when rows.isNotEmpty) _copyable(Column(children: rows)),
+          if (!beside) _copyable(Footer(session: _session, status: _status, meter: _meter, replaced: replaced)),
         ],
       );
     },
   );
 
-  Component _widgetList(List<({String id, Map<String, Object?> widget})> widgets, int width, {int columns = 1}) =>
-      _copyable(
-        WidgetList(
-          widgets: widgets,
-          width: width,
-          columns: columns,
-          folded: _board.folded,
-          onFold: (id) => setState(() => _board.fold(id)),
-        ),
+  WidgetList _widgetList(List<({String id, Map<String, Object?> widget})> widgets, int width, {int columns = 1}) =>
+      WidgetList(
+        widgets: widgets,
+        width: width,
+        columns: columns,
+        folded: _board.folded,
+        onFold: (id) => setState(() => _board.fold(id)),
       );
 
-  /// The screen without the sidebar. [summary] stands above the rule of the input; the footer leaves out the
-  /// status items in [replaced], because a widget shows them.
-  Component _main(Set<Object?> replaced, List<Component> summary) {
-    final menu = _menus.current;
+  /// The transcript, or the page of a menu in its place; under it the work that runs and the prompts that wait.
+  Component _conversation() {
     final page = _menus.page;
     // While work runs, its state shows here, as in pi, not in the input (#23).
     final work = _quitting
@@ -371,7 +391,6 @@ class _DenTuiState extends State<DenTui> {
           };
     return Column(
       children: [
-        _copyable(Header(session: _session, home: component.home)),
         Expanded(
           child: Stack(
             fit: StackFit.expand,
@@ -385,13 +404,6 @@ class _DenTuiState extends State<DenTui> {
         // Left-aligned: the outer column centres a line narrower than the screen.
         if (work != null) _copyable(Align(alignment: Alignment.centerLeft, child: work)),
         if (_queue() case final rows when rows.isNotEmpty) _copyable(Column(children: rows)),
-        ...summary,
-        _copyable(StatusRule(status: _status, look: _look)),
-        menu ?? _editor.field(_onKey),
-        const Divider(),
-        if (menu == null)
-          if (_editor.popup() case final rows when rows.isNotEmpty) _copyable(Column(children: rows)),
-        _copyable(Footer(session: _session, status: _status, meter: _meter, look: _look, replaced: replaced)),
       ],
     );
   }
@@ -402,13 +414,14 @@ class _DenTuiState extends State<DenTui> {
     return ListView.builder(
       controller: _scroll,
       itemCount: blocks.length,
-      // One column of left padding, as in pi; one blank line between blocks.
+      // One column of left padding; one blank line between blocks. What an extension added to a prompt stands
+      // right under it.
       itemBuilder: (context, i) => Padding(
         padding: EdgeInsets.only(
-          left: BlockView.hasOwnEdge(blocks[i], _look) ? 0 : 1,
-          top: 1,
-          // A hint at the end keeps off the rule above the input.
-          bottom: i == blocks.length - 1 && blocks[i] is Hint ? 1 : 0,
+          left: BlockView.isBand(blocks[i]) ? 0 : 1,
+          top: i > 0 && blocks[i] is Extra && blocks[i - 1] is Prompt ? 0 : 1,
+          // A hint or the end of a turn keeps off what stands below.
+          bottom: i == blocks.length - 1 && (blocks[i] is Hint || blocks[i] is Stamp) ? 1 : 0,
         ),
         child: BlockView(block: blocks[i], look: _look, expandKey: expandKey, onCopy: _copy, update: setState),
       ),
@@ -454,8 +467,8 @@ class _DenTuiState extends State<DenTui> {
   /// its own area: in one with the transcript, a drag over the footer would scroll it.
   Component _copyable(Component part) => CopyArea(onCopy: _copy, child: part);
 
-  /// A label over the transcript: selectedBg and text of pi's dark theme.
-  static const _labelStyle = TextStyle(color: Color(0xdee0e1), backgroundColor: Color(0x213b49));
+  /// A label over the transcript.
+  static const _labelStyle = TextStyle(color: Color(0x1d1f21), backgroundColor: Palette.accent);
 
   /// The label over the last row of the transcript while it does not follow
   /// new output, as in pi. A click on it, or Ctrl+End, goes to the end.

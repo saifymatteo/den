@@ -1,6 +1,7 @@
 import 'package:nocterm/nocterm.dart';
 
-import 'copy_cell.dart';
+import 'band.dart';
+import 'copy_button.dart';
 import 'format.dart';
 import 'look.dart';
 import 'markdown.dart';
@@ -32,13 +33,8 @@ class BlockView extends StatelessComponent {
 
   static const _grey = TextStyle(color: Colors.grey);
 
-  /// Whether [block] draws a box from the left edge of the screen, as in pi;
-  /// the box pads its text itself.
-  static bool hasOwnEdge(Block block, Look look) => switch (block) {
-    Prompt() => look.color('prompt', 'background') != null,
-    ToolGroup() => look['tool']?['border'] != null,
-    _ => false,
-  };
+  /// Whether [block] is a [Band], which starts at the left edge of the screen.
+  static bool isBand(Block block) => block is Prompt || block is Extra || block is ToolGroup;
 
   @override
   Component build(BuildContext context) => switch (block) {
@@ -46,11 +42,7 @@ class BlockView extends StatelessComponent {
     Hint(:final text) => Text('· ${text.replaceAll('\n', '\n  ')}', style: _grey),
     final Extra extra => _extra(extra),
     Prompt(:final text) => _prompt(text),
-    Stamp(:final at, :final took) => Text(
-      '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')} · '
-      '${(took.inMilliseconds / 1000).toStringAsFixed(1)}s',
-      style: TextStyle(color: look.color('reply', 'color') ?? Colors.grey),
-    ),
+    final Stamp stamp => _stamp(stamp),
     final Reply reply => reply.view(look, _reply),
     final ToolGroup group => _group(group),
     final Thinking thinking => _thinking(thinking),
@@ -59,72 +51,41 @@ class BlockView extends StatelessComponent {
 
   void _flip(Foldable foldable) => update(() => foldable.open = !foldable.open);
 
-  /// A sent prompt: `> text`, or with a `prompt` background a tinted box
-  /// with one row and one column of padding and no `>`, as in pi.
-  Component _prompt(String text) {
-    final background = look.color('prompt', 'background');
-    final style = TextStyle(color: look.color('prompt', 'color') ?? Colors.cyan, backgroundColor: background);
-    if (background == null) return Text('> $text', style: style);
-    // The row makes the box as wide as the screen.
+  /// A sent prompt.
+  Component _prompt(String text) => Band(
+    bar: Palette.accent,
+    background: look.color('prompt', 'background') ?? Palette.band,
+    blankRows: 1,
+    child: Text(
+      text,
+      style: TextStyle(color: look.color('prompt', 'color') ?? Palette.bandText, fontWeight: FontWeight.bold),
+    ),
+  );
+
+  Component _reply(String text) => Markdown(
+    text.trimRight(),
+    colors: MarkdownColors(codeBlock: look.color('code', 'color') ?? Palette.good),
+    onCopy: onCopy,
+  );
+
+  /// The end of a turn: `14:32 · 3.1s`, and a button that copies the last reply as markdown.
+  Component _stamp(Stamp stamp) {
+    String two(int n) => n.toString().padLeft(2, '0');
     return Row(
       children: [
-        Expanded(
-          child: Container(
-            color: background,
-            padding: const EdgeInsets.all(1),
-            child: Text(text, style: style),
-          ),
+        Text(
+          '${two(stamp.at.hour)}:${two(stamp.at.minute)} · ${(stamp.took.inMilliseconds / 1000).toStringAsFixed(1)}s',
+          style: TextStyle(color: look.color('reply', 'color') ?? Colors.grey),
         ),
+        if (stamp.reply case final reply?) ...[
+          const SizedBox(width: 2),
+          CopyButton(action: (label: 'copy reply', text: reply), onCopy: onCopy),
+        ],
       ],
     );
   }
 
-  /// A block of a reply, with buttons that copy it while the mouse is on it.
-  Component _cell(Component block, List<CopyAction> actions) =>
-      CopyCell(actions: actions, onCopy: onCopy, child: block);
-
-  /// Markdown ([Markdown]), or with a `code` style, markdown parts between framed code
-  /// blocks. A frame has the border and color of the style, and the language
-  /// as its title when `label` is true. A fence still open while the reply
-  /// streams frames the rest.
-  Component _reply(String text) {
-    final code = look['code'];
-    if (code == null) return Markdown(text.trimRight(), cell: _cell);
-    final color = look.color('code', 'color') ?? Colors.grey;
-    final border = BoxBorder.all(color: color, style: BoxBorderStyle.values.byName('${code['border'] ?? 'solid'}'));
-    final parts = [
-      for (final part in _splitFences(text))
-        if (part.lang == null)
-          if (part.body.trim().isNotEmpty) Markdown(part.body.trimRight(), cell: _cell) else ...[]
-        else
-          _cell(
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 1),
-              decoration: BoxDecoration(
-                border: border,
-                title: code['label'] == true && part.lang!.isNotEmpty
-                    ? BorderTitle(
-                        text: part.lang!,
-                        style: TextStyle(color: color),
-                      )
-                    : null,
-              ),
-              child: Text(part.body.trimRight(), style: TextStyle(color: const MarkdownColors().codeBlock)),
-            ),
-            [(label: 'copy', text: part.body.trimRight())],
-          ),
-    ];
-    // One blank line between parts, as between markdown blocks.
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final (i, part) in parts.indexed) ...[if (i > 0) const Text(''), part],
-      ],
-    );
-  }
-
-  /// `Thinking...` in dim italic, as pi shows hidden thinking; open, the
-  /// whole text in the same style. A click opens or closes it.
+  /// `Thinking...` in dim italic; open, the whole text in the same style. A click opens or closes it.
   Component _thinking(Thinking thinking) => GestureDetector(
     onTap: () => _flip(thinking),
     child: Text(
@@ -133,10 +94,13 @@ class BlockView extends StatelessComponent {
     ),
   );
 
-  /// `▸ skill grilling`; open, the text that the model got too. A click opens or closes it.
-  Component _extra(Extra extra) {
-    return GestureDetector(
-      onTap: () => _flip(extra),
+  /// A message of an extension to the model: `▸ skill grilling` in colors of its own, so it is never taken for a
+  /// prompt of the user. Open, it shows the text too. A click opens or closes it.
+  Component _extra(Extra extra) => GestureDetector(
+    onTap: () => _flip(extra),
+    child: Band(
+      bar: Palette.extension,
+      background: Palette.extensionBand,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -145,22 +109,17 @@ class BlockView extends StatelessComponent {
               children: [
                 TextSpan(
                   text: '${extra.open ? '▾' : '▸'} ${extra.title}',
-                  // customMessageLabel of pi's dark theme.
-                  style: const TextStyle(color: Color(0x9575cd), fontWeight: FontWeight.bold),
+                  style: const TextStyle(color: Palette.extension, fontWeight: FontWeight.bold),
                 ),
                 TextSpan(text: ' ($expandKey to ${extra.open ? 'collapse' : 'show'})', style: _grey),
               ],
             ),
           ),
-          if (extra.open)
-            Padding(
-              padding: const EdgeInsets.only(left: 2, top: 1),
-              child: Text(extra.text, style: _grey),
-            ),
+          if (extra.open) Padding(padding: const EdgeInsets.only(left: 2, top: 1, bottom: 1), child: Text(extra.text)),
         ],
       ),
-    );
-  }
+    ),
+  );
 
   /// `▸ Compacted the context: 249k → about 107k tokens`, then what the summary
   /// replaced; open, the summary too. A click opens or closes it.
@@ -196,27 +155,39 @@ class BlockView extends StatelessComponent {
     );
   }
 
-  /// A group: its summary line, then the call lines that show. With a `tool`
-  /// style the group sits in a frame with the border and color of the style.
-  /// A click anywhere on a row counts, also right of its text. The click areas
-  /// lie side by side: of two nested ones, Nocterm would run both.
+  /// A group: `▸ ✓ Read 2 files  lib/a.dart`, with the last call while it is closed, then the call lines that
+  /// show. The bar and the sign tell whether a call runs or failed.
+  /// A click anywhere on a row counts, also right of its text. The click areas lie side by side: of two
+  /// nested ones, Nocterm would run both.
   Component _group(ToolGroup group) {
-    final accent = look.color('tool', 'color') ?? Colors.magenta;
+    final (sign, state) = group.tools.any((t) => t.result == null)
+        ? ('…', Palette.accent)
+        : group.tools.any((t) => t.isError)
+        ? ('✗', Palette.bad)
+        : ('✓', Palette.good);
+    final last = group.tools.last;
     // A closed group still shows the calls that run or failed.
     final shown = group.open ? group.tools : group.tools.where((t) => t.result == null || t.isError);
-    final column = Column(
+    final rows = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         GestureDetector(
           onTap: () => _flip(group),
           child: RichText(
+            maxLines: 1,
             text: TextSpan(
               children: [
+                TextSpan(text: group.open ? '▾ ' : '▸ ', style: _grey),
                 TextSpan(
-                  text: '${group.open ? '▾' : '▸'} ${groupSummary([for (final t in group.tools) t.name])}',
-                  style: TextStyle(color: accent, fontWeight: FontWeight.bold),
+                  text: '$sign ',
+                  style: TextStyle(color: state),
                 ),
-                TextSpan(text: ' ($expandKey to ${group.open ? 'collapse' : 'expand'})', style: _grey),
+                TextSpan(
+                  text: groupSummary([for (final t in group.tools) t.name]),
+                  style: TextStyle(color: look.color('tool', 'color'), fontWeight: FontWeight.bold),
+                ),
+                // A call that shows its own line needs no second one here.
+                if (shown.isEmpty) TextSpan(text: '  ${callArgument(last.name, last.input)}', style: _grey),
               ],
             ),
           ),
@@ -224,15 +195,7 @@ class BlockView extends StatelessComponent {
         for (final tool in shown) _tool(tool),
       ],
     );
-    final border = look['tool']?['border'];
-    if (border == null) return column;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 1),
-      decoration: BoxDecoration(
-        border: BoxBorder.all(color: accent, style: BoxBorderStyle.values.byName('$border')),
-      ),
-      child: column,
-    );
+    return Band(bar: state, background: look.color('tool', 'background') ?? Palette.toolBand, child: rows);
   }
 
   /// A call line, `▸ ✓ read a.txt`; under it the output: all of it when the
@@ -247,10 +210,10 @@ class BlockView extends StatelessComponent {
     final shown = cut ? lines.take(limit) : lines;
     final (mark, markColor) = switch ((result, tool.isError)) {
       (null, _) => ('…', Colors.grey),
-      (_, true) => ('✗', Colors.red),
-      _ => ('✓', Colors.green),
+      (_, true) => ('✗', Palette.bad),
+      _ => ('✓', Palette.good),
     };
-    final output = tool.isError ? Colors.red : Colors.grey;
+    final output = tool.isError ? Palette.bad : Colors.grey;
     return GestureDetector(
       onTap: () => _flip(tool),
       child: Column(
@@ -266,11 +229,11 @@ class BlockView extends StatelessComponent {
                 ),
                 TextSpan(
                   text: tool.name,
-                  style: TextStyle(fontWeight: FontWeight.bold),
+                  style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
                 TextSpan(
                   text: ' ${callArgument(tool.name, tool.input)}',
-                  style: TextStyle(color: Colors.magenta),
+                  style: const TextStyle(color: Palette.code),
                 ),
               ],
             ),
@@ -283,25 +246,4 @@ class BlockView extends StatelessComponent {
       ),
     );
   }
-}
-
-/// Splits markdown [text] at its ``` fences: parts with a null `lang` are
-/// markdown; the others are the bodies of code blocks with their language
-/// (empty when the fence names none).
-List<({String? lang, String body})> _splitFences(String text) {
-  final parts = <({String? lang, String body})>[];
-  final body = StringBuffer();
-  String? lang;
-  for (final line in text.split('\n')) {
-    final fence = RegExp(r'^\s*```\s*(\S*)').firstMatch(line);
-    if (fence == null) {
-      body.writeln(line);
-      continue;
-    }
-    parts.add((lang: lang, body: '$body'));
-    body.clear();
-    lang = lang == null ? fence[1]! : null;
-  }
-  parts.add((lang: lang, body: '$body'));
-  return parts;
 }
