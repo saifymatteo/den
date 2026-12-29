@@ -67,15 +67,11 @@ den.on("before_turn", function(event)
   local owner = session
   asking[owner] = true
   den.task(function()
-    local ok, answer = pcall(ask, event.first_prompt)
+    -- /new or /resume can go to another session meanwhile; its name is not ours to set.
+    local ok, problem = pcall(function() den.name(ask(event.first_prompt), { session = owner }) end)
     asking[owner] = nil
-    -- /new or /resume went to another session meanwhile.
-    if owner ~= session then return end
-    if ok then
-      den.name(answer)
-    elseif not failed[owner] then
-      failed[owner] = true
-      error("cannot name the session: " .. tostring(answer), 0)
-    end
+    if ok or owner ~= session or failed[owner] then return end
+    failed[owner] = true
+    error("cannot name the session: " .. tostring(problem), 0)
   end)
 end)

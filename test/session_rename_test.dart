@@ -23,7 +23,7 @@ Harness _harness([Map<String, String> options = const {}]) {
     }),
   );
   return h..script([
-    for (var i = 0; i < 4; i++) {'text': 'Ok.'},
+    for (var i = 0; i < 1000; i++) {'text': 'Ok.'},
   ]);
 }
 
@@ -106,14 +106,33 @@ void main() {
     final error = _next(core, 'error');
     await prompt(core, 'FAIL');
     await error;
-    await prompt(core, 'again');
-    // The second run has no message to wait for.
-    while (_calls(h).length < 2) {
+    // The second failure sends nothing to wait for. A third run starts only when the second is over.
+    while (_calls(h).length < 3) {
+      await prompt(core, 'again');
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
     await core.close();
     expect(errors, [allOf(contains('cannot name the session'), contains('no such model'))]);
     expect(core.log.name, isNull);
+  });
+
+  test('den.name leaves another session than the one it is for alone', () async {
+    final h = Harness.create();
+    final ext = h.extension('namer', '''
+      local id
+      den.on("session_start", function(event) id = id or event.session_id end)
+      den.command("call", function() return tostring(den.name("old", { session = id })) end)
+    ''');
+    final core = await h.core(extensions: [ext]);
+    Future<Object?> command(String name) async {
+      final done = _next(core, 'command_end');
+      core.send({'type': 'command', 'name': name});
+      return (await done)['text'];
+    }
+
+    await command('new');
+    expect(await command('call'), 'false');
+    expect(core.info['name'], isNull);
   });
 
   test('den.name keeps a name that is there, and removes control characters', () async {
