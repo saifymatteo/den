@@ -150,11 +150,11 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md)). `t
 - **Last line**, on a narrower screen or with the sidebar hidden: `folder · branch · session name`, the status items and the context meter (a bar, orange from 50%, red from 70%) on the left, `(provider) model • level` on the right.
 - A prompt of the user, a message of an extension to the model and a group of tool calls are tinted **bands** over the whole width of the transcript, with a bar at the left and a blank row above and below. Each kind has its own colors. What the model says has no band.
 - A message of an extension is a skill, the end of a job or the report of a subagent: `▸ skill grilling`. A click or Ctrl+O shows its text.
+- **Copy buttons** have one look, `── copy text ──`, at the top right of what they copy. The label names what it copies: `copy code`, `copy table`, `copy text`, `copy list`, `copy heading`, `copy quote`, `copy prompt`, or `copy reply` for the whole reply. Those of a code block and a table always show. Those of any other block of a reply, a prompt, a message of an extension, a tool group and a call show under the mouse, in the blank row above the text. A clicked button shows a `✓`.
 - A thin thumb at the right edge of the transcript shows how much there is and where the screen is. It shows only when not all fits. The last row above the input is blank.
-- A code block has a line above with its language and a `copy` button, and a line below. It has no sides, so a selection of the terminal gets only the code.
-- A table is a grid; long cells wrap. The buttons `copy` (markdown), `TSV` and `CSV` stand below it.
+- A code block has a line above with its language and its button, and a line below. It has no sides, so a selection of the terminal gets only the code.
+- A table is a grid; long cells wrap. The buttons `copy table` (markdown), `TSV` and `CSV` stand in its top border, so a small table gets a wider last column.
 - The last line of a turn is `14:32 · 3.1s`.
-- Any other block of a reply, a prompt, a message of an extension, a tool group and a call show a `⋯` at the top right under the mouse. The mouse on it, or a click, opens the buttons that copy that part.
 - Replies render as markdown: headings without `#` up to h2, `- ` bullets, inline code and headings in color, one blank line between blocks, one column of left padding. den renders it itself (`lib/src/tui/markdown.dart`), because Nocterm's `MarkdownText` cannot change bullets or spacing. Thinking text and tool output stay plain text.
 - Thinking shows as one dim italic `Thinking...` line. A click on it, Ctrl+T or Ctrl+O shows the text.
 - Tool calls in a row form one **tool group**: one line that counts the calls by kind, as pi-compact-tools does: `▸ ✓ Read 2 files, ran 1 command  $ dart test`, with the last call at the end. The sign and the bar tell whether a call runs or failed. Each call line shows its state (`✓`, `✗`, `…`), the tool and its main argument.
@@ -185,8 +185,8 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 | `/` | Open a popup of the commands under the input: Up and Down move, Tab completes, Enter runs, Esc closes. Inside a text it offers the skills; Enter completes there |
 | Esc | Cancel the running turn |
 | Mouse drag | Select text of the transcript, the sidebar or the last line; it is copied when the button is released, and `Copied` shows for 2 seconds |
-| Click on `copy`, `TSV` or `CSV` | Copy the code or the table; the button then shows a `✓` |
-| Mouse on `⋯` | Open the buttons of that part: `copy` and `copy message`, or for tools `copy output` and `copy input` (`all …` for a group) |
+| Click on a copy button | Copy what its label names; the button then shows a `✓` |
+| Mouse on a part of the transcript | Show its buttons, such as `copy text` and `copy reply`, or for tools `copy output` and `copy input` (`all …` for a group) |
 | Double click | Select and copy a word; a drag from the second press selects by word |
 | Ctrl+C | Copy the selected input text; with no selection, clear the input; a second Ctrl+C exits |
 | Ctrl+D | Exit, when the input is empty |

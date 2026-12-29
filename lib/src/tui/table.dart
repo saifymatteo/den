@@ -1,23 +1,36 @@
-import 'dart:math' show max;
+import 'dart:math' show max, min;
 
 import 'package:nocterm/nocterm.dart';
 // Nocterm does not export how wide a text is on the screen.
 // ignore: implementation_imports
 import 'package:nocterm/src/utils/unicode_width.dart';
 
+import 'copy_button.dart';
 import 'theme.dart';
 
 /// The cells of a row.
 typedef TableCells = List<List<InlineSpan>>;
 
 /// A table in a grid. On a narrow screen the widest columns shrink and their cells wrap; then a line stands
-/// between the rows too. The lines are no text, so a drag copies only the cells.
+/// between the rows too. The lines are no text, so a drag copies only the cells. The copy buttons stand in the
+/// border at the top.
 class TableView extends StatelessComponent {
-  const TableView({super.key, required this.header, required this.rows, required this.aligns});
+  const TableView({
+    super.key,
+    required this.header,
+    required this.rows,
+    required this.aligns,
+    this.actions = const [],
+    this.onCopy,
+  });
 
   final TableCells header;
   final List<TableCells> rows;
   final List<TextAlign> aligns;
+  final List<CopyAction> actions;
+
+  /// Null: no buttons.
+  final void Function(String text)? onCopy;
 
   @override
   Component build(BuildContext context) => LayoutBuilder(
@@ -32,9 +45,15 @@ class TableView extends StatelessComponent {
       ];
       // Each column has a space at both sides and a line after it, and the first one also a line before it.
       final lines = 3 * count + 1;
-      final widths = columnWidths(natural, constraints.maxWidth.toInt() - lines);
-      final total = widths.fold(0, (sum, width) => sum + width) + lines;
+      final room = constraints.maxWidth.toInt() - lines;
+      final widths = columnWidths(natural, room);
       final wraps = [for (final (i, width) in widths.indexed) width < natural[i]].contains(true);
+      int sum() => widths.fold(0, (sum, width) => sum + width);
+      // The buttons and a corner at both sides. A smaller table gets a wider last column.
+      final buttons = CopyLine.widthOf([for (final action in actions) action.label]) + 2;
+      final missing = min(room, buttons - lines) - sum();
+      if (onCopy != null && missing > 0) widths.last += missing;
+      final total = sum() + lines;
       return Align(
         alignment: Alignment.centerLeft,
         child: SizedBox(
@@ -60,6 +79,12 @@ class TableView extends StatelessComponent {
                   top: 1,
                   bottom: 1,
                   child: VerticalDivider(color: color, indent: -1, endIndent: -1),
+                ),
+              if (onCopy case final onCopy? when total >= buttons)
+                Positioned(
+                  top: 0,
+                  right: 1,
+                  child: CopyLine(actions: actions, onCopy: onCopy),
                 ),
             ],
           ),

@@ -17,9 +17,8 @@ A prototype compared three layouts in the real TUI (branch `prototype/look`): th
 - **Bands** tell who a part of the transcript is from. A band is tinted and has a bar at its left. A prompt of the user, a message of an extension to the model (a skill, the end of a job, the report of a subagent) and a group of tool calls each have colors of their own. The bar of a tool group tells whether a call runs or failed. What the model says has no band.
 - A message of an extension stands right under the prompt that it belongs to.
 - **Code blocks** have a line above with the language and the copy button. They have no sides, for the same reason as the input.
-- **Tables** are a grid, because without lines they do not read as a table. Long cells wrap. The copy buttons stand below.
-- **Copy buttons** of code blocks and tables are quiet and always show at one place. The clicked button shows a `✓`.
-- **Copy cells**, as in Matteo's `pi-cell-actions`: each other block of a reply, each prompt, message of an extension, tool group and call shows a small `⋯` under the mouse. The mouse on it opens the buttons, such as `copy` and `copy message`, or `copy output` and `copy input`. Text of a reply keeps off the `⋯`.
+- **Tables** are a grid, because without lines they do not read as a table. Long cells wrap. The copy buttons stand in the top border.
+- **Copy buttons** have one look: `── copy text ──`, a piece of line with words in it, at the top right of what they copy. The label names what it copies, because a part can hold another one, such as a list with a code block. In a code block it is part of the line above, and in a table part of the top border; there it always shows. Each other block of a reply, each prompt, message of an extension, tool group and call shows it under the mouse, in the blank row above the text. Such parts are those of Matteo's `pi-cell-actions`. The clicked button shows a `✓`.
 - **A thumb** at the right edge of the transcript shows how much there is. It has no track, because the line of the sidebar stands next to it.
 - `den.ui.style` stays, to change parts of the look: `prompt`, `code.color`, `reply` and `tool`.
 - `den.ui.style` loses `bar`, `footer`, `code.border`, `code.label` and `tool.border`, and `den.ui.status` loses the position `bar`, because their places are gone.
@@ -28,7 +27,8 @@ A prototype compared three layouts in the real TUI (branch `prototype/look`): th
 
 - One look means that each change is made and tested once.
 - The sidebar shows each fact once, and the transcript gets the rows of the header and the footer.
-- Buttons that come at once with the mouse cover the text that the user wants to read or select. The `⋯` does not, and the user asks for the buttons.
+- Three kinds of buttons (a line, a row below, filled boxes) made each part of a reply look like another program. The line of the code block fits all.
+- Each part has a blank row above, so buttons there cover no text, and the user needs no first step such as a `⋯` to open them.
 - One button for the last reply of a turn is not enough: the useful part is often one block, or an earlier message.
 
 ## Considered options

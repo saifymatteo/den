@@ -43,10 +43,12 @@ class BlockView extends StatelessComponent {
   Component build(BuildContext context) => switch (block) {
     Note(:final text, :final color) => Text(text, style: TextStyle(color: palette.colorOf(color))),
     Hint(:final text) => Text('· ${text.replaceAll('\n', '\n  ')}', style: _grey),
-    final Extra extra => _cell(() => [(label: 'copy', text: extra.text)], _extra(extra)),
-    Prompt(:final text) => _cell(() => [(label: 'copy', text: text)], _prompt(text)),
+    final Extra extra => _cell(() => [(label: 'copy text', text: extra.text)], _extra(extra)),
+    Prompt(:final text) => _cell(() => [(label: 'copy prompt', text: text)], _prompt(text)),
     final Stamp stamp => _stamp(stamp),
     final Reply reply => reply.view(look, _reply),
+    // In an open group each call has its own buttons, so two never show at once.
+    final ToolGroup group when group.open && group.tools.length > 1 => _group(group),
     final ToolGroup group => _cell(() => _callActions(group.tools), _group(group)),
     final Thinking thinking => _thinking(thinking),
     final Compaction compaction => _compaction(compaction),
@@ -212,8 +214,9 @@ class BlockView extends StatelessComponent {
           ),
         ),
         for (final tool in shown)
-          // With one call the cell of the group copies the same.
-          group.tools.length == 1 ? _tool(tool, signs) : _cell(() => _callActions([tool]), _tool(tool, signs)),
+          group.open && group.tools.length > 1
+              ? _cell(() => _callActions([tool]), _tool(tool, signs))
+              : _tool(tool, signs),
       ],
     );
     return Band(

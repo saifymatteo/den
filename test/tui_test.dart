@@ -835,7 +835,7 @@ void main() {
       expect(screen, isNot(contains('▸')));
       final at = tester.terminalState.findText('Read 1 file').single;
       await tester.tap(at.x, at.y);
-      expect(tester.terminalState.getText().replaceAll('\u00a0⋯\u00a0', '   '), screen);
+      expect(tester.terminalState, isNot(containsText('▾')));
 
       // A longer error hides lines, and a call that is done hides itself.
       screen = await screenAfter([
@@ -1231,8 +1231,10 @@ void main() {
         await tester.tap(at.x + 1, at.y);
         expect(ClipboardManager.paste(), copied);
         await tester.pump();
-        // The sign takes the place of a space, so nothing moves.
-        expect(tester.terminalState.getTextAt(at.x - 1, row, length: 1), '✓');
+        // The sign takes the place of the label, so nothing moves.
+        final width = button.length + 2;
+        final done = tester.terminalState.getTextAt(at.x, row, length: width);
+        expect(done!.replaceAll('\u00a0', ' '), matches(RegExp(r'^ +✓( copied)? +$')));
       }
 
       test('a code block and a table have them in the line above, without a hover', () async {
@@ -1243,8 +1245,8 @@ void main() {
             'Some',
             'Some',
           );
-          await copies(tester, '\u00a0sh\u00a0', 'copy', 'ls -l\n\npwd');
-          await copies(tester, 'CSV', 'copy', '| a | b |\n|---|---|\n| 1,5 | x |');
+          await copies(tester, '\u00a0sh\u00a0', 'copy code', 'ls -l\n\npwd');
+          await copies(tester, 'CSV', 'copy table', '| a | b |\n|---|---|\n| 1,5 | x |');
           await copies(tester, 'CSV', 'CSV', 'a,b\n"1,5",x');
         });
         await testNocterm('tsv', (tester) async {
@@ -1259,49 +1261,47 @@ void main() {
         await tester.hover(at.x, at.y);
       }
 
-      /// Hovers [on], then the `⋯` of its cell (the last one, when a cell is in another), and gives the labels.
-      Future<void> open(NoctermTester tester, String on) async {
-        await hover(tester, on);
-        final badge = tester.terminalState.findText('⋯').last;
-        await tester.hover(badge.x, badge.y);
-        expect(tester.terminalState.findText('⋯').any((b) => b.y == badge.y), isFalse);
-      }
-
       Future<void> copies(NoctermTester tester, String button, String copied) async {
-        final at = tester.terminalState.findText('$button\u00a0').last;
-        await tester.tap(at.x, at.y);
+        final at = tester.terminalState.findText('\u00a0$button\u00a0').single;
+        await tester.tap(at.x + 1, at.y);
         expect(ClipboardManager.paste(), copied);
       }
 
-      test('a block of a reply shows ⋯ under the mouse, which opens copy and copy message', () async {
+      /// The rows with a copy button.
+      List<String> lines(NoctermTester tester) => [
+        for (final line in tester.terminalState.getText().split('\n'))
+          if (line.contains('copy')) line.replaceAll('\u00a0', ' ').trim(),
+      ];
+
+      test('the mouse on a block of a reply shows the buttons in the blank row above it', () async {
         await testNocterm('reply', (tester) async {
           const text = 'Some **bold** text.\n\n- one\n\n  more\n- two';
           await drag(tester, text, 'Some', 'Some');
           await tester.hover(0, 20);
-          expect(tester.terminalState, isNot(containsText('⋯')));
+          final before = tester.terminalState.getText().split('\n');
+          expect(lines(tester), <String>[]);
           await hover(tester, 'bold');
-          expect(tester.terminalState.findText('⋯'), hasLength(1));
-          expect(tester.terminalState, isNot(containsText('copy')), reason: 'only the mouse on ⋯ opens it');
+          expect(lines(tester), ['── copy text  copy reply ──']);
+          final row = tester.terminalState.findText('copy').first.y;
+          expect(row, tester.terminalState.findText('bold').single.y - 1);
+          expect(before[row].trim(), '', reason: 'it covers no text');
 
-          await open(tester, 'bold');
-          await copies(tester, 'copy', 'Some **bold** text.');
-          await copies(tester, 'copy message', text);
+          await copies(tester, 'copy text', 'Some **bold** text.');
+          await hover(tester, 'two');
+          expect(lines(tester), ['── copy list  copy reply ──'], reason: 'only those of one block');
+          await copies(tester, 'copy reply', text);
+          await hover(tester, 'two');
+          await copies(tester, 'copy list', '- one\n\n  more\n- two');
           await tester.hover(0, 20);
-          expect(tester.terminalState, isNot(containsText('copy')));
-          await open(tester, 'two');
-          await copies(tester, 'copy', '- one\n\n  more\n- two');
+          expect(lines(tester), <String>[]);
         });
       });
 
-      test('the ⋯ covers no text, and a drag does not show it', () async {
-        await testNocterm('room', (tester) async {
-          final line = [for (var i = 10; i < 50; i++) 'word$i'].join(' ');
-          await drag(tester, line, 'word10', 'word49');
-          expect(ClipboardManager.paste(), line);
-          await tester.hover(0, 20);
-          final before = tester.terminalState.getText();
-          await hover(tester, 'word10');
-          expect(tester.terminalState.getText().replaceAll('\u00a0⋯\u00a0', '   '), before);
+      test('a list with a code block has two lines, and each label says what it copies', () async {
+        await testNocterm('nested', (tester) async {
+          await drag(tester, '1. Build:\n   ```sh\n   dart build\n   ```', 'Build', 'Build');
+          await hover(tester, 'dart build');
+          expect(lines(tester), ['── copy list ──', matches(RegExp(r'^── sh ─+ copy code ──$'))]);
         });
       });
 
@@ -1326,16 +1326,17 @@ void main() {
           }
           await tester.pump();
 
-          await open(tester, 'skill grill');
-          await copies(tester, 'copy', 'Ask me.');
+          await hover(tester, 'skill grill');
+          await copies(tester, 'copy text', 'Ask me.');
           expect(tester.terminalState, isNot(containsText('Ask me.')), reason: 'still closed');
-          await open(tester, 'Read 2 files');
+          await hover(tester, 'Read 2 files');
           await copies(tester, 'all output', '# read\nalpha\n\n# read\nbeta');
           expect(tester.terminalState, isNot(containsText('read b.txt')), reason: 'still closed');
 
           final group = tester.terminalState.findText('Read 2 files').single;
           await tester.tap(group.x, group.y);
-          await open(tester, 'read b.txt');
+          await hover(tester, 'read b.txt');
+          expect(lines(tester), [endsWith('── copy output  copy input ──')], reason: 'not those of the group too');
           await copies(tester, 'copy output', 'beta');
           await copies(tester, 'copy input', '{\n  "path": "b.txt"\n}');
         });
@@ -1345,7 +1346,7 @@ void main() {
       await testNocterm('click', (tester) async {
         await drag(tester, 'Some text.', 'Some', 'Some');
         ClipboardManager.copy('before');
-        final at = tester.terminalState.findText('text').single;
+        final at = tester.terminalState.findText('Some text').single;
         await tester.tap(at.x, at.y);
         expect(ClipboardManager.paste(), 'before');
       });
@@ -1563,14 +1564,13 @@ void main() {
     }
 
     final wide = await render(80);
-    expect(wide.take(7), [
-      ' ╭────────┬───────┬──────────────────────────────────────────────╮',
+    expect(wide.take(6).map((l) => l.replaceAll('\u00a0', ' ')), [
+      ' ╭────────┬───────┬────────────────────── copy table  TSV  CSV ──╮',
       ' │ Part   │ Lines │ What it does                                 │',
       ' ├────────┼───────┼──────────────────────────────────────────────┤',
       ' │ a.dart │    40 │ Shows the folder and the name of the session │',
       startsWith(' │ b      │   120 │ 界'),
       ' ╰────────┴───────┴──────────────────────────────────────────────╯',
-      '  \u00a0copy\u00a0\u00a0\u00a0TSV\u00a0\u00a0\u00a0CSV'.replaceFirst('  ', ' \u00a0'),
     ]);
     final narrow = await render(40);
     expect(narrow[3], ' │ a.dart │    40 │ Shows the folder  │');

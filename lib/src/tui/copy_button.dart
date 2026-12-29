@@ -10,18 +10,17 @@ typedef CopyAction = ({String label, String text});
 /// No-break spaces around a text that is no part of the reply: no text of a reply looks the same, so
 /// `CopyArea` leaves it out of what the mouse selects.
 String unselectable(String text) => '\u00a0$text\u00a0';
-bool isUnselectable(String text) => text.startsWith(RegExp('[\u00a0✓]')) && text.endsWith('\u00a0');
+bool isUnselectable(String text) => text.startsWith('\u00a0') && text.endsWith('\u00a0');
 
-/// A quiet button that always shows at the same place, so nothing moves or covers text. A click copies, and
-/// a `✓` in front of the label says so for a moment.
+/// A quiet button of a [CopyLine]. A click copies, and a `✓` takes the place of the label for a moment.
 class CopyButton extends StatefulComponent {
-  const CopyButton({super.key, required this.action, required this.onCopy, this.boxed = false});
+  const CopyButton({super.key, required this.action, required this.onCopy});
 
   final CopyAction action;
   final void Function(String text) onCopy;
 
-  /// Whether it has a background, to stand over other text.
-  final bool boxed;
+  /// The columns of a button with [label].
+  static int widthOf(String label) => label.length + 2;
 
   @override
   State<CopyButton> createState() => _CopyButtonState();
@@ -49,34 +48,59 @@ class _CopyButtonState extends State<CopyButton> {
     setState(() => _copied = Timer(const Duration(seconds: 2), () => setState(() => _copied = null)));
   }
 
+  /// `✓` in the middle of the room of [label], so the buttons beside it stay where they are.
+  static String _done(String label) {
+    final text = label.length >= '✓ copied'.length ? '✓ copied' : '✓';
+    return text.padLeft((label.length + text.length) ~/ 2, '\u00a0').padRight(label.length, '\u00a0');
+  }
+
   @override
   Component build(BuildContext context) {
     final palette = Palette.of(context);
-    final box = TextStyle(color: palette.onAccent, backgroundColor: palette.accent);
-    final boxed = component.boxed;
+    final label = component.action.label;
     return MouseRegion(
       onEnter: (_) => _hover(true),
       onExit: (_) => _hover(false),
       child: GestureDetector(
         onTap: _copy,
         child: Text(
-          '${_copied != null ? '✓' : '\u00a0'}\u00a0${component.action.label}\u00a0',
+          unselectable(_copied != null ? _done(label) : label),
           style: _copied != null
-              ? TextStyle(color: palette.good, backgroundColor: boxed ? palette.toolBackground : null)
-              // The box appears or goes away under the mouse.
-              : boxed != _hovered
-              ? box
-              : TextStyle(
-                  color: boxed ? palette.accent : palette.dim,
-                  backgroundColor: boxed ? palette.toolBackground : null,
-                ),
+              ? TextStyle(color: palette.good)
+              : _hovered
+              ? TextStyle(color: palette.onAccent, backgroundColor: palette.accent)
+              : TextStyle(color: palette.dim),
         ),
       ),
     );
   }
 }
 
-/// The line above a code block: `── dart ───────  copy ──`. It has no sides, so a selection of the
+/// The one look of all copy buttons: `── copy text ──`, at the top right of what they copy.
+class CopyLine extends StatelessComponent {
+  const CopyLine({super.key, required this.actions, required this.onCopy});
+
+  final List<CopyAction> actions;
+  final void Function(String text) onCopy;
+
+  /// The columns of a line with buttons for [labels].
+  static int widthOf(Iterable<String> labels) => labels.fold(4, (sum, label) => sum + CopyButton.widthOf(label));
+
+  @override
+  Component build(BuildContext context) {
+    final end = SizedBox(width: 2, child: Divider(color: Palette.of(context).line));
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        end,
+        for (final action in actions) CopyButton(action: action, onCopy: onCopy),
+        end,
+      ],
+    );
+  }
+}
+
+/// The line above a code block: `── dart ─────── copy code ──`. It has no sides, so a selection of the
 /// terminal gets only the code below.
 class CodeHeader extends StatelessComponent {
   const CodeHeader({super.key, required this.label, required this.code, this.onCopy});
@@ -96,10 +120,7 @@ class CodeHeader extends StatelessComponent {
         SizedBox(width: 2, child: line),
         Text(unselectable(label), style: TextStyle(color: palette.dim)),
         Expanded(child: line),
-        if (onCopy case final onCopy?) ...[
-          CopyButton(action: (label: 'copy', text: code), onCopy: onCopy),
-          SizedBox(width: 2, child: line),
-        ],
+        if (onCopy case final onCopy?) CopyLine(actions: [(label: 'copy code', text: code)], onCopy: onCopy),
       ],
     );
   }

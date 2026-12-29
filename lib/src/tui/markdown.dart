@@ -10,7 +10,7 @@ import 'theme.dart';
 /// on, with it), `- ` bullets, inline code in color, links underlined with
 /// the URL after them when it differs from the text, code blocks between two lines,
 /// tables in a grid ([TableView]), and one blank line between blocks. A code block has a button above that
-/// copies it, a table has its buttons below, and any other block is a [CopyCell].
+/// copies it, a table has its buttons in the border, and any other block is a [CopyCell].
 ///
 /// Nocterm 0.9.0 has `MarkdownText`, but it keeps `## `, puts no blank line
 /// after a list and has no way to change bullets; den renders on its own.
@@ -22,7 +22,8 @@ class Markdown extends StatelessComponent {
   /// The color of code blocks as an extension gave it; null: the `good` one of the theme.
   final Object? codeColor;
 
-  /// Gets what a button copies. Null: no buttons.
+  /// Gets what a button copies. With it each block has a blank line above, where its buttons show. Null: no
+  /// buttons, and blank lines only between the blocks.
   final void Function(String text)? onCopy;
 
   static List<md.Node> _parse(String text) =>
@@ -33,35 +34,49 @@ class Markdown extends StatelessComponent {
     final palette = Palette.of(context);
     final code = palette.colorOf(codeColor) ?? palette.good;
     final sources = _sources(_parse(data));
-    final cells = <Component>[];
-    for (final (source, nodes) in sources) {
-      final blocks = _Blocks(palette, code, source, onCopy).blocks(nodes, 0);
-      final hasButtons = nodes.any((node) => node is md.Element && (node.tag == 'pre' || node.tag == 'table'));
-      if (onCopy case final onCopy? when nodes.length > 1 || !hasButtons) {
-        cells.add(
-          CopyCell(
-            actions: () => [(label: 'copy', text: source), if (sources.length > 1) (label: 'copy message', text: data)],
-            onCopy: onCopy,
-            child: Padding(
-              padding: EdgeInsets.only(right: CopyCell.badgeWidth.toDouble()),
-              child: _spaced(blocks),
-            ),
-          ),
-        );
-      } else {
-        cells.addAll(blocks);
-      }
+    final onCopy = this.onCopy;
+    List<Component> blocksOf(String source, List<md.Node> nodes) =>
+        _Blocks(palette, code, source, onCopy).blocks(nodes, 0);
+    if (onCopy == null) {
+      return _column([
+        for (final (i, block) in [for (final (source, nodes) in sources) ...blocksOf(source, nodes)].indexed) ...[
+          if (i > 0) _blank,
+          block,
+        ],
+      ]);
     }
-    return _spaced(cells);
+    return _column([
+      for (final (source, nodes) in sources)
+        if (_column([
+              for (final block in blocksOf(source, nodes)) ...[_blank, block],
+            ])
+            case final part)
+          if (nodes case [md.Element(tag: 'pre' || 'table')])
+            part
+          else
+            CopyCell(
+              actions: () => [
+                (label: 'copy ${_kindOf(nodes)}', text: source),
+                if (sources.length > 1) (label: 'copy reply', text: data),
+              ],
+              onCopy: onCopy,
+              child: part,
+            ),
+    ]);
   }
 
-  /// [blocks] with a blank line between them.
-  static Component _spaced(List<Component> blocks) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      for (final (i, block) in blocks.indexed) ...[if (i > 0) const Text(''), block],
-    ],
-  );
+  static const _blank = Text('');
+
+  /// What the button of [nodes] calls them: a part can hold another one, so each label says how much it copies.
+  static String _kindOf(List<md.Node> nodes) => switch (nodes) {
+    [md.Element(tag: 'ul' || 'ol')] => 'list',
+    [md.Element(tag: 'h1' || 'h2' || 'h3' || 'h4' || 'h5' || 'h6')] => 'heading',
+    [md.Element(tag: 'blockquote')] => 'quote',
+    _ => 'text',
+  };
+
+  static Component _column(List<Component> children) =>
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
 
   /// [nodes] by the part of [data] they come from. The parser gives no places,
   /// so each part of [splitBlocks] is parsed alone. When that does not give the
@@ -214,33 +229,23 @@ class _Blocks {
     final cells = [
       for (final row in rows) [for (final cell in row) inline(cell.children)],
     ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        TableView(
-          header: cells.first,
-          rows: cells.sublist(1),
-          aligns: [
-            for (final cell in rows.first)
-              switch (cell.attributes['align']) {
-                'right' => TextAlign.right,
-                'center' => TextAlign.center,
-                _ => TextAlign.left,
-              },
-          ],
-        ),
-        if (onCopy case final onCopy?)
-          Row(
-            children: [
-              for (final action in [
-                (label: 'copy', text: source),
-                (label: 'TSV', text: texts.map((row) => row.join('\t')).join('\n')),
-                (label: 'CSV', text: texts.map((row) => row.map(csv).join(',')).join('\n')),
-              ])
-                CopyButton(action: action, onCopy: onCopy),
-            ],
-          ),
+    return TableView(
+      header: cells.first,
+      rows: cells.sublist(1),
+      aligns: [
+        for (final cell in rows.first)
+          switch (cell.attributes['align']) {
+            'right' => TextAlign.right,
+            'center' => TextAlign.center,
+            _ => TextAlign.left,
+          },
       ],
+      actions: [
+        (label: 'copy table', text: source),
+        (label: 'TSV', text: texts.map((row) => row.join('\t')).join('\n')),
+        (label: 'CSV', text: texts.map((row) => row.map(csv).join(',')).join('\n')),
+      ],
+      onCopy: onCopy,
     );
   }
 

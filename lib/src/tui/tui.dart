@@ -466,7 +466,7 @@ class _DenTuiState extends State<DenTui> {
                 ),
               ),
               if (!_following && page == null) _jumpLabel(),
-              if (_copied != null) Positioned(top: 0, right: 0, child: Text(' Copied ', style: _labelStyle)),
+              if (_copied != null) Positioned(bottom: 0, right: 1, child: Text(' Copied ', style: _labelStyle)),
             ],
           ),
         ),
@@ -484,11 +484,11 @@ class _DenTuiState extends State<DenTui> {
       controller: _scroll,
       itemCount: blocks.length,
       // One column of left padding; one blank line between blocks and at the end. What an extension added to a
-      // prompt stands right under it.
+      // prompt stands right under it, and a reply brings its own blank line, for its copy buttons.
       itemBuilder: (context, i) => Padding(
         padding: EdgeInsets.only(
           left: BlockView.isBand(blocks[i]) ? 0 : 1,
-          top: i > 0 && blocks[i] is Extra && blocks[i - 1] is Prompt ? 0 : 1,
+          top: blocks[i] is Reply || i > 0 && blocks[i] is Extra && blocks[i - 1] is Prompt ? 0 : 1,
           bottom: i == blocks.length - 1 ? 1 : 0,
         ),
         child: BlockView(
@@ -496,7 +496,8 @@ class _DenTuiState extends State<DenTui> {
           look: _look,
           palette: _palette,
           expandKey: expandKey,
-          onCopy: _copy,
+          // The button itself says that it copied.
+          onCopy: ClipboardManager.copy,
           update: setState,
         ),
       ),
