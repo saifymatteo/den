@@ -1242,8 +1242,10 @@ void main() {
       for (var i = 0; i < 5; i++) {
         await tester.sendBackspace();
       }
+      expect(tester.terminalState, isNot(containsText('saving…')));
       await tester.sendKeyEvent(ctrl(LogicalKey.keyD));
       expect(quits, 1);
+      expect(tester.terminalState, containsText('saving…'), reason: 'stop handlers can hold the exit');
     });
   });
   test('the input is bare, as in pi; Working shows only while a turn runs (#68, #23)', () async {
