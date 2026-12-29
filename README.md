@@ -1,6 +1,13 @@
-# den
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-dark.svg">
+    <img src="docs/brand/logo-light.svg" alt="den" width="200">
+  </picture>
+</h1>
 
-A minimal agent harness: a room where the agent works. The core runs the agent loop and the event log. Everything else is an extension: tools, providers, memory. The core is Dart; extensions are Lua.
+<p align="center">A room for your agent.</p>
+
+den is a minimal agent harness: a room where the agent works. The core runs the agent loop and the event log. Everything else is an extension: tools, providers, memory. The core is Dart; extensions are Lua.
 
 ![den fixes a failing test: it runs the test, edits the code and runs the test again](docs/demo.gif)
 
