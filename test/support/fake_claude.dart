@@ -4,7 +4,7 @@
 // Config `<exe>.json`: {"fixtures": [path, ...], "overage": bool, "body": path,
 // "requests": n, "bodies": [path, ...]}; call N plays fixture N and sends
 // body N of `bodies` (default: `body`). Each call appends {args, env, stdin,
-// relay} to `<exe>.calls.jsonl`.
+// relay, settings} to `<exe>.calls.jsonl`; `settings` is the text of the `--settings` file.
 //
 // Like the real CLI, before its model reply it POSTs the recorded request body
 // (`body`, `requests` times, default 0) to `$ANTHROPIC_BASE_URL/v1/messages`
@@ -15,6 +15,14 @@
 // answers it, for the answer to each `control_request`, for a `shouldQuery:
 // false` user line before each zero-turn result, for the last user line before
 // the model reply, and for the end of stdin before it exits.
+//
+// Config `overage` bills the reply as overage; `resetsAt` (epoch seconds, null for none) is then the reset time.
+//
+// Config `dieWith`: at the last user line the process prints this text to stdout and to stderr, and exits with
+// code 3 without a reply.
+//
+// Config `hang`: at real user line N (from 1) the process stops for good: no reply and no exit. Config
+// `beats`: it first writes this many lines, one every 100 ms, before each reply.
 //
 // Config `dieOnContinue`: a further real user line makes the process exit with code 3, with no output.
 //
@@ -79,6 +87,7 @@ Future<void> main(List<String> args) async {
   final slot = calls.readAsLinesSync().length - 1;
 
   final input = StreamIterator(stdin.transform(utf8.decoder).transform(const LineSplitter()));
+  final settings = File(args[args.indexOf('--settings') + 1]).readAsStringSync();
   final received = <Map>[];
   var zeroTurns = 0;
   final relayed = <Map>[];
@@ -90,7 +99,7 @@ Future<void> main(List<String> args) async {
     };
     // One line for each process, rewritten after each play: den may kill a warm process.
     final all = calls.readAsLinesSync();
-    all[slot] = jsonEncode({'args': args, 'env': env, 'stdin': received, 'relay': relayed});
+    all[slot] = jsonEncode({'args': args, 'env': env, 'stdin': received, 'relay': relayed, 'settings': settings});
     calls.writeAsStringSync('${all.join('\n')}\n');
   }
 
@@ -167,12 +176,26 @@ Future<void> main(List<String> args) async {
             'the last user line',
             () => received.where((l) => isUser(l) && l['shouldQuery'] == null).length > playsHere,
           );
+          if (config['hang'] == playsHere + 1) await Completer<void>().future;
+          for (var beat = 0; !relayedThisPlay && beat < (config['beats'] as int? ?? 0); beat++) {
+            stdout.writeln('{"type":"system","subtype":"status"}');
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+          }
+          if (config['dieWith'] case final String text) {
+            stdout.writeln(text);
+            stderr.writeln(text);
+            await stdout.flush();
+            await stderr.flush();
+            exit(3);
+          }
           if (!relayedThisPlay) {
             relayedThisPlay = true;
             await relay();
           }
         case 'rate_limit_event' when config['overage'] == true:
-          (line['rate_limit_info'] as Map)['isUsingOverage'] = true;
+          final info = line['rate_limit_info'] as Map;
+          info['isUsingOverage'] = true;
+          if (config.containsKey('resetsAt')) info['resetsAt'] = config['resetsAt'];
         case 'result':
           exitCode = line['is_error'] == true ? 1 : 0;
       }

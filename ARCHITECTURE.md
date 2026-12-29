@@ -147,8 +147,8 @@ Each extension declares capabilities in `extension.json`. The gate in [core.dart
 
 | Capability | Host functions |
 |---|---|
-| `fs` | `den.fs.read`, `den.fs.write`, `den.fs.list`, `den.fs.image` (any path) |
-| `fs:cwd` | the same functions, only inside the working directory (symlinks resolved) |
+| `fs` | `den.fs.read`, `den.fs.write`, `den.fs.list`, `den.fs.image` (any path), `den.fs.temp` (a file in a temp directory that only the user can enter; den deletes it at `/reload` and at its exit, after it killed the processes) |
+| `fs:cwd` | the same functions, only inside the working directory (symlinks resolved); `den.fs.temp` as with `fs` |
 | `env` | `den.env` (the environment of den, plus `<data dir>/.env`; without a name, all of it as a table) |
 | `proc` | `den.proc.spawn`, `den.proc.which`, process methods |
 | `http` | `den.http`, `den.http.open` and its response methods |
@@ -193,13 +193,16 @@ Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, 
 
 [extensions/claude-code/init.lua](extensions/claude-code/init.lua) uses the Claude subscription through `claude -p`. Claude Code acts only as the model ([ADR 0002](docs/adr/0002-claude-p-as-pure-model.md), [ADR 0003](docs/adr/0003-claude-code-relay.md)).
 
-1. The provider refuses to start when a variable that changes billing is set.
+1. The provider refuses to start when a variable that changes billing is set. After a reply that Claude billed as overage, it sends nothing until the reset time of the limit (without one, until `/reload`), unless `DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS` is on.
 2. It starts a loopback relay with `den.http.serve`: `http://127.0.0.1:<port>/<random 256-bit path>`.
 3. It starts `claude -p` with `ANTHROPIC_BASE_URL` set to the relay. A worker (process plus relay) is kept warm between calls when the next request exactly continues its history; see ADR 0003, "Process reuse". Any other request replays on a fresh worker.
+   On Windows a `.cmd` or `.bat` shim runs through `cmd.exe`; den refuses one when its path or an argument holds `&`, `|`, `<`, `>`, `^` or `%`, which `cmd.exe` would interpret.
+   The system prompt and the settings (the tools and the thinking level) go to `claude` in two files of `den.fs.temp`, so no other user can read them and they are gone after den closes.
 4. It writes the history to stdin as zero-turn lines. The last user line starts the one real request.
 5. The relay accepts one `POST /v1/messages` per call. A second request gets HTTP 400.
 6. The relay places cache breakpoints, sends the body upstream with `den.http.open`, and streams the reply back.
 7. The relay parses the SSE stream into den events. A `tool_use` becomes a den tool call.
+8. A turn whose `claude` and upstream give no output for 4 minutes (`DEN_CLAUDE_CODE_IDLE_TIMEOUT_MS`) hangs: den kills the process within one more such period. The limit is above the 180 s of the upstream request, and it does not run between turns. A warm process that hung before it sent a request is replaced once, as any failed continuation.
 
 A switch to another provider drops the signed thinking and the tool tracking of the session: after a switch back, the provider replays den's neutral history only (ADR 0005). Its `models` list comes from the `initialize` answer of a probe process. It shows the full model ids (`claude-opus-5-6`, not `opus`), without `default`. That answer has no context window, so the extension keeps a table of windows by model id; an unknown model counts as 200k until its first reply reports the real window.
 
@@ -231,7 +234,7 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 
 [extensions/hindsight/init.lua](extensions/hindsight/init.lua) gives memory over the Hindsight HTTP API. It reads `~/.hindsight/coding-agent.json` (or `$HINDSIGHT_CONFIG`). Without a config it does nothing.
 
-- `session_start`: in daemon mode it starts the daemon with `uvx` when `/health` fails.
+- `session_start`: in daemon mode it starts the daemon with `uvx` when `/health` fails. The start and the wait for `/health` share one limit of 30 s (`DEN_HINDSIGHT_READY_TIMEOUT_MS` replaces it).
 - `before_turn`: autoInject (`pages`, `recall`, `reflect` or `none`) once per session, plus the page roster on a cadence. The text stays the same bytes across turns, so the prompt cache holds.
 - `stop`: retains the whole session as one document (`document_id` = session id).
 - Tools: `hindsight_search_pages`, `hindsight_list_pages`, `hindsight_read_page`, `hindsight_reflect`, and the write tools `hindsight_capture_initiative` and `hindsight_ingest_document`.

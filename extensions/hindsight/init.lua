@@ -238,20 +238,23 @@ local function healthy(timeout)
 end
 
 --- Starts the daemon with `uvx hindsight-embed@<version> daemon --profile <profile> start`,
---- then polls /health for at most READY_TIMEOUT. Returns nil, or a short reason.
+--- then polls /health. Both together take at most READY_TIMEOUT (DEN_HINDSIGHT_READY_TIMEOUT_MS replaces it),
+--- because the TUI waits for them. Returns nil, or a short reason.
 local function start_daemon()
+  local limit = tonumber(den.env("DEN_HINDSIGHT_READY_TIMEOUT_MS")) or READY_TIMEOUT
+  local deadline = den.now() + limit
+  local not_ready = "daemon not ready after " .. limit // 1000 .. " s"
   local args = { "hindsight-embed@" .. (config.embedVersion or "latest"), "daemon", "--profile",
     config.daemonProfile or DEFAULT_PROFILE, "start" }
-  local ok, proc = pcall(den.proc.spawn, { cmd = "uvx", args = args, env = { PATH = den.env("PATH") }, timeout = READY_TIMEOUT })
+  local ok, proc = pcall(den.proc.spawn, { cmd = "uvx", args = args, env = { PATH = den.env("PATH") }, timeout = limit })
   if not ok then return "cannot run uvx (install uv: https://docs.astral.sh/uv/)" end
   local _, err, exit = proc:collect()
+  if exit.timed_out then return not_ready end
   if exit.exit ~= 0 then return "daemon start failed: " .. err:sub(1, 200) end
-  -- Each poll takes at most 2 * READY_POLL, so the wait stays within READY_TIMEOUT.
-  for _ = 1, READY_TIMEOUT // (2 * READY_POLL) do
-    if healthy(READY_POLL) then return nil end
+  while not healthy(READY_POLL) do
+    if den.now() + READY_POLL >= deadline then return not_ready end
     den.sleep(READY_POLL)
   end
-  return "daemon not ready after " .. READY_TIMEOUT // 1000 .. " s"
 end
 
 local register_tools

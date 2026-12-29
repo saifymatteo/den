@@ -20,6 +20,7 @@
 -- `claude` executable (default: `claude` on PATH); DEN_CLAUDE_UPSTREAM the
 -- upstream (https, or http on loopback; default https://api.anthropic.com);
 -- DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS=1 allows overage billing;
+-- DEN_CLAUDE_CODE_IDLE_TIMEOUT_MS is the time without output after which a running turn counts as hung;
 -- DEN_CLAUDE_CONFIG_DIR sets CLAUDE_CONFIG_DIR for the child.
 -- Setup checks (ADR 0003, ported from src/claude-cli.ts, src/index.ts): `claude auth
 -- status` runs before the first spawn (a good result is cached for 60 s);
@@ -57,24 +58,6 @@ local child_env = {
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1",
   ENABLE_TOOL_SEARCH = "false",
 }
-
--- One system prompt file for each den process, rewritten for each request.
--- den.env serves only after loading, so the path is set on first use.
-local prompt_file, settings_file
-local function temp_path(name)
-  return (den.env("TMPDIR") or den.env("TEMP") or den.env("TMP") or "/tmp")
-    .. (den.platform() == "windows" and "\\" or "/") .. name
-end
-local function system_prompt_file(text)
-  prompt_file = prompt_file or temp_path(string.format("den-claude-%08x.txt", math.random(0, 0x7fffffff)))
-  den.fs.write(prompt_file, text)
-  return prompt_file
-end
-local function write_settings(text)
-  settings_file = settings_file or temp_path(string.format("den-claude-%08x.json", math.random(0, 0x7fffffff)))
-  den.fs.write(settings_file, text)
-  return settings_file
-end
 
 -- Tool schemas (transcript.ts withoutNullVariant, normalizeInputSchema, prepareTools).
 local function clone(value)
@@ -899,6 +882,7 @@ local function start_relay(upstream)
       while true do
         local chunk = res:read()
         if chunk == nil then break end
+        relay.pulse.count = relay.pulse.count + 1
         if res.status == 200 then
           relay.capture:feed(chunk)
         elseif #relay.error_body < 65536 then
@@ -923,7 +907,8 @@ local function start_relay(upstream)
     return type(message) == "string" and message or ""
   end
   -- Arms the relay for one turn (turn-relay.ts beginTurn).
-  function relay:begin_turn(on_event, lines, natives, plan)
+  function relay:begin_turn(on_event, lines, natives, plan, pulse)
+    self.pulse = pulse
     self.used, self.denied, self.error_body = false, 0, ""
     self.status, self.failure, self.rewrite_error, self.upstream_failed = nil, nil, nil, nil
     self.capture = new_capture(on_event)
@@ -942,6 +927,32 @@ end
 local max_workers = 2
 local function max_age_ms()
   return tonumber(den.env("DEN_CLAUDE_CODE_MAX_AGE_MS")) or 5 * 60 * 1000
+end
+
+-- A turn whose `claude` gives no output for this long hangs. It is above the timeout of the upstream request
+-- (180 s), so a slow API ends with its own error first.
+local function idle_timeout_ms()
+  return tonumber(den.env("DEN_CLAUDE_CODE_IDLE_TIMEOUT_MS")) or 4 * 60 * 1000
+end
+
+-- Kills `proc` when the turn it runs gives no output. Returns the pulse of the turn: each output adds to
+-- `count`, the end of the turn sets `over`, and `hung` tells that the process was killed. The task checks
+-- once per limit, so it stops a hung process after one to two limits. It outlives the turn, so it must not
+-- hold on to more than these two values.
+local function watch_turn(proc)
+  local pulse = { count = 0 }
+  local limit = idle_timeout_ms()
+  den.task(function()
+    local seen
+    repeat
+      seen = pulse.count
+      den.sleep(limit)
+      if pulse.over then return end
+    until pulse.count == seen
+    pulse.hung = true
+    pcall(proc.kill, proc)
+  end)
+  return pulse
 end
 
 -- FNV-1a style, 64 bits, eight bytes at a time. A cache key in memory, not a security tool.
@@ -1030,6 +1041,15 @@ local function launch(path, args, env)
     -- line from starting with a quote, which cmd.exe /c would strip.
     local argv = { "/d", "/c", "call", path }
     for _, a in ipairs(args) do argv[#argv + 1] = a end
+    -- Dart quotes an argument with a space, but not one with `&`, and the shim of npm uses its own path without
+    -- quotes. cmd.exe would run what follows such a character as a command.
+    for _, a in ipairs(argv) do
+      if a:find("[&|<>^%%\r\n]") then
+        error("claude-code: den cannot start " .. path .. " safely: cmd.exe gives the characters & | < > ^ % a meaning "
+          .. "of their own, and one is in " .. a .. ". Install the native claude.exe and set DEN_CLAUDE_BIN to it, "
+          .. "or use a path without these characters.", 0)
+      end
+    end
     return den.env("COMSPEC") or "cmd.exe", argv
   end
   if lower:match("%.ps1$") then
@@ -1046,10 +1066,17 @@ local function launch(path, args, env)
   return path, args
 end
 
-local function tail(text, limit)
-  text = text:gsub("^%s+", ""):gsub("%s+$", "")
-  if #text > limit then return "..." .. text:sub(-limit) end
-  return text
+-- The end of some output of `claude`, for an error text, which also goes to the event log. Lines that can name
+-- the account (its email or organization) are left out.
+local function tail(output)
+  local lines = {}
+  for line in output:gmatch("[^\r\n]+") do
+    if not line:find("@", 1, true) and not line:lower():find("organization", 1, true) then lines[#lines + 1] = line end
+  end
+  local text = table.concat(lines, "\n"):gsub("^%s+", ""):gsub("%s+$", "")
+  if #text <= 500 then return text end
+  -- Starts on a whole UTF-8 character.
+  return "..." .. text:sub(-500):gsub("^[\128-\191]+", "")
 end
 
 -- Parses the `claude auth status` payload, tolerating leading noise (claude-cli.ts:201-218).
@@ -1074,9 +1101,9 @@ local function auth_status(path, env)
   local payload = status_payload(stdout)
   if not payload then
     -- A launch or CLI failure must not pass for a logout.
-    local output = tail(stdout, 500)
-    if output == "" then output = tail(stderr, 500) end
-    if output == "" then output = "(no output)" end
+    local output = tail(stdout)
+    if output == "" then output = tail(stderr) end
+    if output == "" then output = "(no output to show)" end
     return { message = "Claude Code status check failed (exit " .. tostring(event.exit)
       .. "): unexpected auth status output: " .. output }
   end
@@ -1130,7 +1157,7 @@ local function discover_models(path, env)
     if event.exit ~= nil then
       if event.timed_out then error("Claude Code model discovery timed out", 0) end
       if event.exit ~= 0 then
-        error("Claude Code model discovery failed" .. (#stderr > 0 and ": " .. tail(table.concat(stderr, "\n"), 500) or ""), 0)
+        error("Claude Code model discovery failed" .. (#stderr > 0 and ": " .. tail(table.concat(stderr, "\n")) or ""), 0)
       end
       break
     end
@@ -1189,14 +1216,20 @@ end
 
 local workers = {} -- session id -> idle or busy worker
 
--- Closes a worker. A graceful close ends stdin and waits for the exit, as claude does at the end of its input.
+-- Closes a worker. A graceful close ends stdin and waits for the exit, as claude does at the end of its input;
+-- one that hangs is killed after 10 s.
 local function close_worker(w, graceful)
   for id, other in pairs(workers) do
     if other == w then workers[id] = nil end
   end
   if graceful then
-    pcall(w.proc.close_stdin, w.proc)
-    pcall(w.proc.wait, w.proc)
+    local proc, limit = w.proc, math.min(idle_timeout_ms(), 10000)
+    pcall(proc.close_stdin, proc)
+    den.task(function()
+      den.sleep(limit)
+      pcall(proc.kill, proc)
+    end)
+    pcall(proc.wait, proc)
   end
   pcall(w.proc.kill, w.proc)
   pcall(w.relay.close, w.relay)
@@ -1214,12 +1247,17 @@ local function spawn_worker(request, upstream, fingerprint)
   local path = claude_path()
   if not path then error("claude-code: " .. INSTALL_HINT, 0) end
   ready_check(path, env)
+  -- The prompt holds AGENTS.md and private memories. `claude` may read both files late, so they stay until
+  -- den closes; the next launch replaces them.
+  local prompt_file = den.fs.temp("claude-system.txt", request.system or "")
+  local settings_file = den.fs.temp("claude-settings.json",
+    json.encode({ env = { CLAUDE_CODE_EXTRA_BODY = json.encode(request.extra_body) } }))
   local relay = start_relay(upstream)
   local args = { "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-    "--include-partial-messages", "--tools", "", "--system-prompt-file", system_prompt_file(request.system),
+    "--include-partial-messages", "--tools", "", "--system-prompt-file", prompt_file,
     "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands", "--max-turns", "1",
     "--permission-mode", "dontAsk", "--no-session-persistence",
-    "--settings", write_settings(json.encode({ env = { CLAUDE_CODE_EXTRA_BODY = json.encode(request.extra_body) } })),
+    "--settings", settings_file,
     "--mcp-config", '{"mcpServers":{"den":{"type":"sdk","name":"den"}}}' }
   if request.model then
     table.insert(args, 2, "--model")
@@ -1347,6 +1385,25 @@ den.on("model", function(e)
   end
 end)
 
+-- After a reply on overage billing den sends nothing more until this time (ms since the epoch): the event
+-- comes with the billed reply, so the next request would cost again. Without a reset time it is
+-- math.huge, and /reload clears it.
+local overage_until = 0
+
+local function overage_allowed() return flag_on(den.env("DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS")) end
+
+local function overage_error()
+  local wait = "Wait for the limit to reset"
+  if overage_until == math.huge then
+    wait = wait .. ", then run /reload"
+  elseif overage_until > den.now() then
+    wait = wait .. " in " .. time_left(overage_until / 1000)
+  end
+  error("claude-code: the plan limit is used up, and Claude bills requests as overage (usage credits); den stops. "
+    .. wait .. ", or switch to another provider with /model. To allow usage credits, put "
+    .. "DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS=1 into ~/.den/.env and run /reload.", 0)
+end
+
 -- The model that answers with no --model. The core pins it as the session
 -- model after the first reply; a request for it then counts as no model, so
 -- the warm process and the tool handling stay as they were.
@@ -1359,6 +1416,7 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
   local relay_usage, native
   w.output = false
   w.stderr = {}
+  w.pulse = watch_turn(w.proc)
   local function out(e)
     w.output = true
     if e.type == "text" then reply_text = reply_text .. e.text end
@@ -1371,7 +1429,7 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
     elseif e.type == "content_block_delta" and e.delta.type == "thinking_delta" then
       out({ type = "thinking", text = e.delta.thinking })
     end
-  end, lines, natives, plan)
+  end, lines, natives, plan, w.pulse)
   local proc, stderr = w.proc, w.stderr
   local function send(value) proc:write(json.encode(value) .. "\n") end
   local function fail(message)
@@ -1385,13 +1443,14 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
   local function pump(uuid, on_line)
     while true do
       local event = proc:read()
+      w.pulse.count = w.pulse.count + 1
       if event.exit ~= nil then
-        if event.killed then
+        if event.killed and not w.pulse.hung then
           w.cancelled = true
           error("claude-code: cancelled", 0)
         end
         if relay.rewrite_error then error("claude-code: " .. relay.rewrite_error, 0) end
-        local detail = table.concat(stderr, "\n")
+        local detail = tail(table.concat(stderr, "\n"))
         error("claude-code: claude exited with code " .. event.exit .. " before its reply"
           .. (detail ~= "" and ": " .. detail or ""), 0)
       end
@@ -1533,9 +1592,10 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
     show_usage(rate_limit)
   end
 
-  if rate_limit and rate_limit.isUsingOverage and not flag_on(den.env("DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS")) then
-    error("claude-code: the request uses overage billing (usage credits); den stops. Wait for the limit to reset, "
-      .. "or set DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS=1 to allow it.", 0)
+  if rate_limit and rate_limit.isUsingOverage and not overage_allowed() then
+    local resets_at = tonumber(rate_limit.resetsAt)
+    overage_until = resets_at and resets_at * 1000 or math.huge
+    overage_error()
   end
 
   -- error_max_turns after a tool call is the normal stop: dontAsk refused the call.
@@ -1564,6 +1624,7 @@ end
 local function stream_turn(request, emit)
   if request.model and request.model == default_model then request.model = nil end
   check_billing()
+  if den.now() < overage_until and not overage_allowed() then overage_error() end
   local upstream = upstream_url()
   local prepared, native_tools = prepare_tools(request.tools)
   local lines, natives = history_lines(request.messages, session_id, request.model)
@@ -1593,6 +1654,11 @@ local function stream_turn(request, emit)
   for attempt = 1, 2 do
     local w, continuation, retained = acquire(session, request, upstream, fingerprint, hashes, last_user)
     local ok, result = pcall(run_turn, w, request, lines, natives, last_user, continuation, emit, plan)
+    w.pulse.over = true
+    if not ok and w.pulse.hung then
+      result = "claude-code: claude gave no output for " .. idle_timeout_ms() // 1000
+        .. " s, so den stopped it. Send the prompt again."
+    end
     if ok then
       -- A reply with a tool_use is never a stable tip: Claude Code holds its
       -- inert result, den will append the real one.

@@ -113,7 +113,7 @@ void main() {
       _fakeExe,
     ]);
     if (built.exitCode != 0) throw StateError('cannot compile the fake claude: ${built.stderr}');
-    addTearDown(() => dir.deleteSync(recursive: true));
+    addTearDown(() => deleteTemp(dir));
   });
 
   test('a plain reply streams through den with the model flag and the window of the model', () async {
@@ -236,9 +236,12 @@ void main() {
   test('a .cmd shim of claude launches through cmd.exe with its arguments intact', () async {
     final h = Harness.create();
     final calls = _fakeClaude(h, ['plain.jsonl']);
-    final shim = '${h.root.path}/claude-shim.cmd';
-    File(shim).writeAsStringSync('@"%~dp0claude.exe" %*\r\n');
+    // Dart quotes an argument with a space, so the shim and the files of den may be in such a directory.
+    final dir = Directory('${h.root.path}/with space')..createSync();
+    final shim = '${dir.path}/claude-shim.cmd';
+    File(shim).writeAsStringSync('@"%~dp0..\\claude.exe" %*\r\n');
     h.vars['DEN_CLAUDE_BIN'] = shim;
+    h.vars['TMPDIR'] = dir.path;
 
     final (code, out, err) = await h.cli(['--provider', 'claude-code', '--model', 'haiku', '-p', 'Say hi.']);
 
@@ -249,7 +252,22 @@ void main() {
     // The empty value and the JSON with quotes are the arguments cmd.exe is most likely to change.
     expect(args[args.indexOf('--tools') + 1], '');
     expect(args[args.indexOf('--mcp-config') + 1], '{"mcpServers":{"den":{"type":"sdk","name":"den"}}}');
-    expect(File(args[args.indexOf('--settings') + 1] as String).existsSync(), isTrue);
+    expect(_calls(calls).single['settings'], contains('CLAUDE_CODE_EXTRA_BODY'));
+  }, skip: Platform.isWindows ? null : 'Windows only (cmd.exe)');
+
+  test('a .cmd shim in a path that cmd.exe would run as a command is refused (#24)', () async {
+    final h = Harness.create();
+    final calls = _fakeClaude(h, ['plain.jsonl']);
+    final dir = Directory('${h.root.path}/a&b')..createSync();
+    final shim = '${dir.path}/claude-shim.cmd';
+    File(shim).writeAsStringSync('@"%~dp0..\\claude.exe" %*\r\n');
+    h.vars['DEN_CLAUDE_BIN'] = shim;
+
+    final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'Say hi.']);
+
+    expect(code, 1);
+    expect(err, contains('safely: cmd.exe gives the characters'));
+    expect(calls.existsSync(), isFalse);
   }, skip: Platform.isWindows ? null : 'Windows only (cmd.exe)');
 
   test('a tool round trip: den runs the refused tool call and replays the history with zero turns', () async {
@@ -290,6 +308,34 @@ void main() {
     expect(err, contains('Run `claude auth login`'));
   });
 
+  test('output of claude in an error is short and names no account (#24)', () async {
+    final noise = [
+      'far away ${'x' * 1000}',
+      'user: someone@example.com',
+      '{"Organization_id": "org-id-1"',
+      'socket hang up',
+    ].join('\n');
+    final h = Harness.create();
+    _fakeClaude(h, ['plain.jsonl'], extra: {'dieWith': noise});
+
+    final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+
+    expect(code, 1);
+    expect(err, contains('claude exited with code 3 before its reply: ...'));
+    expect(err, contains('socket hang up'));
+    expect(err.length, lessThan(700));
+    for (final text in [err, h.logFile.readAsStringSync()]) {
+      expect(text, isNot(anyOf(contains('example.com'), contains('org-id-1'), contains('far away'))));
+    }
+
+    // The login check quotes the output too.
+    final check = Harness.create();
+    _fakeClaude(check, ['plain.jsonl'], extra: {'auth': noise, 'authExit': 1});
+    final (_, _, failed) = await check.cli(['--provider', 'claude-code', '-p', 'hi']);
+    expect(failed, contains('socket hang up'));
+    expect(failed, isNot(anyOf(contains('example.com'), contains('org-id-1'), contains('far away'))));
+  });
+
   test('overage billing in a rate limit event is an error', () async {
     final h = Harness.create();
     _fakeClaude(h, ['plain.jsonl'], overage: true);
@@ -298,6 +344,69 @@ void main() {
 
     expect(code, 1);
     expect(err, contains('overage'));
+  });
+
+  group('after overage billing', () {
+    /// The error of a prompt, or null.
+    Future<String?> ask(Core core, String text) async {
+      String? error;
+      final end = core.messages.firstWhere((m) {
+        if (m['type'] == 'error') error = m['message'] as String;
+        return m['type'] == 'turn_end';
+      });
+      core.send({'type': 'prompt', 'text': text});
+      await end;
+      return error;
+    }
+
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+    test('den sends nothing until the limit resets (#24)', () async {
+      final h = Harness.create();
+      // 30 s of slack, so a slow run still rounds up to the same minute.
+      final calls = _fakeClaude(
+        h,
+        ['plain.jsonl', 'plain.jsonl'],
+        overage: true,
+        extra: {'resetsAt': now + 2 * 3600 + 330},
+      );
+      final core = await h.core(provider: 'claude-code');
+
+      expect(await ask(core, 'one'), contains('overage'));
+      final refused = await ask(core, 'two');
+
+      expect(refused, contains('Wait for the limit to reset in 2h06m'));
+      expect(refused, contains('/model'));
+      expect(refused, contains('DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS=1'));
+      expect(_calls(calls), hasLength(1));
+    });
+
+    test('without a reset time den sends nothing until /reload (#24)', () async {
+      final h = Harness.create();
+      final calls = _fakeClaude(h, ['plain.jsonl', 'plain.jsonl'], overage: true, extra: {'resetsAt': null});
+      final core = await h.core(provider: 'claude-code');
+
+      await ask(core, 'one');
+      expect(await ask(core, 'two'), contains('then run /reload'));
+      expect(_calls(calls), hasLength(1));
+
+      final reloaded = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      core.send({'type': 'command', 'name': 'reload', 'args': ''});
+      await reloaded;
+      await ask(core, 'three');
+      expect(_calls(calls), hasLength(2));
+    });
+
+    test('a reset time that passed stops nothing (#24)', () async {
+      final h = Harness.create();
+      final calls = _fakeClaude(h, ['plain.jsonl', 'plain.jsonl'], overage: true, extra: {'resetsAt': now - 60});
+      final core = await h.core(provider: 'claude-code');
+
+      await ask(core, 'one');
+      await ask(core, 'two');
+
+      expect(_calls(calls), hasLength(2));
+    });
   });
 
   test('a missing claude executable says to install Claude Code', () async {
@@ -321,6 +430,32 @@ void main() {
     expect(err, contains('ANTHROPIC_BASE_URL is set'));
     expect(calls.existsSync(), isFalse);
   });
+
+  test(
+    'the system prompt and the settings of claude are private files that den deletes when it closes (#24)',
+    () async {
+      final h = Harness.create();
+      h.file('AGENTS.md', 'Private rule.');
+      final calls = _fakeClaude(h, ['plain.jsonl']);
+      final core = await h.core(provider: 'claude-code');
+      final end = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+      core.send({'type': 'prompt', 'text': 'Say hi in two words.'});
+      await end;
+
+      // The process is still warm and may read its files.
+      final args = _calls(calls).single['args'] as List;
+      final [prompt, settings] = [
+        for (final flag in ['--system-prompt-file', '--settings']) File(args[args.indexOf(flag) + 1] as String),
+      ];
+      expect(prompt.readAsStringSync(), contains('Private rule.'));
+      expect(settings.readAsStringSync(), contains('CLAUDE_CODE_EXTRA_BODY'));
+      for (final file in [prompt, settings]) {
+        if (!Platform.isWindows) expect(file.parent.statSync().modeString(), 'rwx------');
+      }
+      await core.close();
+      expect([prompt.existsSync(), settings.existsSync()], [false, false]);
+    },
+  );
 
   group('relay', () {
     const secret = 'sk-ant-fake-secret-value';
@@ -522,7 +657,7 @@ void main() {
 
       test('a 4 MB body is rewritten within the Lua budget', () async {
         final big = Directory.systemTemp.createTempSync('den_big_');
-        addTearDown(() => big.deleteSync(recursive: true));
+        addTearDown(() => deleteTemp(big));
         final text = 'x' * 20000;
         final messages = [
           for (var i = 0; i < 100; i++) ...[
@@ -1007,6 +1142,51 @@ void main() {
       await gone(all.first);
     });
 
+    test('a claude that hangs is stopped after the idle limit, and the turn fails (#24)', () async {
+      final h = Harness.create();
+      _fakeClaude(h, plain(1), extra: {'hang': 1});
+      final core = await start(h, env: {'DEN_CLAUDE_CODE_IDLE_TIMEOUT_MS': '300'});
+      final error = core.messages.firstWhere((m) => m['type'] == 'error');
+      final end = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+
+      core.send({'type': 'prompt', 'text': 'one'});
+
+      expect((await error)['message'], contains('claude gave no output for'));
+      await end;
+    });
+
+    test('a warm claude that hangs is replaced, and the prompt runs again (#24)', () async {
+      final h = Harness.create();
+      final calls = _fakeClaude(h, ['plain.jsonl', _plainAfterZeroTurns(h, 1)], extra: {'hang': 2});
+      final core = await start(h, env: {'DEN_CLAUDE_CODE_IDLE_TIMEOUT_MS': '2000'});
+
+      await ask(core, 'one');
+      await ask(core, 'two');
+
+      final all = pids(calls);
+      expect(all, hasLength(2));
+      await gone(all.first);
+    });
+
+    test('the idle limit stops no claude that streams, and none that waits for a prompt (#24)', () async {
+      const limit = 2000;
+      Future<void> session({required int beats, required Duration pause}) async {
+        final h = Harness.create();
+        final calls = _fakeClaude(h, plain(2), extra: {'beats': beats});
+        final core = await start(h, env: {'DEN_CLAUDE_CODE_IDLE_TIMEOUT_MS': '$limit'});
+        await ask(core, 'one');
+        await Future<void>.delayed(pause);
+        await ask(core, 'two');
+        expect(pids(calls), hasLength(1));
+      }
+
+      // The limit counts from one check to the next, so a wrong stop comes within two limits.
+      await Future.wait([
+        session(beats: 25, pause: Duration.zero),
+        session(beats: 0, pause: const Duration(milliseconds: 2 * limit + 200)),
+      ]);
+    });
+
     test('a continuation that fails before output retries once on a fresh process', () async {
       final h = Harness.create();
       final calls = _fakeClaude(h, ['plain.jsonl', _plainAfterZeroTurns(h, 1)], extra: {'dieOnContinue': true});
@@ -1335,8 +1515,7 @@ void main() {
       expect(bare, {'type': 'object', 'properties': <String, Object?>{}});
 
       // The settings file carries the extra body: native tools and the no-reasoning thinking branch.
-      final args = (call['args'] as List).cast<String>();
-      final settings = jsonDecode(File(args[args.indexOf('--settings') + 1]).readAsStringSync()) as Map;
+      final settings = jsonDecode(call['settings'] as String) as Map;
       final body = jsonDecode((settings['env'] as Map)['CLAUDE_CODE_EXTRA_BODY'] as String) as Map;
       expect([
         for (final t in body['tools'] as List) (t as Map)['name'],

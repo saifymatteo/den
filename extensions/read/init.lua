@@ -3,8 +3,8 @@
 
 den.tool({
   name = "read",
-  description = "Read a text file or see an image (PNG, JPEG, GIF, WebP). For large text files use offset "
-    .. "(first line, 1-based) and limit (line count).",
+  description = "Read a text file or see an image (PNG, JPEG, GIF, WebP). Use this to look at a file, not a shell "
+    .. "command. For large text files use offset (first line, 1-based) and limit (line count).",
   parameters = {
     type = "object",
     properties = {

@@ -341,6 +341,10 @@ function den.fs.read(path) return host("fs.read", { path = path }) end
 --- Writes text to a file: creates parent directories, replaces an existing file. Needs `fs`.
 function den.fs.write(path, content) return host("fs.write", { path = path, content = content }) end
 
+--- Writes text to a temp file that only the user can read, and returns its path. The same name replaces the
+--- file. den deletes it at /reload and at its exit, after it killed the processes. Needs `fs`.
+function den.fs.temp(name, content) return host("fs.temp", { name = name, content = content }) end
+
 --- The entries of a directory, sorted by name: {{name, type = "dir"|"file"}, ...}. A link counts as
 --- what it points to. Needs `fs`.
 function den.fs.list(path) return host("fs.list", { path = path }) end
