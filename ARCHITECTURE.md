@@ -31,6 +31,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
    skills       before_turn: the list of Agent Skills; a /skill:<name> command for each
    web          tools: fetch and search, through Exa or a server of the user
    clipboard    Alt+V: puts the image on the clipboard into the prompt
+   agent-messages  tool: message_agent, for agents in other Herdr GUI terminals
    agents       tool: delegate, which runs a subagent as a den of its own
    echo         provider: plays a scripted reply list (tests, smoke runs)
    claude-code  provider: `claude -p` through a loopback relay
@@ -155,7 +156,7 @@ Each extension declares capabilities in `extension.json`. The gate in [core.dart
 | `secrets` | `den.secrets` (the secrets of every extension; its own ones an extension gets from `den.setting`) |
 | none | `den.tool`, `den.remove_tool`, `den.cancelled`, `den.provider`, `den.on`, `den.command`, `den.key`, `den.ui.status`, `den.ui.style`, `den.ui.insert`, `den.setting`, `den.platform`, `den.executable`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, `den.task`, tool output, provider `emit` |
 
-Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, fs; `skills` env, fs, prompt; `web` env, http; `clipboard` env, fs, proc; `agents` env, fs, proc, prompt; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` and `mcp` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env, secrets; `herdr` env, proc; `den-look` none.
+Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, fs; `skills` env, fs, prompt; `web` env, http; `clipboard` env, fs, proc; `agents` env, fs, proc, prompt; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` and `mcp` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env, secrets; `herdr` and `agent-messages` env, proc; `den-look` none.
 
 ## Event log and sessions
 
@@ -254,7 +255,7 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 
 ## Messages between agents
 
-`message_agents` in [extensions/herdr/init.lua](extensions/herdr/init.lua) adds the tool `message_agent` in a terminal of herdr-core, in the TUI only ([ADR 0013](docs/adr/0013-messages-between-agents.md)).
+[extensions/agent-messages/init.lua](extensions/agent-messages/init.lua) adds the tool `message_agent` in a terminal of herdr-core, in the TUI only ([ADR 0013](docs/adr/0013-messages-between-agents.md)).
 
 - `list` shows the other terminals whose program reports a status. `send` finds one by address, session id, tab, folder or title, and pastes the message with `herdr-core send`.
 - A new message goes only to an agent that is `idle` or `done`. `reply: true` also reaches a busy one, but only the agent that messaged last.

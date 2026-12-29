@@ -8,7 +8,7 @@ Matteo runs den, pi and Claude Code side by side and wants one to ask another. p
 
 ## Decision
 
-- The `herdr` extension gets the same tool, with the same name, rules and wire format.
+- A bundled extension, `agent-messages`, gets the same tool, with the same name, rules and wire format.
 - It targets the terminal, not the harness. herdr-core knows which agents run and whether they are idle, and pastes text into any of them.
 - The model uses it only when the user asks for it.
 - An incoming message is not from the user. The model gets told so, and the TUI shows it as a block of its own.

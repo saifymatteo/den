@@ -351,7 +351,7 @@ void main() {
         final seen = await prompt(core, '<hc from="t8">$wire</hc>');
 
         final told = seen.singleWhere((m) => m['type'] == 'prompt');
-        expect(told, allOf(containsPair('from', 'herdr'), containsPair('received', true)));
+        expect(told, allOf(containsPair('from', 'agent-messages'), containsPair('received', true)));
         expect(told['notes'], ['message from t8 · Settings']);
         expect(told['text'], allOf(contains('not from your user'), endsWith('\n\nCheck [this].')));
         expect(sends(calls).single.first, 't8');
