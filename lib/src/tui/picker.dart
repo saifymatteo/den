@@ -21,6 +21,7 @@ class Picker extends StatefulComponent {
     this.initial,
     this.onKey,
     this.deeper = const [],
+    this.onMove,
   });
 
   final String title;
@@ -42,6 +43,9 @@ class Picker extends StatefulComponent {
 
   /// Gets the keys that the picker does not use; true when it took one.
   final bool Function(KeyboardEvent event)? onKey;
+
+  /// Alt+Up and Alt+Down move the marked item by [step] in the whole list; null: the order is fixed.
+  final void Function(String id, int step)? onMove;
 
   /// Rows of items that show at once.
   static const rows = 10;
@@ -70,6 +74,20 @@ class _PickerState extends State<Picker> {
 
   bool _onKey(KeyboardEvent event) {
     final shown = _shown;
+    if (component.onMove case final move? when event.isAltPressed) {
+      final step = switch (event.logicalKey) {
+        LogicalKey.arrowUp => -1,
+        LogicalKey.arrowDown => 1,
+        _ => 0,
+      };
+      final next = _marked + step;
+      // In a filtered list the neighbours are not those of the whole list.
+      if (step != 0 && _filter.text.isEmpty && next >= 0 && next < shown.length) {
+        move(shown[_marked].id, step);
+        setState(() => _marked = next);
+      }
+      if (step != 0) return true;
+    }
     switch (event.logicalKey) {
       case LogicalKey.escape:
         component.onClose();

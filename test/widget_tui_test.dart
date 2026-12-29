@@ -186,6 +186,41 @@ void main() {
     });
   });
 
+  test('/widgets hides and moves a widget at once, and Esc saves the choice', () async {
+    KeyboardEvent alt(LogicalKey key) => KeyboardEvent(logicalKey: key, modifiers: const ModifierKeys(alt: true));
+    await _tui(130, _info(), (tester, receive, sent) async {
+      await tester.enterText('/widgets');
+      // The popup of the commands takes the first Enter when it is open.
+      await tester.sendKeyEvent(const KeyboardEvent(logicalKey: LogicalKey.escape));
+      await tester.sendEnter();
+      expect(tester.terminalState, containsText('› [x] Changed files  x'));
+      expect(tester.terminalState, containsText('  [x] Jobs           bash · nothing to show now'));
+
+      await tester.sendKeyEvent(alt(LogicalKey.arrowDown));
+      expect(tester.terminalState, containsText('› [x] Changed files'));
+      expect(_lines(tester)[0], contains('│ Context'));
+      await tester.sendKeyEvent(alt(LogicalKey.arrowUp));
+      expect(_lines(tester)[0], contains('│ Changed files'));
+      await tester.sendKeyEvent(alt(LogicalKey.arrowDown));
+      await tester.sendEnter();
+      expect(tester.terminalState, containsText('› [ ] Changed files'));
+      expect(tester.terminalState, isNot(containsText('│ Changed files')));
+
+      sent.clear();
+      await tester.sendKeyEvent(const KeyboardEvent(logicalKey: LogicalKey.escape));
+      expect(sent, [
+        {
+          'type': 'widgets',
+          'set': [
+            {'id': 'x/context', 'visible': true},
+            {'id': 'x/files', 'visible': false},
+            {'id': 'bash/jobs', 'visible': true},
+          ],
+        },
+      ]);
+    });
+  });
+
   test('the time of a row', () {
     expect(passedTime(const Duration(seconds: 31)), '31s');
     expect(passedTime(const Duration(seconds: 124)), '2m04s');

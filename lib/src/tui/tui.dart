@@ -10,7 +10,7 @@ import 'keymap.dart';
 import 'markdown.dart';
 import '../core/extensions.dart' show clientCommands;
 import '../core/settings.dart' show Option, lastUsed;
-import '../core/widgets.dart' show WidgetPlace, widgetPlaces;
+import '../core/widgets.dart' show WidgetPlace, widgetPlaces, widgetPlacesJson;
 import 'picker.dart';
 import 'prompt_history.dart';
 import 'spinner.dart';
@@ -37,7 +37,7 @@ const shortResultLines = 4;
 /// Tab completes, Enter runs, Esc closes. `/resume` opens a [Picker] of the sessions to continue;
 /// `/model` opens one of the models of every provider, `/extensions` one to turn extensions on or off,
 /// `/settings` one of the options, `/context` one of all that the model gets, `/tree` one of the entries of all branches,
-/// `/keys` one of the key bindings ([Keymap]); the keys above are the defaults.
+/// `/widgets` one to order, show and hide the widgets, `/keys` one of the key bindings ([Keymap]); the keys above are the defaults.
 class DenTui extends StatefulComponent {
   const DenTui({
     super.key,
@@ -476,6 +476,48 @@ class _DenTuiState extends State<DenTui> {
     );
   }
 
+  /// Opens the picker of the widgets. Enter shows or hides the marked one, Alt+Up and Alt+Down move it; the
+  /// screen follows at once, and Esc saves.
+  void _pickWidget(List<WidgetPlace> places) {
+    if (places.isEmpty) return _blocks.add(_Note('no extension has a widget', Colors.grey));
+    void change(List<WidgetPlace> next) => setState(() {
+      _places = next;
+      _pickWidget(next);
+    });
+    String title(String id) => '${_widgets[id]?['title'] ?? id}';
+    String detail(String id) => [
+      id.split('/').first,
+      if (_widgets[id] == null)
+        'its extension is off'
+      else if ((_widgets[id]!['rows'] as List).isEmpty)
+        'nothing to show now',
+    ].join(' · ');
+    final longest = places.fold(0, (longest, place) => max(longest, title(place.id).length));
+    _picker = Picker(
+      title: 'widgets',
+      keys: 'enter shows or hides · alt+↑↓ moves · esc saves',
+      labelWidth: '[x] '.length + longest,
+      items: [
+        for (final place in places)
+          (id: place.id, label: '${place.visible ? '[x]' : '[ ]'} ${title(place.id)}', detail: detail(place.id)),
+      ],
+      onSelect: (id) =>
+          change([for (final place in places) place.id == id ? (id: id, visible: !place.visible) : place]),
+      onMove: (id, step) {
+        final at = places.indexWhere((place) => place.id == id);
+        change(
+          [...places]
+            ..removeAt(at)
+            ..insert(at + step, places[at]),
+        );
+      },
+      onClose: () {
+        setState(() => _picker = null);
+        component.send({'type': 'widgets', 'set': widgetPlacesJson(places)});
+      },
+    );
+  }
+
   /// Opens the picker of the parts in a `context` message. Enter shows the
   /// text of the marked one in place of the transcript.
   void _showContext(Map<String, Object?> m) {
@@ -904,6 +946,8 @@ class _DenTuiState extends State<DenTui> {
         component.send({'type': 'context'});
       } else if (text == '/settings') {
         component.send({'type': 'settings'});
+      } else if (text == '/widgets') {
+        _pickWidget(allPlaces(_widgets, _places));
       } else if (text.startsWith('/')) {
         final space = text.indexOf(' ');
         final name = space < 0 ? text.substring(1) : text.substring(1, space);
