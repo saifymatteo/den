@@ -34,6 +34,8 @@ const shutdownTimeout = Duration(seconds: 3);
 
 class CoreOptions {
   final String dataDir;
+
+  /// The working directory, absolute.
   final String cwd;
 
   /// Name of the provider to use. Must be registered by an extension.
@@ -42,7 +44,7 @@ class CoreOptions {
   /// Directories of extra extensions, loaded after the bundled ones.
   final List<String> extensionDirs;
 
-  /// Environment visible to extensions through `den.env`; the `.env` file of
+  /// Environment of the processes, and visible to extensions through `den.env`; the `.env` file of
   /// [dataDir] adds the variables it does not set.
   final Map<String, String> env;
 
@@ -70,7 +72,7 @@ class CoreOptions {
 
   CoreOptions({
     required this.dataDir,
-    required this.cwd,
+    required String cwd,
     this.provider,
     this.resume,
     this.model,
@@ -81,7 +83,8 @@ class CoreOptions {
     this.tools,
     String? sessionDir,
     Map<String, String>? env,
-  }) : sessionDir = sessionDir ?? dataDir,
+  }) : cwd = absolutePath(cwd),
+       sessionDir = sessionDir ?? dataDir,
        env = env ?? Platform.environment;
 }
 
@@ -624,7 +627,7 @@ class Core {
   List<Map<String, Object?>> get sessions {
     final others = EventLog.summaries(
       options.sessionDir,
-    ).where((s) => s.cwd == options.cwd && s.label != null && s.id != log.sessionId).toList();
+    ).where((s) => isSameDirectory(s.cwd, options.cwd) && s.label != null && s.id != log.sessionId).toList();
     others.sort((a, b) => (b.used ?? '').compareTo(a.used ?? ''));
     return [
       for (final s in others) {'id': s.id, 'label': s.label, 'ts': s.used},
@@ -867,7 +870,7 @@ class Core {
     'level': _level,
     'levels': thinkingLevels,
     'name': log.name,
-    'cwd': Directory(options.cwd).absolute.path,
+    'cwd': options.cwd,
     'branch': gitBranch(options.cwd),
     'status': Map.of(_status),
     'status_positions': Map.of(_statusPositions),
@@ -1459,7 +1462,7 @@ class _Loaded {
   ) async => switch (op) {
     'platform' => Platform.operatingSystem,
     'executable' => Platform.resolvedExecutable,
-    'cwd' => _absolute(options.cwd),
+    'cwd' => options.cwd,
     'now' => DateTime.now().millisecondsSinceEpoch,
     'date' => DateTime.now().toIso8601String().substring(0, 10),
     _ when op.startsWith('proc.') => procs.serve(ext, op, args, options.cwd),
@@ -1526,14 +1529,6 @@ Future<Object?> _serveOptions(CoreOptions options, String op, Map<String, Object
   'http' => await httpRequest(args),
   _ => await _serveFs(options.cwd, op, args),
 };
-
-/// [cwd] as an absolute path without `.` and `..` parts, so its parents are the real ones.
-String _absolute(String cwd) {
-  final path = Directory(cwd).absolute.path;
-  if (!RegExp(r'[/\\]\.\.?([/\\]|$)').hasMatch(path)) return path;
-  final clean = Directory(path).uri.normalizePath().toFilePath();
-  return File(clean).parent.path == clean ? clean : clean.replaceFirst(RegExp(r'[/\\]$'), '');
-}
 
 Future<Object?> _serveFs(String cwd, String op, Map<String, Object?> args) async {
   String resolve(String path) => resolvePath(path, cwd);

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:den/den.dart';
+import 'package:den/src/core/confine.dart' show comparablePath;
 import 'package:test/test.dart';
 
 import 'support/harness.dart';
@@ -118,6 +119,43 @@ void main() {
 
     expect(code, 0);
     expect(out, 'Two.\n');
+  });
+
+  test('--continue and /resume know a working directory by any of its paths', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'One.'},
+        {'text': 'Two.'},
+      ]);
+    // As an old den logged it: the path that the user gave.
+    File('${h.dataDir}/sessions/old.jsonl')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(
+        [
+          for (final (i, (type, data)) in [
+            ('session_start', {'cwd': '${h.workDir}/'}),
+            ('user', {'text': 'old prompt'}),
+          ].indexed)
+            '${jsonEncode({'id': 'e$i', 'parent': i == 0 ? null : 'e0', 'type': type, 'ts': '2026-01-01T00:00:0${i}Z', 'data': data})}\n',
+        ].join(),
+      );
+    final other = '${h.workDir}/../work/.';
+
+    final (code, _, err) = await h.cli(['--provider', 'echo', '--cwd', other, '--continue', '-p', 'next']);
+    expect((code, err), (0, ''));
+    expect(h.entries.map((e) => e['type']), contains('assistant'), reason: 'it continued the only session');
+    final started = h.entries.firstWhere((e) => (e['data'] as Map)['resumed'] == true)['data'] as Map;
+    String key(Object? path) => comparablePath(path as String, windows: Platform.isWindows);
+    expect(key(started['cwd']), key(h.workDir));
+
+    final core = await h.core(cwd: other);
+    expect(core.sessions.map((s) => s['label']), ['old prompt']);
+  });
+
+  test('paths compare without case and with both separators on Windows only', () {
+    expect(comparablePath(r'C:\Work\Den\', windows: true), comparablePath('c:/work/den', windows: true));
+    expect(comparablePath('/Work', windows: false), isNot(comparablePath('/work', windows: false)));
+    expect(comparablePath('/', windows: false), '/');
   });
 
   test('--continue picks the session used last, not one that was only opened or that started later', () async {
