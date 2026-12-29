@@ -1,5 +1,7 @@
 import 'package:nocterm/nocterm.dart';
 
+import 'copy_cell.dart' show CopyCell;
+
 /// Gives [onCopy] the text in [child] that the mouse selects, when the button
 /// is released. A drag selects by character. A double click selects a word,
 /// and a drag from its second press selects by word.
@@ -26,6 +28,9 @@ class _CopyAreaState extends State<CopyArea> {
   ({Selectable part, int at, DateTime time})? _click;
   bool _pressed = false;
 
+  /// The area with the marked text: a press in another one clears it.
+  static _CopyAreaState? _last;
+
   /// Whether this press came soon enough after [_click] to be a double click.
   bool _soon = false;
 
@@ -33,6 +38,12 @@ class _CopyAreaState extends State<CopyArea> {
   void _onChanged(String _) {
     if (!_pressed) {
       _pressed = true;
+      if (_last != this && (_last?.mounted ?? false)) {
+        for (final part in _last!._marked()) {
+          part.clearSelection();
+        }
+      }
+      _last = this;
       final click = _click;
       _soon = click != null && DateTime.now().difference(click.time) < _doubleClick;
     }
@@ -87,7 +98,9 @@ class _CopyAreaState extends State<CopyArea> {
   List<Selectable> _marked() {
     final marked = <Selectable>[];
     void visit(RenderObject node) {
-      if (node is Selectable && node.selectionStart != null) marked.add(node);
+      if (node is Selectable && node.selectionStart != null && !CopyCell.isButton(node.selectableText)) {
+        marked.add(node);
+      }
       node.visitChildren(visit);
     }
 

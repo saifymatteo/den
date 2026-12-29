@@ -67,4 +67,4 @@ den.on("before_turn", function()
     parts[#parts + 1] = "Project instructions (" .. file.path .. "):\n" .. file.text
   end
   return table.concat(parts, "\n\n")
-end)
+end, { preview = true })

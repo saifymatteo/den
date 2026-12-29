@@ -380,17 +380,39 @@ local function projection(blocks, text_type, call_type)
   return canonical({ text = table.concat(text), calls = calls })
 end
 
--- Signed thinking (ADR 0005). Each reply's native content is kept in memory,
--- by provider and by projection. A den message replays it only on the same
+-- Signed thinking (ADR 0005). Each reply's native content is kept in memory and in the session file
+-- (ADR 0014), by provider and by projection. A den message replays it only on the same
 -- provider and model, while its projection matches; else it replays den's
 -- neutral content. A new session or a switch to another provider drops them.
 local signed = {}
 
-den.on("session_start", function() signed = {} end)
-den.on("model", function(e)
+local function add_signed(provider, model, content)
+  local pools = signed[provider] or {}
+  signed[provider] = pools
+  local key = projection(content, "text", "tool_use")
+  pools[key] = pools[key] or {}
+  table.insert(pools[key], { model = model, content = content })
+end
+
+-- Drops the content of every provider but `provider`; returns whether there was any.
+local function keep_only(provider)
+  local dropped = false
   for name in pairs(signed) do
-    if name ~= e.provider then signed[name] = nil end
+    if name ~= provider then signed[name], dropped = nil, true end
   end
+  return dropped
+end
+
+local function restore(event)
+  signed = {}
+  for _, r in ipairs(event.records or {}) do
+    if r.only then keep_only(r.only) else add_signed(r.provider, r.model, r.content) end
+  end
+end
+den.on("session_start", restore)
+den.on("branch", restore)
+den.on("model", function(e)
+  if keep_only(e.provider) then den.record({ only = e.provider or "" }) end
 end)
 
 local function keep_signed(entry, model, content)
@@ -399,11 +421,8 @@ local function keep_signed(entry, model, content)
     if b.type == "thinking" or b.type == "redacted_thinking" then has_thinking = true end
   end
   if not has_thinking then return end
-  local pools = signed[entry.name] or {}
-  signed[entry.name] = pools
-  local key = projection(content, "text", "tool_use")
-  pools[key] = pools[key] or {}
-  table.insert(pools[key], { model = model.id, content = content })
+  add_signed(entry.name, model.id, content)
+  den.record({ provider = entry.name, model = model.id, content = content })
 end
 
 local EPHEMERAL = { type = "ephemeral" }

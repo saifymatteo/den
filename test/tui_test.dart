@@ -93,6 +93,144 @@ void main() {
       expect(tester.terminalState, isNot(containsText('Working')));
     });
   });
+  group('what is no prompt of the user', () {
+    Future<StreamController<Map<String, Object?>>> pump(NoctermTester tester) async {
+      final core = await Harness.create().core();
+      final messages = StreamController<Map<String, Object?>>.broadcast();
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info));
+      return messages;
+    }
+
+    Future<void> send(
+      NoctermTester tester,
+      StreamController<Map<String, Object?>> messages,
+      Map<String, Object?> message,
+    ) async {
+      messages.add(message);
+      await Future<void>.delayed(Duration.zero);
+      await tester.pump();
+    }
+
+    test('a skill shows as a closed block of its own, next to what the user typed', () async {
+      await testNocterm('skill', (tester) async {
+        final messages = await pump(tester);
+        await send(tester, messages, {
+          'type': 'prompt',
+          'from': 'skills',
+          'text': '<skill>Ask me.</skill> the plan',
+          'label': '/skill:grill the plan',
+          'notes': ['skill grill'],
+          'request': 'the plan',
+        });
+        expect(tester.terminalState, containsText('▸ skill grill'));
+        expect(tester.terminalState, containsText('> the plan'));
+        expect(tester.terminalState, isNot(containsText('Ask me.')));
+        final at = tester.terminalState.findText('skill grill').single;
+        await tester.tap(at.x, at.y);
+        expect(tester.terminalState, containsText('Ask me.'));
+      });
+    });
+
+    test('a skill inside a prompt shows under it, without the typed text', () async {
+      await testNocterm('inline', (tester) async {
+        final messages = await pump(tester);
+        await tester.enterText('look, /skill:grill');
+        await tester.sendEnter();
+        await send(tester, messages, {
+          'type': 'prompt',
+          'text': 'look, /skill:grill\n\nAsk me.',
+          'label': 'look, /skill:grill',
+          'notes': ['skill grill'],
+          'steered': false,
+        });
+        await ctrlO(tester);
+        expect(tester.terminalState.findText('look, /skill:grill'), hasLength(1));
+        expect(tester.terminalState, containsText('▾ skill grill'));
+        expect(tester.terminalState, containsText('Ask me.'));
+      });
+    });
+
+    test('a message that an extension received takes the place of the prompt', () async {
+      await testNocterm('received', (tester) async {
+        final messages = await pump(tester);
+        await tester.enterText('[wire] Look here.');
+        await tester.sendEnter();
+        expect(tester.terminalState, containsText('> [wire]'));
+        await send(tester, messages, {
+          'type': 'prompt',
+          'text': 'Message from t7. Look here.',
+          'label': '[wire] Look here.',
+          'from': 'herdr',
+          'received': true,
+          'notes': ['message from t7'],
+          'steered': false,
+        });
+        expect(tester.terminalState, containsText('▸ message from t7'));
+        expect(tester.terminalState, isNot(containsText('[wire]')));
+      });
+    });
+
+    test('results of commands are hints: one replaces the last, but the list of another command stays', () async {
+      await testNocterm('hints', (tester) async {
+        final messages = await pump(tester);
+        Future<void> end(String name, String text) =>
+            send(tester, messages, {'type': 'command_end', 'name': name, 'text': text});
+        await end('reload', 'Reloaded 16 extensions.');
+        await end('reload', 'Reloaded 17 extensions.');
+        expect(tester.terminalState, isNot(containsText('Reloaded 16')));
+        final at = tester.terminalState.findText('· Reloaded 17 extensions.').single;
+        expect(tester.terminalState.getText().split('\n')[at.y + 1].trim(), '', reason: 'off the rule');
+        expect(tester.terminalState.getCellAt(at.x, at.y)!.style.color, Colors.grey);
+
+        await end('jobs', 'job 1\njob 2');
+        expect(tester.terminalState, isNot(containsText('Reloaded')));
+        await end('reload', 'Reloaded 17 extensions.');
+        expect(tester.terminalState, containsText('job 2'));
+      });
+    });
+
+    test('a prompt during a turn waits above the input until the agent gets it', () async {
+      await testNocterm('queue', (tester) async {
+        final messages = await pump(tester);
+        Future<void> type(String text) async {
+          await tester.enterText(text);
+          await tester.sendEnter();
+        }
+
+        await type('first');
+        expect(tester.terminalState, containsText('> first'));
+        await send(tester, messages, {'type': 'prompt', 'text': 'first', 'steered': false});
+        await type('second');
+        await type('/jobs');
+        await type('third');
+        expect(tester.terminalState, containsText('queued, after this step: second'));
+        expect(tester.terminalState, containsText('queued, after this turn: /jobs'));
+        expect(tester.terminalState, containsText('queued, after this turn: third'));
+        expect(tester.terminalState, isNot(containsText('> second')));
+
+        await send(tester, messages, {'type': 'prompt', 'text': 'second', 'steered': true});
+        expect(tester.terminalState, containsText('> second'));
+        expect(tester.terminalState, isNot(containsText('step: second')));
+        await send(tester, messages, {'type': 'turn_end', 'text': ''});
+        await send(tester, messages, {'type': 'command_end', 'name': 'jobs', 'text': 'no background jobs'});
+        await send(tester, messages, {'type': 'prompt', 'text': 'third', 'steered': false});
+        expect(tester.terminalState, containsText('> third'));
+        expect(tester.terminalState, isNot(containsText('queued')));
+        expect(tester.terminalState.findText('> first'), hasLength(1));
+      });
+    });
+
+    test('a prompt without a provider does not stay in the queue', () async {
+      final core = await Harness.create().core(provider: null, interactive: true);
+      await testNocterm('none', (tester) async {
+        await pumpTui(tester, core);
+        await submit(tester, core, 'one');
+        await submit(tester, core, 'two');
+        expect(tester.terminalState, containsText('> two'));
+        expect(tester.terminalState, isNot(containsText('queued')));
+      });
+    });
+  });
   test('the input sits between two rules, above a 1-line footer; the header names the place (#71)', () async {
     final h = Harness.create();
     Directory('${h.workDir}/.git').createSync();
@@ -329,7 +467,7 @@ void main() {
         await tester.pump();
       }
 
-      final label = containsText('↓ Jump to latest message · Ctrl+End');
+      final label = containsText('↓ Jump to latest message · ctrl+end');
       for (var i = 0; i < 60; i++) {
         await stream('line $i\n\n');
       }
@@ -496,8 +634,13 @@ void main() {
 
       await done;
       await tester.pump();
-      expect(tester.terminalState, containsText('Compacted the context.'));
+      expect(tester.terminalState, containsText('▸ Compacted the context: '));
+      expect(tester.terminalState, containsText('A summary replaces 1 prompt and 0 tool calls.'));
       expect(tester.terminalState, isNot(containsText('Compacting')));
+
+      expect(tester.terminalState, isNot(containsText('Summary of 3 messages.')));
+      await ctrlO(tester);
+      expect(tester.terminalState, containsText('Summary of 3 messages.'));
     });
   });
   test('a key of an extension inserts text at the cursor, also during a turn; keys of den stay', () async {
@@ -975,6 +1118,84 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 2100));
         await tester.pump();
         expect(tester.terminalState, isNot(containsText('Copied')));
+      });
+    });
+    test('the header, the rule and the footer copy too; a new selection clears the old one', () async {
+      final h = Harness.create();
+      final ext = h.extension('items', '''
+        den.on("session_start", function()
+          den.ui.status("memory", "Memory ready")
+          den.ui.status("state", "Bar item", { position = "bar" })
+        end)
+      ''');
+      final core = await h.core(extensions: [ext]);
+      await testNocterm('status', (tester) async {
+        await pumpTui(tester, core);
+        Color? background(String text) {
+          final at = tester.terminalState.findText(text).first;
+          return tester.terminalState.getCellAt(at.x, at.y)!.style.backgroundColor;
+        }
+
+        final plain = background('Memory');
+        for (final text in ['Memory ready', 'Bar item', 'medium', 'den ']) {
+          final at = tester.terminalState.findText(text).first;
+          await tester.mouseMove(at.x, at.y, at.x + text.length, at.y);
+          await tester.pump();
+          expect(ClipboardManager.paste(), text);
+          if (text == 'Memory ready') expect(background('Memory'), isNot(plain));
+        }
+        expect(background('Memory'), plain);
+      });
+    });
+    group('buttons on a block of a reply', () {
+      const text =
+          '# Plan\n\nSome **bold** text.\n- one\n\n  more\n- two\n\n```sh\nls -l\n\npwd\n```\n'
+          '| a | b |\n|---|---|\n| 1,5 | x |';
+
+      Future<void> copies(NoctermTester tester, String on, String button, String copied) async {
+        final row = tester.terminalState.findText(on).first;
+        await tester.hover(row.x, row.y);
+        final at = tester.terminalState.findText('\u00a0$button\u00a0').single;
+        await tester.tap(at.x + 1, at.y);
+        expect(ClipboardManager.paste(), copied);
+      }
+
+      test('each block has its own; a list and a code block with blank lines are one block', () async {
+        await testNocterm('cells', (tester) async {
+          await drag(tester, text, 'Plan', 'Plan');
+          await tester.hover(0, 0);
+          expect(tester.terminalState, isNot(containsText('\u00a0copy')));
+          await copies(tester, 'Plan', 'copy', '# Plan');
+          await copies(tester, 'bold', 'copy', 'Some **bold** text.');
+          await copies(tester, 'two', 'copy', '- one\n\n  more\n- two');
+          await copies(tester, 'pwd', 'copy', 'ls -l\n\npwd');
+          await copies(tester, '1,5', 'copy', '| a | b |\n|---|---|\n| 1,5 | x |');
+          await copies(tester, '1,5', 'TSV', 'a\tb\n1,5\tx');
+          await copies(tester, '1,5', 'CSV', 'a,b\n"1,5",x');
+        });
+      });
+
+      test('a framed code block has one; a double click on it does not copy the label', () async {
+        const style = {
+          'code': {'border': 'rounded'},
+        };
+        await testNocterm('framed', (tester) async {
+          await drag(tester, '```sh\nls -l\n```', 'ls', 'ls', style: style);
+          await copies(tester, 'ls -l', 'copy', 'ls -l');
+          await copies(tester, 'ls -l', 'copy', 'ls -l');
+        });
+      });
+
+      test('a drag over a block with buttons copies only the text', () async {
+        await testNocterm('drag', (tester) async {
+          await drag(tester, 'First one.\n\nSecond one.', 'First', 'First');
+          final from = tester.terminalState.findText('First').single;
+          final to = tester.terminalState.findText('Second one.').single;
+          await tester.hover(from.x, from.y);
+          expect(tester.terminalState, containsText('\u00a0copy\u00a0'));
+          await tester.mouseMove(from.x, from.y, to.x + 11, to.y);
+          expect(ClipboardManager.paste(), 'First one.\n\nSecond one.');
+        });
       });
     });
     test('a click copies nothing', () async {
@@ -1560,12 +1781,12 @@ void main() {
         await type(tester, core, '/');
         final lines = tester.terminalState.getText().split('\n');
         final rule = lines.lastIndexWhere((l) => l.startsWith('─'));
-        expect(lines[rule + 1], matches(RegExp(r'^ → claude-code-status +Show if Claude Code')));
-        expect(tester.terminalState, containsText('Switch the model'), reason: '/model runs in the TUI');
+        expect(lines[rule + 1], matches(RegExp(r'^ → agents +\[stop <number>\]')));
+        expect(tester.terminalState, containsText('Show what the model gets'), reason: '/context runs in the TUI');
 
         await tester.enterText('res');
         expect(tester.terminalState, containsText('→ resume'));
-        expect(tester.terminalState, isNot(containsText('Switch the model')));
+        expect(tester.terminalState, isNot(containsText('Show what the model gets')));
 
         await key(tester, LogicalKey.escape);
         expect(tester.terminalState, isNot(containsText('→')));
@@ -1608,6 +1829,43 @@ void main() {
 
         expect(tester.terminalState, containsText('hi from hello'));
         expect(inputLine(tester), '');
+      });
+    });
+
+    test('inside a text it offers the inline commands only; Enter completes, the next Enter sends', () async {
+      final h = Harness.create()
+        ..script([
+          {'text': 'Done.'},
+        ]);
+      final ext = h.extension('two', '''
+        den.command("help:me", function() end, { inline = true })
+        den.command("helpless", function() end)
+      ''');
+      final core = await h.core(extensions: [ext]);
+
+      await testNocterm('inline', (tester) async {
+        await pumpTui(tester, core);
+        await type(tester, core, 'check this /help');
+        expect(tester.terminalState, containsText('→ help:me'));
+        expect(tester.terminalState, isNot(containsText('helpless')));
+        await tester.sendEnter();
+        expect(inputLine(tester), 'check this /help:me');
+        expect(tester.terminalState, isNot(containsText('→')));
+
+        // In front of a text that is already there.
+        await tester.sendKeyEvent(ctrl(LogicalKey.keyA));
+        await type(tester, core, '/helple');
+        expect(tester.terminalState, containsText('→ helpless'), reason: 'at the start every command works');
+        await key(tester, LogicalKey.escape);
+        await tester.sendKeyEvent(ctrl(LogicalKey.keyW));
+        await tester.sendKeyEvent(ctrl(LogicalKey.keyU));
+        await tester.sendKeyEvent(ctrl(LogicalKey.keyE));
+
+        final done = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+        await tester.sendEnter();
+        await done;
+        final sent = h.entries.singleWhere((e) => e['type'] == 'user')['data'] as Map;
+        expect(sent['text'], 'check this /help:me');
       });
     });
 

@@ -29,7 +29,7 @@ class ExtensionCommands {
   final Confirm confirm;
 
   int list() => _reported(() {
-    for (final e in findExtensions(dataDir, Settings.read(dataDir))) {
+    for (final e in findExtensions(dataDir, Settings.read(dataDir)).where((e) => !e.hidden)) {
       final state = !e.enabled ? 'off' : (e.problem == null ? 'on' : 'not loaded: ${e.problem}');
       out.writeln('${e.name.padRight(16)} ${state.padRight(4)} ${e.origin}');
     }

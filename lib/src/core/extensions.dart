@@ -14,19 +14,37 @@ class Manifest {
 
   /// Host function groups the extension may use: `fs`, `fs:cwd` (fs limited
   /// to the working directory), `env`, `proc`, `http` (`den.http`,
-  /// `den.http.open`), `http.serve` (`den.http.serve`) and `prompt` (`den.prompt`).
+  /// `den.http.open`), `http.serve` (`den.http.serve`), `prompt` (`den.prompt`) and `secrets` (`den.secrets`).
   final Set<String> capabilities;
 
   /// Whether a bundled extension is on until the user chooses.
   final bool onByDefault;
 
-  Manifest(this.name, this.capabilities, {this.description, this.onByDefault = true});
+  /// Whether the lists of extensions leave it out: it is there for tests, not for users.
+  final bool hidden;
+
+  /// What `/settings` can change, for `den.setting`.
+  final List<Option> options;
+
+  Manifest(
+    this.name,
+    this.capabilities, {
+    this.description,
+    this.onByDefault = true,
+    this.hidden = false,
+    this.options = const [],
+  });
 
   factory Manifest.fromJson(Map<String, Object?> json) => Manifest(
     json['name'] as String,
     {...(json['capabilities'] as List? ?? []).cast<String>()},
     description: json['description'] as String?,
     onByDefault: json['default'] != false,
+    hidden: json['hidden'] == true,
+    options: [
+      for (final MapEntry(:key, :value) in (json['settings'] as Map? ?? const {}).entries)
+        Option.fromJson(key as String, value as Map),
+    ],
   );
 }
 
@@ -57,6 +75,7 @@ const capabilityMeaning = {
   'http.serve': 'run a local web server',
   'proc': 'run any command',
   'prompt': 'send prompts to the model',
+  'secrets': 'read the keys and tokens of every extension',
 };
 
 /// An extension den knows: bundled, installed or from `--extension`.
@@ -90,6 +109,9 @@ class Extension {
   });
 
   bool get loads => enabled && problem == null;
+
+  /// Whether to leave it out of the lists. Only a bundled one can hide: the user must see the others.
+  bool get hidden => origin == 'bundled' && source!.manifest.hidden;
 }
 
 /// The directory of an installed git extension.
@@ -207,6 +229,7 @@ const events = {
   'tool_output',
   'tool_result',
   'compact',
+  'branch',
   'stop',
   'shutdown',
   'model',
@@ -218,6 +241,7 @@ final _keyName = RegExp(r'^(ctrl\+alt\+|ctrl\+|alt\+)[a-z0-9]$');
 /// Commands the core runs itself. Extensions cannot register these names.
 const coreCommands = {
   'compact': 'Compact the session context now',
+  'fork': 'Go on in a copy of this session',
   'name': '<text> — Name the session',
   'new': 'Start a new session',
   'reload': 'Load the extensions and the .env file again',
@@ -225,7 +249,14 @@ const coreCommands = {
 };
 
 /// Commands the TUI runs itself. Extensions cannot register these names either.
-const clientCommands = {'extensions': 'Turn extensions on or off', 'model': 'Switch the model'};
+const clientCommands = {
+  'context': 'Show what the model gets',
+  'keys': 'Change the key bindings',
+  'extensions': 'Turn extensions on or off',
+  'model': 'Switch the model',
+  'tree': 'Go to another point of this session',
+  'settings': 'Change the options of den and its extensions',
+};
 
 /// Everything the loaded extensions registered.
 class Registry {
@@ -234,8 +265,17 @@ class Registry {
   final handlers = <String, List<Handler>>{};
   final commands = <String, Handler>{};
 
+  /// The `before_turn` handlers that may run without a turn, to show their text in `/context`.
+  final previews = <Handler>{};
+
   /// Handlers by key, such as `alt+v`.
   final keys = <String, Handler>{};
+
+  /// For clients: `{key, action, description}` of each of [keys].
+  final keyInfo = <Map<String, Object?>>[];
+
+  /// The [commands] that also work inside a prompt, not only at its start.
+  final inlineCommands = <String>{};
 
   /// The descriptions of [commands] that gave one.
   final commandDescriptions = <String, String>{};
@@ -268,17 +308,28 @@ class Registry {
         final description = args['description'];
         if (description is! String?) throw HostError('den.command: description must be a string');
         commands[name] = handler;
+        if (args['inline'] == true) inlineCommands.add(name);
         if (description != null) commandDescriptions[name] = description;
       case 'key':
         if (name == null || !_keyName.hasMatch(name)) {
           throw HostError('den.key: "$name" is no key; use ctrl+, alt+ or both, then a letter or a digit');
         }
         if (keys.containsKey(name)) throw HostError('den.key: key "$name" already exists');
+        final (action, description) = (args['action'], args['description']);
+        if (action is! String? || description is! String?) {
+          throw HostError('den.key: action and description must be strings');
+        }
         keys[name] = handler;
+        keyInfo.add({
+          'key': name,
+          'action': action ?? '${ext.name}.$name',
+          'description': description ?? 'Key of ${ext.name}',
+        });
       case 'event':
         final event = args['event'] as String;
         if (!events.contains(event)) throw HostError('den.on: unknown event "$event"');
         handlers.putIfAbsent(event, () => []).add(handler);
+        if (args['preview'] == true) previews.add(handler);
       default:
         throw HostError('unknown registration ${args['kind']}');
     }

@@ -52,7 +52,7 @@ den.key("alt+v", function()
   if exit.exit ~= 0 or not den.fs.image(path) then error("the clipboard has no image", 0) end
   images[#images + 1] = path
   den.ui.insert("[Image #" .. #images .. "] ")
-end)
+end, { action = "app.clipboard.pasteImage", description = "Put the image on the clipboard into the prompt" })
 
 den.on("prompt", function(event)
   local lines, seen = {}, {}

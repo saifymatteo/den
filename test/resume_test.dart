@@ -120,6 +120,26 @@ void main() {
     expect(out, 'Two.\n');
   });
 
+  test('--continue picks the session used last, not one that was only opened or that started later', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'One.'},
+        {'text': 'Two.'},
+        {'text': 'Three.'},
+      ]);
+    final first = await h.core();
+    final done = first.messages.firstWhere((m) => m['type'] == 'turn_end');
+    first.send({'type': 'prompt', 'text': 'a'});
+    await done;
+    await h.cli(['--provider', 'echo', '-p', 'b']);
+    await h.cli(['--provider', 'echo', '--resume', first.log.sessionId, '-p', 'c']);
+    await (await h.core()).close();
+
+    final (code, out, _) = await h.cli(['--provider', 'echo', '--continue', '-p', 'd']);
+
+    expect((code, out), (0, 'Three.\n'));
+  });
+
   test('--resume with an unknown session fails with a clear message', () async {
     final h = Harness.create();
     final (code, _, err) = await h.cli(['--provider', 'echo', '--resume', 'nope', '-p', 'x']);

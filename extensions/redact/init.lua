@@ -2,7 +2,8 @@
 -- A safety net against accidental exposure, not a secret detector: a command can still encode a
 -- secret (base64, hex) past it.
 --
--- Two kinds of match:
+-- Three kinds of match:
+--   * the secrets of /settings, in auth.json. The mark names the extension and the option.
 --   * the value of each variable with a secret name (a part ending in TOKEN, SECRET, KEY,
 --     PASSWORD, PASSWD or PASS, or equal to PAT or CREDENTIALS), the data dir's .env included.
 --     Values under 8 characters and paths are left alone. The mark names the variable.
@@ -39,6 +40,11 @@ end
 local values = {}
 for name, value in pairs(den.env() or {}) do
   if secret_name(name) and #value >= MIN_VALUE and not path_like(value) then
+    values[#values + 1] = { value = value, mark = "[redacted:" .. name .. "]" }
+  end
+end
+for name, value in pairs(den.secrets() or {}) do
+  if type(value) == "string" and #value >= MIN_VALUE then
     values[#values + 1] = { value = value, mark = "[redacted:" .. name .. "]" }
   end
 end

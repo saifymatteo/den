@@ -16,6 +16,14 @@ abstract final class EntryType {
   static const compact = 'compact';
   static const error = 'error';
 
+  /// A move to another point of the session: its `parent` is that point. `{from,
+  /// summary}`: the entry that was the last one, and a summary of what was left, if any.
+  static const branch = 'branch';
+
+  /// Something an extension wrote for itself: `{extension, data}`. Neither the
+  /// model nor a client gets it.
+  static const record = 'record';
+
   /// A change of provider, model or thinking level: `{provider, model, level}`.
   static const model = 'model';
 }
@@ -66,14 +74,12 @@ class EventLog {
     return log;
   }
 
-  /// The id of the newest session that started in [cwd], or null.
+  /// The id of the session of [cwd] that was used last, or null. A session
+  /// with no prompt and no name does not count: a den that was only opened.
   static String? latest(String dataDir, String cwd) {
-    for (final file in _files(dataDir)) {
-      final first = file.readAsLinesSync().firstOrNull;
-      final data = first == null ? null : _decode(first)?['data'];
-      if (data is Map && data['cwd'] == cwd) return _idOf(file);
-    }
-    return null;
+    final used = summaries(dataDir).where((s) => s.cwd == cwd && s.label != null).toList()
+      ..sort((a, b) => (b.used ?? '').compareTo(a.used ?? ''));
+    return used.firstOrNull?.id;
   }
 
   /// The model of the newest session in [dataDir], any cwd: the data of its
@@ -96,8 +102,9 @@ class EventLog {
 
   /// One summary per session, newest start first: the id, the `cwd` of the
   /// first entry, the label (the latest name, else the first prompt, else
-  /// null) and `ts` of the start. Cut lines are skipped.
-  static Iterable<({String id, Object? cwd, String? label, String? ts})> summaries(String dataDir) sync* {
+  /// null), `ts` of the start and `used`, the time of the last prompt or name.
+  /// Cut lines are skipped.
+  static Iterable<({String id, Object? cwd, String? label, String? ts, String? used})> summaries(String dataDir) sync* {
     for (final file in _files(dataDir)) {
       final entries = file.readAsLinesSync().map(_decode).nonNulls.toList();
       if (entries.isEmpty) continue;
@@ -106,7 +113,14 @@ class EventLog {
       final first = entries.where((e) => e['type'] == EntryType.user).firstOrNull;
       final prompt = data(first, 'label') ?? data(first, 'text');
       final cwd = (entries.first['data'] as Map?)?['cwd'];
-      yield (id: _idOf(file), cwd: cwd, label: name ?? prompt, ts: entries.first['ts'] as String?);
+      final used = entries.where((e) => e['type'] == EntryType.user || e['type'] == EntryType.name).lastOrNull;
+      yield (
+        id: _idOf(file),
+        cwd: cwd,
+        label: name ?? prompt,
+        ts: entries.first['ts'] as String?,
+        used: used?['ts'] as String?,
+      );
     }
   }
 
@@ -131,11 +145,24 @@ class EventLog {
 
   String? get leaf => _entries.isEmpty ? null : _entries.last['id'] as String;
 
-  /// Appends one entry under the current leaf and flushes it to disk.
-  Entry append(String type, Map<String, Object?> data) {
+  /// The active branch: the entries from the root to the last one, following `parent`.
+  List<Entry> get path => pathTo(_entries, leaf);
+
+  /// Starts a new session with a copy of [path].
+  static EventLog fork(String dataDir, List<Entry> path) {
+    final log = create(dataDir);
+    log._sink
+      ..writeStringSync([for (final entry in path) '${jsonEncode(entry)}\n'].join())
+      ..flushSync();
+    log._entries.addAll(path);
+    return log;
+  }
+
+  /// Appends one entry under [parent] (default: the current leaf) and flushes it to disk.
+  Entry append(String type, Map<String, Object?> data, {String? parent}) {
     final entry = <String, Object?>{
       'id': _randomId(),
-      'parent': leaf,
+      'parent': parent ?? leaf,
       'type': type,
       'ts': DateTime.now().toUtc().toIso8601String(),
       'data': data,
@@ -148,6 +175,16 @@ class EventLog {
   }
 
   void close() => _sink.closeSync();
+}
+
+/// Entries of [entries] from the root to the one with the id [leaf], following `parent`.
+List<Entry> pathTo(List<Entry> entries, Object? leaf) {
+  final byId = {for (final e in entries) e['id']: e};
+  final path = <Entry>[];
+  for (var entry = byId[leaf]; entry != null; entry = byId[entry['parent']]) {
+    path.add(entry);
+  }
+  return path.reversed.toList();
 }
 
 File _sessionFile(String dataDir, String sessionId) =>

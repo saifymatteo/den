@@ -82,8 +82,9 @@ void meterTable() {
       ],
       10,
     ),
-    // The summary message (38 prefix characters + 'S' * 40 = 20 tokens) replaces the range; the kept reply's usage measured the old
-    // history, so it is estimated ('Reading.' = 2); the prompt after the compact entry adds 3.
+    // The summary message (38 prefix characters + 'S' * 40 = 20 tokens) replaces the range; the kept reply is estimated
+    // ('Reading.' = 2). The first usage, 100, is 95 above the estimate of its prompt and reply: the system prompt and
+    // the tools, which stay. The prompt after the compact entry adds 3.
     'a compact entry resets used to the summary plus the kept entries': (
       [
         {'id': 'p', 'parent': null, ...prompt},
@@ -96,7 +97,44 @@ void meterTable() {
         },
         {'id': 'p2', 'parent': 'c', ...prompt},
       ],
-      25,
+      120,
+    ),
+    // 10 fixed tokens; then the usage is twice the estimate (410 for 200), so the kept 100 count as 200, the summary's 20 as 40.
+    'the usage before a compaction corrects the estimate after it': (
+      [
+        {
+          'id': 'a',
+          'parent': null,
+          ..._entry(EntryType.assistant, {
+            'text': '',
+            'usage': {'input': 10},
+          }),
+        },
+        {
+          'id': 'p',
+          'parent': 'a',
+          ..._entry(EntryType.user, {'text': 'x' * 400}),
+        },
+        {
+          'id': 'q',
+          'parent': 'p',
+          ..._entry(EntryType.user, {'text': 'x' * 400}),
+        },
+        {
+          'id': 'b',
+          'parent': 'q',
+          ..._entry(EntryType.assistant, {
+            'text': '',
+            'usage': {'input': 410},
+          }),
+        },
+        {
+          'id': 'c',
+          'parent': 'b',
+          ..._entry(EntryType.compact, {'from': 'a', 'to': 'p', 'summary': 'S' * 40}),
+        },
+      ],
+      250,
     ),
     'session_start and error do not count': (
       [

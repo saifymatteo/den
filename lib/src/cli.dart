@@ -8,6 +8,7 @@ import 'core/event_log.dart';
 import 'core/proc.dart' show resumeTokenVariable;
 import 'extension_commands.dart';
 import 'tui/backend.dart';
+import 'tui/keymap.dart';
 import 'tui/program_status.dart';
 import 'tui/prompt_history.dart';
 import 'tui/tui.dart';
@@ -21,10 +22,18 @@ final _parser = ArgParser()
     defaultsTo: Platform.environment['DEN_PROVIDER'],
   )
   ..addOption('model', help: 'Model for the provider.', defaultsTo: Platform.environment['DEN_MODEL'])
+  ..addOption('level', help: 'Thinking level to start on.', allowed: thinkingLevels)
+  ..addOption('tools', help: 'The only tools the model gets, separated by commas. Default: all.')
   ..addOption('cwd', help: 'Working directory of the session.')
   ..addOption('data-dir', help: 'Where den keeps sessions. Default: ~/.den')
+  ..addOption('session-dir', help: 'Where den keeps the sessions of this run. Default: the data dir.')
   ..addOption('resume', abbr: 'r', help: 'Continue the session with this id or log file.')
-  ..addFlag('continue', abbr: 'c', negatable: false, help: 'Continue the latest session of the working directory.')
+  ..addFlag(
+    'continue',
+    abbr: 'c',
+    negatable: false,
+    help: 'Continue the session of the working directory that was used last.',
+  )
   ..addFlag('meter', negatable: false, help: 'With -p: print the final meter to stderr.')
   ..addMultiOption(
     'extension',
@@ -100,7 +109,7 @@ Future<int> runCli(
       err.writeln('den: use --resume or --continue, not both');
       return 64;
     }
-    resume = EventLog.latest(dataDir, cwd);
+    resume = EventLog.latest(opts.option('session-dir') ?? dataDir, cwd);
     if (resume == null) {
       err.writeln('den: no session to continue in $cwd');
       return 1;
@@ -116,6 +125,9 @@ Future<int> runCli(
         provider: opts.option('provider'),
         resume: resume,
         model: opts.option('model'),
+        level: opts.option('level'),
+        tools: opts.option('tools')?.split(',').map((t) => t.trim()).toSet(),
+        sessionDir: opts.option('session-dir'),
         extensionDirs: opts.multiOption('extension'),
         disabled: {...opts.multiOption('disable')},
         interactive: prompt == null,
@@ -134,6 +146,7 @@ Future<int> runCli(
     return _tui(
       core,
       PromptHistory.open(dataDir, cwd),
+      Keymap.open(dataDir),
       _home(vars),
       resumeToken: vars[resumeTokenVariable],
       resumeCommand: (id) => resumeCommand(
@@ -203,6 +216,7 @@ List<String> resumeCommand(
 Future<int> _tui(
   Core core,
   PromptHistory history,
+  Keymap keymap,
   String? home, {
   required String? resumeToken,
   required List<String> Function(String id) resumeCommand,
@@ -237,6 +251,7 @@ Future<int> _tui(
         quit();
       },
       history: history,
+      keymap: keymap,
       home: home,
     ),
     enableHotReload: false,

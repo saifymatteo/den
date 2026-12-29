@@ -31,6 +31,8 @@
 - **Tool group**: tool calls in a row, shown in the TUI as one line that opens into one line per call.
 - **Look**: how the TUI draws the session. The default look is plain; extensions change it through look APIs such as `den.ui.status` and `den.ui.style`.
 - **Style**: the look sections an extension sets with `den.ui.style`: `prompt` bands, `code` frames, the status `bar` and `reply` stamps. The core forwards them to the client.
+- **Subagent**: a den process that works on one task for the main session and sends back a report. Its **agent file** gives its name, tools, model and instructions.
+- **Option**: a value that `/settings` changes, of den or of an extension.
 - **herdr**: a terminal workspace manager for coding agents. The bundled `herdr` extension reports den's state to the pane den runs in.
 - **Herdr GUI**: a desktop app for terminals and agents (`herdr-app` with `herdr-core`), separate from herdr. It reads the program status of den.
 - **Program status**: the title, state and resume command the TUI sends to the terminal as escape sequences (OSC 2, 7501 and 7577).

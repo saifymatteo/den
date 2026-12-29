@@ -97,6 +97,33 @@ void main() {
     final sent = h2.entries.singleWhere((e) => e['type'] == 'user')['data'] as Map;
     expect(sent['text'], allOf(startsWith('<skill name="grill"'), contains('Ask me.'), endsWith('\n\nthe plan')));
     expect(sent['label'], '/skill:grill the plan');
+    expect(sent['notes'], ['skill grill']);
+    expect(sent['request'], 'the plan');
+  });
+
+  test('/skill:name inside a prompt adds the instructions once; clients show what was typed', () async {
+    Future<Map> sent(String text) async {
+      final h = _harness()
+        ..script([
+          {'text': 'Why?'},
+        ]);
+      _skill(h, 'home/.agents/skills', 'grill', '---\nname: grill\ndescription: Ask.\n---\n\nAsk me.\n');
+      _skill(h, 'home/.agents/skills', 'tdd', '---\nname: tdd\ndescription: Test.\n---\n\nTest me.\n');
+      final (code, _, err) = await h.cli(['--provider', 'echo', '-p', text]);
+      expect(code, 0, reason: err);
+      return h.entries.singleWhere((e) => e['type'] == 'user')['data'] as Map;
+    }
+
+    const typed = 'Look at the plan, then /skill:grill and /skill:grill, not a/skill:tdd or /skill:nope';
+    final prompt = await sent(typed);
+    expect(prompt['text'], startsWith('$typed\n\n<skill name="grill"'));
+    expect('Ask me.'.allMatches(prompt['text'] as String), hasLength(1));
+    expect(prompt['text'], isNot(contains('Test me.')));
+    expect(prompt['label'], typed);
+    expect(prompt['notes'], ['skill grill']);
+
+    final both = (await sent('/skill:grill the plan with /skill:tdd'))['text'] as String;
+    expect(both, allOf(startsWith('<skill name="grill"'), contains('Ask me.'), contains('Test me.')));
   });
 
   test('a path in the pi settings turns off the global skill only, not the one of the project', () async {

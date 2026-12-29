@@ -12,6 +12,9 @@ typedef Message = Map<String, Object?>;
 /// Starts the user message that holds a compaction summary.
 const summaryPrefix = 'Summary of the earlier conversation:\n\n';
 
+/// Starts the user message that holds the summary of a branch the user left.
+const branchPrefix = 'The user went back to this point. Summary of what happened on the other branch:\n\n';
+
 /// The result of a tool call that den did not finish.
 const interruptedResult = 'interrupted: den stopped before this call finished; it may have run in part';
 
@@ -36,6 +39,16 @@ List<Message> messagesOf(List<Entry> path) {
           'role': 'user',
           'content': [
             {'type': 'text', 'text': '$summaryPrefix${data['summary']}'},
+          ],
+        });
+        replyBlocks = resultBlocks = null;
+      case EntryType.branch:
+        // Without a summary, the model needs not know of the other branch.
+        if (data['summary'] == null) continue;
+        messages.add({
+          'role': 'user',
+          'content': [
+            {'type': 'text', 'text': '$branchPrefix${data['summary']}'},
           ],
         });
         replyBlocks = resultBlocks = null;
@@ -131,7 +144,7 @@ void _closeInterruptedCalls(List<Message> messages) {
 /// compactions nest. A `compact` entry with a range not on the path is dropped.
 List<Entry> compactedPath(List<Entry> entries) {
   final path = <Entry>[];
-  for (final entry in _pathToLeaf(entries)) {
+  for (final entry in pathTo(entries, entries.lastOrNull?['id'])) {
     if (entry['type'] != EntryType.compact) {
       path.add(entry);
       continue;
@@ -143,17 +156,4 @@ List<Entry> compactedPath(List<Entry> entries) {
     path.replaceRange(from, to + 1, [entry]);
   }
   return path;
-}
-
-/// Entries from the root to the last entry, following `parent`.
-List<Entry> _pathToLeaf(List<Entry> entries) {
-  if (entries.isEmpty) return [];
-  final byId = {for (final e in entries) e['id']: e};
-  final path = <Entry>[];
-  Entry? current = entries.last;
-  while (current != null) {
-    path.add(current);
-    current = byId[current['parent']];
-  }
-  return path.reversed.toList();
 }

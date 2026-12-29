@@ -1,1 +1,12 @@
-{"name": "claude-code", "description": "Provider: your Claude subscription, through the claude CLI", "capabilities": ["env", "fs", "proc", "http", "http.serve"]}
+{
+  "name": "claude-code",
+  "description": "Provider: your Claude subscription, through the claude CLI",
+  "capabilities": ["env", "fs", "proc", "http", "http.serve"],
+  "settings": {
+    "token": {
+      "type": "secret",
+      "label": "Token",
+      "description": "From `claude setup-token`; not needed after `claude auth login`"
+    }
+  }
+}

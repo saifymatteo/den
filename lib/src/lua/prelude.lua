@@ -260,13 +260,17 @@ function den.provider(spec)
     handler = handler(run), models = spec.models and handler(spec.models) or nil })
 end
 
---- Registers an event handler for session_start, prompt, before_turn, steer, tool_call, tool_output, tool_result, compact, stop,
+--- Registers an event handler for session_start, prompt, before_turn, steer, tool_call, tool_output, tool_result, compact, branch, stop,
 --- shutdown or model. session_start gets {session_id, cwd, data_dir, interactive, resumed, provider, model, level, history};
 --- interactive is false for `den -p`. stop gets {text} after each turn, and {error} after a failed one.
 --- shutdown gets {reason}: "quit", "signal" (SIGTERM) or "reload"; den waits for it a few seconds at most.
 --- prompt gets {text} of each prompt before the model does; a string it returns replaces the text, and clients
---- go on showing what the user sent. before_turn gets {prompt}; a string it returns joins the system prompt. steer gets {prompt}: a prompt that
+--- go on showing what the user sent. It may return {text, note} too: clients show the note, such as "skill grilling".
+--- With `received = true` clients show the text as a message that the extension received, not as one of the user.
+--- before_turn gets {prompt}; a string it returns joins the system prompt. steer gets {prompt}: a prompt that
 --- joined the running turn, for which before_turn does not run.
+--- branch gets {session_id, history, records} after /tree went to another point of the session.
+--- session_start and branch have `records`: what the extension wrote with den.record, oldest first.
 --- A model handler gets {provider, model, level} after a change of any of them (model nil: the default).
 --- A compact handler gets {summary, messages, from, to}; a string it returns replaces the summary.
 --- A tool_call handler gets {id, name, input}; returning {block = "reason"} stops the call: the tool does
@@ -275,26 +279,36 @@ end
 --- replaces the text ("" sends none). It does not run for tools of its own extension.
 --- A tool_result handler gets {id, name, content, is_error, images}; returning a table {content, is_error}
 --- replaces the result (the log and the model see the new one). Its images stay unless the table has `images`.
-function den.on(event, fn)
-  host("register", { kind = "event", event = event, handler = handler(fn) })
+--- `opts.preview = true` on a before_turn handler: it only returns text and changes nothing, so /context may
+--- run it before the first turn.
+function den.on(event, fn, opts)
+  host("register", { kind = "event", event = event, handler = handler(fn), preview = opts and opts.preview })
 end
 
 --- Registers a command the user runs as `/name args`. `fn(args)` gets the
 --- text after the name; a string it returns goes to the client.
 --- `opts.description`: one line for the completion popup.
 function den.command(name, fn, opts)
-  host("register", { kind = "command", name = name, handler = handler(fn), description = opts and opts.description })
+  host("register", { kind = "command", name = name, handler = handler(fn), description = opts and opts.description,
+    inline = opts and opts.inline })
 end
 
 --- Runs `fn()` when the user presses `key` in the TUI, also during a turn: "alt+v", "ctrl+g" or "ctrl+alt+x"
---- (a letter or a digit). A key that den uses itself never arrives.
-function den.key(key, fn)
-  host("register", { kind = "key", name = key, handler = handler(fn) })
+--- (a letter or a digit). A key that den uses itself never arrives. The user can give it another key in /keys:
+--- `opts.action` is its name in keybindings.json, `opts.description` one line for the list.
+function den.key(key, fn, opts)
+  host("register", { kind = "key", name = key, handler = handler(fn), action = opts and opts.action,
+    description = opts and opts.description })
 end
 
 --- Sends a prompt, as a client does: it starts a turn, or joins the running one after its tool calls.
---- Returns at once. `opts.label`: what clients show in place of a long text. Needs the `prompt` capability.
-function den.prompt(text, opts) host("prompt", { text = text, label = opts and opts.label }) end
+--- Returns at once. `opts.label`: what clients show in place of a long text. `opts.note`: the title to show
+--- instead when the text is an addition, such as "skill grilling"; `opts.request` is then the part that the user
+--- typed. Needs the `prompt` capability.
+function den.prompt(text, opts)
+  opts = opts or {}
+  host("prompt", { text = text, label = opts.label, note = opts.note, request = opts.request })
+end
 
 den.ui = {}
 
@@ -377,6 +391,9 @@ function den.proc.which(cmd) return host("proc.which", { cmd = cmd }) end
 --- The operating system: "linux", "macos", "windows", ...
 function den.platform() return host("platform") end
 
+--- The path of the running den binary, to start another den.
+function den.executable() return host("executable") end
+
 --- The absolute working directory of the session.
 function den.cwd() return host("cwd") end
 
@@ -385,6 +402,11 @@ function den.date() return host("date") end
 
 --- Milliseconds since the Unix epoch.
 function den.now() return host("now") end
+
+--- Writes the table `data` into the session file, for this extension only: not the model, not the screen. It comes
+--- back in `records` of the next session_start of this session (a restart, /reload, /resume, /fork) and of branch.
+--- Write only what changed. Never write a secret. Needs no capability.
+function den.record(data) host("record", { data = data }) end
 
 --- Waits `ms` milliseconds; other tasks run meanwhile. Needs no capability.
 function den.sleep(ms) host("sleep", { ms = ms }) end
@@ -403,6 +425,15 @@ end
 --- Reads an environment variable, or nil. Without a name: a table of every variable, the
 --- data dir's .env included. Needs the `env` capability.
 function den.env(name) return host("env", { name = name }) end
+
+--- The value of an option that `settings` of extension.json declares: {"<key>": {type, label, description,
+--- default, choices, min, max}} with type "bool", "text", "number", "choice" or "secret" (a key or a token: a
+--- text in auth.json, "" when not set). The user changes it in
+--- /settings, which reloads the extensions. Works while the extension loads. Needs no capability.
+function den.setting(key) return host("setting", { key = key }) end
+
+--- The secrets of every extension: {["<extension>.<key>"] = value}. Needs the `secrets` capability.
+function den.secrets() return host("secrets") end
 
 --- Sends an HTTP request: {method = "GET", url, headers = {}, body, timeout = ms}.
 --- A table body is sent as JSON. Returns {status, body}; any status is a result.

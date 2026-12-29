@@ -1,1 +1,1 @@
-{"name": "echo", "description": "Provider: plays scripted replies, for tests", "capabilities": ["env", "fs"]}
+{"name": "echo", "description": "Provider: plays scripted replies, for tests", "capabilities": ["env", "fs"], "hidden": true}

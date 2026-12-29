@@ -82,6 +82,11 @@ void main() {
     final h = Harness.create();
     final core = await h.core(provider: null, interactive: true, env: {'DEN_ECHO_SCRIPT': ''});
     expect(core.registry.providers, isNot(contains('echo')));
+
+    expect((await h.cli(['list'])).$2, isNot(contains('echo')));
+    final listed = core.messages.firstWhere((m) => m['type'] == 'extensions');
+    core.send({'type': 'extensions'});
+    expect([for (final e in (await listed)['extensions'] as List) (e as Map)['name']], isNot(contains('echo')));
   });
 
   test('a change that cannot load is not saved', () async {
@@ -148,6 +153,8 @@ void main() {
       await tester.pump();
       expect(tester.terminalState, matchesDescription('bash', 'Tool: runs shell commands'));
 
+      await tester.sendArrowDown(); // past agent-messages
+      await tester.sendArrowDown(); // past agents
       await tester.sendEnter();
       expect(tester.terminalState, containsText('› [ ] bash'));
       await tester.sendArrowDown();

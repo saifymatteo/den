@@ -1,7 +1,7 @@
 -- Bundled `skills` extension: Agent Skills (https://agentskills.io), as in pi.
 -- A skill is a directory with a SKILL.md: frontmatter (name, description), then instructions.
 -- before_turn lists the skills in the system prompt; the model reads a SKILL.md when a task
--- matches. /skill:<name> [request] sends the instructions at once. A skill with
+-- matches. /skill:<name> [request] sends the instructions at once; inside a prompt, it adds them. A skill with
 -- `disable-model-invocation: true` has only the command.
 --
 -- Places, the first skill of a name wins: .agents/skills of the working directory and its parents
@@ -137,15 +137,43 @@ local function listing()
 end
 
 local text = listing()
-if text then den.on("before_turn", function() return text end) end
+if text then den.on("before_turn", function() return text end, { preview = true }) end
+
+local function instructions(skill)
+  local _, body = parse(den.fs.read(skill.path))
+  return '<skill name="' .. skill.name .. '" location="' .. skill.path .. '">\nRelative paths start at '
+    .. skill.dir .. ".\n\n" .. (body or "") .. "\n</skill>"
+end
+
+-- `text`, then the instructions of each skill that it names as /skill:<name>, except `known`. Also
+-- returns the names of the skills for the client, `known` first; nil without any.
+local function with_named_skills(text, known)
+  local seen, parts = { [known or ""] = true }, { text }
+  local names = known and "skill " .. known
+  for name in (" " .. text):gmatch("%s/skill:([%w_%-]+)") do
+    if by_name[name] and not seen[name] then
+      seen[name] = true
+      parts[#parts + 1] = instructions(by_name[name])
+      names = (names and names .. ", " or "") .. "skill " .. name
+    end
+  end
+  return table.concat(parts, "\n\n"), names
+end
+
+den.on("prompt", function(event)
+  -- The prompt of a /skill:<name> command: the command did this for the request already.
+  if event.text:match("^<skill name=") then return nil end
+  local text, note = with_named_skills(event.text)
+  return note and { text = text, note = note } or nil
+end)
 
 for _, skill in ipairs(skills) do
   local command = "skill:" .. skill.name
   den.command(command, function(args)
-    local _, body = parse(den.fs.read(skill.path))
-    local prompt = '<skill name="' .. skill.name .. '" location="' .. skill.path .. '">\nRelative paths start at '
-      .. skill.dir .. ".\n\n" .. (body or "") .. "\n</skill>"
-    if args ~= "" then prompt = prompt .. "\n\n" .. args end
-    den.prompt(prompt, { label = "/" .. command .. (args ~= "" and " " .. args or "") })
-  end, { description = skill.description })
+    local prompt = instructions(skill)
+    local request, note = with_named_skills(args, skill.name)
+    if args ~= "" then prompt = prompt .. "\n\n" .. request end
+    den.prompt(prompt, { label = "/" .. command .. (args ~= "" and " " .. args or ""), note = note,
+      request = args ~= "" and args or nil })
+  end, { description = skill.description, inline = true })
 end

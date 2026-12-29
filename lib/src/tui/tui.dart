@@ -4,13 +4,16 @@ import 'dart:math' show max;
 
 import 'package:nocterm/nocterm.dart';
 
-import 'backend.dart';
 import 'copy_area.dart';
+import 'copy_cell.dart';
+import 'keymap.dart';
 import 'markdown.dart';
 import '../core/extensions.dart' show clientCommands;
+import '../core/settings.dart' show Option, lastUsed;
 import 'picker.dart';
 import 'prompt_history.dart';
 import 'spinner.dart';
+import 'tree.dart';
 
 /// Lines of the output of a running tool shown before they are cut.
 const shortResultLines = 4;
@@ -27,10 +30,12 @@ const shortResultLines = 4;
 /// PageUp/PageDown scroll, Ctrl+End jumps to the newest text, Up on the top line of the input shows the
 /// previous prompt of [history] and Down on the bottom line the next one,
 /// then the draft. A click on a group line or a call line opens or
-/// closes it; a drag or a double click in the transcript copies the text ([CopyArea]).
-/// A `/` opens a popup of the commands: Up and Down move the mark,
+/// closes it; a drag or a double click on any text copies it ([CopyArea]).
+/// A `/` opens a popup of the commands, inside a text one of the skills: Up and Down move the mark,
 /// Tab completes, Enter runs, Esc closes. `/resume` opens a [Picker] of the sessions to continue;
-/// `/model` opens one of the models of every provider, `/extensions` one to turn extensions on or off.
+/// `/model` opens one of the models of every provider, `/extensions` one to turn extensions on or off,
+/// `/settings` one of the options, `/context` one of all that the model gets, `/tree` one of the entries of all branches,
+/// `/keys` one of the key bindings ([Keymap]); the keys above are the defaults.
 class DenTui extends StatefulComponent {
   const DenTui({
     super.key,
@@ -39,6 +44,7 @@ class DenTui extends StatefulComponent {
     required this.info,
     this.onQuit,
     this.history,
+    this.keymap,
     this.home,
   });
 
@@ -53,6 +59,9 @@ class DenTui extends StatefulComponent {
   /// The prompts of the working directory. Default: a history in memory.
   final PromptHistory? history;
 
+  /// The keys of the user. Default: the default keys.
+  final Keymap? keymap;
+
   /// The home directory, which the header shows as `~`; null shows full paths.
   final String? home;
 
@@ -60,8 +69,11 @@ class DenTui extends StatefulComponent {
   State<DenTui> createState() => _DenTuiState();
 }
 
-/// A command the popup can complete.
-typedef _Command = ({String name, String? description});
+/// An option in `/settings`: the extension that has it, and its saved value.
+typedef _Setting = ({String owner, Option option, Object? value});
+
+/// A command the popup can complete. An [inline] one also works inside a prompt.
+typedef _Command = ({String name, String? description, bool inline});
 
 sealed class _Block {}
 
@@ -69,6 +81,36 @@ class _Note extends _Block {
   _Note(this.text, this.color);
   final String text;
   final Color color;
+}
+
+/// The result of a command: a hint for the user, no part of the conversation.
+class _Hint extends _Block {
+  _Hint(this.command, this.text);
+  final String command;
+  final String text;
+}
+
+/// Text that an extension gave to the model: a skill, the end of a background
+/// job, the report of a subagent. Closed, it shows only its [title].
+class _Extra extends _Block {
+  _Extra(this.title, this.text, {required this.open});
+  final String title;
+  final String text;
+
+  /// Whether the text shows. A click or Ctrl+O flips it.
+  bool open;
+}
+
+/// A prompt or a command that the user sent and the core did not take yet.
+class _Sent {
+  _Sent(this.text, {this.command, this.block});
+  final String text;
+
+  /// The name of a command; null for a prompt.
+  final String? command;
+
+  /// Its block when the transcript has it already; else it shows above the input.
+  _Prompt? block;
 }
 
 /// A prompt the user sent. A command does not show, only its result, as in pi.
@@ -109,6 +151,17 @@ class _Thinking extends _Block {
   final text = StringBuffer();
 
   /// Whether the text shows. A click or Ctrl+O flips it.
+  bool open;
+}
+
+/// A compaction: what it did, and the summary that the model now has instead.
+class _Compaction extends _Block {
+  _Compaction(this.data, {required this.open});
+
+  /// The `compact` message, or the data of the log entry, which has only the summary.
+  final Map<String, Object?> data;
+
+  /// Whether the summary shows. A click or Ctrl+O flips it.
   bool open;
 }
 
@@ -160,12 +213,20 @@ class _DenTuiState extends State<DenTui> {
   String? _name;
   bool _busy = false;
 
+  /// What the core did not take yet, oldest first.
+  final _sent = <_Sent>[];
+
+  /// Whether the prompt of the running turn arrived.
+  bool _begun = false;
+
   /// What a slow command does, for the spinner; null when none runs.
   String? _progress;
   bool _expanded = false;
 
-  /// The keys that extensions take, such as `alt+v`.
-  Set<Object?> _keys = const {};
+  /// The key that each action of an extension has in the core, such as `alt+v`.
+  Map<String, String> _extensionKeys = const {};
+
+  late final _keymap = component.keymap ?? Keymap.memory();
 
   /// Runs while the `Copied` label shows.
   Timer? _copied;
@@ -176,10 +237,20 @@ class _DenTuiState extends State<DenTui> {
   /// The current model, from each `session` and `model` message.
   late Map<String, Object?> _model;
 
-  /// The open picker, which takes the keys; null when none shows.
-  Picker? _picker;
+  /// The open [Picker] or [LineInput], which takes the keys; null when none shows.
+  Component? _picker;
 
-  /// The `/command` text the completion popup matches; null while it is closed.
+  /// A text that shows in place of the transcript, as lines; null shows the transcript.
+  List<String>? _page;
+  final _pageScroll = ScrollController();
+
+  /// Runs once the next `commands` message came.
+  void Function()? _onCommands;
+
+  /// Gets the next `models` message in place of `/model`.
+  void Function(List<Object?> models)? _onModels;
+
+  /// The `/command` before the cursor that the completion popup matches; null while it is closed.
   String? _query;
 
   /// The commands of the last `commands` message, and [clientCommands].
@@ -193,6 +264,10 @@ class _DenTuiState extends State<DenTui> {
 
   /// The input text of the last change, to tell an edit from a cursor move.
   String _lastText = '';
+
+  /// The input changed in this key press. Nocterm reports the new text with the
+  /// cursor at its end, then once more when it puts the cursor in its place.
+  bool _cursorDue = false;
 
   late final _history = component.history ?? PromptHistory.memory();
 
@@ -209,6 +284,7 @@ class _DenTuiState extends State<DenTui> {
       setState(() => _following = _scroll.isAutoScrollEnabled);
     });
     _showSession(component.info);
+    _showKeyProblems();
     _sub = component.messages.listen((m) => setState(() => _receive(m)));
   }
 
@@ -219,6 +295,9 @@ class _DenTuiState extends State<DenTui> {
     _session = info;
     _scroll.scrollToBottom();
     _blocks.clear();
+    for (final sent in _sent) {
+      sent.block = null;
+    }
     _tools.clear();
     _expanded = false;
     final positions = (info['status_positions'] as Map?) ?? {};
@@ -231,7 +310,7 @@ class _DenTuiState extends State<DenTui> {
       });
     _meter = (info['meter'] as Map?)?.cast<String, Object?>();
     _setStyle(info['style']);
-    _keys = {...?info['keys'] as List?};
+    _setKeys(info['keys']);
     _name = info['name'] as String?;
     _model = {
       for (final key in ['provider', 'model', 'level']) key: info[key],
@@ -256,12 +335,44 @@ class _DenTuiState extends State<DenTui> {
     final data = (entry['data'] as Map?)?.cast<String, Object?>() ?? {};
     switch (entry['type']) {
       case 'user':
-        _blocks.add(_Prompt('${data['label'] ?? data['text']}'));
+        if (data['from'] == null) _blocks.add(_Prompt('${data['label'] ?? data['text']}'));
+        _addExtra(data);
       case 'assistant':
         if (data['thinking'] case final String thinking) _receive({'type': 'thinking_delta', 'text': thinking});
         if (data['text'] case final String text when text.isNotEmpty) _receive({'type': 'text_delta', 'text': text});
-      case 'tool_call' || 'tool_result' || 'error':
+      case 'branch':
+        if (data['summary'] case final String summary) {
+          _blocks.add(_Extra('summary of the branch you left', summary, open: _expanded));
+        }
+      case 'tool_call' || 'tool_result' || 'error' || 'compact':
         _receive({...data, 'type': entry['type']});
+    }
+  }
+
+  /// Shows what extensions put into the prompt [m], a `prompt` message or the
+  /// data of a `user` entry.
+  void _addExtra(Map<String, Object?> m) {
+    final (text, label) = ('${m['text']}', m['label'] as String?);
+    final notes = (m['notes'] as List?)?.join(', ');
+    if (m['from'] == null) {
+      if (notes == null) return;
+      final added = label != null && text.startsWith(label) ? text.substring(label.length) : text;
+      return _blocks.add(_Extra(notes, added.trim(), open: _expanded));
+    }
+    _blocks.add(_Extra(notes ?? label ?? '${m['from']}', text, open: _expanded));
+    if (m['request'] case final String request) _blocks.add(_Prompt(request));
+  }
+
+  /// The core took the oldest prompt of [_sent]: it moves to the transcript.
+  /// With [received] it was no prompt of the user, so it leaves the transcript.
+  void _taken({bool received = false}) {
+    final prompt = _sent.where((s) => s.command == null).firstOrNull;
+    if (prompt == null) return;
+    _sent.remove(prompt);
+    if (received) {
+      _blocks.remove(prompt.block);
+    } else if (prompt.block == null) {
+      _blocks.add(_Prompt(prompt.text));
     }
   }
 
@@ -339,12 +450,232 @@ class _DenTuiState extends State<DenTui> {
     );
   }
 
+  /// Opens the picker of the parts in a `context` message. Enter shows the
+  /// text of the marked one in place of the transcript.
+  void _showContext(Map<String, Object?> m) {
+    final parts = (m['parts'] as List).cast<Map>();
+    final meter = m['meter'] as Map;
+    final all = parts.fold<int>(0, (sum, p) => sum + (p['tokens'] as int));
+    final longest = parts.fold<int>(0, (longest, p) => max(longest, '${p['title']}'.length));
+    _picker = Picker(
+      title: [
+        'context',
+        if (m['sent'] == true)
+          '${formatTokens(meter['used'] as int)} of ${formatTokens(meter['limit'] as int)} tokens, the parts are estimates'
+        else
+          'before the first turn; extensions such as memory can add more',
+      ].join(' · '),
+      keys: 'enter shows · esc closes',
+      labelWidth: longest,
+      items: [
+        for (final (i, p) in parts.indexed)
+          (
+            id: '$i',
+            label: '${p['title']}',
+            detail:
+                '${formatTokens(p['tokens'] as int).padLeft(5)}  '
+                '${(100 * (p['tokens'] as int) / max(1, all)).round().toString().padLeft(3)}%',
+          ),
+      ],
+      onSelect: (id) => setState(() {
+        final part = parts[int.parse(id)];
+        _page = ['${part['title']}', '', ...'${part['text']}'.split('\n')];
+        _pageScroll.jumpTo(0);
+      }),
+      onKey: (event) {
+        switch (event.logicalKey) {
+          case LogicalKey.pageUp:
+            _pageScroll.pageUp();
+          case LogicalKey.pageDown:
+            _pageScroll.pageDown();
+          default:
+            return false;
+        }
+        return true;
+      },
+      onClose: () => setState(() => _picker = _page = null),
+    );
+  }
+
+  /// The text of a node of the `tree` message: what it is, then its first line.
+  static String _entryText(Map<Object?, Object?> node) {
+    final text = '${node['text']}'.split('\n').first;
+    return switch (node['kind']) {
+      'prompt' => '> $text',
+      'tool' => '${node['tool']} ${callArgument('${node['tool']}', _decoded(text))}',
+      'compact' => 'compacted: $text',
+      'branch' => 'summary of a branch: $text',
+      'note' => '▸ $text',
+      _ => text,
+    };
+  }
+
+  /// The JSON value [text], or [text] itself when it was cut.
+  static Object? _decoded(String text) {
+    try {
+      return jsonDecode(text);
+    } on FormatException {
+      return text;
+    }
+  }
+
+  /// Opens the picker of the entries of all branches. Enter on a prompt goes
+  /// before it and puts its text into the input; on another entry it goes on after it.
+  void _pickEntry(List<TreeNode> nodes, String? leaf, {TreeFilter filter = TreeFilter.noTools, String? marked}) {
+    final (:rows, :here) = treeRows(nodes, leaf, filter);
+    if (nodes.isEmpty) return _blocks.add(_Note('the session has no entries yet', Colors.grey));
+    _picker = Picker(
+      key: ValueKey('tree ${filter.name} $marked'),
+      title: 'tree · ${filter.label} (ctrl+o changes)',
+      keys: 'enter goes there · esc closes',
+      labelWidth: 0,
+      initial: marked ?? here,
+      items: [
+        for (final (node, prefix) in rows)
+          (id: node.id, label: '$prefix${node.text}', detail: node.id == here ? '← here' : null),
+      ],
+      onKey: (event) {
+        if (!event.matches(LogicalKey.keyO, ctrl: true)) return false;
+        final next = TreeFilter.values[(filter.index + 1) % TreeFilter.values.length];
+        setState(() => _pickEntry(nodes, leaf, filter: next));
+        return true;
+      },
+      onSelect: (id) {
+        if (id == leaf && nodes.any((n) => n.id == id && n.kind != 'prompt')) return setState(() => _picker = null);
+        setState(
+          () => _picker = Picker(
+            key: const ValueKey('summary'),
+            title: 'the branch you leave stays in the tree',
+            keys: 'enter goes there · esc goes back',
+            items: const [
+              (id: 'no', label: 'Go there', detail: null),
+              (id: 'yes', label: 'Go there, and give the model a summary of what I leave', detail: null),
+            ],
+            onSelect: (answer) {
+              setState(() {
+                _picker = null;
+                if (answer == 'yes') _progress = 'Summarizing the branch';
+              });
+              component.send({'type': 'tree', 'go': id, 'summarize': answer == 'yes'});
+            },
+            onClose: () => setState(() => _pickEntry(nodes, leaf, filter: filter, marked: id)),
+          ),
+        );
+      },
+      onClose: () => setState(() => _picker = null),
+    );
+  }
+
+  /// Opens the picker of the options. Enter changes the marked one: it flips a
+  /// `bool`, and opens a list or a line for the others. Esc saves the
+  /// [changes] (by position in [settings]) at once, because an option of an
+  /// extension needs a reload. [marked] is the position to start on.
+  void _pickSetting(List<_Setting> settings, {Map<int, Object?> changes = const {}, int marked = 0}) {
+    Object? now(int i) => changes.containsKey(i) ? changes[i] : settings[i].value;
+    String shown(Object? value) => switch (value) {
+      true => 'on',
+      false => 'off',
+      '' => '(not set)',
+      _ => '$value',
+    };
+    void open(int i, [Map<int, Object?>? next]) =>
+        setState(() => _pickSetting(settings, changes: next ?? changes, marked: i));
+    void change(int i, Object? value) =>
+        open(i, value == settings[i].value ? ({...changes}..remove(i)) : {...changes, i: value});
+    void choose(int i, List<PickerItem> items) => setState(
+      () => _picker = Picker(
+        key: const ValueKey('choice'),
+        title: settings[i].option.label,
+        keys: 'enter takes it · esc goes back',
+        initial: '${now(i)}',
+        items: items,
+        onSelect: (id) => change(i, id),
+        onClose: () => open(i),
+      ),
+    );
+
+    final labels = [for (final s in settings) '${s.owner} · ${s.option.label}'];
+    _picker = Picker(
+      key: const ValueKey('settings'),
+      title: 'settings',
+      keys: 'enter changes · esc saves',
+      labelWidth: labels.fold<int>(0, (longest, label) => max(longest, label.length)),
+      initial: '$marked',
+      items: [
+        for (final (i, s) in settings.indexed)
+          (
+            id: '$i',
+            label: labels[i],
+            detail: [
+              s.option.type != 'secret'
+                  ? shown(now(i))
+                  : now(i) == true || now(i) is String && now(i) != ''
+                  ? 'set'
+                  : 'not set',
+              ?s.option.description,
+            ].join(' · '),
+          ),
+      ],
+      onSelect: (id) {
+        final i = int.parse(id);
+        final option = settings[i].option;
+        switch (option.type) {
+          case 'bool':
+            change(i, now(i) != true);
+          case 'choice':
+            choose(i, [for (final c in option.choices) (id: c, label: c, detail: null)]);
+          case 'model':
+            _onModels = (models) => choose(i, [
+              (id: lastUsed, label: lastUsed, detail: null),
+              for (final m in models.cast<Map>())
+                if (m['model'] != null)
+                  (id: '${m['provider']}/${m['model']}', label: '${m['provider']}/${m['model']}', detail: null),
+            ]);
+            component.send({'type': 'models'});
+          default:
+            final number = option.type == 'number';
+            final secret = option.type == 'secret';
+            Object? parse(String text) => number ? int.tryParse(text) : text;
+            setState(
+              () => _picker = LineInput(
+                title: [option.label, if (secret) 'empty removes it', ?option.description].join(' · '),
+                text: secret ? '' : '${now(i)}',
+                hidden: secret,
+                check: (text) => option.accepts(parse(text))
+                    ? null
+                    : 'a whole number${option.min == null ? '' : ' from ${option.min}'}'
+                          '${option.max == null ? '' : ' to ${option.max}'}, please',
+                onSubmit: (text) => change(i, parse(text)),
+                onClose: () => open(i),
+              ),
+            );
+        }
+      },
+      onClose: () {
+        _onModels = null;
+        setState(() {
+          _picker = null;
+          if (changes.keys.any((i) => settings[i].owner != 'den')) _progress = _slowCommands['reload'];
+        });
+        if (changes.isEmpty) return;
+        component.send({
+          'type': 'settings',
+          'set': [
+            for (final MapEntry(key: i, :value) in changes.entries)
+              {'extension': settings[i].owner, 'key': settings[i].option.key, 'value': value},
+          ],
+        });
+      },
+    );
+  }
+
   @override
   void dispose() {
     _sub.cancel();
     _copied?.cancel();
     _input.dispose();
     _scroll.dispose();
+    _pageScroll.dispose();
     super.dispose();
   }
 
@@ -352,25 +683,45 @@ class _DenTuiState extends State<DenTui> {
     switch (m['type']) {
       case 'session':
         _showSession(m);
+        // A prompt to edit, after `/tree`; a draft of the user stays.
+        if (m['draft'] case final String draft when _input.text.trim().isEmpty) _setInput(draft);
       case 'sessions':
         _pickSession(m['sessions'] as List? ?? const []);
       case 'models':
-        _pickModel(m['models'] as List? ?? const []);
+        final show = _onModels ?? _pickModel;
+        _onModels = null;
+        show(m['models'] as List? ?? const []);
       case 'extensions':
         _pickExtensions(m['extensions'] as List? ?? const []);
+      case 'tree':
+        _pickEntry([
+          for (final n in (m['nodes'] as List).cast<Map>())
+            (id: '${n['id']}', parent: n['parent'] as String?, kind: '${n['kind']}', text: _entryText(n)),
+        ], m['leaf'] as String?);
+      case 'context':
+        _showContext(m);
+      case 'settings':
+        _pickSetting([
+          for (final s in (m['settings'] as List? ?? const []).cast<Map>())
+            (owner: '${s['extension']}', option: Option.fromJson('${s['key']}', s), value: s['value']),
+        ]);
       case 'commands':
         _commands = [
-          for (final MapEntry(:key, :value) in clientCommands.entries) (name: key, description: value),
+          for (final MapEntry(:key, :value) in clientCommands.entries) (name: key, description: value, inline: false),
           for (final c in (m['commands'] as List? ?? const []).cast<Map>())
-            (name: '${c['name']}', description: c['description'] as String?),
+            (name: '${c['name']}', description: c['description'] as String?, inline: c['inline'] == true),
         ]..sort((a, b) => a.name.compareTo(b.name));
-        if (_tabDue && _matches.isNotEmpty) _setInput('/${_matches.first.name} ');
+        if (_tabDue && _matches.isNotEmpty) _complete(_matches.first);
         _tabDue = false;
+        final show = _onCommands;
+        _onCommands = null;
+        show?.call();
       case 'prompt':
-        // The user's own prompts show when they are sent.
-        if (m['from'] != null) _blocks.add(_Prompt('${m['label'] ?? m['text']}'));
+        final received = m['received'] == true;
+        if (m['from'] == null || received) _taken(received: received);
+        _addExtra(m);
         if (m['steered'] == true) return;
-        _busy = true;
+        _begun = _busy = true;
         _turnStart = DateTime.now();
       case 'text_delta':
         if (_blocks.lastOrNull is! _Reply) _blocks.add(_Reply());
@@ -398,7 +749,10 @@ class _DenTuiState extends State<DenTui> {
       case 'name':
         _name = m['name'] as String?;
       case 'keys':
-        _keys = {...?m['keys'] as List?};
+        // After `/reload`, which reads the file of the user again too.
+        _keymap.load();
+        _setKeys(m['keys']);
+        _showKeyProblems();
       case 'insert':
         _insert('${m['text']}');
       case 'style':
@@ -411,19 +765,47 @@ class _DenTuiState extends State<DenTui> {
       case 'error':
         _blocks.add(_Note('error: ${m['message']}', Colors.red));
       case 'compact':
-        _blocks.add(_Note('Compacted the context.', Colors.white));
+        _blocks.add(_Compaction(m, open: _expanded));
       case 'command_end':
         _progress = null;
-        final text = m['text'];
-        if (text != null) _blocks.add(_Note('$text', Colors.white));
+        final name = '${m['name']}';
+        final command = _sent.where((s) => s.command == name).firstOrNull;
+        if (command != null) _sent.remove(command);
+        if (m['text'] case final String text when text.isNotEmpty) {
+          // A hint replaces the one right before it, as in pi; the list of another command stays.
+          if (_blocks.lastOrNull case _Hint last when last.command == name || !last.text.contains('\n')) {
+            _blocks.removeLast();
+          }
+          _blocks.add(_Hint(name, text));
+        }
       case 'turn_end':
+        // Without a provider the core takes the prompt with no `prompt` message.
+        if (!_begun) _taken();
         // A cancelled turn already reported `error: cancelled`.
-        _busy = false;
+        _begun = _busy = false;
         final start = _turnStart;
         _turnStart = null;
         if (start != null && _style['reply']?['time'] == true) {
           _blocks.add(_Stamp(DateTime.now(), DateTime.now().difference(start)));
         }
+    }
+  }
+
+  void _setKeys(Object? keys) {
+    final all = [for (final k in (keys as List?) ?? const []) (k as Map).cast<String, Object?>()];
+    _extensionKeys = {for (final k in all) '${k['action']}': '${k['key']}'};
+    _keymap.extensions = [
+      for (final k in all) (id: '${k['action']}', description: '${k['description']}', keys: ['${k['key']}']),
+    ];
+  }
+
+  void _showKeyProblems() {
+    final unknown = _keymap.unknown;
+    for (final problem in [
+      ..._keymap.problems,
+      if (unknown.isNotEmpty) 'keybindings.json: den has no action ${unknown.join(', ')}',
+    ]) {
+      _blocks.add(_Note('warning: $problem', Colors.yellow));
     }
   }
 
@@ -441,12 +823,20 @@ class _DenTuiState extends State<DenTui> {
   /// The commands that take a while, with the text of the spinner.
   static const _slowCommands = {'compact': 'Compacting the context', 'reload': 'Reloading the extensions'};
 
+  /// Whether the core cannot take a new prompt or command at once.
+  bool get _waits => _busy || _progress != null || _sent.isNotEmpty;
+
   void _submit(String line) {
     final text = line.trim();
     if (text.isEmpty) return;
     _setInput('');
     _shown = null;
     _history.add(text);
+    _run(text);
+  }
+
+  /// Sends the prompt or runs the `/command` in [text]; the input stays.
+  void _run(String text) {
     // The reply shows also after a scroll up.
     _scroll.scrollToBottom();
     setState(() {
@@ -456,15 +846,31 @@ class _DenTuiState extends State<DenTui> {
         component.send({'type': 'models'});
       } else if (text == '/extensions') {
         component.send({'type': 'extensions'});
+      } else if (text == '/keys') {
+        _onCommands = _pickKey;
+        component.send({'type': 'commands'});
+      } else if (text == '/tree') {
+        component.send({'type': 'tree'});
+      } else if (text == '/context') {
+        component.send({'type': 'context'});
+      } else if (text == '/settings') {
+        component.send({'type': 'settings'});
       } else if (text.startsWith('/')) {
         final space = text.indexOf(' ');
         final name = space < 0 ? text.substring(1) : text.substring(1, space);
         final args = space < 0 ? '' : text.substring(space + 1).trim();
-        _progress = _slowCommands[name];
+        if (_waits) {
+          _sent.add(_Sent(text, command: name));
+        } else {
+          _progress = _slowCommands[name];
+        }
         component.send({'type': 'command', 'name': name, 'args': args});
       } else {
-        _blocks.add(_Prompt(text));
-        if (!_busy) {
+        final waits = _waits;
+        final block = waits ? null : _Prompt(text);
+        _sent.add(_Sent(text, block: block));
+        if (block != null) {
+          _blocks.add(block);
           _busy = true;
           _turnStart = DateTime.now();
         }
@@ -473,21 +879,41 @@ class _DenTuiState extends State<DenTui> {
     });
   }
 
-  /// Called on each change of the input. An edit that leaves a `/command`
-  /// name without arguments opens the popup, as in pi; any other closes it.
+  /// Called on each change of the input. An edit that leaves the cursor at the
+  /// end of a `/command` name opens the popup, as in pi; any other closes it.
   void _onEdit(String text) {
-    if (text == _lastText) return;
+    if (text == _lastText && !_cursorDue) return;
+    _cursorDue = text != _lastText;
     _lastText = text;
-    if (_query == null && !_isCommandName(text)) return;
-    setState(() => _isCommandName(text) ? _openPopup(text) : _query = null);
+    final typed = _typedCommand;
+    if (_query == null && typed == null) return;
+    setState(() => typed == null ? _query = null : _openPopup(typed));
   }
 
-  static bool _isCommandName(String text) => text.startsWith('/') && !text.contains(RegExp(r'\s'));
+  /// The text of the input before the cursor.
+  String get _beforeCursor => _input.text.substring(0, _input.selection.extentOffset);
 
-  void _openPopup(String text) {
+  /// The word before the cursor when it starts with `/`, else null.
+  String? get _typedCommand => RegExp(r'(?:^|\s)(/\S*)$').firstMatch(_beforeCursor)?[1];
+
+  /// Whether [_query] starts the input, where every command works. Later in
+  /// the text only the inline ones do.
+  bool get _queryLeads => _beforeCursor.trimLeft() == _query;
+
+  void _openPopup(String typed) {
     if (_query == null) component.send({'type': 'commands'});
-    _query = text;
+    _query = typed;
     _marked = 0;
+  }
+
+  /// Puts [command] in place of the `/` word at the cursor; the other text stays.
+  void _complete(_Command command) {
+    final (text, cursor) = (_input.text, _input.selection.extentOffset);
+    final start = cursor - _query!.length;
+    final rest = text.substring(cursor).replaceFirst(RegExp(r'^\S+'), '');
+    final head = '${text.substring(0, start)}/${command.name} ';
+    _setInput(head + (rest.startsWith(' ') ? rest.substring(1) : rest));
+    _input.selection = TextSelection.collapsed(offset: head.length);
   }
 
   /// Replaces the input from code, which closes the popup.
@@ -502,14 +928,16 @@ class _DenTuiState extends State<DenTui> {
   List<_Command> get _matches {
     final typed = _query?.substring(1).toLowerCase();
     if (typed == null) return const [];
+    final usable = _queryLeads ? _commands : _commands.where((c) => c.inline);
     return [
-      ..._commands.where((c) => c.name.startsWith(typed)),
-      ..._commands.where((c) => !c.name.startsWith(typed) && c.name.contains(typed)),
+      ...usable.where((c) => c.name.startsWith(typed)),
+      ...usable.where((c) => !c.name.startsWith(typed) && c.name.contains(typed)),
     ];
   }
 
   /// Handles [event] while the popup shows [matches]; false when the input
-  /// gets the key. Enter completes and runs the command, as in pi.
+  /// gets the key. Enter completes and runs a command that stands alone, as in
+  /// pi; with other text around it, Enter only completes, and the next one sends.
   bool _onPopupKey(KeyboardEvent event, List<_Command> matches) {
     switch (event.logicalKey) {
       case LogicalKey.arrowUp:
@@ -519,9 +947,16 @@ class _DenTuiState extends State<DenTui> {
       case LogicalKey.escape:
         setState(() => _query = null);
       case LogicalKey.tab when !event.isShiftPressed:
-        setState(() => _setInput('/${matches[_marked].name} '));
+        setState(() => _complete(matches[_marked]));
       case LogicalKey.enter when !event.isShiftPressed:
-        _submit('/${matches[_marked].name}');
+        final command = '/${matches[_marked].name}';
+        if (_input.text.trim() == _query) {
+          _submit(command);
+        } else if (command == _query) {
+          return false;
+        } else {
+          setState(() => _complete(matches[_marked]));
+        }
       default:
         return false;
     }
@@ -536,6 +971,7 @@ class _DenTuiState extends State<DenTui> {
   }
 
   bool _onKey(KeyboardEvent event) {
+    _cursorDue = false;
     final ctrlCBefore = _ctrlC;
     _ctrlC = event.matches(LogicalKey.keyC, ctrl: true);
     if (_ctrlC) {
@@ -552,62 +988,129 @@ class _DenTuiState extends State<DenTui> {
       return true;
     }
     if (_matches case final matches when matches.isNotEmpty && _onPopupKey(event, matches)) return true;
-    if (_editKey(event)) return true;
+    if (_keymap.actionOf(event) case final action?) {
+      _act(action);
+      return true;
+    }
     if (event.matches(LogicalKey.arrowUp, shift: false)) return _browse(-1);
     if (event.matches(LogicalKey.arrowDown, shift: false)) return _browse(1);
-    if (event.matches(LogicalKey.keyD, ctrl: true)) {
-      if (_input.text.isEmpty) (component.onQuit ?? shutdownApp)();
-      return true;
-    }
-    if (event.logicalKey == LogicalKey.escape) {
-      if (_busy) component.send({'type': 'cancel'});
-      return true;
-    }
-    if (event.matches(LogicalKey.tab, shift: true)) {
-      // Shift+Tab order is the `levels` list of the session message.
-      final levels = [for (final l in _session['levels'] as List? ?? const []) '$l'];
-      if (levels.isEmpty) return true;
-      final next = (levels.indexOf('${_model['level']}') + 1) % levels.length;
-      component.send({'type': 'level', 'level': levels[next]});
-      return true;
-    }
     if (event.matches(LogicalKey.tab)) {
-      // Only a `/command` name without its arguments completes.
-      if (_isCommandName(_input.text)) {
+      // Only a `/command` name completes, not its arguments.
+      if (_typedCommand case final typed?) {
         _tabDue = true;
-        setState(() => _openPopup(_input.text));
+        setState(() => _openPopup(typed));
       }
       return true;
     }
-    if (event.matches(LogicalKey.keyO, ctrl: true)) {
-      setState(_toggleAll);
-      return true;
-    }
-    if (event.isControlPressed && (event.logicalKey == LogicalKey.end || event.logicalKey == DenBackend.ctrlEnd)) {
-      _scroll.scrollToBottom();
-      return true;
-    }
-    if (event.logicalKey == LogicalKey.pageUp) {
-      _scroll.pageUp();
-      return true;
-    }
-    if (event.logicalKey == LogicalKey.pageDown) {
-      _scroll.pageDown();
-      return true;
-    }
-    // Last, so an extension cannot take a key of den.
-    final key = _keyName(event);
-    if (key == null || !_keys.contains(key)) return false;
-    component.send({'type': 'key', 'key': key});
-    return true;
+    return _keymap.isIdle(event);
   }
 
-  /// [event] as `den.key` names it, such as `ctrl+alt+x`; null for a key it cannot name.
-  static String? _keyName(KeyboardEvent event) {
-    // The id of a letter or a digit is its character code; arrows and such have larger ids.
-    final id = event.logicalKey.keyId;
-    if (id > 0x7f) return null;
-    return [if (event.isControlPressed) 'ctrl', if (event.isAltPressed) 'alt', String.fromCharCode(id)].join('+');
+  /// Runs the action [id] of [Keymap].
+  void _act(String id) {
+    switch (id) {
+      case 'app.interrupt':
+        if (_busy) component.send({'type': 'cancel'});
+      case 'app.exit':
+        if (_input.text.isEmpty) (component.onQuit ?? shutdownApp)();
+      case 'app.session.new':
+        _run('/new');
+      case 'app.session.resume':
+        _run('/resume');
+      case 'app.session.tree':
+        _run('/tree');
+      case 'app.session.fork':
+        _run('/fork');
+      case 'app.model.select':
+        _run('/model');
+      case 'app.thinking.cycle':
+        // The order is the `levels` list of the session message.
+        final levels = [for (final l in _session['levels'] as List? ?? const []) '$l'];
+        if (levels.isEmpty) return;
+        final next = (levels.indexOf('${_model['level']}') + 1) % levels.length;
+        component.send({'type': 'level', 'level': levels[next]});
+      case 'app.tools.expand':
+        setState(_toggleAll);
+      case 'tui.altScreen.pageUp':
+        _scroll.pageUp();
+      case 'tui.altScreen.pageDown':
+        _scroll.pageDown();
+      case 'tui.altScreen.bottom':
+        _scroll.scrollToBottom();
+      case _ when id.startsWith('tui.editor.'):
+        _edit(id);
+      case _ when id.startsWith('/'):
+        _run(id);
+      default:
+        component.send({'type': 'key', 'key': _extensionKeys[id]});
+    }
+  }
+
+  /// The first key of the action [id], for a hint; `click` when it has none.
+  String _keyHint(String id) => _keymap.keysOf(id).firstOrNull ?? 'click';
+
+  /// Opens the picker of the key bindings: the actions, then the commands.
+  /// Enter waits for the new key of the marked one, and each change is saved at once.
+  void _pickKey([int marked = 0]) {
+    final all = <KeyAction>[
+      ..._keymap.actions,
+      for (final c in _commands) (id: '/${c.name}', description: c.description ?? '', keys: const []),
+    ];
+    String name(KeyAction a) => a.id.startsWith('/') ? a.id : a.description;
+    String keys(KeyAction a) => _keymap.keysOf(a.id).join(', ');
+    final longest = _keymap.actions.fold(0, (longest, a) => max(longest, a.description.length));
+    void change(int i, void Function() save) {
+      String? failure;
+      try {
+        save();
+      } catch (e) {
+        failure = '$e';
+      }
+      setState(() {
+        if (failure != null) _blocks.add(_Note('error: /keys: $failure', Colors.red));
+        _pickKey(i);
+      });
+    }
+
+    void ask(int i, [String? problem]) {
+      final action = all[i];
+      final now = keys(action);
+      _picker = KeyInput(
+        title: [
+          ?problem,
+          '${name(action)}${now.isEmpty ? '' : ' ($now)'}: press the new key',
+          'backspace: no key',
+          'delete: the default',
+          'esc goes back',
+        ].join(' · '),
+        onKey: (event) {
+          final key = Keymap.nameOf(event);
+          if (key == 'backspace') return change(i, () => _keymap.set(action.id, null));
+          if (key == 'delete') return change(i, () => _keymap.reset(action.id));
+          final wrong = Keymap.problem(key);
+          if (wrong != null) return setState(() => ask(i, '${key ?? 'that'} $wrong'));
+          change(i, () => _keymap.set(action.id, key));
+        },
+        onClose: () => setState(() => _pickKey(i)),
+      );
+    }
+
+    _picker = Picker(
+      key: const ValueKey('keys'),
+      title: 'keys',
+      keys: 'enter changes · esc closes',
+      labelWidth: longest,
+      initial: '$marked',
+      items: [
+        for (final (i, a) in all.indexed)
+          (
+            id: '$i',
+            label: name(a),
+            detail: [keys(a).isEmpty ? '-' : keys(a), if (a.id.startsWith('/')) a.description else a.id].join(' · '),
+          ),
+      ],
+      onSelect: (id) => setState(() => ask(int.parse(id))),
+      onClose: () => setState(() => _picker = null),
+    );
   }
 
   /// Puts [text] into the input at the cursor, in place of a selection.
@@ -619,49 +1122,29 @@ class _DenTuiState extends State<DenTui> {
     _onEdit(edited);
   }
 
-  /// pi's editor keys for words and lines; false when [event] is none of
-  /// them. Nocterm's text field moves by word on Ctrl+arrows only, and its
-  /// Ctrl+Backspace never runs, so den handles them all here.
-  bool _editKey(KeyboardEvent event) {
+  /// Runs the editor action [id]: moves or deletes by word or to an end of the line.
+  /// Nocterm's text field has only some of these.
+  void _edit(String id) {
     final (text, at) = (_input.text, _input.selection.extentOffset);
-    final key = event.logicalKey;
-    final word = event.isAltPressed || event.isControlPressed;
     final lineStart = text.lastIndexOf('\n', at == 0 ? 0 : at - 1) + 1;
     final lineEnd = text.indexOf('\n', at) < 0 ? text.length : text.indexOf('\n', at);
-    final (int, int)? range = switch (key) {
-      LogicalKey.arrowLeft when word && !event.isShiftPressed => (_wordStart(text, at), at),
-      LogicalKey.arrowRight when word && !event.isShiftPressed => (at, _wordEnd(text, at)),
-      LogicalKey.keyB when event.matches(key, alt: true, ctrl: false) => (_wordStart(text, at), at),
-      LogicalKey.keyF when event.matches(key, alt: true, ctrl: false) => (at, _wordEnd(text, at)),
-      LogicalKey.keyA when event.matches(key, ctrl: true, alt: false) => (lineStart, at),
-      LogicalKey.keyE when event.matches(key, ctrl: true, alt: false) => (at, lineEnd),
-      LogicalKey.keyW when event.matches(key, ctrl: true, alt: false) => (_wordStart(text, at), at),
-      LogicalKey.backspace when word => (_wordStart(text, at), at),
-      LogicalKey.keyD when event.matches(key, alt: true, ctrl: false) => (at, _wordEnd(text, at)),
-      LogicalKey.keyU when event.matches(key, ctrl: true, alt: false) => (lineStart, at),
-      LogicalKey.keyK when event.matches(key, ctrl: true, alt: false) => (at, lineEnd),
-      _ => null,
+    final (start, end) = switch (id) {
+      'tui.editor.cursorWordLeft' || 'tui.editor.deleteWordBackward' => (_wordStart(text, at), at),
+      'tui.editor.cursorWordRight' || 'tui.editor.deleteWordForward' => (at, _wordEnd(text, at)),
+      'tui.editor.cursorLineStart' || 'tui.editor.deleteToLineStart' => (lineStart, at),
+      _ => (at, lineEnd),
     };
-    if (range == null) return false;
-    final (start, end) = range;
-    final moves = switch (key) {
-      LogicalKey.arrowLeft || LogicalKey.arrowRight || LogicalKey.keyB || LogicalKey.keyF => true,
-      LogicalKey.keyA || LogicalKey.keyE => true,
-      _ => false,
-    };
-    if (moves) {
-      final to = start == at ? end : start;
-      setState(() => _input.selection = TextSelection.collapsed(offset: to));
-      return true;
+    if (start == end) return;
+    if (id.startsWith('tui.editor.cursor')) {
+      setState(() => _input.selection = TextSelection.collapsed(offset: start == at ? end : start));
+      return;
     }
-    if (start == end) return true;
     final edited = text.replaceRange(start, end, '');
     setState(() {
       _input.text = edited;
       _input.selection = TextSelection.collapsed(offset: start);
     });
     _onEdit(edited);
-    return true;
   }
 
   /// The start of the word before [at]: spaces, then a run of word
@@ -711,9 +1194,15 @@ class _DenTuiState extends State<DenTui> {
     return true;
   }
 
-  /// Ctrl+O: opens or closes thinking text and every tool group and call.
+  /// Ctrl+O: opens or closes thinking text, texts of extensions, compaction summaries and every tool group and call.
   void _toggleAll() {
     _expanded = !_expanded;
+    for (final compaction in _blocks.whereType<_Compaction>()) {
+      compaction.open = _expanded;
+    }
+    for (final extra in _blocks.whereType<_Extra>()) {
+      extra.open = _expanded;
+    }
     for (final thinking in _blocks.whereType<_Thinking>()) {
       thinking.open = _expanded;
     }
@@ -729,24 +1218,31 @@ class _DenTuiState extends State<DenTui> {
   Component build(BuildContext context) {
     return Column(
       children: [
-        _header(),
+        _copyable(_header()),
         Expanded(
           child: Stack(
             fit: StackFit.expand,
             children: [
               CopyArea(
                 onCopy: _copy,
-                child: ListView.builder(
-                  controller: _scroll,
-                  itemCount: _blocks.length,
-                  // One column of left padding, as in pi; one blank line between blocks.
-                  itemBuilder: (context, i) => Padding(
-                    padding: EdgeInsets.only(left: _hasOwnEdge(_blocks[i]) ? 0 : 1, top: 1),
-                    child: _render(_blocks[i]),
-                  ),
-                ),
+                child: _page != null
+                    ? _renderPage(_page!)
+                    : ListView.builder(
+                        controller: _scroll,
+                        itemCount: _blocks.length,
+                        // One column of left padding, as in pi; one blank line between blocks.
+                        itemBuilder: (context, i) => Padding(
+                          padding: EdgeInsets.only(
+                            left: _hasOwnEdge(_blocks[i]) ? 0 : 1,
+                            top: 1,
+                            // A hint at the end keeps off the rule above the input.
+                            bottom: i == _blocks.length - 1 && _blocks[i] is _Hint ? 1 : 0,
+                          ),
+                          child: _render(_blocks[i]),
+                        ),
+                      ),
               ),
-              if (!_following) _jumpLabel(),
+              if (!_following && _page == null) _jumpLabel(),
               if (_copied != null) Positioned(top: 0, right: 0, child: const Text(' Copied ', style: _labelStyle)),
             ],
           ),
@@ -754,13 +1250,16 @@ class _DenTuiState extends State<DenTui> {
         // While a turn runs, as pi: the state shows here, not in the input (#23).
         // Left-aligned: the outer column centres a line narrower than the screen.
         if (_busy)
-          const Align(alignment: Alignment.centerLeft, child: Spinner())
+          _copyable(const Align(alignment: Alignment.centerLeft, child: Spinner()))
         else if (_progress case final label?)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Spinner(label: label),
+          _copyable(
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Spinner(label: label),
+            ),
           ),
-        _rule(),
+        if (_queue() case final rows when rows.isNotEmpty) _copyable(Column(children: rows)),
+        _copyable(_rule()),
         ?_picker,
         if (_picker == null)
           TextField(
@@ -773,11 +1272,55 @@ class _DenTuiState extends State<DenTui> {
             onKeyEvent: _onKey,
           ),
         const Divider(),
-        if (_picker == null) ..._popup(),
-        _footer(),
+        if (_picker == null)
+          if (_popup() case final rows when rows.isNotEmpty) _copyable(Column(children: rows)),
+        _copyable(_footer()),
       ],
     );
   }
+
+  Component _renderPage(List<String> lines) => ListView.builder(
+    controller: _pageScroll,
+    itemCount: lines.length,
+    itemBuilder: (context, i) => Padding(
+      padding: const EdgeInsets.only(left: 1),
+      child: Text(lines[i], style: i == 0 ? const TextStyle(fontWeight: FontWeight.bold) : null),
+    ),
+  );
+
+  /// One row above the input for each prompt or command that waits. A prompt
+  /// joins the running turn after this step: the reply that streams, with its
+  /// tool calls. A command waits for the end of the turn, and what follows it too.
+  List<Component> _queue() {
+    final grey = TextStyle(color: Colors.grey);
+    final waiting = _sent.where((s) => s.block == null).toList();
+    final command = waiting.indexWhere((s) => s.command != null);
+    return [
+      for (final (i, sent) in waiting.indexed)
+        Row(
+          children: [
+            Expanded(
+              child: RichText(
+                maxLines: 1,
+                text: TextSpan(
+                  children: [
+                    TextSpan(
+                      text: command >= 0 && i >= command ? ' queued, after this turn: ' : ' queued, after this step: ',
+                      style: TextStyle(color: Colors.yellow),
+                    ),
+                    TextSpan(text: sent.text.split('\n').first, style: grey),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+    ];
+  }
+
+  /// Makes the text of a part outside the transcript selectable. Each part has
+  /// its own area: in one with the transcript, a drag over the footer would scroll it.
+  Component _copyable(Component part) => CopyArea(onCopy: _copy, child: part);
 
   /// The completion popup under the input, as in pi: at most [Picker.rows]
   /// commands around the marked one, then `(marked/all)` when more match.
@@ -832,7 +1375,7 @@ class _DenTuiState extends State<DenTui> {
         children: [
           GestureDetector(
             onTap: _scroll.scrollToBottom,
-            child: const Text(' ↓ Jump to latest message · Ctrl+End ', style: _labelStyle),
+            child: Text(' ↓ Jump to latest message · ${_keyHint('tui.altScreen.bottom')} ', style: _labelStyle),
           ),
         ],
       ),
@@ -933,6 +1476,8 @@ class _DenTuiState extends State<DenTui> {
               children: [
                 const TextSpan(text: ' '),
                 ...join(right),
+                // A drag cannot select the last column of the screen.
+                const TextSpan(text: ' '),
               ],
             ),
           ),
@@ -1002,6 +1547,8 @@ class _DenTuiState extends State<DenTui> {
 
   Component _render(_Block block) => switch (block) {
     _Note(:final text, :final color) => Text(text, style: TextStyle(color: color)),
+    _Hint(:final text) => Text('· ${text.replaceAll('\n', '\n  ')}', style: TextStyle(color: Colors.grey)),
+    _Extra() => _renderExtra(block),
     _Prompt(:final text) => _renderPrompt(text),
     _Stamp(:final at, :final took) => Text(
       '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')} · '
@@ -1011,7 +1558,11 @@ class _DenTuiState extends State<DenTui> {
     _Reply() => block.view(_style, _renderReply),
     _ToolGroup() => _renderGroup(block),
     _Thinking() => _renderThinking(block),
+    _Compaction() => _renderCompaction(block),
   };
+
+  /// A block of a reply, with buttons that copy it while the mouse is on it.
+  Component _cell(Component block, List<CopyAction> actions) => CopyCell(actions: actions, onCopy: _copy, child: block);
 
   /// Markdown ([Markdown]), or with a `code` style, markdown parts between framed code
   /// blocks. A frame has the border and color of the style, and the language
@@ -1019,26 +1570,29 @@ class _DenTuiState extends State<DenTui> {
   /// streams frames the rest.
   Component _renderReply(String text) {
     final code = _style['code'];
-    if (code == null) return Markdown(text.trimRight());
+    if (code == null) return Markdown(text.trimRight(), cell: _cell);
     final color = _color('code', 'color') ?? Colors.grey;
     final border = BoxBorder.all(color: color, style: BoxBorderStyle.values.byName('${code['border'] ?? 'solid'}'));
     final parts = [
       for (final part in _splitFences(text))
         if (part.lang == null)
-          if (part.body.trim().isNotEmpty) Markdown(part.body.trimRight()) else ...[]
+          if (part.body.trim().isNotEmpty) Markdown(part.body.trimRight(), cell: _cell) else ...[]
         else
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 1),
-            decoration: BoxDecoration(
-              border: border,
-              title: code['label'] == true && part.lang!.isNotEmpty
-                  ? BorderTitle(
-                      text: part.lang!,
-                      style: TextStyle(color: color),
-                    )
-                  : null,
+          _cell(
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 1),
+              decoration: BoxDecoration(
+                border: border,
+                title: code['label'] == true && part.lang!.isNotEmpty
+                    ? BorderTitle(
+                        text: part.lang!,
+                        style: TextStyle(color: color),
+                      )
+                    : null,
+              ),
+              child: Text(part.body.trimRight(), style: TextStyle(color: const MarkdownColors().codeBlock)),
             ),
-            child: Text(part.body.trimRight(), style: TextStyle(color: const MarkdownColors().codeBlock)),
+            [(label: 'copy', text: part.body.trimRight())],
           ),
     ];
     // One blank line between parts, as between markdown blocks.
@@ -1057,6 +1611,76 @@ class _DenTuiState extends State<DenTui> {
     return GestureDetector(
       onTap: () => setState(() => thinking.open = !thinking.open),
       child: Text(thinking.open ? '${thinking.text}'.trimRight() : 'Thinking...', style: style),
+    );
+  }
+
+  /// `▸ skill grilling`; open, the text that the model got too. A click opens or closes it.
+  Component _renderExtra(_Extra extra) {
+    return GestureDetector(
+      onTap: () => setState(() => extra.open = !extra.open),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          RichText(
+            text: TextSpan(
+              children: [
+                TextSpan(
+                  text: '${extra.open ? '▾' : '▸'} ${extra.title}',
+                  // customMessageLabel of pi's dark theme.
+                  style: const TextStyle(color: Color(0x9575cd), fontWeight: FontWeight.bold),
+                ),
+                TextSpan(
+                  text: ' (${_keyHint('app.tools.expand')} to ${extra.open ? 'collapse' : 'show'})',
+                  style: TextStyle(color: Colors.grey),
+                ),
+              ],
+            ),
+          ),
+          if (extra.open)
+            Padding(
+              padding: const EdgeInsets.only(left: 2, top: 1),
+              child: Text(extra.text, style: TextStyle(color: Colors.grey)),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// `▸ Compacted the context: 249k → about 107k tokens`, then what the summary
+  /// replaced; open, the summary too. A click opens or closes it.
+  Component _renderCompaction(_Compaction compaction) {
+    final grey = TextStyle(color: Colors.grey);
+    final data = compaction.data;
+    String count(Object? n, String noun) => '$n $noun${n == 1 ? '' : 's'}';
+    final size = switch ((data['before'], data['after'])) {
+      (final int before, final int after) => ': ${formatTokens(before)} → about ${formatTokens(after)} tokens',
+      _ => '',
+    };
+    return GestureDetector(
+      onTap: () => setState(() => compaction.open = !compaction.open),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          RichText(
+            text: TextSpan(
+              children: [
+                TextSpan(text: '${compaction.open ? '▾' : '▸'} Compacted the context$size'),
+                TextSpan(
+                  text: ' (${_keyHint('app.tools.expand')} to ${compaction.open ? 'collapse' : 'show the summary'})',
+                  style: grey,
+                ),
+              ],
+            ),
+          ),
+          if (data['prompts'] != null)
+            Text(
+              '  A summary replaces ${count(data['prompts'], 'prompt')} and ${count(data['tool_calls'], 'tool call')}. '
+              'The last prompt and all after it stay in full.',
+              style: grey,
+            ),
+          if (compaction.open) Padding(padding: const EdgeInsets.all(1), child: Markdown('${data['summary']}'.trim())),
+        ],
+      ),
     );
   }
 
@@ -1081,7 +1705,7 @@ class _DenTuiState extends State<DenTui> {
                   style: TextStyle(color: accent, fontWeight: FontWeight.bold),
                 ),
                 TextSpan(
-                  text: ' (ctrl+o to ${group.open ? 'collapse' : 'expand'})',
+                  text: ' (${_keyHint('app.tools.expand')} to ${group.open ? 'collapse' : 'expand'})',
                   style: TextStyle(color: Colors.grey),
                 ),
               ],
@@ -1189,12 +1813,14 @@ String groupSummary(List<String> names) {
 }
 
 /// The main argument of a call, as the call line shows it: the path of a
-/// file tool, `$ command` for bash, the pattern of a search, else the input
+/// file tool, `$ command` for bash (`& command` in the background), the pattern of a search, else the input
 /// as JSON.
 String callArgument(String name, Object? input) {
   final args = input is Map ? input : const {};
   return switch ((name, args)) {
+    ('bash', {'command': final String command, 'background': true}) => '& ${command.split('\n').first}',
     ('bash', {'command': final String command}) => '\$ ${command.split('\n').first}',
+    ('bash', {'job': final int job}) => args['stop'] == true ? 'stop job $job' : 'job $job',
     (_, {'path': final String path}) => path,
     (_, {'pattern': final String pattern}) => pattern,
     _ => jsonEncode(input),

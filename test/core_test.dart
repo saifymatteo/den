@@ -43,6 +43,19 @@ void main() {
     }
   });
 
+  test('hidden thinking, which arrives as empty deltas, shows no thinking', () async {
+    final h = Harness.create();
+    final ext = h.extension('hidden', '''
+      den.provider({ name = "hidden", context_window = 1000, stream = function(_, emit)
+        emit({ type = "thinking", text = "" })
+        emit({ type = "text", text = "Hi." })
+      end })
+    ''');
+    final seen = await prompt(await h.core(extensions: [ext], provider: 'hidden'), 'hello');
+    expect(seen.map((m) => m['type']), isNot(contains('thinking_delta')));
+    expect(seen.last['text'], 'Hi.');
+  });
+
   test('the derived history from the log matches what the provider received', () async {
     // A provider that answers with the messages it received, after one tool call.
     final mirror = Harness.create();

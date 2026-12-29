@@ -5,7 +5,101 @@ import 'dart:io';
 /// absolute directory; [capabilities] are those the user approved.
 typedef Installed = ({String source, Set<String> capabilities});
 
-/// `<data dir>/settings.json`: `disabled` and `enabled`, the names of the
+/// An option that `/settings` shows. An extension declares its own ones in
+/// `extension.json`, the core has [denOptions]. See ADR 0010.
+class Option {
+  final String key;
+
+  /// `bool`, `text`, `number` (whole), `choice` (one of [choices]), `secret` (a
+  /// text in `auth.json`, which no client sees; see ADR 0012), or `model`
+  /// (`<provider>/<model>` or `last`; only the core has one).
+  final String type;
+  final String label;
+  final String? description;
+  final Object? byDefault;
+  final List<String> choices;
+
+  /// Limits of a `number`.
+  final int? min, max;
+
+  const Option(
+    this.key,
+    this.type,
+    this.label, {
+    required this.byDefault,
+    this.description,
+    this.choices = const [],
+    this.min,
+    this.max,
+  });
+
+  /// Throws [FormatException] when the declaration is wrong.
+  factory Option.fromJson(String key, Map<Object?, Object?> json) {
+    final type = json['type'];
+    if (!const ['bool', 'text', 'number', 'choice', 'secret', 'model'].contains(type)) {
+      throw FormatException('setting "$key" has an unknown type: $type');
+    }
+    final option = Option(
+      key,
+      type as String,
+      json['label'] as String? ?? key,
+      description: json['description'] as String?,
+      byDefault: type == 'secret' ? '' : json['default'],
+      choices: [...(json['choices'] as List? ?? const []).cast<String>()],
+      min: json['min'] as int?,
+      max: json['max'] as int?,
+    );
+    if (!option.accepts(option.byDefault)) throw FormatException('setting "$key" has a wrong default');
+    return option;
+  }
+
+  bool accepts(Object? value) => switch (type) {
+    'bool' => value is bool,
+    'number' => value is int && value >= (min ?? value) && value <= (max ?? value),
+    'choice' => choices.contains(value),
+    'model' => value == lastUsed || value is String && RegExp(r'^[^/]+/.+').hasMatch(value),
+    _ => value is String,
+  };
+
+  Map<String, Object?> toJson() => {
+    'key': key,
+    'type': type,
+    'label': label,
+    'description': ?description,
+    'default': byDefault,
+    if (choices.isNotEmpty) 'choices': choices,
+    'min': ?min,
+    'max': ?max,
+  };
+}
+
+/// The value of a core option that means: as in the last session.
+const lastUsed = 'last';
+
+/// The options of the core, under the name `den`.
+const denOptions = [
+  Option('model', 'model', 'Model', byDefault: lastUsed, description: 'Model of a new den; last: the one used last'),
+  Option(
+    'level',
+    'choice',
+    'Thinking level',
+    byDefault: lastUsed,
+    choices: [lastUsed, 'off', 'minimal', 'low', 'medium', 'high', 'xhigh'],
+    description: 'Thinking level of a new den; last: the one used last',
+  ),
+  Option(
+    'compact_at',
+    'number',
+    'Compact at (%)',
+    byDefault: 80,
+    min: 20,
+    max: 95,
+    description: 'Context use at which den summarizes the session',
+  ),
+];
+
+/// The settings in the data dir. `auth.json` holds the values of `secret`
+/// options, `{extension: {key: value}}`. `settings.json`: `options`, the values of `/settings` by extension and key; `disabled` and `enabled`, the names of the
 /// extensions the user turned off or on against their default, and `extensions`, the installed ones by name. Keys that den does
 /// not know stay in the file.
 class Settings {
@@ -14,13 +108,34 @@ class Settings {
   final Set<String> disabled;
   final Set<String> enabled;
   final Map<String, Installed> installed;
+  final Map<String, Map<String, Object?>> _options;
+  final File _secretsFile;
+  final Map<String, Map<String, Object?>> _secrets;
+  bool _secretsChanged = false;
 
-  Settings._(this._file, this._json, this.disabled, this.enabled, this.installed);
+  Settings._(
+    this._file,
+    this._json,
+    this.disabled,
+    this.enabled,
+    this.installed,
+    this._options,
+    this._secretsFile,
+    this._secrets,
+  );
 
-  /// Throws [StateError] when the file is there but not valid.
+  /// The values of all `secret` options, by `<extension>.<key>`.
+  Map<String, Object?> get secrets => {
+    for (final MapEntry(key: owner, value: values) in _secrets.entries)
+      for (final MapEntry(:key, :value) in values.entries) '$owner.$key': value,
+  };
+
+  /// Throws [StateError] when a file is there but not valid.
   factory Settings.read(String dataDir) {
     final file = File('$dataDir${Platform.pathSeparator}settings.json');
-    if (!file.existsSync()) return Settings._(file, {}, {}, {}, {});
+    final secretsFile = File('$dataDir${Platform.pathSeparator}auth.json');
+    final secrets = _readSecrets(secretsFile);
+    if (!file.existsSync()) return Settings._(file, {}, {}, {}, {}, {}, secretsFile, secrets);
     try {
       final json = (jsonDecode(file.readAsStringSync()) as Map).cast<String, Object?>();
       return Settings._(
@@ -35,10 +150,29 @@ class Settings {
               capabilities: {...(value['capabilities'] as List? ?? const []).cast<String>()},
             ),
         },
+        {
+          for (final MapEntry(:key, :value) in (json['options'] as Map? ?? const {}).entries)
+            key as String: {...(value as Map).cast<String, Object?>()},
+        },
+        secretsFile,
+        secrets,
       );
     } catch (e) {
       // A cast error is an Error, not an Exception; both mean a wrong file here.
       throw StateError('${file.path} is not valid: $e');
+    }
+  }
+
+  static Map<String, Map<String, Object?>> _readSecrets(File file) {
+    if (!file.existsSync()) return {};
+    try {
+      return {
+        for (final MapEntry(:key, :value) in (jsonDecode(file.readAsStringSync()) as Map).entries)
+          key as String: {...(value as Map).cast<String, Object?>()},
+      };
+    } catch (_) {
+      // The error of the decoder quotes the file, so it stays out.
+      throw StateError('${file.path} is not valid JSON of the form {"<extension>": {"<key>": "<value>"}}');
     }
   }
 
@@ -50,6 +184,23 @@ class Settings {
     if (on != byDefault) (on ? enabled : disabled).add(name);
   }
 
+  /// The value of [option] of the extension [owner] (`den`: the core). The
+  /// default stands in for a value that the option does not accept.
+  Object? valueOf(String owner, Option option) {
+    final value = (option.type == 'secret' ? _secrets : _options)[owner]?[option.key];
+    return option.accepts(value) ? value : option.byDefault;
+  }
+
+  /// Sets [option] of [owner]. A value that is the default is not kept, so it
+  /// follows a later den that changes the default.
+  void setOption(String owner, Option option, Object? value) {
+    final all = option.type == 'secret' ? _secrets : _options;
+    if (option.type == 'secret') _secretsChanged = true;
+    final values = all.putIfAbsent(owner, () => {});
+    value == option.byDefault ? values.remove(option.key) : values[option.key] = value;
+    if (values.isEmpty) all.remove(owner);
+  }
+
   /// Applies [edit] to the settings as they are now and saves them. Another den
   /// can have changed them since the caller read them.
   static void change(String dataDir, void Function(Settings settings) edit) {
@@ -58,23 +209,40 @@ class Settings {
     settings._write();
   }
 
-  /// Replaces the file in one step. A link stays a link, also when its target
-  /// does not exist yet: the file can live in a dotfiles repository.
   void _write() {
+    if (_secretsChanged) replaceJson(_secretsFile, _secrets, private: true);
     _json['disabled'] = disabled.toList()..sort();
     _json['enabled'] = enabled.toList()..sort();
     _json['extensions'] = {
       for (final name in installed.keys.toList()..sort())
         name: {'source': installed[name]!.source, 'capabilities': installed[name]!.capabilities.toList()..sort()},
     };
-    _file.parent.createSync(recursive: true);
-    var path = _file.path;
-    while (FileSystemEntity.isLinkSync(path)) {
-      final target = Link(path).targetSync();
-      path = File(target).isAbsolute ? target : '${File(path).parent.path}${Platform.pathSeparator}$target';
+    _options.isEmpty ? _json.remove('options') : _json['options'] = _options;
+    replaceJson(_file, _json);
+  }
+}
+
+/// Writes [json] to [file] in one step. A link stays a link, also when its target
+/// does not exist yet: the file can live in a dotfiles repository. Only the
+/// user can read a [private] file (Windows protects the home directory itself).
+void replaceJson(File file, Map<String, Object?> json, {bool private = false}) {
+  file.parent.createSync(recursive: true);
+  var path = file.path;
+  while (FileSystemEntity.isLinkSync(path)) {
+    final target = Link(path).targetSync();
+    path = File(target).isAbsolute ? target : '${File(path).parent.path}${Platform.pathSeparator}$target';
+  }
+  final next = File('$path.new-$pid')..writeAsStringSync('');
+  try {
+    // Before the content: at no time can another user read it.
+    if (private && !Platform.isWindows && Process.runSync('chmod', ['600', next.path]).exitCode != 0) {
+      throw StateError('cannot protect ${next.path}');
     }
-    File('$path.new-$pid')
-      ..writeAsStringSync('${const JsonEncoder.withIndent('  ').convert(_json)}\n')
+    next
+      ..writeAsStringSync('${const JsonEncoder.withIndent('  ').convert(json)}\n')
       ..renameSync(path);
+  } catch (_) {
+    if (next.existsSync()) next.deleteSync();
+    rethrow;
   }
 }

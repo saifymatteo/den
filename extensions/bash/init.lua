@@ -3,7 +3,8 @@
 -- Output streams to clients while the command runs.
 -- With `background` the call returns at once with a job number. When the job
 -- ends, a prompt tells the model; it reads the output with `job`. The prompt
--- holds no output, because only tool results pass through `redact`.
+-- holds no output, because only tool results pass through `redact`. A status item shows the
+-- running jobs, and /jobs lists them all.
 
 local default_timeout, max_timeout = 120, 3600
 -- Bytes of output kept in the result; the tail is kept, the head is cut.
@@ -70,30 +71,61 @@ local session, interactive
 -- A job of an earlier session still runs after /new, but its end is no news for the new one.
 den.on("session_start", function(event) session, interactive = event.session_id, event.interactive end)
 
-local function first_line(text)
+-- The first line of `text`, at most `max` characters.
+local function first_line(text, max)
   local line = text:match("^%s*([^\r\n]*)")
-  local ok, stop = pcall(utf8.offset, line, 101)
+  local ok, stop = pcall(utf8.offset, line, max + 1)
   return ok and stop and stop <= #line and line:sub(1, stop - 1) .. "…" or line
 end
+
+-- Shows in the footer what runs in the background: one job with its command, more as a count.
+local function show_running()
+  local running = {}
+  for id, job in pairs(jobs) do
+    if not job.exit then running[#running + 1] = id end
+  end
+  local text
+  if #running == 1 then
+    text = string.format("⚙ job %d: %s", running[1], first_line(jobs[running[1]].command, 30))
+  elseif #running > 1 then
+    text = "⚙ " .. #running .. " jobs · /jobs"
+  end
+  den.ui.status("bash", text, { color = "#ff9f43" })
+end
+
+den.command("jobs", function()
+  local lines = {}
+  for id = 1, last_job do
+    local job = jobs[id]
+    if job then
+      local state = job.exit and exit_note(job.exit, job.timeout, "[stopped]")
+        or string.format("[runs, %d s]", (den.now() - job.started) // 1000)
+      lines[#lines + 1] = string.format("job %d %s %s", id, state, first_line(job.command, 100))
+    end
+  end
+  return #lines > 0 and table.concat(lines, "\n") or "no background jobs"
+end, { description = "List the background jobs of bash" })
 
 local function start_job(command, proc, timeout)
   last_job = last_job + 1
   local id = last_job
-  local job = { proc = proc, collected = collector(), started = den.now(), timeout = timeout }
+  local job = { command = command, proc = proc, collected = collector(), started = den.now(), timeout = timeout }
   jobs[id] = job
+  show_running()
   local owner = session
   den.task(function()
     while not job.exit do
       local event = proc:read()
       if event.exit ~= nil then job.exit = event else job.collected:add(event.data) end
     end
+    show_running()
     finished[#finished + 1] = id
     if #finished > max_finished then jobs[table.remove(finished, 1)] = nil end
     if job.stopped or owner ~= session then return end
     local note = exit_note(job.exit, timeout, "[killed]")
     den.prompt(string.format("Background job %d ended after %d s: %s\nCommand: %s\nThis is an automatic message. "
       .. "Call bash with {\"job\": %d} to read the output.", id, (den.now() - job.started) // 1000, note,
-      first_line(command), id), { label = string.format("Background job %d ended %s", id, note) })
+      first_line(command, 100), id), { label = string.format("Background job %d ended %s", id, note) })
   end)
   return id
 end

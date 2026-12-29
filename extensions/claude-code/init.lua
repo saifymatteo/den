@@ -146,9 +146,10 @@ local function supports_adaptive(model)
   return not (model or ""):lower():find("haiku", 1, true)
 end
 
--- Thinking level to effort (transcript.ts buildExtraBody). `off` and `medium`
--- (the default) take pi's no-reasoning branch, the body before levels existed.
-local efforts = { minimal = "low", low = "low", high = "high", xhigh = "xhigh" }
+-- Thinking level to effort (transcript.ts buildExtraBody). `off` takes pi's no-reasoning
+-- branch, which hides the thinking. `medium` (the default) has the effort of that branch,
+-- but shows the thinking.
+local efforts = { minimal = "low", low = "low", medium = "low", high = "high", xhigh = "xhigh" }
 
 -- transcript.ts buildExtraBody. A model without adaptive thinking (Haiku) keeps
 -- thinking disabled at every level: it accepts no effort.
@@ -218,8 +219,8 @@ end
 -- carrier with a projection: the joined text and the tool calls, as den sees
 -- them. den's own message replays the native content only while its
 -- projection is the same; otherwise it replays den's content, without thinking.
--- Carriers live in the extension's memory for each session, in a list for each
--- projection; a resumed session has none, so its thinking is not replayed.
+-- Carriers are in a list for each projection. The session file has them too (record_call), so a
+-- resumed session replays its thinking.
 -- A switch to another provider drops them (ADR 0005).
 local carriers = {}
 
@@ -680,11 +681,9 @@ local function restore_system_messages(messages, snapshot)
   end
 end
 
--- The recorded system messages for each den session (the extension's memory;
--- a resumed session records anew).
+-- The recorded system messages for each den session.
 local session_id = ""
 local snapshots = {}
-den.on("session_start", function(event) session_id = event.session_id or "" end)
 
 -- Rewrites a request body: den's own user content (claude-cli.ts
 -- rewriteInitialRequest), the stable native system messages, and the cache
@@ -720,6 +719,10 @@ end
 -- falls back to the current prompt and tools (no support for the beta, no tools
 -- in the first call, a redefined tool). A fallback stays for the session.
 local tracks = {}
+
+-- What the session file has already, and the function that adds the rest (at the end of this file).
+local recorded_track, recorded_snapshot, recorded_default
+local record_call
 
 local function reference_block(kind, name)
   local block = json.decode('{"type":"tool_addition","tool":{"type":"tool_reference","name":""}}')
@@ -976,7 +979,7 @@ end
 local INSTALL_HINT = "Claude Code is not installed. Install it with `npm install -g @anthropic-ai/claude-code` "
   .. "or set DEN_CLAUDE_BIN to the executable."
 local LOGIN_HINT = "Claude Code is installed but not logged in. Run `claude auth login`, or put "
-  .. "CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) in ~/.den/.env, and start den again."
+  .. "the token from `claude setup-token` into /settings."
 
 -- The environment of every `claude` child (src/claude-cli.ts:147-165).
 local function child_environment()
@@ -984,6 +987,8 @@ local function child_environment()
   for k, v in pairs(child_env) do env[k] = v end
   local dir = den.env("DEN_CLAUDE_CONFIG_DIR")
   if dir and dir ~= "" then env.CLAUDE_CONFIG_DIR = dir end
+  local token = den.setting("token")
+  if token ~= "" then env.CLAUDE_CODE_OAUTH_TOKEN = token end
   return env
 end
 
@@ -1333,7 +1338,9 @@ den.on("model", function(e)
   if e.provider ~= "claude-code" then
     -- ADR 0005: signed thinking from before a switch is not replayed; the
     -- tool and prompt tracking starts again too.
+    if carriers[session_id] or tracks[session_id] then den.record({ dropped = true }) end
     carriers[session_id], tracks[session_id] = nil, nil
+    recorded_track = nil
     show_usage(nil)
   elseif usage_info then
     show_usage(usage_info)
@@ -1548,6 +1555,7 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
     cache_read = usage.cache_read_input_tokens or 0, cache_write = usage.cache_creation_input_tokens or 0,
     context_window = window, model = answered })
   if not request.model and answered then default_model = answered end
+  if native then record_call(request.purpose, request.model, native) end
   stop = stop or (tool_calls > 0 and "tool_use" or "end_turn")
   emit({ type = "stop", reason = stop })
   return { tool_calls = tool_calls, stop = stop, text = reply_text, native = native }
@@ -1611,6 +1619,53 @@ local function stream_turn(request, emit)
     end
   end
 end
+
+-- What the prompt cache depends on: the signed thinking, the tool and prompt changes, the system messages of
+-- Claude Code and whether the model is its default. Without them the next request has other bytes, and the
+-- whole context is written to the cache again. So each call records what is new, as pi does (ADR 0014).
+function record_call(purpose, model, content)
+  if purpose == "compact" then return end
+  local t = tracks[session_id]
+  local state = t and #t.deltas .. tostring(t.fallback)
+  local data = { model = model, content = content }
+  if state ~= recorded_track then data.track, data.no_track = t, t == nil or nil end
+  if snapshots[session_id] ~= recorded_snapshot then data.snapshot = snapshots[session_id] end
+  if default_model ~= recorded_default then data.default_model = default_model end
+  recorded_track, recorded_snapshot, recorded_default = state, snapshots[session_id], default_model
+  den.record(data)
+end
+
+-- Forgets the tools and prompts so far; the next call starts from those it has.
+local function drop_track()
+  if not tracks[session_id] then return end
+  tracks[session_id] = nil
+  if recorded_track then den.record({ no_track = true }) end
+  recorded_track = nil
+end
+
+local function restore(event)
+  session_id = event.session_id or ""
+  carriers[session_id], tracks[session_id], snapshots[session_id] = nil, nil, nil
+  local track
+  for _, r in ipairs(event.records or {}) do
+    if r.dropped then carriers[session_id] = nil end
+    if r.dropped or r.no_track then track = nil end
+    if r.content then record_carrier(session_id, r.model, r.content) end
+    track = r.track or track
+    snapshots[session_id] = r.snapshot or snapshots[session_id]
+    default_model = r.default_model or default_model
+  end
+  -- An empty list decodes as an empty object, which cannot grow as a list.
+  if track and #track.deltas == 0 then track.deltas = {} end
+  if track and #track.initial == 0 then track = nil end
+  tracks[session_id] = track
+  recorded_track = track and #track.deltas .. tostring(track.fallback)
+  recorded_snapshot, recorded_default = snapshots[session_id], default_model
+end
+den.on("session_start", restore)
+den.on("branch", restore)
+-- The places of the changes count the replies, and a compaction takes replies away.
+den.on("compact", function() drop_track() end)
 
 den.provider({
   name = "claude-code",

@@ -35,16 +35,23 @@ The installer compares the SHA-256 of the download. It needs no admin rights.
 
 den also opens without a provider. Use `/model` to choose one; after a change of `providers.json` or `.env`, use `/reload` first. The next `den` starts on the last provider you used. Type `/` for the commands. `den -p "<prompt>"` runs one prompt without the TUI.
 
+## Settings
+
+Type `/settings` to change the options of den and of the extensions that are on. Enter changes one, Esc saves. They stay in `~/.den/settings.json`. It takes keys and tokens too, and keeps them in `~/.den/auth.json`, which only you can read.
+
+Type `/keys` to change a key, or to give a command a key. The keys stay in `~/.den/keybindings.json`, in pi's format.
+
 ## Extensions
 
 Type `/extensions` in den to turn extensions on or off. Enter changes one, Esc saves. The choice stays in `~/.den/settings.json`.
 
 A new den has only the basics on. These are off until you turn them on:
 
-- `web`: the `fetch` and `search` tools.
+- `agents`: the model can delegate a task to a subagent with its own context. Agents are markdown files in `~/.den/agents` or `~/.pi/agent/agents`.
+- `web`: the `fetch` and `search` tools. For `search`, choose a service in `/settings` and enter its key there.
 - `den-look`: a richer look.
 - `hindsight`: memory over a [Hindsight](https://hindsight.vectorize.io) server, set up in `~/.hindsight/coding-agent.json`.
-- `herdr` and `herdr-gui`: show den in [herdr](https://herdr.dev).
+- `herdr`: shows den in [herdr](https://herdr.dev), and reopens the session there and in the Herdr GUI.
 
 ⚠ An extension can read and change the whole session. Read its `init.lua` before you install it.
 

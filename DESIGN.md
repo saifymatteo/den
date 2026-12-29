@@ -61,8 +61,10 @@ Both transports use the same extension API.
 | `den.ui.message(...)` (planned) | `registerMessageRenderer` | 5 |
 | `den.key(...)` | `registerShortcut` | 9 |
 | `den.ui.insert(...)` | `ctx.ui.pasteToEditor` | new |
+| `den.setting(...)` | settings of packages | new |
+| `den.record(...)` | `pi.appendEntry` | new |
 
-- Events: `session_start`, `prompt` (changes the text the model gets), `before_turn`, `steer` (a prompt joined the running turn), `tool_call`, `tool_result`, `compact`, `stop` (the agent stops; for example retain to memory).
+- Events: `session_start`, `prompt` (changes the text the model gets), `before_turn`, `steer` (a prompt joined the running turn), `tool_call`, `tool_result`, `compact`, `branch` (after `/tree`), `stop` (the agent stops; for example retain to memory).
   - A `tool_call` handler that returns `{block = "reason"}` blocks the call: the tool does not run and the model gets an error result with the reason. The first block wins.
   - A `tool_result` handler that returns a table `{content, is_error}` replaces the result, but keeps its images; later handlers see the replacement.
 - Host functions: `den.proc` (start a process, stream its output), `den.fs` (with `den.fs.list` and `den.fs.image`), `den.http`, `den.task` (work that goes on after a call returns). [ADR 0007](docs/adr/0007-host-functions-for-daily-extensions.md) gives the reasons for the newer ones.
@@ -71,17 +73,18 @@ Both transports use the same extension API.
 
 ### Bundled extensions
 
-A new den has a minimal set on. `"default": false` in `extension.json` keeps a bundled extension off until `/extensions` turns it on: `web`, `den-look`, `hindsight`, `herdr` and `herdr-gui`.
+A new den has a minimal set on. `"default": false` in `extension.json` keeps a bundled extension off until `/extensions` turns it on: `agents`, `web`, `den-look`, `hindsight` and `herdr`.
 
-- `bash`, `read`, `edit`, `write`: Lua scripts on top of the host functions. If `edit` is hard to write in Lua, the API is wrong. `bash` also runs background jobs, and a prompt tells the model when one ends. `read` also shows images.
+- `bash`, `read`, `edit`, `write`: Lua scripts on top of the host functions. If `edit` is hard to write in Lua, the API is wrong. `bash` also runs background jobs: the footer shows them, `/jobs` lists them, and a prompt tells the model when one ends. `read` also shows images.
 - `context`: adds the working directory, platform, date and the instructions to the system prompt before each turn: the global `AGENTS.md` (or `CLAUDE.md`) of `~/.den`, else of pi, then those of the parent directories and of the working directory.
-- `skills`: lists [Agent Skills](https://agentskills.io) in the system prompt and adds `/skill:<name>` for each. It reads the places pi reads.
-- `web`: the `fetch` and `search` tools, through the 9router server set up for pi.
+- `skills`: lists [Agent Skills](https://agentskills.io) in the system prompt and adds `/skill:<name>` for each, which also works inside a prompt. It reads the places pi reads.
+- `web`: the `fetch` and `search` tools, through Exa or a server of the user. `/settings` chooses it ([ADR 0010](docs/adr/0010-settings-screen.md)).
 - `mcp`: the tools of MCP servers, from `mcp.json` of den and of pi ([ADR 0009](docs/adr/0009-mcp-servers.md)). `/mcp` turns a server on or off.
+- `agents`: the `delegate` tool gives a task to a subagent, a den process with its own context. It reads pi's agent files ([ADR 0011](docs/adr/0011-subagents.md)).
 - `clipboard`: Alt+V puts the image on the clipboard into the prompt as `[Image #1]`, as often as needed.
-- `herdr`: inside a [herdr](https://herdr.dev) pane, reports den's state (`idle`, `working`), its resume command and its exit, so herdr shows den in its sidebar and reopens the session after a restart.
-- `herdr-gui`: in a tab of the Herdr GUI, records the session on the terminal, so the shell profile reopens it after a restart, as for pi.
-- `redact`: masks secrets in tool output (secret-named variables, the data dir's `.env`, known token formats) before the model, the log and the screen get it. It is a safety net, not a sandbox.
+- `herdr`: inside a [herdr](https://herdr.dev) pane, reports den's state (`idle`, `working`), its resume command and its exit, so herdr shows den in its sidebar and reopens the session after a restart. In a tab of the Herdr GUI, records the session on the terminal, so the shell profile reopens it after a restart, as for pi.
+- `agent-messages`: in a terminal of the Herdr GUI, the tool `message_agent` messages the agents in other terminals: den, pi, Claude Code and others ([ADR 0013](docs/adr/0013-messages-between-agents.md)). Elsewhere it does nothing.
+- `redact`: masks secrets in tool output (the secrets in `auth.json`, secret-named variables, the data dir's `.env`, known token formats) before the model, the log and the screen get it. It is a safety net, not a sandbox.
 - `den-look`: Matteo's pi look on top of `den.ui.style` and `den.ui.status` (ADR 0004). `/extensions` turns it off.
 
 ## Sessions
@@ -153,17 +156,24 @@ The default look is plain, as in pi and maki. A rich look comes from extensions 
 
 #### Input
 
-The keys follow pi's keymap.
+The keys follow pi's keymap. `/keys` changes them: Enter on an action or a command, then the new key. They are in `~/.den/keybindings.json`, in pi's format and with pi's names, so an entry copied from pi works:
+
+```json
+{"app.session.new": "alt+n", "app.tools.expand": ["ctrl+o", "f2"], "/compact": "alt+c", "app.exit": []}
+```
+
+den does not read pi's file: it may turn off a key there that den needs. Ctrl+C, Enter, Tab and the arrow keys stay as they are.
 
 | Key | Action |
 |---|---|
 | Enter | Send the prompt; during a turn, it reaches the model after the running tool calls |
 | Shift+Enter, Ctrl+J | New line (Ctrl+J also works in tmux without `extended-keys`) |
 | Up, Down | Earlier and later prompts, at the top and bottom line of the input |
-| `/` | Open a popup of the commands under the input: Up and Down move, Tab completes, Enter runs, Esc closes |
+| `/` | Open a popup of the commands under the input: Up and Down move, Tab completes, Enter runs, Esc closes. Inside a text it offers the skills; Enter completes there |
 | Esc | Cancel the running turn |
-| Mouse drag | Select text of the transcript; it is copied when the button is released, and `Copied` shows for 2 seconds |
-| Double click | Select and copy a word of the transcript; a drag from the second press selects by word |
+| Mouse drag | Select text of the transcript, the header, a status item or the footer; it is copied when the button is released, and `Copied` shows for 2 seconds |
+| Mouse over a block of a reply | Show its `copy` button: the Markdown source, only the code of a code block; a table also copies as TSV or CSV |
+| Double click | Select and copy a word; a drag from the second press selects by word |
 | Ctrl+C | Copy the selected input text; with no selection, clear the input; a second Ctrl+C exits |
 | Ctrl+D | Exit, when the input is empty |
 | Ctrl+Left/Right, Alt+Left/Right, Alt+B/F | Move by word |
@@ -182,9 +192,13 @@ The keys follow pi's keymap.
 #### Sessions
 
 - `/new` starts a new session in the same working directory.
-- `/resume` opens a picker of the sessions of the working directory, newest first. The label is the session name, or the first prompt. The TUI replays the history of the selected session.
+- `/resume` opens a picker of the sessions of the working directory, the one used last first. The label is the session name, or the first prompt. The TUI replays the history of the selected session.
 - `/reload` loads the extensions and `.env` again without a restart; the session goes on. A broken extension changes nothing. The core itself (Dart) needs `den update` and a restart.
 - `/extensions` turns extensions on or off, for every project. `den install`, `den remove`, `den list` and `den update` manage third-party ones.
+- `/settings` changes the options of den (model and thinking level of a new den, when to compact) and those that extensions declare ([ADR 0010](docs/adr/0010-settings-screen.md)). Keys and tokens go to `auth.json`.
+- `/context` shows what the model gets: each part of the system prompt, the tools and the conversation, with an estimate of its tokens. Enter shows the full text.
+- `/tree` goes to another point of the session, as in pi: Enter on a prompt puts it back into the input to edit it, on another entry the session goes on after it. The branch that is left stays in the tree, and the model can get a summary of it. Ctrl+O shows more or fewer entries.
+- `/fork` goes on in a copy of the session as it is now, as pi's `/clone`. pi's `/fork` starts from an earlier prompt; in den `/fork` and then `/tree` does that.
 - `/name <text>` names the session. It appends a `name` entry to the event log.
 
 #### Models and providers
@@ -192,7 +206,7 @@ The keys follow pi's keymap.
 - `/model` opens one picker with the models of every provider, as `provider/model`. Typing filters the list.
 - A switch applies from the next turn. It can change the provider in the middle of a session ([ADR 0005](docs/adr/0005-provider-switch-mid-session.md)). The event log records the switch, so `/resume` continues on the last model.
 - **Thinking level:** `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, as in pi. Each provider maps the level to its own API. The default is `medium`.
-- den reads `~/.den/.env` at the start (`.env` in the data dir), in the format of pi's `.env`. The variables reach extensions and every child process, bash calls included; a variable already set in the environment wins. `CLAUDE_CODE_OAUTH_TOKEN` there logs `claude-code` in without `claude auth login`. `DEN_PROVIDER` and `DEN_MODEL` work only from the real environment.
+- den reads `~/.den/.env` at the start (`.env` in the data dir), in the format of pi's `.env`. The variables reach extensions and every child process, bash calls included; a variable already set in the environment wins. The file is for what those commands need. Keys and tokens of den go through `/settings` into `~/.den/auth.json` ([ADR 0012](docs/adr/0012-secrets-in-auth-json.md)): the token of `claude-code` there makes `claude auth login` unnecessary. `DEN_PROVIDER` and `DEN_MODEL` work only from the real environment.
 - `claude-code` stays its own extension. Its models show in `/model`.
 - A new bundled extension, `http-providers`, reads `~/.den/providers.json`:
   - The format is a subset of pi's `models.json`: `providers.<name>` with `api`, `baseUrl`, `apiKey`, `headers` and `models`. An entry copied from pi works in den.

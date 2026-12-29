@@ -97,15 +97,28 @@ local paused
 -- The last problem; a retain that works or the next session_start clears it.
 local last_problem
 
--- The footer chip: green while memory works, red with the last problem; both with the paused pages, as in pi.
+local session = {}
+
+-- The footer chip: green while memory works, orange while the server cannot process what den saved, red with
+-- the last problem. In the TUI it also tells what memory did: the recall of this session, the last save and
+-- the operations that wait on the server. A headless run prints each change, so it gets only problems.
 local function status(problem)
   last_problem = problem
-  local pages = (paused or 0) > 0 and " · " .. paused .. " paused" or ""
-  if problem then
-    den.ui.status("hindsight", "● Hindsight · " .. problem .. pages, { color = "#ff5d73" })
-  else
-    den.ui.status("hindsight", "● Hindsight" .. pages, { color = "#4ade80" })
+  local parts = { "● Hindsight", problem }
+  local function add(text) parts[#parts + 1] = text end
+  if session.interactive then
+    if session.recalling then
+      add("recalling…")
+    elseif session.recalled then
+      add(session.recalled == 0 and "nothing recalled" or session.recalled .. " recalled")
+    end
+    if session.save then add(session.save) end
+    if (session.queue or 0) > 0 then add(session.queue .. " queued") end
+    if session.stuck then add("server stuck: " .. session.stuck) end
   end
+  if (paused or 0) > 0 then add(paused .. " paused") end
+  den.ui.status("hindsight", table.concat(parts, " · "),
+    { color = problem and "#ff5d73" or session.stuck and "#ff9f43" or "#4ade80" })
 end
 
 local function try_read(path)
@@ -198,8 +211,6 @@ local function encode(s)
   return (s:gsub("[^%w%-_%.~]", function(c) return string.format("%%%02X", c:byte()) end))
 end
 
-local session = {}
-
 --- Sends `method` to `path` under /v1/default/banks. Returns the decoded JSON
 --- reply, or nil, a short reason and the HTTP status if there was one.
 local function send(method, path, body, timeout)
@@ -247,6 +258,26 @@ local register_tools
 -- /new and /resume fire session_start again; the tools stay registered.
 local registered = false
 
+-- What memory put into the system prompt. A session that opens again goes on with it: a new recall would
+-- change the prompt, and the provider would have to cache the whole context again.
+local INJECTED = { "turns", "attempts", "answer", "injected_at", "pages", "pages_at", "preamble", "memory", "refresh",
+  "deferred", "recalled" }
+
+local function compose()
+  local parts = {}
+  for _, key in ipairs({ "preamble", "memory", "refresh" }) do
+    if session[key] then parts[#parts + 1] = session[key] end
+  end
+  if #parts == 0 then return nil end
+  return table.concat(parts, "\n\n")
+end
+
+local function record_injected()
+  local data = { bank = session.bank }
+  for _, key in ipairs(INJECTED) do data[key] = session[key] end
+  den.record(data)
+end
+
 den.on("session_start", function(event)
   config = read_config()
   session = {}
@@ -264,6 +295,11 @@ den.on("session_start", function(event)
   session.bank = bank_id(event.cwd)
   session.turns = 0
   session.attempts = 0
+  local before = event.records and event.records[#event.records]
+  if before and before.bank == session.bank and before.turns then
+    for _, key in ipairs(INJECTED) do session[key] = before[key] end
+    session.recorded = compose()
+  end
   if not registered then register_tools() end
   registered = true
   status()
@@ -313,6 +349,76 @@ local function count_paused(at_start)
 end
 
 den.on("session_start", function() count_paused(true) end)
+
+---------------------------------------------------------------- the queue of the server
+-- The server takes a session at once and makes memories of it later, with a model of its own. When that
+-- model fails, the save looks fine and nothing is remembered. So den looks at what waits.
+local QUEUE_POLL, QUEUE_POLL_MAX = 15000, 600000
+
+--- A few words of the error of an operation.
+local function short_error(text)
+  return text:match("[Rr]ate limit exceeded") or text:match("Error code: %d+") or text:gsub("%s+", " "):sub(1, 60)
+end
+
+--- Reads the queue of this bank. Returns the stats and the full error of a waiting operation, if any.
+local function read_queue(mine)
+  local stats = get("/stats", POLL_TIMEOUT)
+  if not stats or mine ~= session then return nil end
+  local waiting, failure = tonumber(stats.pending_operations) or 0, nil
+  if waiting > 0 then
+    local reply = get("/operations?status=pending&limit=20", POLL_TIMEOUT)
+    for _, op in ipairs(reply and reply.operations or {}) do
+      if type(op.error_message) == "string" and op.error_message ~= "" then
+        failure = op.error_message
+        break
+      end
+    end
+  end
+  if mine ~= session then return nil end
+  mine.queue, mine.stuck = waiting, failure and short_error(failure)
+  status(last_problem)
+  return stats, failure
+end
+
+--- Follows the queue in the background until it is empty, less and less often. One task per session.
+local function watch_queue()
+  local mine = session
+  if not config or not mine.interactive then return end
+  mine.wait = QUEUE_POLL
+  if mine.watching then return end
+  mine.watching = true
+  den.task(function()
+    while config and mine == session do
+      read_queue(mine)
+      if (mine.queue or 0) == 0 then break end
+      den.sleep(mine.wait)
+      mine.wait = math.min(mine.wait * 2, QUEUE_POLL_MAX)
+    end
+    mine.watching = false
+  end)
+end
+
+den.on("session_start", watch_queue)
+
+den.command("hindsight", function()
+  if not config then return "Hindsight has no config, or it is off: ~/.hindsight/coding-agent.json" end
+  local lines = { "server: " .. api_url(), "bank: " .. session.bank }
+  local function add(label, value) lines[#lines + 1] = label .. ": " .. value end
+  if last_problem then add("problem", last_problem) end
+  add("recall", session.recalled and (session.recalled .. " results, once per session; /context shows them")
+    or "none yet; it runs with the first prompt")
+  add("this session", session.save or "not saved yet; den saves after each turn")
+  local stats, failure = read_queue(session)
+  if not stats then
+    add("queue", "the server gave no answer")
+    return table.concat(lines, "\n")
+  end
+  add("queue", (stats.pending_operations or 0) .. " waiting, " .. (stats.failed_operations or 0) .. " failed in all")
+  add("last new memory", type(stats.last_memory_write_at) == "string"
+    and stats.last_memory_write_at:sub(1, 16):gsub("T", " ") .. " UTC" or "never")
+  if failure then add("the server cannot process the queue", failure:gsub("%s+", " "):sub(1, 400)) end
+  return table.concat(lines, "\n")
+end, { description = "Show what the memory recalled, saved and still processes" })
 
 ---------------------------------------------------------------- autoInject
 -- The text before_turn returns is the same bytes on every turn, so the system
@@ -430,6 +536,7 @@ local function inject_pages(query, lead)
     local snippet = trim((hit.snippet or ""):gsub("%s+", " "))
     lines[#lines + 1] = "- " .. hit.name .. " (" .. hit.id .. ")" .. (snippet ~= "" and (": " .. snippet) or "")
   end
+  session.recalled = #lines
   if #lines == 0 then return nil end
   return lead .. "\n" .. table.concat(lines, "\n")
 end
@@ -466,6 +573,7 @@ local function inject_recall(query, lead)
       lines[#lines + 1] = "- " .. text
     end
   end
+  session.recalled = #lines
   if #lines == 0 then return nil end
   return lead .. "\n" .. table.concat(lines, "\n")
 end
@@ -476,7 +584,11 @@ local function inject_reflect(prompt, query)
   local body = { query = REFLECT_QUERY_HEAD .. prompt .. REFLECT_QUERY_TAIL, budget = "low" }
   for k, v in pairs(tag_filter()) do body[k] = v end
   local reply, err, code = post("/reflect", body, config.reflectTimeoutMs or AUTO_REFLECT_TIMEOUT)
-  if reply then return trim(reply.text or "") end
+  if reply then
+    local text = trim(reply.text or "")
+    session.recalled = text ~= "" and 1 or 0
+    return text
+  end
   status("reflect failed: " .. err)
   if code and code < 500 then return "" end -- a permanent error
   local got = inject_pages(query, fallback_lead(PAGE_INJECT_LEAD))
@@ -503,15 +615,6 @@ local function fetch_roster()
   return tree_pages(reply)
 end
 
-local function compose()
-  local parts = {}
-  for _, key in ipairs({ "preamble", "memory", "refresh" }) do
-    if session[key] then parts[#parts + 1] = session[key] end
-  end
-  if #parts == 0 then return nil end
-  return table.concat(parts, "\n\n")
-end
-
 -- Compaction drops the session state: the next prompt is turn 1 again (new preamble and search).
 den.on("compact", function()
   if not config then return end
@@ -520,6 +623,8 @@ den.on("compact", function()
   session.pages, session.pages_at = nil, nil
   session.preamble, session.memory, session.refresh = nil, nil, nil
   session.deferred = nil
+  if session.recorded then record_injected() end
+  session.recorded = nil
 end)
 
 local DEFER_TIMEOUT = 5000
@@ -559,6 +664,8 @@ den.on("before_turn", function(event)
   if mode ~= "none" and session.answer == nil and not session.deferred then
     ran = true
     session.attempts = session.attempts + 1
+    session.recalling = true
+    status(last_problem)
     local got
     if mode == "pages" then
       got = inject_pages(query, PAGE_INJECT_LEAD)
@@ -575,6 +682,8 @@ den.on("before_turn", function(event)
       session.memory = build_memory(session.answer)
       session.injected_at = turns
     end
+    session.recalling = nil
+    status(last_problem)
   end
 
   -- The roster, after the inject call.
@@ -589,7 +698,12 @@ den.on("before_turn", function(event)
   if turns == 1 then session.preamble = build_preamble(count) end
   if cadence > 0 and turns % cadence == 0 and turns > 1 then session.refresh = build_refresh(count) end
 
-  return compose()
+  local text = compose()
+  if text ~= session.recorded then
+    session.recorded = text
+    record_injected()
+  end
+  return text
 end)
 
 ---------------------------------------------------------------- retain
@@ -628,13 +742,9 @@ end
 
 local function add_turn(role, content) transcript[#transcript + 1] = { role = role, content = content } end
 
-den.on("session_start", function(event)
+local function read_history(history)
   transcript = {}
-  started_at = iso(den.now())
-  if not event.resumed then return end
-  -- A resumed session retains under the same document_id, so the transcript
-  -- starts from the earlier turns or the server would drop them.
-  for _, message in ipairs(event.history or {}) do
+  for _, message in ipairs(history or {}) do
     for _, block in ipairs(message.content or {}) do
       if block.type == "text" then
         add_turn(message.role == "assistant" and "assistant" or "user", block.text)
@@ -643,7 +753,15 @@ den.on("session_start", function(event)
       end
     end
   end
+end
+
+den.on("session_start", function(event)
+  started_at = iso(den.now())
+  -- A resumed session retains under the same document_id, so the transcript
+  -- starts from the earlier turns or the server would drop them.
+  read_history(event.resumed and event.history)
 end)
+den.on("branch", function(event) read_history(event.history) end)
 
 den.on("before_turn", function(event) add_turn("user", event.prompt) end)
 den.on("steer", function(event) add_turn("user", event.prompt) end)
@@ -695,11 +813,20 @@ end
 den.on("stop", function(event)
   if not config or config.retainSessions == false then return end
   if event.text and event.text ~= "" then add_turn("assistant", event.text) end
+  local mine = session
+  if mine.interactive then
+    mine.save = "saving…"
+    status(last_problem)
+  end
   local reply, err = post("/memories", { items = { retain_item() }, async = true }, config.retainTimeoutMs or RETAIN_TIMEOUT)
+  if mine ~= session then return end
   if not reply then
+    mine.save = nil
     status("retain failed: " .. err)
-  elseif last_problem then
-    status()
+  else
+    mine.save = "saved"
+    if last_problem or mine.interactive then status() end
+    watch_queue()
   end
 end)
 den.on("stop", function() count_paused(false) end)
