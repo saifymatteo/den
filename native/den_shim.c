@@ -1,7 +1,15 @@
 /* Sandbox helpers that must run in C: Lua errors use longjmp, which must not
  * cross Dart frames. Dart only calls these; Lua never calls back into Dart.
  * Every call that can allocate runs inside lua_pcall, so even an out-of-memory
- * error stays in Lua. Data crosses the boundary only as strings (JSON). */
+ * error stays in Lua. Data crosses the boundary only as strings (JSON).
+ *
+ * The code of an extension runs only in tasks (den_resume), where a count hook
+ * keeps the instruction budget. The main state has no hook, so nothing here may
+ * call that code there: no global lookups (_G can have a metatable), and no
+ * finalizers, which Lua runs with the hooks off.
+ *
+ * Limit: the hook counts Lua instructions. One long call of a C function, such
+ * as string.find with a pattern that backtracks, counts as one. */
 #include <stdlib.h>
 
 #include "lauxlib.h"
@@ -51,6 +59,23 @@ static void budget_hook(lua_State *L, lua_Debug *ar) {
   }
 }
 
+/* setmetatable of Lua without __gc: Lua calls finalizers with the hooks off,
+ * in any thread, so an endless one would hang den. */
+static int safe_setmetatable(lua_State *L) {
+  int type = lua_type(L, 2);
+  luaL_checktype(L, 1, LUA_TTABLE);
+  luaL_argexpected(L, type == LUA_TNIL || type == LUA_TTABLE, 2, "nil or table");
+  if (type == LUA_TTABLE) {
+    lua_pushliteral(L, "__gc");
+    if (lua_rawget(L, 2) != LUA_TNIL) return luaL_error(L, "__gc is not available in den");
+  }
+  if (luaL_getmetafield(L, 1, "__metatable") != LUA_TNIL)
+    return luaL_error(L, "cannot change a protected metatable");
+  lua_settop(L, 2);
+  lua_setmetatable(L, 1);
+  return 1;
+}
+
 /* New state with a memory cap and only the safe standard libraries. */
 DEN_API lua_State *den_newstate(size_t memory_limit) {
   DenLimits *lim = calloc(1, sizeof(DenLimits));
@@ -76,6 +101,8 @@ DEN_API lua_State *den_newstate(size_t memory_limit) {
     lua_pushnil(L);
     lua_setglobal(L, *name);
   }
+  lua_pushcfunction(L, safe_setmetatable);
+  lua_setglobal(L, "setmetatable");
   return L;
 }
 
@@ -119,22 +146,35 @@ static int protected_push(lua_State *L, const char *data, size_t len) {
   return status;
 }
 
-/* Loads and runs a chunk on the main state. On error the message stays on
- * the stack. */
-DEN_API int den_dostring(lua_State *L, const char *data, size_t len, const char *name) {
-  int status = luaL_loadbufferx(L, data, len, name, "t");
-  if (status == LUA_OK) status = lua_pcall(L, 0, 0, 0);
-  return status;
+/* The registry key of the entry function is the address of this. */
+static const char entry_key = 0;
+
+static int run_prelude(lua_State *L) {
+  const char *data = (const char *)lua_touserdata(L, 1);
+  size_t len = (size_t)lua_tointeger(L, 2);
+  if (luaL_loadbufferx(L, data, len, "=prelude", "t") != LUA_OK) return lua_error(L);
+  lua_call(L, 0, 1);
+  luaL_checktype(L, -1, LUA_TFUNCTION);
+  lua_rawsetp(L, LUA_REGISTRYINDEX, &entry_key);
+  return 0;
 }
 
-/* Creates a thread with global `entry` and the payload on its stack, anchors
- * it in the registry, and returns (thread, ref). */
+/* Runs the prelude on the main state and keeps the function it returns, the
+ * entry of every task. On error the message stays on the stack. */
+DEN_API int den_prelude(lua_State *L, const char *data, size_t len) {
+  lua_pushcfunction(L, run_prelude);
+  lua_pushlightuserdata(L, (void *)data);
+  lua_pushinteger(L, (lua_Integer)len);
+  return lua_pcall(L, 2, 0, 0);
+}
+
+/* Creates a thread with the entry function and the payload on its stack,
+ * anchors it in the registry, and returns (thread, ref). */
 static int new_task(lua_State *L) {
-  const char *entry = (const char *)lua_touserdata(L, 1);
-  const char *data = (const char *)lua_touserdata(L, 2);
-  size_t len = (size_t)lua_tointeger(L, 3);
+  const char *data = (const char *)lua_touserdata(L, 1);
+  size_t len = (size_t)lua_tointeger(L, 2);
   lua_State *T = lua_newthread(L);
-  lua_getglobal(L, entry);
+  lua_rawgetp(L, LUA_REGISTRYINDEX, &entry_key);
   lua_pushlstring(L, data, len);
   lua_xmove(L, T, 2);
   lua_pushvalue(L, -1);
@@ -142,15 +182,14 @@ static int new_task(lua_State *L) {
   return 2;
 }
 
-/* Starts a task: a coroutine that will call global `entry` with one string.
+/* Starts a task: a coroutine that will call the entry function with one string.
  * Returns the thread (resume it with den_resume and nargs 1) or NULL. */
-DEN_API lua_State *den_task(lua_State *L, const char *entry, const char *data, size_t len, int *ref) {
+DEN_API lua_State *den_task(lua_State *L, const char *data, size_t len, int *ref) {
   if (!lua_checkstack(L, 4)) return NULL;
   lua_pushcfunction(L, new_task);
-  lua_pushlightuserdata(L, (void *)entry);
   lua_pushlightuserdata(L, (void *)data);
   lua_pushinteger(L, (lua_Integer)len);
-  if (lua_pcall(L, 3, 2, 0) != LUA_OK) {
+  if (lua_pcall(L, 2, 2, 0) != LUA_OK) {
     lua_pop(L, 1);
     return NULL;
   }

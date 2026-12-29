@@ -25,10 +25,10 @@ external void den_set_budget(L state, int instructions);
 external int den_memory_used(L state);
 @Native<Void Function(L)>()
 external void den_close(L state);
-@Native<Int Function(L, Pointer<Char>, Size, Pointer<Char>)>()
-external int den_dostring(L state, Pointer<Char> data, int len, Pointer<Char> name);
-@Native<L Function(L, Pointer<Char>, Pointer<Char>, Size, Pointer<Int>)>()
-external L den_task(L state, Pointer<Char> entry, Pointer<Char> data, int len, Pointer<Int> ref);
+@Native<Int Function(L, Pointer<Char>, Size)>()
+external int den_prelude(L state, Pointer<Char> data, int len);
+@Native<L Function(L, Pointer<Char>, Size, Pointer<Int>)>()
+external L den_task(L state, Pointer<Char> data, int len, Pointer<Int> ref);
 @Native<Int Function(L, L, Pointer<Char>, Size, LongLong, Pointer<Int>)>()
 external int den_resume(L state, L thread, Pointer<Char> data, int len, int budget, Pointer<Int> nresults);
 @Native<Void Function(L, Int)>()

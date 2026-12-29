@@ -143,10 +143,10 @@ A `cancel` message kills the processes and closes the HTTP streams that the runn
 ## Dart and Lua
 
 - Data crosses the boundary only as JSON strings ([ADR 0001](docs/adr/0001-lua-extensions-gated-by-spike.md)).
-- Each call into Lua is a task: a new coroutine that runs `__den_entry` in [prelude.lua](lib/src/lua/prelude.lua).
+- Each call into Lua is a task: a new coroutine that runs the function that [prelude.lua](lib/src/lua/prelude.lua) returns. The shim keeps it in the registry of the state.
 - A host function yields `{op, args}` as JSON. [host.dart](lib/src/lua/host.dart) serves it, then resumes the coroutine with `{value}` or `{error}`.
 - Lua never calls into Dart. Every shim call that can allocate runs inside `lua_pcall`, so a Lua error never unwinds through a Dart frame.
-- The shim gives each state a 64 MB allocator cap and an instruction budget of 200 million per resume. The budget hook re-arms itself, so `pcall` cannot swallow it.
+- The shim gives each state a 64 MB allocator cap and an instruction budget of 200 million per resume. The budget hook re-arms itself, so `pcall` cannot swallow it. The main state has no hook, so no code of an extension runs there, and `setmetatable` refuses `__gc`, because Lua runs finalizers with the hooks off. The budget counts Lua instructions only: one long call of a C function, such as `string.find` with a pattern that backtracks much, can still hold den.
 - Safe libraries only: base, coroutine, table, string, math, utf8. `dofile` and `loadfile` are removed. `load` accepts text chunks only.
 - An extension error, a memory error or a budget error fails only that call. The other extensions keep working.
 
