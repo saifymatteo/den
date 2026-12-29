@@ -27,7 +27,12 @@ final _parser = ArgParser()
   ..addOption('data-dir', help: 'Where den keeps sessions. Default: ~/.den')
   ..addOption('session-dir', help: 'Where den keeps the sessions of this run. Default: the data dir.')
   ..addOption('resume', abbr: 'r', help: 'Continue the session with this id or log file.')
-  ..addFlag('continue', abbr: 'c', negatable: false, help: 'Continue the latest session of the working directory.')
+  ..addFlag(
+    'continue',
+    abbr: 'c',
+    negatable: false,
+    help: 'Continue the session of the working directory that was used last.',
+  )
   ..addFlag('meter', negatable: false, help: 'With -p: print the final meter to stderr.')
   ..addMultiOption(
     'extension',

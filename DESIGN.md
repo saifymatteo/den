@@ -184,7 +184,7 @@ The keys follow pi's keymap.
 #### Sessions
 
 - `/new` starts a new session in the same working directory.
-- `/resume` opens a picker of the sessions of the working directory, newest first. The label is the session name, or the first prompt. The TUI replays the history of the selected session.
+- `/resume` opens a picker of the sessions of the working directory, the one used last first. The label is the session name, or the first prompt. The TUI replays the history of the selected session.
 - `/reload` loads the extensions and `.env` again without a restart; the session goes on. A broken extension changes nothing. The core itself (Dart) needs `den update` and a restart.
 - `/extensions` turns extensions on or off, for every project. `den install`, `den remove`, `den list` and `den update` manage third-party ones.
 - `/settings` changes the options of den (model and thinking level of a new den, when to compact) and those that extensions declare ([ADR 0010](docs/adr/0010-settings-screen.md)). Keys and tokens go to `auth.json`.

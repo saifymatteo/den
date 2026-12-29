@@ -103,7 +103,7 @@ class CoreOptions {
 /// Core to client: `session` {id, log, provider (null: none selected yet), model, level, name, cwd, branch,
 /// status, status_positions, status_colors, style, keys, meter, warnings} (model, name and branch can be null;
 /// also after `/new`; after `/resume` with `transcript`, the entries of the old
-/// log), `sessions` {sessions: [{id, label, ts}]} (newest first), `models` {models: [{provider, model, name,
+/// log), `sessions` {sessions: [{id, label, ts}]} (last used first), `models` {models: [{provider, model, name,
 /// context_window}]} (model null: a provider without a list, at its default; name and context_window only when
 /// known), `model` {provider, model, level, context_window} after a change of the provider, model or thinking
 /// level (context_window only when the model list gave one), `name` {name} after `/name`,
@@ -508,13 +508,18 @@ class Core {
     _out.add(info);
   }
 
-  /// The sessions of the working directory, newest first, without the
-  /// current one: `{id, label, ts}`. The label is the session name, or the
+  /// The sessions of the working directory, the one used last first, without the
+  /// current one: `{id, label, ts}` (ts: the last prompt). The label is the session name, or the
   /// first prompt. A session with neither is left out.
-  List<Map<String, Object?>> get sessions => [
-    for (final (:id, :cwd, :label, :ts) in EventLog.summaries(options.sessionDir))
-      if (cwd == options.cwd && label != null && id != log.sessionId) {'id': id, 'label': label, 'ts': ts},
-  ];
+  List<Map<String, Object?>> get sessions {
+    final others = EventLog.summaries(
+      options.sessionDir,
+    ).where((s) => s.cwd == options.cwd && s.label != null && s.id != log.sessionId).toList();
+    others.sort((a, b) => (b.used ?? '').compareTo(a.used ?? ''));
+    return [
+      for (final s in others) {'id': s.id, 'label': s.label, 'ts': s.used},
+    ];
+  }
 
   /// Core-to-client messages. Subscribe before sending a prompt.
   Stream<Map<String, Object?>> get messages => _out.stream;
