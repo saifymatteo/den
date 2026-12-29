@@ -35,7 +35,7 @@ const shortResultLines = 4;
 /// closes it; a drag or a double click on any text copies it ([CopyArea]).
 /// A `/` opens a popup of the commands, inside a text one of the skills: Up and Down move the mark,
 /// Tab completes, Enter runs, Esc closes. `/resume` opens a [Picker] of the sessions to continue;
-/// `/model` opens one of the models of every provider, `/extensions` one to turn extensions on or off,
+/// `/model` opens one of the models of every provider, `/thinking` one of the thinking levels, `/extensions` one to turn extensions on or off,
 /// `/settings` one of the options, `/context` one of all that the model gets, `/tree` one of the entries of all branches,
 /// `/widgets` one to order, show and hide the widgets, `/keys` one of the key bindings ([Keymap]); the keys above are the defaults.
 class DenTui extends StatefulComponent {
@@ -435,6 +435,25 @@ class _DenTuiState extends State<DenTui> {
       onSelect: (id) {
         setState(() => _picker = null);
         component.send({'type': 'model', 'provider': byId[id]!['provider'], 'model': byId[id]!['model']});
+      },
+      onClose: () => setState(() => _picker = null),
+    );
+  }
+
+  /// The thinking levels, in the order of the `session` message.
+  List<String> get _levels => [for (final level in _session['levels'] as List? ?? const []) '$level'];
+
+  void _setLevel(String level) => component.send({'type': 'level', 'level': level});
+
+  /// Opens the picker of the thinking levels, on the current one.
+  void _pickLevel() {
+    _picker = Picker(
+      title: 'thinking level',
+      initial: '${_model['level']}',
+      items: [for (final level in _levels) (id: level, label: level, detail: null)],
+      onSelect: (level) {
+        setState(() => _picker = null);
+        _setLevel(level);
       },
       onClose: () => setState(() => _picker = null),
     );
@@ -938,6 +957,10 @@ class _DenTuiState extends State<DenTui> {
         component.send({'type': 'sessions'});
       } else if (text == '/model') {
         component.send({'type': 'models'});
+      } else if (text == '/thinking') {
+        _pickLevel();
+      } else if (text.startsWith('/thinking ')) {
+        _setLevel(text.substring('/thinking '.length).trim());
       } else if (text == '/extensions') {
         component.send({'type': 'extensions'});
       } else if (text == '/keys') {
@@ -1129,11 +1152,9 @@ class _DenTuiState extends State<DenTui> {
       case 'app.model.select':
         _run('/model');
       case 'app.thinking.cycle':
-        // The order is the `levels` list of the session message.
-        final levels = [for (final l in _session['levels'] as List? ?? const []) '$l'];
+        final levels = _levels;
         if (levels.isEmpty) return;
-        final next = (levels.indexOf('${_model['level']}') + 1) % levels.length;
-        component.send({'type': 'level', 'level': levels[next]});
+        _setLevel(levels[(levels.indexOf('${_model['level']}') + 1) % levels.length]);
       case 'app.tools.expand':
         setState(_toggleAll);
       case 'app.thinking.toggle':

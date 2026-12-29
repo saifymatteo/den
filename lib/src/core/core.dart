@@ -695,7 +695,9 @@ class Core {
         _key(message['key']);
       case 'level':
         final level = message['level'];
-        if (!thinkingLevels.contains(level)) return _error('unknown thinking level $level');
+        if (!thinkingLevels.contains(level)) {
+          return _error('unknown thinking level "$level"; known: ${thinkingLevels.join(', ')}');
+        }
         // Queued like `model`: the entry must not land between the entries of a running turn.
         _enqueue(() async {
           _level = level as String;

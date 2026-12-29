@@ -1656,6 +1656,37 @@ void main() {
     });
   });
 
+  test('/thinking opens a picker on the current level; /thinking <level> sets it at once', () async {
+    final core = await Harness.create().core();
+
+    await testNocterm('thinking', (tester) async {
+      await pumpTui(tester, core);
+      await tester.enterText('/thinking');
+      await tester.sendEnter();
+      await tester.pump();
+      expect(tester.terminalState, containsText('› medium'));
+      expect(tester.terminalState, containsText('xhigh'));
+
+      await tester.sendArrowDown();
+      final picked = core.messages.firstWhere((m) => m['type'] == 'model');
+      await tester.sendEnter();
+      expect((await picked)['level'], 'high');
+      await tester.pump();
+      expect(tester.terminalState.getText().trimRight(), endsWith('• high'));
+
+      final typed = core.messages.firstWhere((m) => m['type'] == 'model');
+      await tester.enterText('/thinking low');
+      await tester.sendEnter();
+      expect((await typed)['level'], 'low');
+
+      final refused = core.messages.firstWhere((m) => m['type'] == 'error');
+      await tester.enterText('/thinking max');
+      await tester.sendEnter();
+      expect((await refused)['message'], allOf(contains('max'), contains('xhigh')));
+      expect(core.info['level'], 'low');
+    });
+  });
+
   group('editor keys, as in pi', () {
     KeyboardEvent alt(LogicalKey key) => KeyboardEvent(logicalKey: key, modifiers: const ModifierKeys(alt: true));
 
