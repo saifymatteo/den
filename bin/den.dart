@@ -4,6 +4,10 @@ import 'package:den/den.dart';
 
 Future<void> main(List<String> args) async {
   final code = await runCli(args);
-  await Future.wait([stdout.flush(), stderr.flush()]);
+  try {
+    await Future.wait([stdout.flush(), stderr.flush()]);
+  } catch (_) {
+    // The terminal is gone, and nobody reads the rest.
+  }
   exit(code);
 }

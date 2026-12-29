@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -39,9 +40,10 @@ String provider(String where) =>
 ''';
 
 Harness _harness() => Harness.create()
-  ..file('hang.dart', '''
+  ..file('hang.dart', r'''
       import 'dart:io';
       void main() {
+        File('pid.txt').writeAsStringSync('$pid');
         print('up');
         stdin.readLineSync();
       }
@@ -214,4 +216,65 @@ void main() {
     expect(_errors(next), isEmpty);
     expect(next.where((m) => m['type'] == 'compact'), hasLength(1));
   });
+
+  test('a signal ends den -p: the turn is cancelled and logged, and nothing is printed as the answer', () async {
+    final h = _harness();
+    final ext = h.extension('slow', provider('true'), capabilities: ['proc', 'fs']);
+    final signals = StreamController<ProcessSignal>.broadcast();
+    addTearDown(signals.close);
+    final out = StringBuffer();
+
+    final code = await runCli(
+      ['--data-dir', h.dataDir, '--cwd', h.workDir, '-e', ext, '--provider', 'slow', '-p', 'one'],
+      env: h.env,
+      out: out,
+      err: _Watched((text) {
+        if (text.contains('waiting')) signals.add(ProcessSignal.sighup);
+      }),
+      watchSignal: (signal) => signals.stream.where((s) => s == signal),
+    );
+
+    expect((code, '$out'), (129, ''));
+    expect(signals.hasListener, isFalse);
+    final reply = h.entries.singleWhere((e) => e['type'] == 'assistant')['data'] as Map;
+    expect(reply['text'], 'Half an answer');
+    expect(_asked(h), ['turn']);
+  });
+
+  test('den gives up on slow stop work after a signal, but still kills its processes', () async {
+    final h = _harness()
+      ..script([
+        {'text': 'Hi.'},
+      ]);
+    final ext = h.extension(
+      'slow',
+      '''
+      $hang
+      den.on("stop", hang)
+      den.on("shutdown", function(e) den.fs.write("ended.txt", e.reason) end)
+    ''',
+      capabilities: ['proc', 'fs'],
+    );
+    final core = await h.core(extensions: [ext]);
+    final waiting = core.messages.firstWhere((m) => m['text'] == 'waiting');
+    await _prompt(core, 'go');
+    await waiting;
+
+    await core.terminate(limit: Duration.zero);
+
+    expect(File('${h.workDir}/ended.txt').readAsStringSync(), 'signal');
+    expect(Process.killPid(int.parse(File('${h.workDir}/pid.txt').readAsStringSync())), isFalse);
+  });
+}
+
+/// A sink that hands each text to [onWrite].
+class _Watched extends StringBuffer {
+  final void Function(String text) onWrite;
+  _Watched(this.onWrite);
+
+  @override
+  void writeln([Object? text = '']) {
+    super.writeln(text);
+    onWrite('$text');
+  }
 }

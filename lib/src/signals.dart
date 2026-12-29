@@ -1,0 +1,34 @@
+import 'dart:async';
+import 'dart:ffi';
+import 'dart:io';
+
+/// Calls [end] for each signal that asks den to end: SIGTERM, SIGHUP (a closed
+/// terminal) and, with [interrupt], SIGINT. Windows has no SIGTERM to watch.
+///
+/// A signal that den was started to ignore stays ignored, so `nohup den -p`
+/// goes on after a logout.
+List<StreamSubscription<ProcessSignal>> onEndSignal(
+  void Function(ProcessSignal signal) end, {
+  required bool interrupt,
+  Stream<ProcessSignal> Function(ProcessSignal signal)? watch,
+}) => [
+  for (final signal in [
+    if (interrupt) ProcessSignal.sigint,
+    if (!Platform.isWindows) ProcessSignal.sigterm,
+    ProcessSignal.sighup,
+  ])
+    if (watch != null) watch(signal).listen(end) else if (!_isIgnored(signal)) signal.watch().listen(end),
+];
+
+typedef _Handler = Pointer<Void>;
+
+/// Whether the parent process made den ignore [signal]. C tells the old handler only when it sets one.
+bool _isIgnored(ProcessSignal signal) {
+  if (Platform.isWindows) return false;
+  final set = DynamicLibrary.process()
+      .lookupFunction<_Handler Function(Int, _Handler), _Handler Function(int, _Handler)>('signal');
+  final ignore = _Handler.fromAddress(1); // SIG_IGN
+  final old = set(signal.signalNumber, ignore);
+  if (old != ignore) set(signal.signalNumber, old);
+  return old == ignore;
+}

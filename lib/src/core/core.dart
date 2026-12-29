@@ -29,6 +29,9 @@ const _noProvider =
 /// Thinking levels, from least to most reasoning. Each provider maps them to its API.
 const thinkingLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
 
+/// How long [Core.terminate] waits for the running turn and the `stop` handlers.
+const terminateTimeout = Duration(seconds: 5);
+
 /// How long [Core.close] waits for the `shutdown` handlers.
 const shutdownTimeout = Duration(seconds: 3);
 
@@ -732,9 +735,9 @@ class Core {
   }
 
   /// Runs the turn of [prompt]. Drops a prompt that an extension sent to an
-  /// earlier session, or that comes at exit, when nobody would see the turn.
+  /// earlier session, or that comes at exit, when nobody would see the turn. After [terminate], drops any.
   Future<void> _start(_Prompt prompt) async {
-    if (prompt.from != null && (_closing != null || prompt.session != log.sessionId)) return;
+    if (_terminated || prompt.from != null && (_closing != null || prompt.session != log.sessionId)) return;
     if (_provider == null) {
       // The prompt stays out of the log: no model ever saw it.
       _error(_noProvider);
@@ -892,11 +895,33 @@ class Core {
   Future<void> close({String reason = 'quit'}) => _closing ??= _close(reason);
   Future<void>? _closing;
 
+  /// Closes the core because the system ends den: cancels the running turn, drops the prompts that
+  /// wait, and gives up on slow work after [limit]. Also hurries a [close] that already waits.
+  Future<void> terminate({Duration limit = terminateTimeout}) async {
+    if (_terminated) return close();
+    _terminated = true;
+    send({'type': 'cancel'});
+    final timer = Timer(limit, _giveUp.complete);
+    await close(reason: 'signal');
+    timer.cancel();
+  }
+
+  var _terminated = false;
+  final _giveUp = Completer<void>();
+
   Future<void> _close(String reason) async {
-    await _queue;
-    await Future.wait(List.of(_stops));
+    var finished = false;
+    Future<void> finish() async {
+      await _queue;
+      await Future.wait(List.of(_stops));
+      finished = true;
+    }
+
+    await Future.any([finish(), _giveUp.future]);
     await _fireShutdown(reason);
     await _loaded.close();
+    // Work that den gave up on may still write; the exit of the process ends it.
+    if (!finished) return;
     log.close();
     await _out.close();
   }
