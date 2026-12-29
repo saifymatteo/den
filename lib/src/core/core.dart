@@ -1462,9 +1462,8 @@ class _Loaded {
     _ => (core ?? (throw HostError('$op does not work while an extension loads')))._serveHost(ext, op, args, registry),
   };
 
-  /// Writes a temp file of [ext] and returns its path. createTemp makes a directory that only the user can
-  /// enter (0700; the temp directory of Windows belongs to the user), so no other user ever reaches the file,
-  /// not even after a crash.
+  /// Writes a temp file of [ext] and returns its path. Its directory is private before the file is in it, so
+  /// no other user ever reaches the file, not even after a crash.
   Future<String> _writeTemp(CoreOptions options, LuaExtension ext, Map<String, Object?> args) async {
     final (name, content) = (args['name'], args['content']);
     if (name is! String || !RegExp(r'^\w[\w.-]*$').hasMatch(name)) {
@@ -1476,7 +1475,9 @@ class _Loaded {
       // The system may have cleaned up its temp directory since the last call.
       if (dir == null || !dir.existsSync()) {
         final parent = Directory(options.env['TMPDIR'] ?? Directory.systemTemp.path);
-        dir = _temps[ext] = parent.createTempSync('den-');
+        dir = parent.createTempSync('den-');
+        _makePrivate(dir);
+        _temps[ext] = dir;
       }
       final file = File('${dir.path}${Platform.pathSeparator}$name');
       await file.writeAsString(content, flush: true);
@@ -1484,6 +1485,19 @@ class _Loaded {
     } on FileSystemException catch (e) {
       throw HostError('den.fs.temp: ${e.message}: ${e.path}${e.osError == null ? '' : ' (${e.osError!.message})'}');
     }
+  }
+
+  /// Lets only the user enter [dir]. createTemp makes it 0700 on macOS, but 0755 on Linux. The temp directory of
+  /// Windows belongs to the user.
+  static void _makePrivate(Directory dir) {
+    if (Platform.isWindows) return;
+    try {
+      if (Process.runSync('chmod', ['700', dir.path]).exitCode == 0) return;
+    } on ProcessException {
+      // No chmod on PATH.
+    }
+    dir.deleteSync();
+    throw HostError('den.fs.temp: cannot make ${dir.path} private');
   }
 
   /// Kills the processes, deletes the temp files they used, closes the streams and closes the Lua states.
