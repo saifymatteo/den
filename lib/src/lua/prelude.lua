@@ -414,8 +414,9 @@ function den.now() return host("now") end
 function den.record(data) host("record", { data = data }) end
 
 --- Names the session, unless it has a name: one that the user typed always stays. Returns whether it did.
+--- `opts.session`: the id of the session that the name is for; nothing happens when another one runs by now.
 --- Needs no capability.
-function den.name(text) return host("name", { text = text }) end
+function den.name(text, opts) return host("name", { text = text, session = opts and opts.session }) end
 
 --- Waits `ms` milliseconds; other tasks run meanwhile. Needs no capability.
 function den.sleep(ms) host("sleep", { ms = ms }) end
