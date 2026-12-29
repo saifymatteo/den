@@ -71,6 +71,38 @@ void main() {
     expect(File('${h.workDir}/copy.txt').readAsStringSync(), 'from a file');
   });
 
+  test('den.fs.temp keeps a file from other users until den closes, and refuses a path (#24)', () async {
+    final h = Harness.create();
+    final ext = h.extension(
+      'temp',
+      '''
+      den.command("temp", function(name)
+        den.fs.temp(name, "old")
+        local path = den.fs.temp(name, "secret")
+        return path
+      end)
+    ''',
+      capabilities: ['fs'],
+    );
+    final core = await h.core(extensions: [ext]);
+    Future<Map<String, Object?>> temp(String name) {
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end' || m['type'] == 'error');
+      core.send({'type': 'command', 'name': 'temp', 'args': name});
+      return done;
+    }
+
+    final file = File((await temp('a.txt'))['text'] as String);
+
+    expect(file.readAsStringSync(), 'secret');
+    expect(file.path, startsWith(h.root.path));
+    if (!Platform.isWindows) expect(file.parent.statSync().modeString(), 'rwx------');
+    for (final bad in ['../a.txt', '..', '/a.txt']) {
+      expect((await temp(bad))['message'], contains('den.fs.temp: name must be a file name'));
+    }
+    await core.close();
+    expect(file.parent.existsSync(), isFalse);
+  });
+
   test('the capability gate also holds while an extension loads', () async {
     final h = Harness.create();
     final ext = h.extension('early', 'den.env("HOME")');
