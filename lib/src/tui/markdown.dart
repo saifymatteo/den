@@ -2,6 +2,7 @@ import 'package:markdown/markdown.dart' as md;
 import 'package:nocterm/nocterm.dart';
 
 import 'copy_button.dart';
+import 'copy_cell.dart';
 import 'table.dart';
 import 'theme.dart';
 
@@ -9,7 +10,7 @@ import 'theme.dart';
 /// on, with it), `- ` bullets, inline code in color, links underlined with
 /// the URL after them when it differs from the text, code blocks between two lines,
 /// tables in a grid ([TableView]), and one blank line between blocks. A code block has a button above that
-/// copies it, a table has its buttons below.
+/// copies it, a table has its buttons below, and any other block is a [CopyCell].
 ///
 /// Nocterm 0.9.0 has `MarkdownText`, but it keeps `## `, puts no blank line
 /// after a list and has no way to change bullets; den renders on its own.
@@ -31,16 +32,36 @@ class Markdown extends StatelessComponent {
   Component build(BuildContext context) {
     final palette = Palette.of(context);
     final code = palette.colorOf(codeColor) ?? palette.good;
-    final blocks = [
-      for (final (source, nodes) in _sources(_parse(data))) ..._Blocks(palette, code, source, onCopy).blocks(nodes, 0),
-    ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final (i, block) in blocks.indexed) ...[if (i > 0) const Text(''), block],
-      ],
-    );
+    final sources = _sources(_parse(data));
+    final cells = <Component>[];
+    for (final (source, nodes) in sources) {
+      final blocks = _Blocks(palette, code, source, onCopy).blocks(nodes, 0);
+      final hasButtons = nodes.any((node) => node is md.Element && (node.tag == 'pre' || node.tag == 'table'));
+      if (onCopy case final onCopy? when nodes.length > 1 || !hasButtons) {
+        cells.add(
+          CopyCell(
+            actions: () => [(label: 'copy', text: source), if (sources.length > 1) (label: 'copy message', text: data)],
+            onCopy: onCopy,
+            child: Padding(
+              padding: EdgeInsets.only(right: CopyCell.badgeWidth.toDouble()),
+              child: _spaced(blocks),
+            ),
+          ),
+        );
+      } else {
+        cells.addAll(blocks);
+      }
+    }
+    return _spaced(cells);
   }
+
+  /// [blocks] with a blank line between them.
+  static Component _spaced(List<Component> blocks) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      for (final (i, block) in blocks.indexed) ...[if (i > 0) const Text(''), block],
+    ],
+  );
 
   /// [nodes] by the part of [data] they come from. The parser gives no places,
   /// so each part of [splitBlocks] is parsed alone. When that does not give the

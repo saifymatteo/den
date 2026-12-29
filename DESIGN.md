@@ -152,7 +152,8 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md)). `t
 - A message of an extension is a skill, the end of a job or the report of a subagent: `▸ skill grilling`. A click or Ctrl+O shows its text.
 - A code block has a line above with its language and a `copy` button, and a line below. It has no sides, so a selection of the terminal gets only the code.
 - A table is a grid; long cells wrap. The buttons `copy` (markdown), `TSV` and `CSV` stand below it.
-- The last line of a turn is `14:32 · 3.1s  copy reply`.
+- The last line of a turn is `14:32 · 3.1s`.
+- Any other block of a reply, a prompt, a message of an extension, a tool group and a call show a `⋯` at the top right under the mouse. The mouse on it, or a click, opens the buttons that copy that part.
 - Replies render as markdown: headings without `#` up to h2, `- ` bullets, inline code and headings in color, one blank line between blocks, one column of left padding. den renders it itself (`lib/src/tui/markdown.dart`), because Nocterm's `MarkdownText` cannot change bullets or spacing. Thinking text and tool output stay plain text.
 - Thinking shows as one dim italic `Thinking...` line. A click on it, Ctrl+T or Ctrl+O shows the text.
 - Tool calls in a row form one **tool group**: one line that counts the calls by kind, as pi-compact-tools does: `▸ ✓ Read 2 files, ran 1 command  $ dart test`, with the last call at the end. The sign and the bar tell whether a call runs or failed. Each call line shows its state (`✓`, `✗`, `…`), the tool and its main argument.
@@ -183,7 +184,8 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 | `/` | Open a popup of the commands under the input: Up and Down move, Tab completes, Enter runs, Esc closes. Inside a text it offers the skills; Enter completes there |
 | Esc | Cancel the running turn |
 | Mouse drag | Select text of the transcript, the sidebar or the last line; it is copied when the button is released, and `Copied` shows for 2 seconds |
-| Click on `copy`, `TSV`, `CSV` or `copy reply` | Copy the code, the table or the last reply of the turn; the button then shows a `✓` |
+| Click on `copy`, `TSV` or `CSV` | Copy the code or the table; the button then shows a `✓` |
+| Mouse on `⋯` | Open the buttons of that part: `copy` and `copy message`, or for tools `copy output` and `copy input` (`all …` for a group) |
 | Double click | Select and copy a word; a drag from the second press selects by word |
 | Ctrl+C | Copy the selected input text; with no selection, clear the input; a second Ctrl+C exits |
 | Ctrl+D | Exit, when the input is empty |

@@ -15,10 +15,13 @@ bool isUnselectable(String text) => text.startsWith(RegExp('[\u00a0✓]')) && te
 /// A quiet button that always shows at the same place, so nothing moves or covers text. A click copies, and
 /// a `✓` in front of the label says so for a moment.
 class CopyButton extends StatefulComponent {
-  const CopyButton({super.key, required this.action, required this.onCopy});
+  const CopyButton({super.key, required this.action, required this.onCopy, this.boxed = false});
 
   final CopyAction action;
   final void Function(String text) onCopy;
+
+  /// Whether it has a background, to stand over other text.
+  final bool boxed;
 
   @override
   State<CopyButton> createState() => _CopyButtonState();
@@ -49,6 +52,8 @@ class _CopyButtonState extends State<CopyButton> {
   @override
   Component build(BuildContext context) {
     final palette = Palette.of(context);
+    final box = TextStyle(color: palette.onAccent, backgroundColor: palette.accent);
+    final boxed = component.boxed;
     return MouseRegion(
       onEnter: (_) => _hover(true),
       onExit: (_) => _hover(false),
@@ -57,10 +62,14 @@ class _CopyButtonState extends State<CopyButton> {
         child: Text(
           '${_copied != null ? '✓' : '\u00a0'}\u00a0${component.action.label}\u00a0',
           style: _copied != null
-              ? TextStyle(color: palette.good)
-              : _hovered
-              ? TextStyle(color: palette.onAccent, backgroundColor: palette.accent)
-              : TextStyle(color: palette.dim),
+              ? TextStyle(color: palette.good, backgroundColor: boxed ? palette.toolBackground : null)
+              // The box appears or goes away under the mouse.
+              : boxed != _hovered
+              ? box
+              : TextStyle(
+                  color: boxed ? palette.accent : palette.dim,
+                  backgroundColor: boxed ? palette.toolBackground : null,
+                ),
         ),
       ),
     );

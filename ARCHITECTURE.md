@@ -69,11 +69,12 @@ This file is a map of the code as it is today. It does not describe plans. For t
 | [lib/src/tui/picker.dart](lib/src/tui/picker.dart) | Picker: a filtered list of items `(id, label, detail)` to choose one from. `/resume`, `/model` and `/extensions` use it. |
 | [lib/src/tui/widgets.dart](lib/src/tui/widgets.dart) | Holds the widgets of extensions with their places, and draws them: the sidebar with the session above them, the panel, and the summary row. |
 | [lib/src/tui/prompt_history.dart](lib/src/tui/prompt_history.dart) | Prompt history of the TUI: `<data-dir>/prompts/<key>.jsonl` per working directory, one JSON string per line. The key is a 64-bit FNV-1a hash of the absolute path (on Windows with `/` and in lower case). Not part of the event log. |
-| [lib/src/tui/markdown.dart](lib/src/tui/markdown.dart) | Markdown replies, on the `markdown` package. `splitBlocks` finds the source of a table. |
+| [lib/src/tui/markdown.dart](lib/src/tui/markdown.dart) | Markdown replies, on the `markdown` package. `splitBlocks` finds the source of each block, for the copy buttons. |
 | [lib/src/tui/table.dart](lib/src/tui/table.dart) | A table in a grid, whose cells wrap on a narrow screen. |
 | [lib/src/tui/band.dart](lib/src/tui/band.dart) | The tinted band with a bar, for prompts, messages of extensions and tool groups. |
 | [lib/src/tui/keymap.dart](lib/src/tui/keymap.dart) | The actions with their default keys, and `keybindings.json`, which `/keys` writes and `/reload` reads again. TUI state, not core state. |
 | [lib/src/tui/copy_button.dart](lib/src/tui/copy_button.dart) | The copy buttons, and the line above a code block. |
+| [lib/src/tui/copy_cell.dart](lib/src/tui/copy_cell.dart) | A part of the transcript with a `⋯` under the mouse, which opens its copy buttons. |
 | [lib/src/tui/spinner.dart](lib/src/tui/spinner.dart) | The `Working` line. It has its own state, so a frame does not rebuild the transcript. |
 | [lib/src/tui/copy_area.dart](lib/src/tui/copy_area.dart) | Reads the text that a mouse drag or a double click selects, in the transcript or in one other part of the screen (sidebar, popup, last line); the TUI copies it through OSC 52. |
 | [lib/src/tui/backend.dart](lib/src/tui/backend.dart) | Nocterm stdio backend for the TUI: turns off `icrnl` so Ctrl+J differs from Enter, gives each Enter outside a bracketed paste a read of its own (Nocterm reads one read as one paste), translates Ctrl+End and old-style Alt+Backspace (Nocterm reads neither), drops sideways wheel reports and the modifiers of the others (Nocterm reads both as a held button), and restores the saved tty settings on exit. |

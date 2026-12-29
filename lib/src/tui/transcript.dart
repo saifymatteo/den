@@ -45,12 +45,9 @@ class Prompt extends Block {
 /// The local time at the end of a turn and how long the turn took. A turn
 /// adds one only while [Transcript.stamps] is on.
 class Stamp extends Block {
-  Stamp(this.at, this.took, this.reply);
+  Stamp(this.at, this.took);
   final DateTime at;
   final Duration took;
-
-  /// The markdown of the last reply of the turn; null when it had none.
-  final String? reply;
 }
 
 class Reply extends Block {
@@ -290,9 +287,8 @@ class Transcript {
         final start = _turnStart;
         _turnStart = null;
         if (start == null || !stamps) return;
-        final reply = blocks.reversed.takeWhile((b) => b is! Prompt).whereType<Reply>().firstOrNull;
         final now = DateTime.now();
-        blocks.add(Stamp(now, now.difference(start), reply?.text.toString().trimRight()));
+        blocks.add(Stamp(now, now.difference(start)));
     }
   }
 

@@ -1,7 +1,10 @@
+import 'dart:convert';
+
 import 'package:nocterm/nocterm.dart';
 
 import 'band.dart';
 import 'copy_button.dart';
+import 'copy_cell.dart';
 import 'format.dart';
 import 'look.dart';
 import 'markdown.dart';
@@ -40,11 +43,11 @@ class BlockView extends StatelessComponent {
   Component build(BuildContext context) => switch (block) {
     Note(:final text, :final color) => Text(text, style: TextStyle(color: palette.colorOf(color))),
     Hint(:final text) => Text('· ${text.replaceAll('\n', '\n  ')}', style: _grey),
-    final Extra extra => _extra(extra),
-    Prompt(:final text) => _prompt(text),
+    final Extra extra => _cell(() => [(label: 'copy', text: extra.text)], _extra(extra)),
+    Prompt(:final text) => _cell(() => [(label: 'copy', text: text)], _prompt(text)),
     final Stamp stamp => _stamp(stamp),
     final Reply reply => reply.view(look, _reply),
-    final ToolGroup group => _group(group),
+    final ToolGroup group => _cell(() => _callActions(group.tools), _group(group)),
     final Thinking thinking => _thinking(thinking),
     final Compaction compaction => _compaction(compaction),
   };
@@ -53,6 +56,20 @@ class BlockView extends StatelessComponent {
 
   /// The sign of a block that hides something while it is closed.
   static String _sign(Foldable foldable) => foldable.open ? '▾ ' : '▸ ';
+
+  Component _cell(List<CopyAction> Function() actions, Component child) =>
+      CopyCell(actions: actions, onCopy: onCopy, child: child);
+
+  /// What a cell of [tools] copies: the output and the input, each call under its name when there is more than one.
+  static List<CopyAction> _callActions(List<ToolCall> tools) {
+    String join(String Function(ToolCall tool) part) =>
+        tools.length == 1 ? part(tools.single) : tools.map((t) => '# ${t.name}\n${part(t)}').join('\n\n');
+    final verb = tools.length == 1 ? 'copy' : 'all';
+    return [
+      if (tools.any((t) => t.lines.isNotEmpty)) (label: '$verb output', text: join((t) => t.lines.join('\n'))),
+      (label: '$verb input', text: join((t) => const JsonEncoder.withIndent('  ').convert(t.input))),
+    ];
+  }
 
   /// A sent prompt.
   Component _prompt(String text) => Band(
@@ -69,20 +86,12 @@ class BlockView extends StatelessComponent {
 
   Component _reply(String text) => Markdown(text.trimRight(), codeColor: look.color('code', 'color'), onCopy: onCopy);
 
-  /// The end of a turn: `14:32 · 3.1s`, and a button that copies the last reply as markdown.
+  /// The end of a turn: `14:32 · 3.1s`.
   Component _stamp(Stamp stamp) {
     String two(int n) => n.toString().padLeft(2, '0');
-    return Row(
-      children: [
-        Text(
-          '${two(stamp.at.hour)}:${two(stamp.at.minute)} · ${(stamp.took.inMilliseconds / 1000).toStringAsFixed(1)}s',
-          style: TextStyle(color: palette.colorOf(look.color('reply', 'color')) ?? palette.dim),
-        ),
-        if (stamp.reply case final reply?) ...[
-          const SizedBox(width: 2),
-          CopyButton(action: (label: 'copy reply', text: reply), onCopy: onCopy),
-        ],
-      ],
+    return Text(
+      '${two(stamp.at.hour)}:${two(stamp.at.minute)} · ${(stamp.took.inMilliseconds / 1000).toStringAsFixed(1)}s',
+      style: TextStyle(color: palette.colorOf(look.color('reply', 'color')) ?? palette.dim),
     );
   }
 
@@ -174,6 +183,7 @@ class BlockView extends StatelessComponent {
         : ('✓', palette.good);
     final last = group.tools.last;
     final shown = group.open ? group.tools : group.urgent;
+    final signs = shown.any((t) => t.folds);
     final rows = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -201,7 +211,9 @@ class BlockView extends StatelessComponent {
             ),
           ),
         ),
-        for (final tool in shown) _tool(tool),
+        for (final tool in shown)
+          // With one call the cell of the group copies the same.
+          group.tools.length == 1 ? _tool(tool, signs) : _cell(() => _callActions([tool]), _tool(tool, signs)),
       ],
     );
     return Band(
@@ -214,7 +226,8 @@ class BlockView extends StatelessComponent {
   /// A call line, `▸ ✓ read a.txt`; under it the output: all of it when the
   /// call is open, else its [ToolCall.closedLines]. A click on any of it opens or closes the call, and `▸` shows,
   /// only when there is more to see.
-  Component _tool(ToolCall tool) {
+  /// With [signs] a call without one keeps its room, in line with the others.
+  Component _tool(ToolCall tool, bool signs) {
     final result = tool.result;
     final (lines, folds) = (tool.lines, tool.folds);
     final limit = tool.open ? lines.length : tool.closedLines;
@@ -233,7 +246,15 @@ class BlockView extends StatelessComponent {
           RichText(
             text: TextSpan(
               children: [
-                TextSpan(text: '  ${folds ? _sign(tool) : '  '}', style: _grey),
+                TextSpan(
+                  text:
+                      '  ${folds
+                          ? _sign(tool)
+                          : signs
+                          ? '  '
+                          : ''}',
+                  style: _grey,
+                ),
                 TextSpan(
                   text: '$mark ',
                   style: TextStyle(color: markColor),

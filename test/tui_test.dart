@@ -769,7 +769,7 @@ void main() {
       final [good, bad] = [for (final at in state.findText('Read 1 file')) at.y];
       expect(lines[good], startsWith('┃ ▸ ✓ Read 1 file  a.txt'));
       expect(lines[bad], startsWith('┃ ✗ Read 1 file'));
-      expect(lines[bad + 1], startsWith('┃     ✗ read gone.txt'));
+      expect(lines[bad + 1], startsWith('┃   ✗ read gone.txt'));
       // A blank row above and below, as around a prompt.
       expect([lines[good - 1].trimRight(), lines[good + 1].trimRight()], ['┃', '┃']);
       expect(state.getCellAt(0, good)!.style.color, palette.good);
@@ -804,7 +804,7 @@ void main() {
       expect(screen, isNot(contains('▸')));
       final at = tester.terminalState.findText('Read 1 file').single;
       await tester.tap(at.x, at.y);
-      expect(tester.terminalState.getText(), screen);
+      expect(tester.terminalState.getText().replaceAll('\u00a0⋯\u00a0', '   '), screen);
 
       // A longer error hides lines, and a call that is done hides itself.
       screen = await screenAfter([
@@ -1221,21 +1221,92 @@ void main() {
           await copies(tester, 'CSV', 'TSV', 'a\tb\n1,5\tx');
         });
       });
+    });
+    group('cells', () {
+      Future<void> hover(NoctermTester tester, String text) async {
+        final at = tester.terminalState.findText(text).first;
+        await tester.hover(at.x, at.y);
+      }
 
-      test('the end of a turn copies the last reply as markdown; a second click does not copy the label', () async {
-        final h = Harness.create()
-          ..script([
-            {'text': 'Some **bold** text.'},
-          ]);
-        final core = await h.core();
+      /// Hovers [on], then the `⋯` of its cell (the last one, when a cell is in another), and gives the labels.
+      Future<void> open(NoctermTester tester, String on) async {
+        await hover(tester, on);
+        final badge = tester.terminalState.findText('⋯').last;
+        await tester.hover(badge.x, badge.y);
+        expect(tester.terminalState.findText('⋯').any((b) => b.y == badge.y), isFalse);
+      }
+
+      Future<void> copies(NoctermTester tester, String button, String copied) async {
+        final at = tester.terminalState.findText('$button\u00a0').last;
+        await tester.tap(at.x, at.y);
+        expect(ClipboardManager.paste(), copied);
+      }
+
+      test('a block of a reply shows ⋯ under the mouse, which opens copy and copy message', () async {
         await testNocterm('reply', (tester) async {
-          await pumpTui(tester, core);
-          await submit(tester, core, 'go');
-          final at = tester.terminalState.findText('copy reply').single;
-          for (var i = 0; i < 2; i++) {
-            await tester.tap(at.x + 1, at.y);
-            expect(ClipboardManager.paste(), 'Some **bold** text.');
+          const text = 'Some **bold** text.\n\n- one\n\n  more\n- two';
+          await drag(tester, text, 'Some', 'Some');
+          await tester.hover(0, 20);
+          expect(tester.terminalState, isNot(containsText('⋯')));
+          await hover(tester, 'bold');
+          expect(tester.terminalState.findText('⋯'), hasLength(1));
+          expect(tester.terminalState, isNot(containsText('copy')), reason: 'only the mouse on ⋯ opens it');
+
+          await open(tester, 'bold');
+          await copies(tester, 'copy', 'Some **bold** text.');
+          await copies(tester, 'copy message', text);
+          await tester.hover(0, 20);
+          expect(tester.terminalState, isNot(containsText('copy')));
+          await open(tester, 'two');
+          await copies(tester, 'copy', '- one\n\n  more\n- two');
+        });
+      });
+
+      test('the ⋯ covers no text, and a drag does not show it', () async {
+        await testNocterm('room', (tester) async {
+          final line = [for (var i = 10; i < 50; i++) 'word$i'].join(' ');
+          await drag(tester, line, 'word10', 'word49');
+          expect(ClipboardManager.paste(), line);
+          await tester.hover(0, 20);
+          final before = tester.terminalState.getText();
+          await hover(tester, 'word10');
+          expect(tester.terminalState.getText().replaceAll('\u00a0⋯\u00a0', '   '), before);
+        });
+      });
+
+      test('a prompt, a message of an extension and tool calls copy; a click on a button folds nothing', () async {
+        final core = await Harness.create().core();
+        final messages = StreamController<Map<String, Object?>>.broadcast(sync: true);
+        await testNocterm('bands', size: const Size(80, 40), (tester) async {
+          await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info));
+          for (final m in [
+            {
+              'type': 'prompt',
+              'text': 'my prompt\n\nAsk me.',
+              'label': 'my prompt',
+              'notes': ['skill grill'],
+            },
+            {'type': 'tool_call', ...readCall('c1', 'a.txt')},
+            {'type': 'tool_result', 'id': 'c1', 'content': 'alpha'},
+            {'type': 'tool_call', ...readCall('c2', 'b.txt')},
+            {'type': 'tool_result', 'id': 'c2', 'content': 'beta'},
+          ]) {
+            messages.add(m);
           }
+          await tester.pump();
+
+          await open(tester, 'skill grill');
+          await copies(tester, 'copy', 'Ask me.');
+          expect(tester.terminalState, isNot(containsText('Ask me.')), reason: 'still closed');
+          await open(tester, 'Read 2 files');
+          await copies(tester, 'all output', '# read\nalpha\n\n# read\nbeta');
+          expect(tester.terminalState, isNot(containsText('read b.txt')), reason: 'still closed');
+
+          final group = tester.terminalState.findText('Read 2 files').single;
+          await tester.tap(group.x, group.y);
+          await open(tester, 'read b.txt');
+          await copies(tester, 'copy output', 'beta');
+          await copies(tester, 'copy input', '{\n  "path": "b.txt"\n}');
         });
       });
     });
