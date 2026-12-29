@@ -34,6 +34,10 @@ external int den_resume(L state, L thread, Pointer<Char> data, int len, int budg
 @Native<Void Function(L, L, Int)>()
 external void den_release(L state, L thread, int ref);
 
+/// With 1, each process that den starts gets a session of its own, without the terminal of den. Returns the old value.
+@Native<Int Function(Int)>()
+external int den_own_session(int on);
+
 @Native<Int Function(L)>()
 external int lua_gettop(L state);
 @Native<Int Function(L, Int)>()
