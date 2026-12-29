@@ -63,7 +63,7 @@ Both transports use the same extension API.
 | `den.ui.insert(...)` | `ctx.ui.pasteToEditor` | new |
 | `den.setting(...)` | settings of packages | new |
 
-- Events: `session_start`, `prompt` (changes the text the model gets), `before_turn`, `steer` (a prompt joined the running turn), `tool_call`, `tool_result`, `compact`, `stop` (the agent stops; for example retain to memory).
+- Events: `session_start`, `prompt` (changes the text the model gets), `before_turn`, `steer` (a prompt joined the running turn), `tool_call`, `tool_result`, `compact`, `branch` (after `/tree`), `stop` (the agent stops; for example retain to memory).
   - A `tool_call` handler that returns `{block = "reason"}` blocks the call: the tool does not run and the model gets an error result with the reason. The first block wins.
   - A `tool_result` handler that returns a table `{content, is_error}` replaces the result, but keeps its images; later handlers see the replacement.
 - Host functions: `den.proc` (start a process, stream its output), `den.fs` (with `den.fs.list` and `den.fs.image`), `den.http`, `den.task` (work that goes on after a call returns). [ADR 0007](docs/adr/0007-host-functions-for-daily-extensions.md) gives the reasons for the newer ones.
@@ -196,6 +196,8 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 - `/extensions` turns extensions on or off, for every project. `den install`, `den remove`, `den list` and `den update` manage third-party ones.
 - `/settings` changes the options of den (model and thinking level of a new den, when to compact) and those that extensions declare ([ADR 0010](docs/adr/0010-settings-screen.md)). Keys and tokens go to `auth.json`.
 - `/context` shows what the model gets: each part of the system prompt, the tools and the conversation, with an estimate of its tokens. Enter shows the full text.
+- `/tree` goes to another point of the session, as in pi: Enter on a prompt puts it back into the input to edit it, on another entry the session goes on after it. The branch that is left stays in the tree, and the model can get a summary of it. Ctrl+O shows more or fewer entries.
+- `/fork` goes on in a copy of the session as it is now, as pi's `/clone`. pi's `/fork` starts from an earlier prompt; in den `/fork` and then `/tree` does that.
 - `/name <text>` names the session. It appends a `name` entry to the event log.
 
 #### Models and providers

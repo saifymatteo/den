@@ -229,6 +229,7 @@ const events = {
   'tool_output',
   'tool_result',
   'compact',
+  'branch',
   'stop',
   'shutdown',
   'model',
@@ -240,6 +241,7 @@ final _keyName = RegExp(r'^(ctrl\+alt\+|ctrl\+|alt\+)[a-z0-9]$');
 /// Commands the core runs itself. Extensions cannot register these names.
 const coreCommands = {
   'compact': 'Compact the session context now',
+  'fork': 'Go on in a copy of this session',
   'name': '<text> — Name the session',
   'new': 'Start a new session',
   'reload': 'Load the extensions and the .env file again',
@@ -252,6 +254,7 @@ const clientCommands = {
   'keys': 'Change the key bindings',
   'extensions': 'Turn extensions on or off',
   'model': 'Switch the model',
+  'tree': 'Go to another point of this session',
   'settings': 'Change the options of den and its extensions',
 };
 

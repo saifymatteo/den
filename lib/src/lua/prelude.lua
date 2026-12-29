@@ -260,7 +260,7 @@ function den.provider(spec)
     handler = handler(run), models = spec.models and handler(spec.models) or nil })
 end
 
---- Registers an event handler for session_start, prompt, before_turn, steer, tool_call, tool_output, tool_result, compact, stop,
+--- Registers an event handler for session_start, prompt, before_turn, steer, tool_call, tool_output, tool_result, compact, branch, stop,
 --- shutdown or model. session_start gets {session_id, cwd, data_dir, interactive, resumed, provider, model, level, history};
 --- interactive is false for `den -p`. stop gets {text} after each turn, and {error} after a failed one.
 --- shutdown gets {reason}: "quit", "signal" (SIGTERM) or "reload"; den waits for it a few seconds at most.
@@ -270,6 +270,8 @@ end
 --- With `received = true` clients show the text as a message that the extension received, not as one of the user.
 --- before_turn gets {prompt}; a string it returns joins the system prompt. steer gets {prompt}: a prompt that
 --- joined the running turn, for which before_turn does not run.
+--- branch gets {session_id, history} after /tree went to another point of the session. After /fork, session_start has
+--- `forked_from`, the id of the session that the new one is a copy of.
 --- A model handler gets {provider, model, level} after a change of any of them (model nil: the default).
 --- A compact handler gets {summary, messages, from, to}; a string it returns replaces the summary.
 --- A tool_call handler gets {id, name, input}; returning {block = "reason"} stops the call: the tool does

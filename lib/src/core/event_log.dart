@@ -16,6 +16,10 @@ abstract final class EntryType {
   static const compact = 'compact';
   static const error = 'error';
 
+  /// A move to another point of the session: its `parent` is that point. `{from,
+  /// summary}`: the entry that was the last one, and a summary of what was left, if any.
+  static const branch = 'branch';
+
   /// A change of provider, model or thinking level: `{provider, model, level}`.
   static const model = 'model';
 }
@@ -137,11 +141,24 @@ class EventLog {
 
   String? get leaf => _entries.isEmpty ? null : _entries.last['id'] as String;
 
-  /// Appends one entry under the current leaf and flushes it to disk.
-  Entry append(String type, Map<String, Object?> data) {
+  /// The active branch: the entries from the root to the last one, following `parent`.
+  List<Entry> get path => pathTo(_entries, leaf);
+
+  /// Starts a new session with a copy of [path].
+  static EventLog fork(String dataDir, List<Entry> path) {
+    final log = create(dataDir);
+    log._sink
+      ..writeStringSync([for (final entry in path) '${jsonEncode(entry)}\n'].join())
+      ..flushSync();
+    log._entries.addAll(path);
+    return log;
+  }
+
+  /// Appends one entry under [parent] (default: the current leaf) and flushes it to disk.
+  Entry append(String type, Map<String, Object?> data, {String? parent}) {
     final entry = <String, Object?>{
       'id': _randomId(),
-      'parent': leaf,
+      'parent': parent ?? leaf,
       'type': type,
       'ts': DateTime.now().toUtc().toIso8601String(),
       'data': data,
@@ -154,6 +171,16 @@ class EventLog {
   }
 
   void close() => _sink.closeSync();
+}
+
+/// Entries of [entries] from the root to the one with the id [leaf], following `parent`.
+List<Entry> pathTo(List<Entry> entries, Object? leaf) {
+  final byId = {for (final e in entries) e['id']: e};
+  final path = <Entry>[];
+  for (var entry = byId[leaf]; entry != null; entry = byId[entry['parent']]) {
+    path.add(entry);
+  }
+  return path.reversed.toList();
 }
 
 File _sessionFile(String dataDir, String sessionId) =>

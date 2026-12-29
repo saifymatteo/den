@@ -13,6 +13,7 @@ import '../core/settings.dart' show Option, lastUsed;
 import 'picker.dart';
 import 'prompt_history.dart';
 import 'spinner.dart';
+import 'tree.dart';
 
 /// Lines of the output of a running tool shown before they are cut.
 const shortResultLines = 4;
@@ -33,7 +34,7 @@ const shortResultLines = 4;
 /// A `/` opens a popup of the commands, inside a text one of the skills: Up and Down move the mark,
 /// Tab completes, Enter runs, Esc closes. `/resume` opens a [Picker] of the sessions to continue;
 /// `/model` opens one of the models of every provider, `/extensions` one to turn extensions on or off,
-/// `/settings` one of the options, `/context` one of all that the model gets,
+/// `/settings` one of the options, `/context` one of all that the model gets, `/tree` one of the entries of all branches,
 /// `/keys` one of the key bindings ([Keymap]); the keys above are the defaults.
 class DenTui extends StatefulComponent {
   const DenTui({
@@ -339,6 +340,10 @@ class _DenTuiState extends State<DenTui> {
       case 'assistant':
         if (data['thinking'] case final String thinking) _receive({'type': 'thinking_delta', 'text': thinking});
         if (data['text'] case final String text when text.isNotEmpty) _receive({'type': 'text_delta', 'text': text});
+      case 'branch':
+        if (data['summary'] case final String summary) {
+          _blocks.add(_Extra('summary of the branch you left', summary, open: _expanded));
+        }
       case 'tool_call' || 'tool_result' || 'error' || 'compact':
         _receive({...data, 'type': entry['type']});
     }
@@ -492,6 +497,75 @@ class _DenTuiState extends State<DenTui> {
     );
   }
 
+  /// The text of a node of the `tree` message: what it is, then its first line.
+  static String _entryText(Map<Object?, Object?> node) {
+    final text = '${node['text']}'.split('\n').first;
+    return switch (node['kind']) {
+      'prompt' => '> $text',
+      'tool' => '${node['tool']} ${callArgument('${node['tool']}', _decoded(text))}',
+      'compact' => 'compacted: $text',
+      'branch' => 'summary of a branch: $text',
+      'note' => '▸ $text',
+      _ => text,
+    };
+  }
+
+  /// The JSON value [text], or [text] itself when it was cut.
+  static Object? _decoded(String text) {
+    try {
+      return jsonDecode(text);
+    } on FormatException {
+      return text;
+    }
+  }
+
+  /// Opens the picker of the entries of all branches. Enter on a prompt goes
+  /// before it and puts its text into the input; on another entry it goes on after it.
+  void _pickEntry(List<TreeNode> nodes, String? leaf, {TreeFilter filter = TreeFilter.noTools, String? marked}) {
+    final (:rows, :here) = treeRows(nodes, leaf, filter);
+    if (nodes.isEmpty) return _blocks.add(_Note('the session has no entries yet', Colors.grey));
+    _picker = Picker(
+      key: ValueKey('tree ${filter.name} $marked'),
+      title: 'tree · ${filter.label} (ctrl+o changes)',
+      keys: 'enter goes there · esc closes',
+      labelWidth: 0,
+      initial: marked ?? here,
+      items: [
+        for (final (node, prefix) in rows)
+          (id: node.id, label: '$prefix${node.text}', detail: node.id == here ? '← here' : null),
+      ],
+      onKey: (event) {
+        if (!event.matches(LogicalKey.keyO, ctrl: true)) return false;
+        final next = TreeFilter.values[(filter.index + 1) % TreeFilter.values.length];
+        setState(() => _pickEntry(nodes, leaf, filter: next));
+        return true;
+      },
+      onSelect: (id) {
+        if (id == leaf && nodes.any((n) => n.id == id && n.kind != 'prompt')) return setState(() => _picker = null);
+        setState(
+          () => _picker = Picker(
+            key: const ValueKey('summary'),
+            title: 'the branch you leave stays in the tree',
+            keys: 'enter goes there · esc goes back',
+            items: const [
+              (id: 'no', label: 'Go there', detail: null),
+              (id: 'yes', label: 'Go there, and give the model a summary of what I leave', detail: null),
+            ],
+            onSelect: (answer) {
+              setState(() {
+                _picker = null;
+                if (answer == 'yes') _progress = 'Summarizing the branch';
+              });
+              component.send({'type': 'tree', 'go': id, 'summarize': answer == 'yes'});
+            },
+            onClose: () => setState(() => _pickEntry(nodes, leaf, filter: filter, marked: id)),
+          ),
+        );
+      },
+      onClose: () => setState(() => _picker = null),
+    );
+  }
+
   /// Opens the picker of the options. Enter changes the marked one: it flips a
   /// `bool`, and opens a list or a line for the others. Esc saves the
   /// [changes] (by position in [settings]) at once, because an option of an
@@ -609,6 +683,8 @@ class _DenTuiState extends State<DenTui> {
     switch (m['type']) {
       case 'session':
         _showSession(m);
+        // A prompt to edit, after `/tree`; a draft of the user stays.
+        if (m['draft'] case final String draft when _input.text.trim().isEmpty) _setInput(draft);
       case 'sessions':
         _pickSession(m['sessions'] as List? ?? const []);
       case 'models':
@@ -617,6 +693,11 @@ class _DenTuiState extends State<DenTui> {
         show(m['models'] as List? ?? const []);
       case 'extensions':
         _pickExtensions(m['extensions'] as List? ?? const []);
+      case 'tree':
+        _pickEntry([
+          for (final n in (m['nodes'] as List).cast<Map>())
+            (id: '${n['id']}', parent: n['parent'] as String?, kind: '${n['kind']}', text: _entryText(n)),
+        ], m['leaf'] as String?);
       case 'context':
         _showContext(m);
       case 'settings':
@@ -768,6 +849,8 @@ class _DenTuiState extends State<DenTui> {
       } else if (text == '/keys') {
         _onCommands = _pickKey;
         component.send({'type': 'commands'});
+      } else if (text == '/tree') {
+        component.send({'type': 'tree'});
       } else if (text == '/context') {
         component.send({'type': 'context'});
       } else if (text == '/settings') {
@@ -933,6 +1016,10 @@ class _DenTuiState extends State<DenTui> {
         _run('/new');
       case 'app.session.resume':
         _run('/resume');
+      case 'app.session.tree':
+        _run('/tree');
+      case 'app.session.fork':
+        _run('/fork');
       case 'app.model.select':
         _run('/model');
       case 'app.thinking.cycle':

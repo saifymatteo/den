@@ -13,7 +13,7 @@ import 'history.dart';
 /// summary plus the kept entries. The usage before it corrects that estimate,
 /// because code takes more tokens than plain text, and the system prompt and
 /// the tools, which are not in the log, stay in the context.
-/// Pure: same entries in, same numbers out.
+/// [entries] is one branch, in order. Pure: same entries in, same numbers out.
 Map<String, int> meter(List<Entry> entries, int contextWindow) {
   var used = 0;
   // Tool calls follow their reply in the log; a measured reply counts them.
@@ -57,6 +57,7 @@ int estimateTokens(Entry entry) {
     EntryType.toolCall => '${data['name']}${jsonEncode(data['input'])}',
     EntryType.toolResult => data['content'] as String? ?? '',
     EntryType.compact => '$summaryPrefix${data['summary']}',
+    EntryType.branch when data['summary'] != null => '$branchPrefix${data['summary']}',
     _ => '',
   };
   final images = data['images'];

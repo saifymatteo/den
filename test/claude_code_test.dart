@@ -1430,7 +1430,7 @@ void main() {
         );
       });
 
-      for (final command in ['reload']) {
+      for (final command in ['reload', 'fork']) {
         test('the signed thinking stays after /$command', () async {
           final body = await twoTurns(command: command, second: 'relay_thinking_edited.request.json');
           expect(body, contains('"signature":"$signature"'));

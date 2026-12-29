@@ -1624,6 +1624,12 @@ end)
 
 den.on("session_start", function(event)
   session_id = event.session_id or ""
+  -- A fork has the same history, so it can use the cache of its origin.
+  local origin = event.forked_from
+  if origin then
+    carriers[session_id], tracks[session_id] = clone(carriers[origin]), clone(tracks[origin])
+    snapshots[session_id] = snapshots[origin]
+  end
   if not event.kept then return end
   local kept = json.decode(event.kept)
   if kept.session ~= session_id then return end

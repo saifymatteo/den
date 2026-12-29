@@ -89,7 +89,7 @@ class CoreOptions {
 /// protocol. Clients send messages with [send] and read [messages].
 ///
 /// Client to core: `{type: prompt, text}`, `{type: command, name, args}`
-/// (`/compact`, `/new`, `/name`, `/reload` and `/resume <id>` are core commands; extensions add others with
+/// (`/compact`, `/new`, `/fork`, `/name`, `/reload` and `/resume <id>` are core commands; extensions add others with
 /// `den.command`), `{type: cancel}` (stops the running turn and kills its processes),
 /// `{type: key, key}` (runs the handler of a key from the `keys` list, whatever key the user pressed for it),
 /// `{type: level, level}` (sets the thinking level from the next provider call),
@@ -98,12 +98,13 @@ class CoreOptions {
 /// `{type: models}` (asks for the models of every provider), `{type: commands}`
 /// (asks for the command names), `{type: extensions}` (asks for the extensions), `{type: extensions, set: {name: bool}}`
 /// (turns extensions on or off in the settings and reloads; answers with `command_end`),
-/// `{type: context}` (asks for what the model gets), `{type: settings}` (asks for the options), `{type: settings, set: [{extension, key, value}]}` (saves options,
+/// `{type: context}` (asks for what the model gets), `{type: tree}` (asks for the entries of all branches),
+/// `{type: tree, go: id, summarize: bool}` (goes to an entry; answers with `session` and `command_end`), `{type: settings}` (asks for the options), `{type: settings, set: [{extension, key, value}]}` (saves options,
 /// and reloads when one of an extension changed; answers with `command_end`).
 /// Core to client: `session` {id, log, provider (null: none selected yet), model, level, name, cwd, branch,
 /// status, status_positions, status_colors, style, keys, meter, warnings} (model, name and branch can be null;
-/// also after `/new`; after `/resume` with `transcript`, the entries of the old
-/// log), `sessions` {sessions: [{id, label, ts}]} (last used first), `models` {models: [{provider, model, name,
+/// also after `/new`; after `/resume`, `/fork` and `/tree` with `transcript`, the entries of the
+/// active branch; after `/tree` to a prompt with `draft`, its text), `sessions` {sessions: [{id, label, ts}]} (last used first), `models` {models: [{provider, model, name,
 /// context_window}]} (model null: a provider without a list, at its default; name and context_window only when
 /// known), `model` {provider, model, level, context_window} after a change of the provider, model or thinking
 /// level (context_window only when the model list gave one), `name` {name} after `/name`,
@@ -127,6 +128,8 @@ class CoreOptions {
 /// `commands` {commands: [name]} (core and extension commands, sorted, without `/`),
 /// `extensions` {extensions: [{name, origin, enabled, flag, problem}]} (flag: the command-line flag that decides
 /// `enabled`; problem: why an enabled one does not load; both can be null),
+/// `tree` {nodes: [{id, parent, kind, text, tool}], leaf} (kind: `prompt`, `note` (a prompt of an extension),
+/// `reply`, `tool`, `compact` or `branch`; leaf: the node the session is at),
 /// `context` {parts: [{title, text, tokens}], sent, meter} (tokens: an estimate; sent false: no turn ran yet, so
 /// what some extensions add is not known),
 /// `settings` {settings: [{extension, key, type, label, description, default, choices, min, max, value}]}
@@ -263,7 +266,7 @@ class Core {
 
   /// The data of the last `model` entry of [log], or null.
   static Map<Object?, Object?>? _lastModel(EventLog log) =>
-      log.entries.lastWhere((e) => e['type'] == EntryType.model, orElse: () => {})['data'] as Map?;
+      log.path.lastWhere((e) => e['type'] == EntryType.model, orElse: () => {})['data'] as Map?;
 
   /// Continues on the provider, model and level of [last], the data of a
   /// `model` entry, if any. With [keepModel], a model already set wins, and the
@@ -299,7 +302,12 @@ class Core {
   /// new session on a known model logs it too, so the next start finds it.
   Future<void> _startSession({required bool resumed}) async {
     _resumed = resumed;
-    log.append(EntryType.sessionStart, {'cwd': options.cwd, 'provider': _provider?.name, if (resumed) 'resumed': true});
+    log.append(EntryType.sessionStart, {
+      'cwd': options.cwd,
+      'provider': _provider?.name,
+      if (resumed) 'resumed': true,
+      'forked_from': ?_forkedFrom,
+    });
     if (!resumed && _model != null) log.append(EntryType.model, _modelData);
     await _fireSessionStart(resumed: resumed);
   }
@@ -311,7 +319,11 @@ class Core {
     return _fireEach('session_start', (extension) => {...payload, 'kept': ?kept[extension]});
   }
 
+  /// The session that the current one was copied from by `/fork` just now.
+  String? _forkedFrom;
+
   Map<String, Object?> _sessionStart({required bool resumed}) => {
+    'forked_from': ?_forkedFrom,
     'session_id': log.sessionId,
     'cwd': options.cwd,
     'interactive': options.interactive,
@@ -321,7 +333,7 @@ class Core {
     'model': _model,
     'level': _level,
     // The derived history of a resumed session; empty for a new one.
-    'history': resumed ? deriveHistory(log.entries) : <Object?>[],
+    'history': resumed ? deriveHistory(log.path) : <Object?>[],
   };
 
   /// `/reload`: loads every extension and the `.env` file again; the session
@@ -514,6 +526,100 @@ class Core {
     _out.add(info);
   }
 
+  /// `/fork`: goes on in a new session with a copy of the conversation as it is
+  /// now. The old session stays as it is. Its cache still counts for the
+  /// provider, because the history is the same.
+  Future<void> _fork() async {
+    final path = log.path;
+    final first = path.where((e) => e['type'] == EntryType.user).firstOrNull?['data'] as Map?;
+    if (first == null) return _error('/fork: the session has no prompt yet');
+    await Future.wait(List.of(_stops));
+    final title = '${log.name ?? first['label'] ?? first['text']}'.split('\n').first;
+    final short = title.length > 60 ? '${title.substring(0, 60).trimRight()}…' : title;
+    final next = EventLog.fork(options.sessionDir, path);
+    _forkedFrom = log.sessionId;
+    _log.close();
+    _log = next;
+    // The name tells the two apart in `/resume`.
+    log.append(EntryType.name, {'name': short.endsWith('(fork)') ? short : '$short (fork)'});
+    try {
+      await _startSession(resumed: true);
+    } finally {
+      _forkedFrom = null;
+    }
+    _out.add(info);
+  }
+
+  /// Whether the user typed the prompt in [data]; false for one of an extension, such as a report.
+  static bool _isTyped(Map<Object?, Object?> data) => data['from'] == null || '${data['label']}'.startsWith('/');
+
+  /// Sends the `tree` message: what `/tree` can go to, over all branches.
+  void _sendTree() {
+    final calls = <Object?, Map<Object?, Object?>>{};
+    final nodes = <Map<String, Object?>>[];
+    // The entry that stands for each entry that is no node: its nearest ancestor that is one.
+    final standIn = <Object?, Object?>{};
+    for (final entry in log.entries) {
+      final data = entry['data'] as Map;
+      if (entry['type'] == EntryType.toolCall) calls[data['id']] = data;
+      final (String, Object?)? shown = switch (entry['type']) {
+        EntryType.user => (_isTyped(data) ? 'prompt' : 'note', data['label'] ?? data['text']),
+        EntryType.assistant when '${data['text'] ?? ''}'.trim().isNotEmpty => ('reply', data['text']),
+        // A call and its result are one step.
+        EntryType.toolResult => ('tool', jsonEncode(calls[data['id']]?['input'])),
+        EntryType.compact => ('compact', data['summary']),
+        EntryType.branch when data['summary'] != null => ('branch', data['summary']),
+        _ => null,
+      };
+      final parent = standIn[entry['parent']];
+      standIn[entry['id']] = shown == null ? parent : entry['id'];
+      if (shown == null) continue;
+      final text = '${shown.$2}'.trim();
+      nodes.add({
+        'id': entry['id'],
+        'parent': parent,
+        'kind': shown.$1,
+        'text': text.length > 300 ? text.substring(0, 300) : text,
+        if (shown.$1 == 'tool') 'tool': calls[data['id']]?['name'],
+      });
+    }
+    _out.add({'type': 'tree', 'nodes': nodes, 'leaf': standIn[log.leaf]});
+  }
+
+  /// Goes to the entry [id]: before a prompt of the user, whose text the client
+  /// gets as `draft` to edit it, or after any other entry. The next prompt starts
+  /// a new branch there. With [summarize], the model first sums up what is left.
+  Future<void> _go(Object? id, {required bool summarize}) async {
+    String? text;
+    try {
+      final entry = log.entries.where((e) => e['id'] == id).firstOrNull;
+      if (entry == null) throw StateError('no entry "$id" in this session');
+      final data = entry['data'] as Map;
+      final again = entry['type'] == EntryType.user && _isTyped(data);
+      final target = (again ? entry['parent'] : id) as String?;
+      if (target == null) throw StateError('nothing comes before that prompt');
+      if (target == log.leaf) {
+        text = 'Already at this point.';
+      } else {
+        await Future.wait(List.of(_stops));
+        final kept = {for (final e in pathTo(log.entries, target)) e['id']};
+        final left = compactedPath(log.path).where((e) => !kept.contains(e['id'])).toList();
+        String? summary;
+        if (summarize && messagesOf(left).isNotEmpty) summary = await _summarize(messagesOf(left));
+        final model = _lastModel(log);
+        log.append(EntryType.branch, {'from': log.leaf, 'summary': ?summary}, parent: target);
+        // The model stays; the other branch may have ended on another one.
+        if (model != null && '${_lastModel(log)}' != '$_modelData') log.append(EntryType.model, _modelData);
+        await _fire('branch', {'session_id': log.sessionId, 'history': deriveHistory(log.path)});
+        _resumed = true;
+        _out.add({...info, if (again) 'draft': data['label'] ?? data['text']});
+      }
+    } catch (e) {
+      _error('/tree: $e');
+    }
+    _out.add({'type': 'command_end', 'name': 'tree', 'text': text});
+  }
+
   /// The sessions of the working directory, the one used last first, without the
   /// current one: `{id, label, ts}` (ts: the last prompt). The label is the session name, or the
   /// first prompt. A session with neither is left out.
@@ -553,6 +659,9 @@ class Core {
         _out.add({'type': 'sessions', 'sessions': sessions});
       case 'models':
         _sendModels();
+      case 'tree':
+        final id = message['go'];
+        id == null ? _sendTree() : _enqueue(() => _go(id, summarize: message['summarize'] == true));
       case 'context':
         unawaited(_sendContext());
       case 'extensions':
@@ -739,7 +848,7 @@ class Core {
       // No list: the provider's registered window stands until its first reply.
     }
     await _fire('model', _modelChanged());
-    _out.add({'type': 'meter', ...meter(log.entries, _contextWindow)});
+    _out.add({'type': 'meter', ...meter(log.path, _contextWindow)});
   }
 
   /// Records the provider, model and level in a `model` entry and tells the
@@ -768,8 +877,8 @@ class Core {
     'status_colors': Map.of(_statusColors),
     'style': Map.of(_style),
     'keys': registry.keyInfo,
-    'meter': meter(log.entries, _contextWindow),
-    if (_resumed) 'transcript': log.entries,
+    'meter': meter(log.path, _contextWindow),
+    if (_resumed) 'transcript': log.path,
     'warnings': log.warnings,
   };
 
@@ -802,10 +911,7 @@ class Core {
       var text = '';
       while (true) {
         await _autoCompact();
-        final reply = await _ask(
-          [systemPrompt, for (final c in context) c.text].join('\n\n'),
-          deriveHistory(log.entries),
-        );
+        final reply = await _ask([systemPrompt, for (final c in context) c.text].join('\n\n'), deriveHistory(log.path));
         text = reply.text;
         log.append(EntryType.assistant, {
           'text': reply.text,
@@ -814,7 +920,7 @@ class Core {
           'usage': reply.usage,
         });
         await _pin(reply.model);
-        _out.add({'type': 'meter', ...meter(log.entries, _contextWindow)});
+        _out.add({'type': 'meter', ...meter(log.path, _contextWindow)});
         if (reply.toolCalls.isEmpty || _cancelled) break;
         for (final call in reply.toolCalls) {
           if (_cancelled) break;
@@ -885,7 +991,7 @@ class Core {
     }
 
     // The conversation by kind, each in order, as derived for the next call.
-    final path = compactedPath(log.entries);
+    final path = compactedPath(log.path);
     void addEntries(String title, Set<String> types, String Function(Map<Object?, Object?> data) text) {
       final entries = path.where((e) => types.contains(e['type'])).toList();
       add(
@@ -896,6 +1002,7 @@ class Core {
     }
 
     addEntries('summary of what came before', {EntryType.compact}, (d) => '${d['summary']}');
+    addEntries('summary of other branches', {EntryType.branch}, (d) => '${d['summary'] ?? ''}');
     addEntries('prompts', {EntryType.user}, (d) => '${d['text']}');
     addEntries('replies', {EntryType.assistant}, (d) => '${d['text']}');
     addEntries('tool calls', {EntryType.toolCall}, (d) => '${d['name']} ${json.convert(d['input'])}');
@@ -903,7 +1010,7 @@ class Core {
       final images = d['images'];
       return '${d['content']}${images is List ? '\n[${images.length} images]' : ''}';
     });
-    _out.add({'type': 'context', 'parts': parts, 'sent': sent != null, 'meter': meter(log.entries, _contextWindow)});
+    _out.add({'type': 'context', 'parts': parts, 'sent': sent != null, 'meter': meter(log.path, _contextWindow)});
   }
 
   /// Fires `stop` after a turn, a failed one too. Slow `stop` work (memory retain) must not hold
@@ -932,6 +1039,8 @@ class Core {
         await _newSession();
       } else if (name == 'resume') {
         await _resume(args.trim());
+      } else if (name == 'fork') {
+        await _fork();
       } else if (name == 'name') {
         _name(args.trim());
       } else if (name == 'reload') {
@@ -961,7 +1070,7 @@ class Core {
   /// Compacts when the meter reaches the option `compact_at` (percent) of the context window.
   /// A failed compaction is reported; the turn goes on.
   Future<void> _autoCompact() async {
-    final m = meter(log.entries, _contextWindow);
+    final m = meter(log.path, _contextWindow);
     if (m['used']! < (_option('compact_at') as int) / 100 * m['limit']!) return;
     try {
       await _compact();
@@ -973,17 +1082,8 @@ class Core {
   /// The value of the core option [key].
   Object? _option(String key) => _loaded.option(key);
 
-  /// Replaces everything before the last user prompt with a summary from the
-  /// provider, changed by the `compact` hook. Appends one `compact` entry.
-  /// Returns false when no prompt came before the last one since the last compaction.
-  Future<bool> _compact() async {
-    final path = compactedPath(log.entries);
-    final kept = path.lastIndexWhere((e) => e['type'] == EntryType.user);
-    final range = path.sublist(0, kept < 0 ? path.length : kept);
-    // Without a prompt, the range holds at most an earlier summary.
-    if (!range.any((e) => e['type'] == EntryType.user)) return false;
-    final messages = messagesOf(range);
-    final before = meter(log.entries, _contextWindow);
+  /// A summary of [messages] from the provider.
+  Future<String> _summarize(List<Message> messages) async {
     final request = [
       ...messages,
       {
@@ -993,13 +1093,27 @@ class Core {
         ],
       },
     ];
-    var summary = (await _ask(systemPrompt, request, purpose: 'compact')).text;
+    return (await _ask(systemPrompt, request, purpose: 'compact')).text;
+  }
+
+  /// Replaces everything before the last user prompt with a summary from the
+  /// provider, changed by the `compact` hook. Appends one `compact` entry.
+  /// Returns false when no prompt came before the last one since the last compaction.
+  Future<bool> _compact() async {
+    final path = compactedPath(log.path);
+    final kept = path.lastIndexWhere((e) => e['type'] == EntryType.user);
+    final range = path.sublist(0, kept < 0 ? path.length : kept);
+    // Without a prompt, the range holds at most an earlier summary.
+    if (!range.any((e) => e['type'] == EntryType.user)) return false;
+    final messages = messagesOf(range);
+    final before = meter(log.path, _contextWindow);
+    var summary = await _summarize(messages);
     final (from, to) = (range.first['id'], range.last['id']);
     final changed = await _fire('compact', {'summary': summary, 'messages': messages, 'from': from, 'to': to});
     summary = changed.whereType<String>().lastOrNull ?? summary;
     final data = {'from': from, 'to': to, 'summary': summary};
     log.append(EntryType.compact, data);
-    final after = meter(log.entries, _contextWindow);
+    final after = meter(log.path, _contextWindow);
     int count(String type) => range.where((e) => e['type'] == type).length;
     _out.add({
       'type': 'compact',

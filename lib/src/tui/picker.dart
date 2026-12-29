@@ -1,3 +1,5 @@
+import 'dart:math' show max;
+
 import 'package:nocterm/nocterm.dart';
 
 /// One choice of a [Picker]. [label] shows its first line; [detail] shows
@@ -74,7 +76,14 @@ class _PickerState extends State<Picker> {
       case LogicalKey.arrowDown:
         setState(() => _marked = (_marked + 1).clamp(0, shown.length - 1));
       default:
-        return component.onKey?.call(event) ?? false;
+        if (component.onKey?.call(event) ?? false) return true;
+        final page = switch (event.logicalKey) {
+          LogicalKey.pageUp => -Picker.rows,
+          LogicalKey.pageDown => Picker.rows,
+          _ => 0,
+        };
+        if (page == 0) return false;
+        setState(() => _marked = (_marked + page).clamp(0, max(0, shown.length - 1)));
     }
     return true;
   }

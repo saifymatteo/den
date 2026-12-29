@@ -258,7 +258,7 @@ local register_tools
 -- /new and /resume fire session_start again; the tools stay registered.
 local registered = false
 
--- What memory put into the system prompt. A reload goes on with it: a new recall would change
+-- What memory put into the system prompt. A reload or a fork goes on with it: a new recall would change
 -- the prompt, and the provider would have to cache the whole context again.
 local INJECTED = { "turns", "attempts", "answer", "injected_at", "pages", "pages_at", "preamble", "memory", "refresh",
   "deferred", "recalled" }
@@ -271,8 +271,8 @@ den.on("shutdown", function(event)
 end)
 
 den.on("session_start", function(event)
-  local before = event.kept or {}
-  local goes_on = before.id and before.id == event.session_id
+  local before = event.kept or session
+  local goes_on = before.id and (before.id == event.session_id or before.id == event.forked_from)
   config = read_config()
   session = {}
   if not config then return end
@@ -729,13 +729,9 @@ end
 
 local function add_turn(role, content) transcript[#transcript + 1] = { role = role, content = content } end
 
-den.on("session_start", function(event)
+local function read_history(history)
   transcript = {}
-  started_at = iso(den.now())
-  if not event.resumed then return end
-  -- A resumed session retains under the same document_id, so the transcript
-  -- starts from the earlier turns or the server would drop them.
-  for _, message in ipairs(event.history or {}) do
+  for _, message in ipairs(history or {}) do
     for _, block in ipairs(message.content or {}) do
       if block.type == "text" then
         add_turn(message.role == "assistant" and "assistant" or "user", block.text)
@@ -744,7 +740,15 @@ den.on("session_start", function(event)
       end
     end
   end
+end
+
+den.on("session_start", function(event)
+  started_at = iso(den.now())
+  -- A resumed session retains under the same document_id, so the transcript
+  -- starts from the earlier turns or the server would drop them.
+  read_history(event.resumed and event.history)
 end)
+den.on("branch", function(event) read_history(event.history) end)
 
 den.on("before_turn", function(event) add_turn("user", event.prompt) end)
 den.on("steer", function(event) add_turn("user", event.prompt) end)

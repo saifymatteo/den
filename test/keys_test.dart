@@ -114,12 +114,12 @@ void main() {
         'app.tools.expand': 'x',
         'app.exit': 'ctrl+c',
         'app.interrupt': 'hyper+k',
-        'app.session.tree': 'alt+t',
+        'app.editor.external': 'alt+t',
       });
       expect(tester.terminalState, containsText('"app.tools.expand": "x" needs ctrl or alt'));
       expect(tester.terminalState, containsText('"app.exit": "ctrl+c" stays with den'));
       expect(tester.terminalState, containsText('"app.interrupt": "hyper+k" is no key'));
-      expect(tester.terminalState, containsText('den has no action app.session.tree'));
+      expect(tester.terminalState, containsText('den has no action app.editor.external'));
     });
     expect(Keymap.open(h.dataDir).keysOf('app.tools.expand'), ['ctrl+o']);
     file(h).writeAsStringSync('{');
@@ -132,7 +132,7 @@ void main() {
     final h = Harness.create();
     final core = await h.core();
     await testNocterm('screen', (tester) async {
-      await pump(tester, h, core, {'app.session.fork': 'alt+y', 'app.session.resume': 'alt+n'});
+      await pump(tester, h, core, {'app.session.rename': 'alt+y', 'app.session.resume': 'alt+n'});
       final listed = core.messages.firstWhere((m) => m['type'] == 'commands');
       await tester.enterText('/keys ');
       await tester.sendEnter();
@@ -145,11 +145,11 @@ void main() {
       expect(tester.terminalState, containsText('n needs ctrl or alt'));
       await tester.sendKeyEvent(alt(LogicalKey.keyN));
       expect(tester.terminalState.getText(), matches(RegExp(r'› Start a new session +alt\+n · app\.session\.new')));
-      expect(saved(h), {'app.session.fork': 'alt+y', 'app.session.resume': <Object?>[], 'app.session.new': 'alt+n'});
+      expect(saved(h), {'app.session.rename': 'alt+y', 'app.session.resume': <Object?>[], 'app.session.new': 'alt+n'});
 
       await tester.sendEnter();
       await tester.sendKey(LogicalKey.delete);
-      expect(saved(h), {'app.session.fork': 'alt+y', 'app.session.resume': <Object?>[]});
+      expect(saved(h), {'app.session.rename': 'alt+y', 'app.session.resume': <Object?>[]});
       await tester.sendEscape();
       expect(inputLine(tester), '');
     });

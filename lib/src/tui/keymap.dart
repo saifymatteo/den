@@ -16,6 +16,8 @@ const keyActions = <KeyAction>[
   (id: 'app.exit', description: 'Exit, when the input is empty', keys: ['ctrl+d']),
   (id: 'app.session.new', description: 'Start a new session', keys: []),
   (id: 'app.session.resume', description: 'Continue another session', keys: []),
+  (id: 'app.session.tree', description: 'Go to another point of this session', keys: []),
+  (id: 'app.session.fork', description: 'Go on in a copy of this session', keys: []),
   (id: 'app.model.select', description: 'Switch the model', keys: []),
   (id: 'app.thinking.cycle', description: 'Next thinking level', keys: ['shift+tab']),
   (id: 'app.tools.expand', description: 'Open or close all tool calls and thinking', keys: ['ctrl+o']),

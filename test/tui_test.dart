@@ -1782,11 +1782,11 @@ void main() {
         final lines = tester.terminalState.getText().split('\n');
         final rule = lines.lastIndexWhere((l) => l.startsWith('─'));
         expect(lines[rule + 1], matches(RegExp(r'^ → agents +\[stop <number>\]')));
-        expect(tester.terminalState, containsText('Switch the model'), reason: '/model runs in the TUI');
+        expect(tester.terminalState, containsText('Show what the model gets'), reason: '/context runs in the TUI');
 
         await tester.enterText('res');
         expect(tester.terminalState, containsText('→ resume'));
-        expect(tester.terminalState, isNot(containsText('Switch the model')));
+        expect(tester.terminalState, isNot(containsText('Show what the model gets')));
 
         await key(tester, LogicalKey.escape);
         expect(tester.terminalState, isNot(containsText('→')));
