@@ -111,7 +111,7 @@ A `cancel` message kills the processes and closes the HTTP streams that the runn
 - The TUI shows a prompt of an extension, and each addition, as a closed block of its own (`▸ skill grilling`), not as a prompt of the user. A click or Ctrl+O shows the text.
 - A prompt or a command that the core did not take yet shows above the input: `queued, after this step` (the prompt joins the running turn) or `queued, after this turn`. The `prompt` message moves it to the transcript, to the place where the model got it.
 - The `prompt` client message `{text, label, from, notes, request, steered}` marks each prompt that enters the history. A steered one has no `turn_end` of its own.
-- `command_end` has `prompted: true` when the command sent a prompt, so `den -p "/skill:x"` waits for the turn.
+- `command_end` has `prompted: true` when the command sent a prompt, so `den -p "/skill:x"` waits for the turn. It has `failed: true` when the command failed. `den -p` exits with 1 for that and for a failed turn (`turn_end` without a text), not for another `error`, such as that of a handler.
 - A prompt of an extension is dropped when den closes, when `/new` or `/resume` replaced its session, or when `/reload` replaced the extension.
 
 ## Keys of extensions

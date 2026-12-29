@@ -124,10 +124,10 @@ class CoreOptions {
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
 /// a running tool), `tool_result` {id, content, is_error, images} (images: references
 /// `{id, media_type}` to files in `<data dir>/images`, when the result has any),
-/// `meter` {used, limit} after each provider reply, `turn_end` {text},
+/// `meter` {used, limit} after each provider reply, `turn_end` {text} (text null: the turn failed),
 /// `compact` {from, to, summary, before, after, prompts, tool_calls} after a compaction (the used tokens before
-/// and after it, and what the summary replaces), `command_end` {name, text, prompted} (prompted: the
-/// command sent a prompt, so a turn follows),
+/// and after it, and what the summary replaces), `command_end` {name, text, prompted, failed} (prompted: the
+/// command sent a prompt, so a turn follows; failed: a `command` message failed, and an `error` says why),
 /// `commands` {commands: [name]} (core and extension commands, sorted, without `/`),
 /// `extensions` {extensions: [{name, origin, enabled, flag, problem}]} (flag: the command-line flag that decides
 /// `enabled`; problem: why an enabled one does not load; both can be null),
@@ -137,7 +137,7 @@ class CoreOptions {
 /// what some extensions add is not known),
 /// `settings` {settings: [{extension, key, type, label, description, default, choices, min, max, value}]}
 /// (extension `den`: the core; value of a `secret`: whether it is set; see [Option]),
-/// `error` {message}.
+/// `error` {message} (also a problem that ends nothing, such as a handler that failed).
 class Core {
   final CoreOptions options;
 
@@ -166,6 +166,9 @@ class Core {
 
   /// Whether an extension sent a prompt since the running command started.
   var _prompted = false;
+
+  /// Whether the running command failed.
+  var _failed = false;
 
   /// Whether the client cancelled the running turn. False between turns.
   var _cancelled = false;
@@ -522,7 +525,7 @@ class Core {
   /// `/resume <id>`: closes the current log and continues the session [id].
   /// Sends a `session` message with the `transcript` of the old session.
   Future<void> _resume(String id) async {
-    if (id.isEmpty) return _error('/resume: give a session id');
+    if (id.isEmpty) return _fail('/resume: give a session id');
     final next = EventLog.open(options.sessionDir, id);
     await Future.wait(List.of(_stops));
     _log.close();
@@ -538,7 +541,7 @@ class Core {
   Future<void> _fork() async {
     final path = log.path;
     final first = path.where((e) => e['type'] == EntryType.user).firstOrNull?['data'] as Map?;
-    if (first == null) return _error('/fork: the session has no prompt yet');
+    if (first == null) return _fail('/fork: the session has no prompt yet');
     await Future.wait(List.of(_stops));
     final title = '${log.name ?? first['label'] ?? first['text']}'.split('\n').first;
     final short = title.length > 60 ? '${title.substring(0, 60).trimRight()}…' : title;
@@ -1044,10 +1047,10 @@ class Core {
 
   Future<void> _command(String name, String args) async {
     String? text;
-    _prompted = false;
+    _prompted = _failed = false;
     try {
       if (name == 'compact') {
-        if (!await _compact()) _error('/compact: nothing to compact');
+        if (!await _compact()) _fail('/compact: nothing to compact');
       } else if (name == 'new') {
         await _newSession();
       } else if (name == 'resume') {
@@ -1061,21 +1064,27 @@ class Core {
       } else {
         final handler = registry.commands[name];
         if (handler == null) {
-          _error('unknown command /$name');
+          _fail('unknown command /$name');
         } else {
           final result = await handler.call([args]);
           if (result is String) text = result;
         }
       }
     } catch (e) {
-      _error('/$name: $e');
+      _fail('/$name: $e');
     }
-    _out.add({'type': 'command_end', 'name': name, 'text': text, if (_prompted) 'prompted': true});
+    _out.add({
+      'type': 'command_end',
+      'name': name,
+      'text': text,
+      if (_prompted) 'prompted': true,
+      if (_failed) 'failed': true,
+    });
   }
 
   /// Names the session: appends a `name` entry and tells clients.
   void _name(String text) {
-    if (text.isEmpty) return _error('/name: give a name, as in /name fix the footer');
+    if (text.isEmpty) return _fail('/name: give a name, as in /name fix the footer');
     log.append(EntryType.name, {'name': text});
     _out.add({'type': 'name', 'name': text});
   }
@@ -1281,6 +1290,12 @@ class Core {
     } on LuaError catch (e) {
       if (owner == registry && _closing == null) _error('${task.extension.name}: task failed: $e');
     }
+  }
+
+  /// Reports why the running command failed.
+  void _fail(String message) {
+    _failed = true;
+    _error(message);
   }
 
   void _error(String message) {

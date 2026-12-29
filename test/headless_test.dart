@@ -109,6 +109,27 @@ void commandTests() {
     expect(out, 'Model answer.\n');
   });
 
+  test('den -p exits 0 when only a handler failed, and still reports it', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Hi.'},
+      ]);
+    final ext = h.extension('faulty', 'den.on("before_turn", function() error("bad") end)');
+
+    final (code, out, err) = await h.cli(['--provider', 'echo', '--extension', ext, '-p', 'hi']);
+
+    expect((code, out), (0, 'Hi.\n'));
+    expect(err, contains('faulty: before_turn handler failed'));
+  });
+
+  test('den -p exits 1 when the turn fails, or a core command', () async {
+    final h = Harness.create()..script([]);
+
+    expect((await h.cli(['--provider', 'echo', '-p', 'hi'])).$1, 1);
+    expect((await h.cli(['--provider', 'echo', '-p', '/compact'])).$1, 1);
+    expect((await h.cli(['--provider', 'echo', '-p', '/name'])).$1, 1);
+  });
+
   test('den -p with a failing command exits 1 and reports the error', () async {
     final h = Harness.create()..script([]);
     final ext = h.extension('cmd', 'den.command("boom", function() error("bad") end)');

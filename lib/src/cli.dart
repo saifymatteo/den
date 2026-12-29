@@ -264,7 +264,8 @@ Future<int> _tui(
 }
 
 /// Headless client: sends one prompt, prints errors to [err] and the final
-/// answer to [out]. With [showMeter], prints the last meter to [err].
+/// answer to [out]. With [showMeter], prints the last meter to [err]. Returns 1 when
+/// the turn or the command failed; another error, as of a handler, is only printed.
 Future<int> _headless(Core core, String prompt, StringSink out, StringSink err, {bool showMeter = false}) async {
   for (final warning in core.log.warnings) {
     err.writeln('den: warning: $warning');
@@ -290,12 +291,12 @@ Future<int> _headless(Core core, String prompt, StringSink out, StringSink err, 
       case 'meter':
         meter = m;
       case 'error':
-        failed = true;
         err.writeln('den: ${m['message']}');
       case 'turn_end':
         answer = m['text'] as String?;
         return true;
       case 'command_end':
+        failed = m['failed'] == true;
         if (m['prompted'] == true) break; // The answer is that of the turn the command started.
         answer = (m['text'] as String?) ?? '';
         return true;
