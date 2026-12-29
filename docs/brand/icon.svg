@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="den">
+  <path d="M0 0h100v100H0z" fill="#17130F"/>
+  <!-- The doorway stands on the bottom edge. -->
+  <g transform="translate(21.500 35.400) scale(.95)">
+    <path d="M4.500 68V30a25.500 25.500 0 0 1 51 0v38" fill="none" stroke="#E0A458" stroke-width="9"/>
+    <path d="M16 68V30a14 14 0 0 1 28 0v38z" fill="#E0A458"/>
+  </g>
+</svg>
