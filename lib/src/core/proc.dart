@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
+import '../lua/ffi.dart' show den_own_session;
 import '../lua/host.dart';
 import 'confine.dart';
 
@@ -12,7 +13,10 @@ import 'confine.dart';
 /// `read` repeats. stdin stays writable while output streams.
 class Processes {
   /// [env] is the environment of every process; [dotenv] adds the variables that it does not set.
-  Processes(Map<String, String> env, Map<String, String> dotenv) : _env = _childEnvironment(env, dotenv);
+  /// From now on no child can take the terminal from den.
+  Processes(Map<String, String> env, Map<String, String> dotenv) : _env = _childEnvironment(env, dotenv) {
+    den_own_session(1);
+  }
   final Map<String, String> _env;
 
   final _procs = <int, _Proc>{};

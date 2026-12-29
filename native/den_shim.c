@@ -11,6 +11,10 @@
  * Limit: the hook counts Lua instructions. One long call of a C function, such
  * as string.find with a pattern that backtracks, counts as one. */
 #include <stdlib.h>
+#ifndef _WIN32
+#include <pthread.h>
+#include <unistd.h>
+#endif
 
 #include "lauxlib.h"
 #include "lua.h"
@@ -225,4 +229,26 @@ DEN_API void den_release(lua_State *L, lua_State *T, int ref) {
   lua_getallocf(L, &ud);
   if (((DenLimits *)ud)->budget > 0) lua_closethread(T, L);
   luaL_unref(L, LUA_REGISTRYINDEX, ref);
+}
+
+/* Whether each process that den starts gets a session of its own. Without one it shares the terminal of
+ * den, and an interactive shell can take the keyboard: the system then stops den at its next read. */
+static volatile int own_session = 0;
+
+#ifndef _WIN32
+/* Runs in the child between fork and exec, so only async-signal-safe calls are allowed. */
+static void leave_terminal(void) {
+  if (own_session) setsid();
+}
+#endif
+
+/* Sets own_session and returns the old value. Windows has no such sessions, so there it does nothing. */
+DEN_API int den_own_session(int on) {
+  int old = own_session;
+#ifndef _WIN32
+  static int registered = 0;
+  if (!registered) registered = pthread_atfork(NULL, NULL, leave_terminal) == 0;
+#endif
+  own_session = on;
+  return old;
 }

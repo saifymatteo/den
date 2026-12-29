@@ -160,6 +160,24 @@ void main() {
     expect(result['content'], contains('proc.spawn needs the "proc" capability'));
   });
 
+  test('a process leads its own group, so it cannot take the terminal of den', () async {
+    final h = Harness.create();
+    final ext = h.extension(
+      'group',
+      '''
+      den.tool({ name = "group", run = function()
+        return (den.proc.spawn({ cmd = "sh", args = { "-c", "echo \$\$; ps -o pgid= -p \$\$" } }):collect())
+      end })
+    ''',
+      capabilities: ['proc'],
+    );
+
+    final result = await runTool(h, [ext], 'group');
+
+    final [pid, group] = '${result['content']}'.trim().split(RegExp(r'\s+'));
+    expect(group, pid);
+  }, testOn: '!windows');
+
   test('den.proc.spawn of a missing program is a Lua error', () async {
     final h = Harness.create();
     final ext = h.extension(

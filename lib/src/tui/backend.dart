@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:nocterm/nocterm.dart';
 
+import '../lua/ffi.dart' show den_own_session;
+
 /// The stdio backend, with three input fixes.
 ///
 /// Ctrl+J: a terminal without extended keys (tmux by default) sends Ctrl+J as
@@ -159,12 +161,16 @@ class DenBackend implements TerminalBackend {
 
   /// Runs `stty <args>` on the tty (Linux and macOS) and returns its output.
   static String? _runStty(String args) {
+    // stty needs the terminal of den, which other children do not get.
+    final ownSession = den_own_session(0);
     try {
       final result = Process.runSync('sh', ['-c', 'stty $args < /dev/tty']);
       return result.exitCode == 0 ? '${result.stdout}'.trim() : null;
     } on ProcessException {
       // No sh or stty: Ctrl+J then sends, as in Nocterm alone.
       return null;
+    } finally {
+      den_own_session(ownSession);
     }
   }
 
