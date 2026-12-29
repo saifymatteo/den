@@ -2,7 +2,7 @@
 
 `den` is a minimal agent harness: a room where an agent works. The core supplies the room. Extensions supply everything the agent uses in it.
 
-Status: milestone 1 passed on 2026-12-12: den ran a real task in another repository (unit tests for a shell script) through the TUI, the `claude-code` provider and Hindsight. Open follow-ups: #21 (Hindsight like the pi client), #24 (review findings), #25 (models skip `edit`). Milestone 2 (the TUI) is planned below.
+Status: milestone 1 passed on 2026-12-12: den ran a real task in another repository (unit tests for a shell script) through the TUI, the `claude-code` provider and Hindsight. Its follow-ups #21, #24 and #25 are done. Milestone 2 (the TUI) is planned below.
 
 ## Why den exists
 
