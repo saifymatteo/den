@@ -20,6 +20,7 @@ A prototype compared three layouts in the real TUI (branch `prototype/look`): th
 - **Tables** are a grid, because without lines they do not read as a table. Long cells wrap. The copy buttons stand below.
 - **Copy buttons** of code blocks and tables are quiet and always show at one place. The clicked button shows a `✓`.
 - **Copy cells**, as in Matteo's `pi-cell-actions`: each other block of a reply, each prompt, message of an extension, tool group and call shows a small `⋯` under the mouse. The mouse on it opens the buttons, such as `copy` and `copy message`, or `copy output` and `copy input`. Text of a reply keeps off the `⋯`.
+- **A thumb** at the right edge of the transcript shows how much there is. It has no track, because the line of the sidebar stands next to it.
 - `den.ui.style` stays, to change parts of the look: `prompt`, `code.color`, `reply` and `tool`.
 - `den.ui.style` loses `bar`, `footer`, `code.border`, `code.label` and `tool.border`, and `den.ui.status` loses the position `bar`, because their places are gone.
 

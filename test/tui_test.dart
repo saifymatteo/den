@@ -500,6 +500,37 @@ void main() {
       expect(tester.terminalState, isNot(label));
     });
   });
+  test('a thumb at the right shows how much there is, only when not all fits', () async {
+    final core = await Harness.create().core();
+    final messages = StreamController<Map<String, Object?>>.broadcast(sync: true);
+    await testNocterm('thumb', (tester) async {
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info));
+      List<int> thumb() => [
+        for (final (y, line) in tester.terminalState.getText().split('\n').indexed)
+          if (line.endsWith('▐')) y,
+      ];
+      Future<void> stream(int lines) async {
+        messages.add({'type': 'text_delta', 'text': 'line\n\n' * lines});
+        for (var i = 0; i < 3; i++) {
+          await tester.pump();
+        }
+      }
+
+      await stream(3);
+      expect(thumb(), <int>[]);
+      await stream(20);
+      final end = thumb();
+      expect(end, isNot(<int>[]));
+      expect(end.first, greaterThan(0), reason: 'at the end of the content');
+      await stream(60);
+      expect(thumb().length, lessThan(end.length), reason: 'more content, a smaller thumb');
+      for (var i = 0; i < 20; i++) {
+        await tester.sendKeyEvent(const KeyboardEvent(logicalKey: LogicalKey.pageUp));
+      }
+      await tester.pump();
+      expect(thumb().first, 0);
+    });
+  });
   test('the context meter is a bar that changes color at 50% and 70% (#67)', () async {
     expect([950, 8622, 159000, 1000000].map(formatTokens), ['950', '8.6k', '159k', '1.0M']);
     final core = await Harness.create().core();
@@ -774,7 +805,7 @@ void main() {
       expect([lines[good - 1].trimRight(), lines[good + 1].trimRight()], ['┃', '┃']);
       expect(state.getCellAt(0, good)!.style.color, palette.good);
       expect(state.getCellAt(0, bad)!.style.color, palette.bad);
-      expect(state.getCellAt(79, good)!.style.backgroundColor, palette.toolBackground);
+      expect(state.getCellAt(78, good)!.style.backgroundColor, palette.toolBackground);
       expect(state.getCellAt(1, state.findText('Good.').single.y)!.style.backgroundColor, isNull);
     });
   });
@@ -1542,7 +1573,7 @@ void main() {
       '  \u00a0copy\u00a0\u00a0\u00a0TSV\u00a0\u00a0\u00a0CSV'.replaceFirst('  ', ' \u00a0'),
     ]);
     final narrow = await render(40);
-    expect(narrow[3], ' │ a.dart │    40 │ Shows the folder   │');
+    expect(narrow[3], ' │ a.dart │    40 │ Shows the folder  │');
     expect(narrow[4], startsWith(' │        │       │ and the name of'));
     expect(narrow.where((l) => l.startsWith(' ├')), hasLength(2), reason: 'a line between the rows');
   });
@@ -2173,8 +2204,8 @@ void main() {
         final state = tester.terminalState;
         final band = state.findText('show code').single;
         expect(band.x, 2, reason: 'the bar and one column of padding');
-        // The band fills the whole line and the rows above and below.
-        for (final (x, y) in [(1, band.y), (79, band.y), (1, band.y - 1), (1, band.y + 1)]) {
+        // The band fills the whole line, but not the column of the scroll thumb, and the rows above and below.
+        for (final (x, y) in [(1, band.y), (78, band.y), (1, band.y - 1), (1, band.y + 1)]) {
           expect(state.getCellAt(x, y)!.style.backgroundColor, const Color(0x2a2f3a));
         }
         final code = state.findText('print(42)').single;
@@ -2196,7 +2227,7 @@ void main() {
 
         final state = tester.terminalState;
         final band = state.findText('┃ show code').single;
-        expect(state.getCellAt(79, band.y)!.style.backgroundColor, palette.promptBackground);
+        expect(state.getCellAt(78, band.y)!.style.backgroundColor, palette.promptBackground);
         expect(state.getText(), contains(stamp));
       });
     });

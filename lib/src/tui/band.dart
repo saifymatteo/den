@@ -1,7 +1,7 @@
 import 'package:nocterm/nocterm.dart';
 
-/// A tinted part of the transcript over its whole width, with a bar at the left and a blank row above and below. The two colors tell who it is
-/// from: the user, an extension or a tool. What the model says has no band.
+/// A tinted part of the transcript over its whole width, with a bar at the left and a blank row above and below.
+/// The two colors tell who it is from: the user, an extension or a tool. What the model says has no band.
 class Band extends StatelessComponent {
   const Band({super.key, required this.bar, required this.background, required this.child});
 

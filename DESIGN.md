@@ -150,6 +150,7 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md)). `t
 - **Last line**, on a narrower screen or with the sidebar hidden: `folder · branch · session name`, the status items and the context meter (a bar, orange from 50%, red from 70%) on the left, `(provider) model • level` on the right.
 - A prompt of the user, a message of an extension to the model and a group of tool calls are tinted **bands** over the whole width of the transcript, with a bar at the left and a blank row above and below. Each kind has its own colors. What the model says has no band.
 - A message of an extension is a skill, the end of a job or the report of a subagent: `▸ skill grilling`. A click or Ctrl+O shows its text.
+- A thin thumb at the right edge of the transcript shows how much there is and where the screen is. It shows only when not all fits. The last row above the input is blank.
 - A code block has a line above with its language and a `copy` button, and a line below. It has no sides, so a selection of the terminal gets only the code.
 - A table is a grid; long cells wrap. The buttons `copy` (markdown), `TSV` and `CSV` stand below it.
 - The last line of a turn is `14:32 · 3.1s`.

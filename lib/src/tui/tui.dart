@@ -10,6 +10,7 @@ import 'menus.dart';
 import 'prompt_draft.dart';
 import 'prompt_editor.dart';
 import 'prompt_history.dart';
+import 'scroll_thumb.dart';
 import 'spinner.dart';
 import 'status.dart';
 import 'theme.dart';
@@ -457,7 +458,13 @@ class _DenTuiState extends State<DenTui> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              CopyArea(onCopy: _copy, child: page != null ? _renderPage(page) : _renderTranscript()),
+              CopyArea(
+                onCopy: _copy,
+                child: ScrollThumb(
+                  controller: page != null ? _menus.pageScroll : _scroll,
+                  child: page != null ? _renderPage(page) : _renderTranscript(),
+                ),
+              ),
               if (!_following && page == null) _jumpLabel(),
               if (_copied != null) Positioned(top: 0, right: 0, child: Text(' Copied ', style: _labelStyle)),
             ],
@@ -476,14 +483,13 @@ class _DenTuiState extends State<DenTui> {
     return ListView.builder(
       controller: _scroll,
       itemCount: blocks.length,
-      // One column of left padding; one blank line between blocks. What an extension added to a prompt stands
-      // right under it.
+      // One column of left padding; one blank line between blocks and at the end. What an extension added to a
+      // prompt stands right under it.
       itemBuilder: (context, i) => Padding(
         padding: EdgeInsets.only(
           left: BlockView.isBand(blocks[i]) ? 0 : 1,
           top: i > 0 && blocks[i] is Extra && blocks[i - 1] is Prompt ? 0 : 1,
-          // A hint or the end of a turn keeps off what stands below.
-          bottom: i == blocks.length - 1 && (blocks[i] is Hint || blocks[i] is Stamp) ? 1 : 0,
+          bottom: i == blocks.length - 1 ? 1 : 0,
         ),
         child: BlockView(
           block: blocks[i],

@@ -75,6 +75,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
 | [lib/src/tui/keymap.dart](lib/src/tui/keymap.dart) | The actions with their default keys, and `keybindings.json`, which `/keys` writes and `/reload` reads again. TUI state, not core state. |
 | [lib/src/tui/copy_button.dart](lib/src/tui/copy_button.dart) | The copy buttons, and the line above a code block. |
 | [lib/src/tui/copy_cell.dart](lib/src/tui/copy_cell.dart) | A part of the transcript with a `⋯` under the mouse, which opens its copy buttons. |
+| [lib/src/tui/scroll_thumb.dart](lib/src/tui/scroll_thumb.dart) | The thumb at the right edge of the transcript. |
 | [lib/src/tui/spinner.dart](lib/src/tui/spinner.dart) | The `Working` line. It has its own state, so a frame does not rebuild the transcript. |
 | [lib/src/tui/copy_area.dart](lib/src/tui/copy_area.dart) | Reads the text that a mouse drag or a double click selects, in the transcript or in one other part of the screen (sidebar, popup, last line); the TUI copies it through OSC 52. |
 | [lib/src/tui/backend.dart](lib/src/tui/backend.dart) | Nocterm stdio backend for the TUI: turns off `icrnl` so Ctrl+J differs from Enter, gives each Enter outside a bracketed paste a read of its own (Nocterm reads one read as one paste), translates Ctrl+End and old-style Alt+Backspace (Nocterm reads neither), drops sideways wheel reports and the modifiers of the others (Nocterm reads both as a held button), and restores the saved tty settings on exit. |

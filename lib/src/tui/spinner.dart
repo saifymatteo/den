@@ -32,10 +32,10 @@ class _SpinnerState extends State<Spinner> {
     super.dispose();
   }
 
-  // One blank row around it.
+  // A blank row below it; the transcript ends with one.
   @override
   Component build(BuildContext context) => Text(
-    '\n ${_frames[_frame % _frames.length]} ${component.label}\n',
+    ' ${_frames[_frame % _frames.length]} ${component.label}\n',
     style: TextStyle(color: Palette.of(context).dim),
   );
 }
