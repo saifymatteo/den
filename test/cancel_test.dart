@@ -12,10 +12,10 @@ final hang =
     '''
   local function hang()
     local p = den.proc.spawn({ cmd = ${jsonEncode(Platform.resolvedExecutable)}, args = { "hang.dart" }, lines = true })
-    p:read()
-    den.ui.status("hang", "waiting")
-    local exit = p:wait()
-    error("the process exited with code " .. exit.exit, 0)
+    local event = p:read()
+    if not event.exit then den.ui.status("hang", "waiting") end
+    while not event.exit do event = p:read() end
+    error("the process exited with code " .. event.exit, 0)
   end
 ''';
 
@@ -98,6 +98,78 @@ void main() {
       _message('assistant', 'Half an answer'),
       _message('user', 'two'),
     ]);
+  });
+
+  test('a cancel while a process starts kills it too', () async {
+    final h = _harness()
+      ..script([
+        {
+          'tool_calls': [
+            {'id': 'c1', 'name': 'late', 'input': <String, Object?>{}},
+          ],
+        },
+      ]);
+    // The cancel arrives before the process has an id.
+    final ext = h.extension(
+      'late',
+      '''
+      $hang
+      den.tool({ name = "late", run = function()
+        den.ui.status("late", "starting")
+        hang()
+      end })
+    ''',
+      capabilities: ['proc'],
+    );
+    final core = await h.core(extensions: [ext]);
+    final done = core.messages.firstWhere((m) {
+      if (m['id'] == 'late') core.send({'type': 'cancel'});
+      return m['type'] == 'turn_end';
+    });
+    core.send({'type': 'prompt', 'text': 'go'});
+    await done;
+
+    final result = h.entries.singleWhere((e) => e['type'] == 'tool_result')['data'] as Map;
+    expect(result['content'], startsWith('the process exited with code'));
+  });
+
+  test('a cancel spares the process that a stop handler of the turn before started', () async {
+    final h = _harness()
+      ..file('wait.dart', '''
+        import 'dart:io';
+        void main() {
+          while (!File('cancelled.txt').existsSync()) {
+            sleep(const Duration(milliseconds: 5));
+          }
+        }
+      ''');
+    final after = h.extension(
+      'after',
+      '''
+      den.on("stop", function(turn)
+        if turn.text == "Half an answer" then return end
+        local p = den.proc.spawn({ cmd = ${jsonEncode(Platform.resolvedExecutable)}, args = { "wait.dart" } })
+        local event
+        repeat event = p:read() until event.exit
+        den.ui.status("after", tostring(event.killed))
+      end)
+    ''',
+      capabilities: ['proc'],
+    );
+    final ext = h.extension('slow', provider('last == "two"'), capabilities: ['proc', 'fs']);
+    final core = await h.core(extensions: [after, ext], provider: 'slow');
+    final killed = core.messages.firstWhere((m) => m['type'] == 'status' && m['id'] == 'after');
+    final first = _prompt(core, 'one');
+    final second = core.messages.where((m) => m['type'] == 'turn_end').take(2).last;
+    core.send({'type': 'prompt', 'text': 'two'});
+    core.messages.firstWhere((m) => m['type'] == 'status' && m['text'] == 'waiting').then((_) {
+      core.send({'type': 'cancel'});
+    });
+    await first;
+    await second;
+    h.file('cancelled.txt', '');
+
+    expect((await killed)['text'], 'false');
   });
 
   test('a cancel during before_turn never asks the provider', () async {

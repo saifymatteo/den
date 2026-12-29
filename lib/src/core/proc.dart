@@ -21,6 +21,12 @@ class Processes {
   /// Ids of the processes started while a turn runs; a cancel kills them.
   Set<int>? turn;
 
+  /// Runs [work] beside the turns: a process that it starts belongs to none, whichever turn runs then.
+  static T outsideTurn<T>(T Function() work) => runZoned(work, zoneValues: {#outsideTurn: true});
+
+  /// The [turn] of the last [cancel].
+  Set<int>? _cancelled;
+
   /// Serves a `proc.*` host op for [owner]. [cwd] resolves relative paths.
   Future<Object?> serve(Object owner, String op, Map<String, Object?> args, String cwd) async {
     if (op == 'proc.spawn') return _spawn(owner, args, cwd);
@@ -49,6 +55,9 @@ class Processes {
     }
   }
 
+  /// Kills the processes of the running turn; one that is still starting dies as soon as it runs.
+  Future<void> cancel() => kill(_cancelled = turn ?? {});
+
   /// Kills the processes in [ids], or all processes, with their children.
   Future<void> kill([Iterable<int>? ids]) =>
       Future.wait([for (final id in (ids ?? _procs.keys).toList()) ?_procs[id]?.kill()]);
@@ -60,6 +69,8 @@ class Processes {
     final dir = args['cwd'] is String ? resolvePath(args['cwd'] as String, cwd) : cwd;
     final env = _environment(args['env'], _dotenv);
     final timeout = args['timeout'];
+    // The turn can end, and the next one start, while the process starts.
+    final owningTurn = args['background'] == true || Zone.current[#outsideTurn] == true ? null : turn;
     final Process process;
     try {
       process = await Process.start(
@@ -75,14 +86,15 @@ class Processes {
       throw HostError('den.proc.spawn: cannot start $cmd: ${e.message}');
     }
     final id = ++_next;
-    _procs[id] = _Proc(
+    final proc = _procs[id] = _Proc(
       owner,
       process,
       lines: args['lines'] == true,
       timeout: timeout is num ? Duration(milliseconds: timeout.toInt()) : null,
     );
-    if (args['background'] != true) turn?.add(id);
-    unawaited(_procs[id]!.done.future.then((_) => _procs.remove(id)));
+    owningTurn?.add(id);
+    unawaited(proc.done.future.then((_) => _procs.remove(id)));
+    if (owningTurn != null && identical(owningTurn, _cancelled)) unawaited(proc.kill());
     return {'id': id, 'pid': process.pid};
   }
 }

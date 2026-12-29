@@ -682,10 +682,9 @@ class Core {
           ],
         });
       case 'cancel':
-        final running = _procs.turn;
-        if (running == null) return;
+        if (_procs.turn == null) return;
         _cancelled = true;
-        _procs.kill(running);
+        _procs.cancel();
         _http.cancel();
       default:
         _error('unknown client message ${message['type']}');
@@ -1023,7 +1022,9 @@ class Core {
   /// Fires `stop` after a turn, a failed one too. Slow `stop` work (memory retain) must not hold
   /// the prompt back, so the turn does not wait for it; [close] does.
   void _stop(Map<String, Object?> payload) {
-    final stop = _fire('stop', payload).then<void>((_) {}, onError: (Object e) => _error('$e'));
+    final stop = Processes.outsideTurn(
+      () => _fire('stop', payload),
+    ).then<void>((_) {}, onError: (Object e) => _error('$e'));
     _stops.add(stop);
     stop.whenComplete(() => _stops.remove(stop));
   }
