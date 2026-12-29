@@ -210,11 +210,35 @@ class _Proc {
 }
 
 /// Kills [pid] and all its descendants.
+///
+/// A process can start another one after `ps` ran. So each process found is
+/// stopped first, and `ps` runs again until it shows no new one: a stopped
+/// process starts nothing. The rounds are limited, in case the tree grows
+/// faster than `ps` reads it.
 Future<void> _killTree(int pid) async {
   if (Platform.isWindows) {
     await Process.run('taskkill', ['/F', '/T', '/PID', '$pid']);
     return;
   }
+  final tree = {pid};
+  try {
+    Process.killPid(pid, ProcessSignal.sigstop);
+    for (var round = 0; round < 10; round++) {
+      final found = _descendants(pid, await _childrenByParent()).difference(tree);
+      if (found.isEmpty) break;
+      for (final p in found) {
+        Process.killPid(p, ProcessSignal.sigstop);
+      }
+      tree.addAll(found);
+    }
+  } finally {
+    for (final p in tree) {
+      Process.killPid(p, ProcessSignal.sigkill);
+    }
+  }
+}
+
+Future<Map<int, List<int>>> _childrenByParent() async {
   final children = <int, List<int>>{};
   final ps = await Process.run('ps', ['-A', '-o', 'pid=,ppid=']);
   for (final line in '${ps.stdout}'.split('\n')) {
@@ -223,11 +247,16 @@ Future<void> _killTree(int pid) async {
       children.putIfAbsent(fields[1]!, () => []).add(fields[0]!);
     }
   }
-  final tree = [pid];
-  for (var i = 0; i < tree.length; i++) {
-    tree.addAll(children[tree[i]] ?? const []);
+  return children;
+}
+
+Set<int> _descendants(int pid, Map<int, List<int>> children) {
+  final found = <int>{};
+  final open = [pid];
+  while (open.isNotEmpty) {
+    for (final child in children[open.removeLast()] ?? const <int>[]) {
+      if (found.add(child)) open.add(child);
+    }
   }
-  for (final p in tree) {
-    Process.killPid(p, ProcessSignal.sigkill);
-  }
+  return found;
 }

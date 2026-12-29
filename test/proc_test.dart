@@ -24,6 +24,39 @@ Future<Map> runTool(Harness h, List<String> exts, String name) async {
 
 void main() {
   hostErrors();
+  test('a kill reaches the children that a process starts meanwhile', () async {
+    final h = Harness.create();
+    // A sleep time that no other process has marks the children.
+    final marker = '98${DateTime.now().microsecondsSinceEpoch % 10000000}';
+    h.file(
+      'fork.sh',
+      r'echo up; i=0; while [ $i -lt 400 ]; do sleep $marker & i=$((i+1)); done; wait'.replaceFirst(r'$marker', marker),
+    );
+    addTearDown(() => Process.run('pkill', ['-9', '-f', 'sleep $marker']));
+    final ext = h.extension(
+      'fork',
+      '''
+      den.tool({ name = "fork", run = function()
+        local p = den.proc.spawn({ cmd = "sh", args = { "fork.sh" } })
+        p:read()
+        p:kill()
+        return "killed"
+      end })
+    ''',
+      capabilities: ['proc'],
+    );
+
+    expect((await runTool(h, [ext], 'fork'))['content'], 'killed');
+
+    Future<bool> running() async =>
+        '${(await Process.run('ps', ['-A', '-o', 'args='])).stdout}'.contains('sleep $marker');
+    // The system needs a moment to end killed processes; one that escaped stays.
+    for (var i = 0; i < 50 && await running(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(await running(), isFalse);
+  }, testOn: '!windows');
+
   test('den.proc keeps stdin writable while stdout streams line by line', () async {
     final h = Harness.create();
     // A conversation: each answer is read before the next line is written.
