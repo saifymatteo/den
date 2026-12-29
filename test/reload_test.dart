@@ -129,4 +129,17 @@ void main() {
 
     expect(core.registry.tools['bash']!.description, 'mine');
   });
+
+  test('what shutdown returns before a reload comes back to the same extension only', () async {
+    final h = Harness.create();
+    String source(String name) =>
+        '''
+      den.on("shutdown", function(e) return e.reason == "reload" and { note = "from $name" } or nil end)
+      den.on("session_start", function(e) den.ui.status("$name", e.kept and e.kept.note or "nothing") end)
+    ''';
+    final core = await h.core(extensions: [h.extension('a', source('a')), h.extension('b', source('b'))]);
+    expect(core.info['status'], {'a': 'nothing', 'b': 'nothing'});
+    await reload(core);
+    expect(core.info['status'], {'a': 'from a', 'b': 'from b'});
+  });
 }

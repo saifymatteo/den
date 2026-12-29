@@ -723,6 +723,29 @@ void main() {
     expect((core.info['status'] as Map)['hindsight'], contains('failed'));
   });
 
+  test('a reload keeps the recalled text; /new recalls again', () async {
+    final server = await FakeHttp.start(pagesRoutes());
+    final h = Harness.create();
+    final env = hindsightHome(h, selfHosted(server, {'autoInject': 'pages', 'pageRefreshEveryTurns': 0}));
+    final core = await h.core(extensions: [h.extension('system', _systemMirror)], provider: 'system', env: env);
+    Future<void> run(String name) async {
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      core.send({'type': 'command', 'name': name});
+      await done;
+    }
+
+    int searches() => server.received.where((r) => r.path.contains('/pages/search')).length;
+    final first = (await prompt(core, 'how are tests written?')).last['text'];
+    for (final name in ['reload']) {
+      await run(name);
+      expect((await prompt(core, 'and again')).last['text'], first, reason: name);
+    }
+    expect(searches(), 1);
+    await run('new');
+    await prompt(core, 'and now');
+    expect(searches(), 2);
+  });
+
   test('/new keeps the tools and the chip, with no error', () async {
     final server = await FakeHttp.start(pagesRoutes());
     final h = Harness.create();

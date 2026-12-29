@@ -685,7 +685,6 @@ end
 -- a resumed session records anew).
 local session_id = ""
 local snapshots = {}
-den.on("session_start", function(event) session_id = event.session_id or "" end)
 
 -- Rewrites a request body: den's own user content (claude-cli.ts
 -- rewriteInitialRequest), the stable native system messages, and the cache
@@ -1613,6 +1612,33 @@ local function stream_turn(request, emit)
     end
   end
 end
+
+-- What the prompt cache depends on lives in memory: the signed thinking, the tool and prompt changes and
+-- the system messages of Claude Code. Without it the next request has other bytes, and the whole context is
+-- written to the cache again. So it survives a reload, as a string: the core must not touch the key order.
+den.on("shutdown", function(event)
+  if event.reason ~= "reload" then return nil end
+  return json.encode({ session = session_id, carriers = carriers[session_id], track = tracks[session_id],
+    snapshot = snapshots[session_id], default_model = default_model })
+end)
+
+den.on("session_start", function(event)
+  session_id = event.session_id or ""
+  if not event.kept then return end
+  local kept = json.decode(event.kept)
+  if kept.session ~= session_id then return end
+  default_model, snapshots[session_id] = kept.default_model, kept.snapshot
+  for _, list in pairs(kept.carriers or {}) do
+    -- JSON gives nil for the null that stands for "no model".
+    for _, carrier in ipairs(list) do carrier.model = carrier.model or json.null end
+  end
+  carriers[session_id] = kept.carriers
+  local track = kept.track
+  -- An empty list decodes as an empty object, which cannot grow as a list.
+  if track and #track.deltas == 0 then track.deltas = {} end
+  if track and #track.initial == 0 then track = nil end
+  tracks[session_id] = track
+end)
 
 den.provider({
   name = "claude-code",

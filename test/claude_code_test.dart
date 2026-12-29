@@ -1074,13 +1074,14 @@ void main() {
       }
 
       /// Starts the fake upstream and claude for [shapes], one request body each.
-      Future<(Harness, FakeUpstream, File)> rig(List<String> shapes, {bool marked = false}) async {
+      /// With [fresh], each call comes on a new process, which first replays the turns before it.
+      Future<(Harness, FakeUpstream, File)> rig(List<String> shapes, {bool marked = false, bool fresh = false}) async {
         final h = Harness.create();
         final up = await FakeUpstream.start([for (final _ in shapes) UpstreamReply(fixture: '$_fixtures/plain.jsonl')]);
         h.vars['DEN_CLAUDE_UPSTREAM'] = up.url;
         final calls = _fakeClaude(
           h,
-          [for (final _ in shapes) 'plain.jsonl'],
+          [for (final (i, _) in shapes.indexed) fresh && i > 0 ? _plainAfterZeroTurns(h, i) : 'plain.jsonl'],
           requests: 1,
           bodies: [for (final (i, s) in shapes.indexed) chat(h, 'body$i', s, marked: marked)],
         );
@@ -1170,6 +1171,45 @@ void main() {
         // The second call saw the addition only.
         expect(roles(sent(up, 1)), ['user', 'assistant', 'user', 'system']);
         expect(blocks(sent(up, 1), 3), ['tool_addition:mcp__den__extra']);
+      });
+
+      /// Runs a core command or a client message and waits for its end.
+      Future<void> run(Core core, Map<String, Object?> message) async {
+        final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+        core.send(message);
+        await done;
+      }
+
+      test('a tool that an extension brings after a reload is a late one; the start of the request stays', () async {
+        final (h, up, _) = await rig(['u', 'uau', 'uauau'], fresh: true);
+        final core = await start(h, model: 'opus');
+        await ask(core, 'one');
+        await run(core, {
+          'type': 'extensions',
+          'set': {'web': true},
+        });
+        await ask(core, 'two');
+        await run(core, {
+          'type': 'extensions',
+          'set': {'web': false},
+        });
+        await ask(core, 'three');
+
+        String prefix(int i) {
+          final body = sent(up, i);
+          final tools = (body['tools'] as List).takeWhile((t) => (t as Map)['name'] != '__den_deferred_placeholder__');
+          // The mark is no part of what the API caches.
+          return jsonEncode([
+            body['system'],
+            for (final t in tools) {...(t as Map)}..remove('cache_control'),
+          ]);
+        }
+
+        expect(prefix(1), prefix(0));
+        expect(prefix(2), prefix(0));
+        expect(blocks(sent(up, 1), 3), ['tool_addition:mcp__den__fetch']);
+        expect(blocks(sent(up, 2), 3), ['tool_addition:mcp__den__fetch']);
+        expect(blocks(sent(up, 2), 6), ['tool_removal:mcp__den__fetch']);
       });
 
       test('the marks of Claude Code and den stay within the 4 cache breakpoints of the API', () async {
@@ -1343,7 +1383,7 @@ void main() {
       });
 
       /// Two prompts on one core; [edit] may change the log between them. Returns the 2nd upstream body.
-      Future<String> twoTurns({void Function(Core core)? edit, String? second}) async {
+      Future<String> twoTurns({void Function(Core core)? edit, String? second, String? command}) async {
         final h = Harness.create();
         final up = await FakeUpstream.start([
           UpstreamReply(fixture: fx('thinking.jsonl')),
@@ -1369,6 +1409,11 @@ void main() {
           core.send({'type': 'prompt', 'text': p});
           await done;
           if (p == 'q1') edit?.call(core);
+          if (p == 'q1' && command != null) {
+            final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+            core.send({'type': 'command', 'name': command});
+            await done;
+          }
         }
         expect(up.received, hasLength(2));
         return utf8.decode(up.received[1].body);
@@ -1384,6 +1429,13 @@ void main() {
           ),
         );
       });
+
+      for (final command in ['reload']) {
+        test('the signed thinking stays after /$command', () async {
+          final body = await twoTurns(command: command, second: 'relay_thinking_edited.request.json');
+          expect(body, contains('"signature":"$signature"'));
+        });
+      }
 
       test('an edited assistant text replays without thinking', () async {
         final body = await twoTurns(

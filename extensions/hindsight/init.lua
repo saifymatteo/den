@@ -258,7 +258,21 @@ local register_tools
 -- /new and /resume fire session_start again; the tools stay registered.
 local registered = false
 
+-- What memory put into the system prompt. A reload goes on with it: a new recall would change
+-- the prompt, and the provider would have to cache the whole context again.
+local INJECTED = { "turns", "attempts", "answer", "injected_at", "pages", "pages_at", "preamble", "memory", "refresh",
+  "deferred", "recalled" }
+
+den.on("shutdown", function(event)
+  if event.reason ~= "reload" or not session.id then return nil end
+  local kept = { id = session.id, bank = session.bank }
+  for _, key in ipairs(INJECTED) do kept[key] = session[key] end
+  return kept
+end)
+
 den.on("session_start", function(event)
+  local before = event.kept or {}
+  local goes_on = before.id and before.id == event.session_id
   config = read_config()
   session = {}
   if not config then return end
@@ -275,6 +289,9 @@ den.on("session_start", function(event)
   session.bank = bank_id(event.cwd)
   session.turns = 0
   session.attempts = 0
+  if goes_on and before.bank == session.bank then
+    for _, key in ipairs(INJECTED) do session[key] = before[key] end
+  end
   if not registered then register_tools() end
   registered = true
   status()

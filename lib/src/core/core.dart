@@ -304,9 +304,11 @@ class Core {
     await _fireSessionStart(resumed: resumed);
   }
 
-  Future<void> _fireSessionStart({required bool resumed}) {
+  /// [kept]: what each extension returned from `shutdown` before a reload.
+  Future<void> _fireSessionStart({required bool resumed, Map<String, Object?> kept = const {}}) {
     _contributions = null;
-    return _fire('session_start', _sessionStart(resumed: resumed));
+    final payload = _sessionStart(resumed: resumed);
+    return _fireEach('session_start', (extension) => {...payload, 'kept': ?kept[extension]});
   }
 
   Map<String, Object?> _sessionStart({required bool resumed}) => {
@@ -338,7 +340,10 @@ class Core {
       throw StateError('provider "${_provider!.name}" is gone; the old extensions stay');
     }
     await Future.wait(List.of(_stops));
-    await _fireShutdown('reload');
+    final kept = <String, Object?>{};
+    for (final (extension, answer) in await _fireShutdown('reload')) {
+      if (answer != null) kept[extension] = answer;
+    }
     final old = _loaded;
     _loaded = next..core = this;
     _provider = nextProvider;
@@ -351,7 +356,7 @@ class Core {
     _style.clear();
     _out.add({'type': 'style', 'style': <String, Object?>{}});
     _out.add({'type': 'keys', 'keys': registry.keyInfo});
-    await _fireSessionStart(resumed: true);
+    await _fireSessionStart(resumed: true, kept: kept);
     return ['Reloaded ${next.registry.count} extensions.', ...next.warnings].join('\n');
   }
 
@@ -783,8 +788,8 @@ class Core {
   }
 
   /// `shutdown` handlers get a short time; a hung one must not keep den open.
-  Future<void> _fireShutdown(String reason) =>
-      _fire('shutdown', {'reason': reason}).timeout(shutdownTimeout, onTimeout: () => const []);
+  Future<List<(String, Object?)>> _fireShutdown(String reason) =>
+      _fireEach('shutdown', (_) => {'reason': reason}).timeout(shutdownTimeout, onTimeout: () => const []);
 
   Future<void> _turn(_Prompt sent) async {
     _cancelled = false;
@@ -1122,11 +1127,17 @@ class Core {
 
   /// Runs the handlers of [event] in load order and returns their results.
   /// A failing handler becomes an error message; the others still run.
-  Future<List<Object?>> _fire(String event, Map<String, Object?> payload) async {
-    final results = <Object?>[];
+  Future<List<Object?>> _fire(String event, Map<String, Object?> payload) async => [
+    for (final (_, answer) in await _fireEach(event, (_) => payload)) answer,
+  ];
+
+  /// [_fire] with a payload for each extension; the results name their extension.
+  Future<List<(String, Object?)>> _fireEach(String event, Map<String, Object?> Function(String) payload) async {
+    final results = <(String, Object?)>[];
     for (final handler in registry.handlers[event] ?? const <Handler>[]) {
+      final extension = handler.extension.name;
       try {
-        results.add(await handler.call([payload]));
+        results.add((extension, await handler.call([payload(extension)])));
       } on LuaError catch (e) {
         _error('${handler.extension.name}: $event handler failed: $e');
       }
