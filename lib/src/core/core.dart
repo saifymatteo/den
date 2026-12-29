@@ -1403,7 +1403,7 @@ class _Loaded {
   static Future<_Loaded> load(CoreOptions options) async {
     final dotenv = readDotEnv(options.dataDir, options.env);
     final settings = Settings.read(options.dataDir);
-    final loaded = _Loaded._(Processes(dotenv), ImageStore(options.dataDir), settings);
+    final loaded = _Loaded._(Processes(options.env, dotenv), ImageStore(options.dataDir), settings);
     final known = {for (final src in ExtensionSource.bundled()) src.manifest.name, ...settings.installed.keys};
     final unknown = options.disabled.difference(known);
     if (unknown.isNotEmpty) throw StateError('cannot disable "${unknown.join('", "')}": no such extension');

@@ -11,9 +11,9 @@ import 'confine.dart';
 /// "stderr", data}`, then one `{exit, killed, timed_out}`, which every later
 /// `read` repeats. stdin stays writable while output streams.
 class Processes {
-  /// [dotenv] adds variables to the environment of every process.
-  Processes([this._dotenv = const {}]);
-  final Map<String, String> _dotenv;
+  /// [env] is the environment of every process; [dotenv] adds the variables that it does not set.
+  Processes(Map<String, String> env, Map<String, String> dotenv) : _env = _childEnvironment(env, dotenv);
+  final Map<String, String> _env;
 
   final _procs = <int, _Proc>{};
   var _next = 0;
@@ -30,7 +30,7 @@ class Processes {
   /// Serves a `proc.*` host op for [owner]. [cwd] resolves relative paths.
   Future<Object?> serve(Object owner, String op, Map<String, Object?> args, String cwd) async {
     if (op == 'proc.spawn') return _spawn(owner, args, cwd);
-    if (op == 'proc.which') return _which('${args['cmd']}', Platform.environment);
+    if (op == 'proc.which') return which('${args['cmd']}', _env, windows: Platform.isWindows);
     final id = args['id'];
     final proc = _procs[id];
     if (proc == null || proc.owner != owner) throw HostError('den.proc: no process $id');
@@ -67,7 +67,7 @@ class Processes {
     if (cmd is! String || cmd.isEmpty) throw HostError('den.proc.spawn: cmd is required');
     final argv = [for (final a in args['args'] as List? ?? const []) '$a'];
     final dir = args['cwd'] is String ? resolvePath(args['cwd'] as String, cwd) : cwd;
-    final env = _environment(args['env'], _dotenv);
+    final env = _override(_env, args['env']);
     final timeout = args['timeout'];
     // The turn can end, and the next one start, while the process starts.
     final owningTurn = args['background'] == true || Zone.current[#outsideTurn] == true ? null : turn;
@@ -76,7 +76,7 @@ class Processes {
       process = await Process.start(
         // Windows itself searches its system directory before PATH, where
         // `bash.exe` is WSL, so den searches PATH first.
-        Platform.isWindows ? _which(cmd, env) ?? cmd : cmd,
+        Platform.isWindows ? which(cmd, env, windows: true) ?? cmd : cmd,
         argv,
         workingDirectory: dir,
         environment: env,
@@ -102,12 +102,27 @@ class Processes {
 /// The variable with the terminal's secret for resume reports (OSC 7577).
 const resumeTokenVariable = 'OSC7577_TOKEN';
 
-/// The parent environment plus [dotenv], with [overrides] applied; a null value
-/// (`den.json.null` in Lua) removes a variable. Children never get
-/// [resumeTokenVariable]: with it, a command the model runs could register
-/// any command to start after a terminal restart.
-Map<String, String> _environment(Object? overrides, Map<String, String> dotenv) {
-  final env = {...dotenv, ...Platform.environment}..remove(resumeTokenVariable);
+/// Variables without which a program does not start or cannot work.
+const _vital = ['PATH', 'PATHEXT', 'SYSTEMROOT', 'COMSPEC', 'TEMP', 'TMP'];
+
+/// What processes get: [env] over [dotenv]. An embedder or a test can give a few variables
+/// only, so [_vital] ones that are missing come from den's own environment.
+/// Children never get [resumeTokenVariable]: with it, a command the model runs
+/// could register any command to start after a terminal restart.
+Map<String, String> _childEnvironment(Map<String, String> env, Map<String, String> dotenv) {
+  // Windows compares names without case.
+  final names = {for (final name in env.keys) Platform.isWindows ? name.toUpperCase() : name};
+  return {
+    ...dotenv,
+    for (final name in _vital)
+      if (!names.contains(name)) name: ?Platform.environment[name],
+    ...env,
+  }..remove(resumeTokenVariable);
+}
+
+/// [base] with [overrides] applied; a null value (`den.json.null` in Lua) removes a variable.
+Map<String, String> _override(Map<String, String> base, Object? overrides) {
+  final env = {...base};
   if (overrides is! Map) return env;
   for (final MapEntry(:key, :value) in overrides.entries) {
     // Windows compares names without case.
@@ -119,12 +134,13 @@ Map<String, String> _environment(Object? overrides, Map<String, String> dotenv) 
 }
 
 /// The full path of [cmd] on PATH (with PATHEXT on Windows), or null.
-String? _which(String cmd, Map<String, String> env) {
+String? which(String cmd, Map<String, String> env, {required bool windows}) {
   if (cmd.contains(RegExp(r'[\\/]'))) return File(cmd).existsSync() ? cmd : null;
   // Windows compares names without case.
   String? get(String name) => env.entries.where((e) => e.key.toUpperCase() == name).firstOrNull?.value;
-  final windows = Platform.isWindows;
-  final exts = windows ? (get('PATHEXT') ?? '.COM;.EXE;.BAT;.CMD').split(';') : [''];
+  var exts = windows ? (get('PATHEXT') ?? '.COM;.EXE;.BAT;.CMD').split(';') : [''];
+  // `claude.exe` has its extension already.
+  if (exts.any((e) => e.isNotEmpty && cmd.toUpperCase().endsWith(e.toUpperCase()))) exts = ['', ...exts];
   for (final dir in (get('PATH') ?? '').split(windows ? ';' : ':').where((d) => d.isNotEmpty)) {
     for (final ext in exts) {
       final path = '$dir${Platform.pathSeparator}$cmd$ext';

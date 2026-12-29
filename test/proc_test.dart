@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:den/src/core/proc.dart' show which;
 import 'package:test/test.dart';
 
 import 'support/harness.dart';
@@ -92,6 +93,59 @@ void main() {
     final result = await runTool(h, [ext], 'chat');
 
     expect(result, {'id': 't1', 'content': 'got one|got two|bye|exit 0', 'is_error': false});
+  });
+
+  test('a process gets the environment that den.env reads, and no other', () async {
+    final h = Harness.create();
+    h.vars['FROM_CORE'] = 'yes';
+    h.file('env.dart', r'''
+      import 'dart:io';
+      void main() {
+        final env = Platform.environment;
+        print('${env['FROM_CORE']} ${env['HOME'] ?? env['USERPROFILE']}');
+      }
+    ''');
+    final ext = h.extension(
+      'env',
+      '''
+      den.tool({ name = "env", run = function()
+        local p = den.proc.spawn({ cmd = ${jsonEncode(Platform.resolvedExecutable)}, args = { "env.dart" }, lines = true })
+        return p:read().data
+      end })
+    ''',
+      capabilities: ['proc'],
+    );
+
+    expect((await runTool(h, [ext], 'env'))['content'], 'yes null');
+  });
+
+  test('which finds a Windows program with and without its extension', () {
+    final dir = Directory.systemTemp.createTempSync('den_which_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final exe = '${dir.path}${Platform.pathSeparator}tool.exe';
+    File(exe).writeAsStringSync('');
+    File('${dir.path}${Platform.pathSeparator}notes.txt').writeAsStringSync('');
+    final env = {'Path': dir.path, 'PATHEXT': '.com;.exe'};
+
+    expect(which('tool', env, windows: true), exe);
+    expect(which('tool.exe', env, windows: true), exe);
+    expect(which('notes.txt', env, windows: true), isNull);
+  });
+
+  test('den.proc.which searches the PATH that a process gets', () async {
+    final h = Harness.create();
+    h.vars['PATH'] = h.workDir;
+    final name = Platform.isWindows ? 'den-tool.exe' : 'den-tool';
+    h.file(name, '');
+    final ext = h.extension(
+      'which',
+      '''
+      den.tool({ name = "which", run = function() return den.proc.which("$name") end })
+    ''',
+      capabilities: ['proc'],
+    );
+
+    expect((await runTool(h, [ext], 'which'))['content'], '${h.workDir}${Platform.pathSeparator}$name');
   });
 
   test('den.proc without the proc capability is a Lua error', () async {
