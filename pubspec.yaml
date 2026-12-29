@@ -13,7 +13,7 @@ dependencies:
   hooks: ^2.2.0
   image: ^4.15.1
   markdown: ^7.4.0
-  native_toolchain_c: ^0.19.6
+  native_toolchain_c: ^0.19.7
   nocterm: ^0.9.0
 dev_dependencies:
   lints: ^6.0.0
