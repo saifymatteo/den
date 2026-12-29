@@ -58,6 +58,7 @@ Both transports use the same extension API.
 | `den.prompt(...)` | `sendUserMessage` | new |
 | `den.ui.status(...)` | status items | new |
 | `den.ui.style(...)` | themes, look extensions | new |
+| `den.ui.widget(...)` | panels of pi-atelier | new |
 | `den.ui.message(...)` (planned) | `registerMessageRenderer` | 5 |
 | `den.key(...)` | `registerShortcut` | 9 |
 | `den.ui.insert(...)` | `ctx.ui.pasteToEditor` | new |
@@ -65,7 +66,7 @@ Both transports use the same extension API.
 | `den.record(...)` | `pi.appendEntry` | new |
 | `den.name(...)` | `pi.setSessionName` | new |
 
-- Events: `session_start`, `prompt` (changes the text the model gets), `before_turn`, `steer` (a prompt joined the running turn), `tool_call`, `tool_result`, `compact`, `branch` (after `/tree`), `stop` (the agent stops; for example retain to memory).
+- Events: `session_start`, `prompt` (changes the text the model gets), `before_turn`, `steer` (a prompt joined the running turn), `tool_call`, `tool_result`, `compact`, `branch` (after `/tree`), `meter` (the context use changed), `stop` (the agent stops; for example retain to memory).
   - A `tool_call` handler that returns `{block = "reason"}` blocks the call: the tool does not run and the model gets an error result with the reason. The first block wins.
   - A `tool_result` handler that returns a table `{content, is_error}` replaces the result, but keeps its images; later handlers see the replacement.
 - Host functions: `den.proc` (start a process, stream its output), `den.fs` (with `den.fs.list`, `den.fs.image` and `den.fs.temp`), `den.http`, `den.task` (work that goes on after a call returns). Small ones: `den.env`, `den.sleep`, `den.cwd`, `den.date`, `den.now`, `den.platform`, `den.executable` and `den.proc.which`. The [capabilities table](ARCHITECTURE.md#capabilities) lists all, with the capability each needs. [ADR 0007](docs/adr/0007-host-functions-for-daily-extensions.md) gives the reasons for the newer ones.
@@ -78,6 +79,7 @@ A new den has a minimal set on. `"default": false` in `extension.json` keeps a b
 
 - `bash`, `read`, `edit`, `write`: Lua scripts on top of the host functions. If `edit` is hard to write in Lua, the API is wrong. `bash` also runs background jobs: the footer shows them, `/jobs` lists them, and a prompt tells the model when one ends. `read` also shows images.
 - `context`: adds the working directory, platform, date and the instructions to the system prompt before each turn: the global `AGENTS.md` (or `CLAUDE.md`) of `~/.den`, else of pi, then those of the parent directories and of the working directory.
+- `changes` and `meter`: the widgets Changed files and Context (ADR 0017). `agents`, `bash` and `claude-code` have a widget too.
 - `skills`: lists [Agent Skills](https://agentskills.io) in the system prompt and adds `/skill:<name>` for each, which also works inside a prompt. It reads the places pi reads.
 - `web`: the `fetch` and `search` tools, through Exa or a server of the user. `/settings` chooses it ([ADR 0010](docs/adr/0010-settings-screen.md)).
 - `mcp`: the tools of MCP servers, from `mcp.json` of den and of pi ([ADR 0009](docs/adr/0009-mcp-servers.md)). `/mcp` turns a server on or off.
@@ -145,7 +147,7 @@ Done when Matteo uses den instead of pi for one full working day, with no switch
 The default look is plain, as in pi and maki. A rich look comes from extensions ([ADR 0004](docs/adr/0004-rich-look-as-extensions.md)).
 
 - Replies render as markdown, as pi renders it: headings without `#` up to h2, `- ` bullets, inline code and headings in pi's dark theme colors, one blank line between blocks, one column of left padding. den renders it itself (`lib/src/tui/markdown.dart`), because Nocterm's `MarkdownText` cannot change bullets or spacing. Thinking text and tool output stay plain text.
-- Thinking shows as one dim italic `Thinking...` line, as in pi. A click on it, or Ctrl+O, shows the text.
+- Thinking shows as one dim italic `Thinking...` line, as in pi. A click on it, Ctrl+T or Ctrl+O shows the text.
 - Tool calls in a row form one **tool group**: one line that counts the calls by kind, as pi-compact-tools does: `▸ Read 2 files, ran 1 command (ctrl+o to expand)`. Each call line shows its state (`✓`, `✗`, `…`), the tool and its main argument.
   - A mouse click on a group line opens or closes its call lines.
   - A mouse click on a call line opens or closes the full output of that call.
@@ -154,6 +156,7 @@ The default look is plain, as in pi and maki. A rich look comes from extensions 
 - The input line sits between two rules, as in pi: no prompt sign, no placeholder. While a turn runs, a spinner line `⠋ Working` shows above the rule; Esc cancels.
 - The first line is a dim header: `den ~/project · branch · session name`. It stays while the transcript scrolls.
 - The footer is one row of chips, each in the color its extension gives: the status items and the context meter (a bar, orange from 50%, red from 70%) on the left, `(provider) model • level` on the right.
+- **Widgets** ([ADR 0017](docs/adr/0017-widgets.md)): from 120 columns, a sidebar of 40 columns at the right shows them. On a narrower screen, one row above the input shows the summary of each; a click or Ctrl+P opens them in a panel there, and Esc closes it. A click on a title folds a widget. A widget can replace its footer item while it shows. With no widget, the screen is as described above.
 - Nocterm bugs, such as #23, get a workaround in den code. An upstream report or a fork is the last resort.
 
 #### Input
@@ -187,6 +190,8 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 | PageUp, PageDown | Scroll the transcript |
 | Ctrl+End | Go to the newest text; a label shows the key while the view is scrolled up |
 | Ctrl+O | Open or close all tool groups and calls |
+| Ctrl+T | Open or close only the thinking text |
+| Ctrl+P | Show or hide the widgets |
 
 - den keeps the prompt history per working directory in the data dir.
 - Out of milestone 2: external editor, draft save, session finder.
@@ -198,6 +203,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 - `/reload` loads the extensions and `.env` again without a restart; the session goes on. A broken extension changes nothing. The core itself (Dart) needs `den update` and a restart.
 - `/extensions` turns extensions on or off, for every project. `den install`, `den remove`, `den list` and `den update` manage third-party ones.
 - `/settings` changes the options of den (model and thinking level of a new den, when to compact, whether `read`, `write` and `edit` stay in the working directory) and those that extensions declare ([ADR 0010](docs/adr/0010-settings-screen.md)). Keys and tokens go to `auth.json`.
+- `/widgets` orders, shows and hides the widgets, for every project: Enter shows or hides, Alt+Up and Alt+Down move.
 - `/context` shows what the model gets: each part of the system prompt, the tools and the conversation, with an estimate of its tokens. Enter shows the full text.
 - `/tree` goes to another point of the session, as in pi: Enter on a prompt puts it back into the input to edit it, on another entry the session goes on after it. The branch that is left stays in the tree, and the model can get a summary of it. Ctrl+O shows more or fewer entries.
 - `/fork` goes on in a copy of the session as it is now, as pi's `/clone`. pi's `/fork` starts from an earlier prompt; in den `/fork` and then `/tree` does that.
@@ -225,7 +231,8 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 - `den.ui.style(table)`: colors and borders for prompt bands, code block frames, tool group cards, the status bar and the footer.
 - A bundled extension, `den-look`, uses both APIs to give Matteo's pi look: prompt boxes, framed code blocks, time and duration under each reply, and pi's `● READY > model · level` status in the rule above the input. Without it, den has the default look.
 - `claude-code` shows the Claude usage (`Claude 5h 45% ↻2h18m · 7d 90% ↻3d4h`, with the time to each reset; orange from 75%, red from 90%) as a footer item, only while it is the current provider.
-- Later milestones: side panels, `den.ui.message`, custom renderers.
+- `den.ui.widget(id, {title, count, summary, rows, …})`: a widget as structured rows; the TUI places and draws it (ADR 0017).
+- Later milestones: `den.ui.message`, custom renderers.
 
 #### Terminal status
 

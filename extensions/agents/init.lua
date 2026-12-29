@@ -80,12 +80,6 @@ local runs = {} -- each {agent, task, proc, started, state}, by number
 local function remember_model(event)
   current = { provider = event.provider, model = event.model, level = event.level }
 end
-den.on("session_start", function(event)
-  session, interactive, data_dir = event.session_id, event.interactive, event.data_dir
-  remember_model(event)
-end)
-den.on("model", remember_model)
-
 local function running()
   local list = {}
   for id, run in ipairs(runs) do
@@ -94,7 +88,27 @@ local function running()
   return list
 end
 
+local function show_widget()
+  local rows = {}
+  for id, run in ipairs(runs) do
+    if run.state == "runs" then
+      rows[#rows + 1] = { mark = "◆", color = "#6ea8fe", since = run.started,
+        label = run.agent .. " " .. id .. ": " .. run.task:match("^%s*([^\r\n]*)") }
+    end
+  end
+  den.ui.widget("runs", { title = "Subagents", count = #rows, summary = #rows == 1 and "1 agent" or #rows .. " agents",
+    replaces = "agents", rows = rows })
+end
+
+den.on("session_start", function(event)
+  session, interactive, data_dir = event.session_id, event.interactive, event.data_dir
+  remember_model(event)
+  show_widget()
+end)
+den.on("model", remember_model)
+
 local function show_running()
+  show_widget()
   local list = running()
   den.ui.status("agents", #list > 0 and "◆ " .. table.concat(list, ", ") or nil, { color = "#6ea8fe" })
 end

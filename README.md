@@ -41,6 +41,8 @@ Type `/settings` to change the options of den and of the extensions that are on.
 
 Type `/keys` to change a key, or to give a command a key. The keys stay in `~/.den/keybindings.json`, in pi's format.
 
+Widgets of extensions show at the right of a wide terminal, or in one row above the input of a narrow one. Ctrl+P shows or hides them. Type `/widgets` to order them and to turn one off. An extension adds its own with `den.ui.widget`; see [prelude.lua](lib/src/lua/prelude.lua).
+
 ## Extensions
 
 Type `/extensions` in den to turn extensions on or off. Enter changes one, Esc saves. The choice stays in `~/.den/settings.json`.

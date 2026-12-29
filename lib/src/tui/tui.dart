@@ -10,10 +10,12 @@ import 'keymap.dart';
 import 'markdown.dart';
 import '../core/extensions.dart' show clientCommands;
 import '../core/settings.dart' show Option, lastUsed;
+import '../core/widgets.dart' show WidgetPlace, widgetPlaces, widgetPlacesJson;
 import 'picker.dart';
 import 'prompt_history.dart';
 import 'spinner.dart';
 import 'tree.dart';
+import 'widgets.dart';
 
 /// Lines of the output of a running tool shown before they are cut.
 const shortResultLines = 4;
@@ -26,8 +28,8 @@ const shortResultLines = 4;
 /// turn, Ctrl+C copies the selected input text, else clears the input, and a
 /// second Ctrl+C in a row quits,
 /// Ctrl+D on an empty input quits, Ctrl+O opens or closes thinking text and
-/// all tool groups and calls, Shift+Tab sets the next thinking level,
-/// PageUp/PageDown scroll, Ctrl+End jumps to the newest text, Up on the top line of the input shows the
+/// all tool groups and calls, Ctrl+T only thinking text, Shift+Tab sets the next thinking level,
+/// Ctrl+P shows or hides the widgets ([WidgetList], [SummaryRow]), PageUp/PageDown scroll, Ctrl+End jumps to the newest text, Up on the top line of the input shows the
 /// previous prompt of [history] and Down on the bottom line the next one,
 /// then the draft. A click on a group line or a call line opens or
 /// closes it; a drag or a double click on any text copies it ([CopyArea]).
@@ -35,7 +37,7 @@ const shortResultLines = 4;
 /// Tab completes, Enter runs, Esc closes. `/resume` opens a [Picker] of the sessions to continue;
 /// `/model` opens one of the models of every provider, `/extensions` one to turn extensions on or off,
 /// `/settings` one of the options, `/context` one of all that the model gets, `/tree` one of the entries of all branches,
-/// `/keys` one of the key bindings ([Keymap]); the keys above are the defaults.
+/// `/widgets` one to order, show and hide the widgets, `/keys` one of the key bindings ([Keymap]); the keys above are the defaults.
 class DenTui extends StatefulComponent {
   const DenTui({
     super.key,
@@ -204,6 +206,20 @@ class _DenTuiState extends State<DenTui> {
   final _status = <String, ({String text, String position, Color? color})>{};
   Map<String, Object?>? _meter;
 
+  /// The widgets of extensions by `<extension>/<id>`, and the order and visibility that the user chose.
+  final _widgets = <String, Map<String, Object?>>{};
+  List<WidgetPlace> _places = const [];
+
+  /// The widgets of which only the title shows.
+  final _folded = <String>{};
+
+  /// Whether the sidebar shows on a wide screen, and the panel on a narrow one.
+  bool _sidebar = true;
+  bool _panel = false;
+
+  /// Whether the last layout had room for the sidebar.
+  bool _wide = false;
+
   /// The look sections of `den.ui.style`, from each `session` and `style` message.
   Map<String, Map<String, Object?>> _style = const {};
 
@@ -225,6 +241,9 @@ class _DenTuiState extends State<DenTui> {
   /// What a slow command does, for the spinner; null when none runs.
   String? _progress;
   bool _expanded = false;
+
+  /// Whether new thinking blocks start open.
+  bool _thinkingOpen = false;
 
   /// The key that each action of an extension has in the core, such as `alt+v`.
   Map<String, String> _extensionKeys = const {};
@@ -302,7 +321,7 @@ class _DenTuiState extends State<DenTui> {
       sent.block = null;
     }
     _tools.clear();
-    _expanded = false;
+    _expanded = _thinkingOpen = false;
     final positions = (info['status_positions'] as Map?) ?? {};
     final colors = (info['status_colors'] as Map?) ?? {};
     _status
@@ -312,6 +331,13 @@ class _DenTuiState extends State<DenTui> {
           '$key': (text: '$value', position: '${positions[key] ?? 'left'}', color: _hex(colors[key])),
       });
     _meter = (info['meter'] as Map?)?.cast<String, Object?>();
+    _widgets
+      ..clear()
+      ..addAll({
+        for (final MapEntry(:key, :value) in ((info['widgets'] as Map?) ?? {}).entries)
+          '$key': (value as Map).cast<String, Object?>(),
+      });
+    _places = widgetPlaces(info['widget_places']);
     _setStyle(info['style']);
     _setKeys(info['keys']);
     _name = info['name'] as String?;
@@ -449,6 +475,48 @@ class _DenTuiState extends State<DenTui> {
           if (changes.isNotEmpty) _progress = _slowCommands['reload'];
         });
         if (changes.isNotEmpty) component.send({'type': 'extensions', 'set': changes});
+      },
+    );
+  }
+
+  /// Opens the picker of the widgets. Enter shows or hides the marked one, Alt+Up and Alt+Down move it; the
+  /// screen follows at once, and Esc saves.
+  void _pickWidget(List<WidgetPlace> places) {
+    if (places.isEmpty) return _blocks.add(_Note('no extension has a widget', Colors.grey));
+    void change(List<WidgetPlace> next) => setState(() {
+      _places = next;
+      _pickWidget(next);
+    });
+    String title(String id) => '${_widgets[id]?['title'] ?? id}';
+    String detail(String id) => [
+      id.split('/').first,
+      if (_widgets[id] == null)
+        'its extension is off'
+      else if ((_widgets[id]!['rows'] as List).isEmpty)
+        'nothing to show now',
+    ].join(' · ');
+    final longest = places.fold(0, (longest, place) => max(longest, title(place.id).length));
+    _picker = Picker(
+      title: 'widgets',
+      keys: 'enter shows or hides · alt+↑↓ moves · esc saves',
+      labelWidth: '[x] '.length + longest,
+      items: [
+        for (final place in places)
+          (id: place.id, label: '${place.visible ? '[x]' : '[ ]'} ${title(place.id)}', detail: detail(place.id)),
+      ],
+      onSelect: (id) =>
+          change([for (final place in places) place.id == id ? (id: id, visible: !place.visible) : place]),
+      onMove: (id, step) {
+        final at = places.indexWhere((place) => place.id == id);
+        change(
+          [...places]
+            ..removeAt(at)
+            ..insert(at + step, places[at]),
+        );
+      },
+      onClose: () {
+        setState(() => _picker = null);
+        component.send({'type': 'widgets', 'set': widgetPlacesJson(places)});
       },
     );
   }
@@ -748,7 +816,7 @@ class _DenTuiState extends State<DenTui> {
         if (_blocks.lastOrNull is! _Reply) _blocks.add(_Reply());
         (_blocks.last as _Reply).text.write(m['text']);
       case 'thinking_delta':
-        if (_blocks.lastOrNull is! _Thinking) _blocks.add(_Thinking(open: _expanded));
+        if (_blocks.lastOrNull is! _Thinking) _blocks.add(_Thinking(open: _thinkingOpen));
         (_blocks.last as _Thinking).text.write(m['text']);
       case 'tool_call':
         final tool = _Tool('${m['name']}', m['input'])..open = _expanded;
@@ -783,6 +851,11 @@ class _DenTuiState extends State<DenTui> {
         text == null
             ? _status.remove(id)
             : _status[id] = (text: text, position: '${m['position'] ?? 'left'}', color: _hex(m['color']));
+      case 'widget':
+        final widget = (m['widget'] as Map?)?.cast<String, Object?>();
+        widget == null ? _widgets.remove(m['id']) : _widgets['${m['id']}'] = widget;
+      case 'widget_places':
+        _places = widgetPlaces(m['places']);
       case 'error':
         _blocks.add(_Note('error: ${m['message']}', Colors.red));
       case 'compact':
@@ -876,6 +949,8 @@ class _DenTuiState extends State<DenTui> {
         component.send({'type': 'context'});
       } else if (text == '/settings') {
         component.send({'type': 'settings'});
+      } else if (text == '/widgets') {
+        _pickWidget(allPlaces(_widgets, _places));
       } else if (text.startsWith('/')) {
         final space = text.indexOf(' ');
         final name = space < 0 ? text.substring(1) : text.substring(1, space);
@@ -1036,7 +1111,11 @@ class _DenTuiState extends State<DenTui> {
   void _act(String id) {
     switch (id) {
       case 'app.interrupt':
-        if (_busy) component.send({'type': 'cancel'});
+        if (_panel && !_wide) {
+          setState(() => _panel = false);
+        } else if (_busy) {
+          component.send({'type': 'cancel'});
+        }
       case 'app.exit':
         if (_input.text.isEmpty) _quit();
       case 'app.session.new':
@@ -1057,6 +1136,10 @@ class _DenTuiState extends State<DenTui> {
         component.send({'type': 'level', 'level': levels[next]});
       case 'app.tools.expand':
         setState(_toggleAll);
+      case 'app.thinking.toggle':
+        setState(() => _showThinking(!_thinkingOpen));
+      case 'app.widgets.toggle':
+        setState(() => _wide ? _sidebar = !_sidebar : _panel = !_panel);
       case 'tui.altScreen.pageUp':
         _scroll.pageUp();
       case 'tui.altScreen.pageDown':
@@ -1221,6 +1304,14 @@ class _DenTuiState extends State<DenTui> {
     return true;
   }
 
+  /// Opens or closes all thinking text, also what comes later.
+  void _showThinking(bool open) {
+    _thinkingOpen = open;
+    for (final thinking in _blocks.whereType<_Thinking>()) {
+      thinking.open = open;
+    }
+  }
+
   /// Ctrl+O: opens or closes thinking text, texts of extensions, compaction summaries and every tool group and call.
   void _toggleAll() {
     _expanded = !_expanded;
@@ -1230,9 +1321,7 @@ class _DenTuiState extends State<DenTui> {
     for (final extra in _blocks.whereType<_Extra>()) {
       extra.open = _expanded;
     }
-    for (final thinking in _blocks.whereType<_Thinking>()) {
-      thinking.open = _expanded;
-    }
+    _showThinking(_expanded);
     for (final group in _blocks.whereType<_ToolGroup>()) {
       group.open = _expanded;
       for (final tool in group.tools) {
@@ -1242,7 +1331,60 @@ class _DenTuiState extends State<DenTui> {
   }
 
   @override
-  Component build(BuildContext context) {
+  Component build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      // Nocterm unmounts what a LayoutBuilder dropped only in the next frame. Until then the timer of a dropped
+      // spinner still ticks, on an element that must not rebuild. So this unmounts it at the end of this frame.
+      SchedulerBinding.instance.addPostFrameCallback((_) => NoctermBinding.instance.buildOwner.finalizeTree());
+      final widgets = shownWidgets(_widgets, _places);
+      final width = constraints.maxWidth.toInt();
+      _wide = width >= wideScreen;
+      final beside = _wide && _sidebar && widgets.isNotEmpty;
+      final narrow = !_wide && widgets.isNotEmpty;
+      final replaced = {
+        if (beside || narrow)
+          for (final item in widgets) ?item.widget['replaces'],
+      };
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: _main(replaced, [
+              // The picker needs the rows of the panel.
+              if (narrow && _panel && _picker == null)
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: panelHeight(constraints.maxHeight).toDouble()),
+                  child: _widgetList(widgets, width, columns: width >= 100 ? 3 : 1),
+                ),
+              if (narrow)
+                SummaryRow(widgets: widgets, width: width, open: _panel, onTap: () => setState(() => _panel = !_panel)),
+            ]),
+          ),
+          if (beside) ...[
+            const VerticalDivider(color: Colors.brightBlack),
+            SizedBox(width: sidebarWidth - 1, child: _widgetList(widgets, sidebarWidth - 1)),
+          ],
+        ],
+      );
+    },
+  );
+
+  Component _widgetList(List<({String id, Map<String, Object?> widget})> widgets, int width, {int columns = 1}) =>
+      _copyable(
+        WidgetList(
+          widgets: widgets,
+          width: width,
+          columns: columns,
+          folded: _folded,
+          onFold: (id) => setState(() {
+            if (!_folded.remove(id)) _folded.add(id);
+          }),
+        ),
+      );
+
+  /// The screen without the sidebar. [summary] stands above the rule of the input; the footer leaves out the
+  /// status items in [replaced], because a widget shows them.
+  Component _main(Set<Object?> replaced, List<Component> summary) {
     return Column(
       children: [
         _copyable(_header()),
@@ -1293,6 +1435,7 @@ class _DenTuiState extends State<DenTui> {
             ),
           ),
         if (_queue() case final rows when rows.isNotEmpty) _copyable(Column(children: rows)),
+        ...summary,
         _copyable(_rule()),
         ?_picker,
         if (_picker == null)
@@ -1308,7 +1451,7 @@ class _DenTuiState extends State<DenTui> {
         const Divider(),
         if (_picker == null)
           if (_popup() case final rows when rows.isNotEmpty) _copyable(Column(children: rows)),
-        _copyable(_footer()),
+        _copyable(_footer(replaced)),
       ],
     );
   }
@@ -1473,11 +1616,12 @@ class _DenTuiState extends State<DenTui> {
   /// One row of chips, wrapped when the screen is narrow: the left status
   /// items, the context meter; at the right end the right status items and
   /// `(provider) model • level`. Each item has the color its extension gave.
-  Component _footer() {
+  /// The items in [replaced] are left out; `meter` is the context meter.
+  Component _footer(Set<Object?> replaced) {
     final grey = TextStyle(color: Colors.grey);
     List<InlineSpan> chips(String position) => [
-      for (final item in _status.values)
-        if (item.position == position)
+      for (final MapEntry(key: id, value: item) in _status.entries)
+        if (item.position == position && !replaced.contains(id))
           TextSpan(
             text: item.text,
             style: TextStyle(color: item.color ?? Colors.grey),
@@ -1502,7 +1646,9 @@ class _DenTuiState extends State<DenTui> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
-          child: RichText(text: TextSpan(children: join([...chips('left'), ?_meterChip()]))),
+          child: RichText(
+            text: TextSpan(children: join([...chips('left'), if (!replaced.contains('meter')) ?_meterChip()])),
+          ),
         ),
         if (right.isNotEmpty)
           RichText(

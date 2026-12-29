@@ -163,10 +163,27 @@ void main() {
       'position': 'left',
       'color': '#f472b6',
     });
+    Map<Object?, Object?> widget() => (core.info['widgets'] as Map)['claude-code/usage'] as Map;
+    expect(widget(), {
+      'title': 'Claude usage',
+      'summary': 'Claude 5h 0% 7d 0%',
+      'color': '#f472b6',
+      'replaces': 'claude-usage',
+      'rows': [
+        for (final window in ['5h', '7d'])
+          {
+            'label': window,
+            'values': [
+              {'text': '0%'},
+            ],
+          },
+      ],
+    });
     final cleared = usage.first;
     core.send({'type': 'model', 'provider': 'echo'});
     expect((await cleared)['text'], isNull);
     expect(core.info['status'], isEmpty);
+    expect(widget()['rows'], isEmpty);
 
     final back = usage.first;
     core.send({'type': 'model', 'provider': 'claude-code'});

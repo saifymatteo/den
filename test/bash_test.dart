@@ -158,8 +158,12 @@ void main() {
         return (await done)['text'];
       }
 
+      Map<Object?, Object?> widget() => (core.info['widgets'] as Map)['bash/jobs'] as Map;
+      expect(widget()['rows'], isEmpty);
       expect(await jobs(), 'no background jobs');
       await run(core);
+      expect([for (final row in widget()['rows'] as List) (row as Map)['label']], ['1: sleep 60', '2: sleep 61']);
+      expect(widget(), allOf(containsPair('summary', '2 jobs'), containsPair('replaces', 'bash')));
       expect(shown, ['⚙ job 1: sleep 60', '⚙ 2 jobs · /jobs']);
       expect(await jobs(), matches(r'^job 1 \[runs, \d+ s\] sleep 60\njob 2 \[runs, \d+ s\] sleep 61$'));
 

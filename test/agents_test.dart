@@ -77,10 +77,18 @@ void main() {
     final core = await h.core(interactive: true);
     final shown = <Object?>[];
     core.messages.where((m) => m['type'] == 'status' && m['id'] == 'agents').listen((m) => shown.add(m['text']));
+    final widgets = <List<Object?>>[];
+    core.messages.where((m) => m['id'] == 'agents/runs').listen((m) {
+      widgets.add([for (final row in (m['widget'] as Map)['rows'] as List) (row as Map)['label']]);
+    });
     final turns = core.messages.where((m) => m['type'] == 'turn_end').take(2).drain<void>();
     core.send({'type': 'prompt', 'text': 'go'});
     await turns;
 
+    expect(widgets, [
+      ['scout 1: Where is X?'],
+      <Object?>[],
+    ]);
     expect(_data(h, 'tool_result').single['content'], '[scout started as run 1]');
     final report = _data(h, 'user').last;
     expect(report['text'], endsWith('\n\nFound it.'));

@@ -34,6 +34,8 @@ This file is a map of the code as it is today. It does not describe plans. For t
    agent-messages  tool: message_agent, for agents in other Herdr GUI terminals
    agents       tool: delegate, which runs a subagent as a den of its own
    session-rename  names a session from its first prompt
+   changes      widget: the uncommitted changes of the git repository
+   meter        widget: how full the context window is
    echo         provider: plays a scripted reply list (tests, smoke runs)
    claude-code  provider: `claude -p` through a loopback relay
    http-providers  providers: the endpoints of ~/.den/providers.json
@@ -58,6 +60,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
 | [lib/src/update.dart](lib/src/update.dart) | `den update`: finds the latest release and runs its `install.sh` or `install.ps1` on the installed directory. `tool/package.sh` writes the version to `den-version` there; a build that is not a release does not update. |
 | [lib/src/tui/tui.dart](lib/src/tui/tui.dart) | Terminal client (Nocterm). Knows the core only through the client protocol. |
 | [lib/src/tui/picker.dart](lib/src/tui/picker.dart) | Picker: a filtered list of items `(id, label, detail)` to choose one from. `/resume`, `/model` and `/extensions` use it. |
+| [lib/src/tui/widgets.dart](lib/src/tui/widgets.dart) | Draws the widgets of extensions: the list of the sidebar and the panel, and the summary row. |
 | [lib/src/tui/prompt_history.dart](lib/src/tui/prompt_history.dart) | Prompt history of the TUI: `<data-dir>/prompts/<key>.jsonl` per working directory, one JSON string per line. The key is a 64-bit FNV-1a hash of the absolute path (on Windows with `/` and in lower case). Not part of the event log. |
 | [lib/src/tui/markdown.dart](lib/src/tui/markdown.dart) | Markdown replies as pi renders them, on the `markdown` package; colors from pi's dark theme. |
 | [lib/src/tui/keymap.dart](lib/src/tui/keymap.dart) | The actions with their default keys, and `keybindings.json`, which `/keys` writes and `/reload` reads again. TUI state, not core state. |
@@ -69,6 +72,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
 | [lib/src/core/core.dart](lib/src/core/core.dart) | Agent loop, client protocol, host functions, capability gate. |
 | [lib/src/core/extensions.dart](lib/src/core/extensions.dart) | Manifests, extension sources, registry, event names. |
 | [lib/src/core/settings.dart](lib/src/core/settings.dart) | `<data dir>/settings.json`: the options of `/settings`, disabled and installed extensions. `<data dir>/auth.json` (mode 600): the options of type `secret`, `{extension: {key: value}}`. A write keeps unknown keys and a linked file. |
+| [lib/src/core/widgets.dart](lib/src/core/widgets.dart) | Checks the tables of `den.ui.widget`; the places of the widgets in `settings.json`. |
 | [lib/src/core/event_log.dart](lib/src/core/event_log.dart) | Append-only JSONL event log. |
 | [lib/src/core/history.dart](lib/src/core/history.dart) | Derived history and compacted path. Pure functions. |
 | [lib/src/core/meter.dart](lib/src/core/meter.dart) | Token meter. Pure function. |
@@ -165,11 +169,11 @@ Each extension declares capabilities in `extension.json`. The gate in [core.dart
 | `http.serve` | `den.http.serve` and its request methods |
 | `prompt` | `den.prompt` |
 | `secrets` | `den.secrets` (the secrets of every extension; its own ones an extension gets from `den.setting`) |
-| none | `den.tool`, `den.remove_tool`, `den.cancelled`, `den.provider`, `den.on`, `den.command`, `den.key`, `den.ui.status`, `den.ui.style`, `den.ui.insert`, `den.setting`, `den.platform`, `den.executable`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, `den.record`, `den.name`, `den.task`, tool output, provider `emit` |
+| none | `den.tool`, `den.remove_tool`, `den.cancelled`, `den.provider`, `den.on`, `den.command`, `den.key`, `den.ui.status`, `den.ui.style`, `den.ui.widget`, `den.ui.insert`, `den.setting`, `den.platform`, `den.executable`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, `den.record`, `den.name`, `den.task`, tool output, provider `emit` |
 
 With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` for an extension with `"confinable": true` in its `extension.json`: `read`, `write` and `edit`. `bash` stays free, so this is no sandbox ([ADR 0015](docs/adr/0015-confine-file-tools.md)).
 
-Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, fs; `skills` env, fs, prompt; `web` env, http; `clipboard` env, fs, proc; `agents` env, fs, proc, prompt; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` and `mcp` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env, secrets; `herdr`, `agent-messages` and `session-rename` env, proc; `den-look` none.
+Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, fs; `skills` env, fs, prompt; `web` env, http; `clipboard` env, fs, proc; `agents` env, fs, proc, prompt; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` and `mcp` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env, secrets; `herdr`, `agent-messages` and `session-rename` env, proc; `changes` proc; `den-look` and `meter` none.
 
 ## Event log and sessions
 
@@ -258,6 +262,7 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 ## The daily-use extensions
 
 - **bash jobs** ([extensions/bash/init.lua](extensions/bash/init.lua)): `background` starts the process outside the turn, so a cancel does not kill it; `/reload` and the exit do. A `den.task` collects the output. The end of a job sends a prompt with the job number and the exit code, but no output: only tool results pass through `redact`. The output of a running job stops at its last complete line, so `redact` never gets half a secret. After `/new` a job runs on, without that prompt. The status item `bash` shows the running jobs, and `/jobs` lists them all. `den -p` refuses background jobs, because it exits at the end of the turn.
+- **changes** ([extensions/changes/init.lua](extensions/changes/init.lua)): runs `git status` and `git diff HEAD --numstat` in a `den.task` at the session start, after each tool call and after each turn; calls during a run start one more run, not many. It takes no optional lock and turns off `core.fsmonitor`, external diffs and text converters, which run programs that the repository names.
 - **skills** ([extensions/skills/init.lua](extensions/skills/init.lua)): reads each `<place>/<name>/SKILL.md` once per load. Places in order, the first skill of a name wins: `.agents/skills` from the working directory up to the repository root, `~/.den/skills`, `skills` in pi's agent directory, `~/.agents/skills`. A `-<path>` entry in `skills` of pi's `settings.json` turns off the global skill at that path, never one of the project. `/skill:<name>` inside a prompt adds the instructions after the text (a `prompt` handler).
 - **web** ([extensions/web/init.lua](extensions/web/init.lua)): the option `service` is `off` (`fetch` reads pages directly, no `search`), `exa`, or `custom` with the option `url`. The key is the secret `key`, else `$WEB_API_KEY`. It reads nothing of pi or 9router. A status item says what is missing. When the service fails, `fetch` reads the page directly.
 - **mcp** ([extensions/mcp/init.lua](extensions/mcp/init.lua), [ADR 0009](docs/adr/0009-mcp-servers.md)): connects in tasks from `session_start`; `before_turn` waits up to 10 s for servers that still start. A stdio server is a `background` process, so a cancel stops the call and not the server. One that stopped starts again at the next call; den never repeats a call that was running. `shutdown` closes the input of each server and waits 500 ms.
@@ -300,6 +305,9 @@ The TUI draws a plain look; extensions change it with look APIs (ADR 0004). The 
 - `den.ui.status(id, text, {position, color})`: `left` and `right` sit in the footer, without the id, so the text names itself, `bar` inside the rule above the input (`── item item ───`). `color` (`#rrggbb`) colors the item; without it a bar item takes the `bar` style. The `session` message has the colors as `status_colors`.
 - `den.ui.style(table)`: sections `prompt` {background, color} (each sent prompt; with a background it is a padded box without the `>`), `code` {border, color, label} (a frame around each code block of a reply, with the language as title), `bar` {background, color} `reply` {time, color} (a `HH:MM · 1.2s` line after each turn), `tool` {border, color} (a frame around each tool group, in the color of its summary line) and `footer` {model, separator} (`model = false` hides the model and level, for an extension that shows them itself; `separator` goes between the chips). Colors are `#rrggbb`; borders are `solid`, `rounded`, `double`, `bold`, `dashed` or `dotted`. Each call replaces the sections it names. The core refuses unknown sections, fields and values with an error.
 - The core sends `style` `{style}` with every section set so far; the `session` message has `style` too. A section that was never set keeps the plain look.
+- `den.ui.widget(id, widget)` ([ADR 0017](docs/adr/0017-widgets.md)): the core checks the table, removes control characters and sends `widget` `{id, widget}`, with the id as `<extension>/<id>`; the `session` message has all as `widgets`. `/reload` removes them. The client message `widgets` `{set: [{id, visible}]}` saves their order and visibility under `widgets` in `settings.json`; the core answers `widget_places`, and the `session` message has it too.
+- The TUI builds its screen in a `LayoutBuilder`, because the width decides between the sidebar and the summary row. Nocterm unmounts what a `LayoutBuilder` drops only in the next frame, so the TUI calls `finalizeTree` after each frame; without it, the timer of a dropped spinner hits an inactive element.
+- The `meter` event gives extensions `{used, limit}` after `session_start` and `branch`, and with each `meter` message.
 - While an extension loads, only `den.env`, `den.fs`, `den.http`, `den.proc`, `den.http.open`, `den.setting`, `den.platform`, `den.cwd`, `den.date` and `den.now` serve it (capabilities still apply); the others wait for the core, so a look extension calls `den.ui.style` in `session_start`. The `session_start` payload has `provider`, `model` and `level`.
 - [extensions/den-look/init.lua](extensions/den-look/init.lua) sets Matteo's pi style and keeps the bar items `● READY > model · level` current (a random phrase replaces READY while a turn runs; the colors are pi-atelier's) through `session_start`, `before_turn`, `stop` and `model`. It is off by default; `/extensions` turns it on.
 - `den -p` prints `left` and `right` status items to stderr, never `bar` items.

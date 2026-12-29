@@ -261,7 +261,7 @@ function den.provider(spec)
 end
 
 --- Registers an event handler for session_start, prompt, before_turn, steer, tool_call, tool_output, tool_result, compact, branch, stop,
---- shutdown or model. session_start gets {session_id, cwd, data_dir, interactive, resumed, provider, model, level, history};
+--- shutdown, model or meter. session_start gets {session_id, cwd, data_dir, interactive, resumed, provider, model, level, history};
 --- interactive is false for `den -p`. stop gets {text} after each turn, and {error} after a failed one.
 --- shutdown gets {reason}: "quit", "signal" (SIGTERM) or "reload"; den waits for it a few seconds at most.
 --- prompt gets {text} of each prompt before the model does; a string it returns replaces the text, and clients
@@ -273,6 +273,8 @@ end
 --- branch gets {session_id, history, records} after /tree went to another point of the session.
 --- session_start and branch have `records`: what the extension wrote with den.record, oldest first.
 --- A model handler gets {provider, model, level} after a change of any of them (model nil: the default).
+--- A meter handler gets {used, limit}, the tokens in the context and its size, at the start of a session, after
+--- each reply, and after a change of the model or the context (limit 0: not known).
 --- A compact handler gets {summary, messages, from, to}; a string it returns replaces the summary.
 --- A tool_call handler gets {id, name, input}; returning {block = "reason"} stops the call: the tool does
 --- not run and the model gets an error result with the reason.
@@ -321,6 +323,18 @@ function den.ui.status(id, text, opts)
   opts = opts or {}
   host("ui.status", { id = id, text = text, position = opts.position, color = opts.color })
 end
+
+--- Shows a widget: a titled block of rows, which the client places and draws at any width. A later call with
+--- the same id replaces it, and nil removes it; ids of other extensions do not clash. With no rows it does not
+--- show, but /widgets lists it, so an extension registers its widget in session_start.
+--- widget = {title, count, summary, color, replaces, rows}: `count` stands beside the title, `summary` is the
+--- short text for a narrow screen (without it: title and count), `color` colors both. `replaces` is the id of
+--- the status item with the same data ("meter": the context use), which the footer hides while the widget shows.
+--- A row = {mark, label, values, color, cut, since} or {bar, values, color}: `mark` is one sign in `color`;
+--- `values` stand at the right end, each a text or {text, color}; `cut = "start"` keeps the end of a long label,
+--- such as a path; `since` (a time of den.now()) shows the time that passed; `bar` is 0 to 1. At most 50 rows.
+--- Colors are "#rrggbb". Needs no capability.
+function den.ui.widget(id, widget) host("ui.widget", { id = id, widget = widget }) end
 
 --- Puts text into the input of the client, at the cursor. Needs no capability.
 function den.ui.insert(text) host("ui.insert", { text = text }) end

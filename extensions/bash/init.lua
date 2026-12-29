@@ -68,9 +68,6 @@ local function failed(exit) return exit.exit ~= 0 or exit.killed end
 local jobs, last_job, finished, max_finished = {}, 0, {}, 20
 local session, interactive
 
--- A job of an earlier session still runs after /new, but its end is no news for the new one.
-den.on("session_start", function(event) session, interactive = event.session_id, event.interactive end)
-
 -- The first line of `text`, at most `max` characters.
 local function first_line(text, max)
   local line = text:match("^%s*([^\r\n]*)")
@@ -78,12 +75,38 @@ local function first_line(text, max)
   return ok and stop and stop <= #line and line:sub(1, stop - 1) .. "…" or line
 end
 
--- Shows in the footer what runs in the background: one job with its command, more as a count.
-local function show_running()
+-- The numbers of the jobs that run, in order.
+local function running_jobs()
   local running = {}
   for id, job in pairs(jobs) do
     if not job.exit then running[#running + 1] = id end
   end
+  table.sort(running)
+  return running
+end
+
+local function show_widget(running)
+  local rows = {}
+  for i, id in ipairs(running) do
+    -- A widget takes 50 rows at most.
+    if i > 20 then break end
+    rows[i] = { mark = "⚙", color = "#ff9f43", label = id .. ": " .. first_line(jobs[id].command, 100),
+      since = jobs[id].started }
+  end
+  den.ui.widget("jobs", { title = "Jobs", count = #running, summary = #running == 1 and "1 job" or #running .. " jobs",
+    replaces = "bash", rows = rows })
+end
+
+-- A job of an earlier session still runs after /new, but its end is no news for the new one.
+den.on("session_start", function(event)
+  session, interactive = event.session_id, event.interactive
+  show_widget(running_jobs())
+end)
+
+-- Shows what runs in the background, in the widget and in the footer: one job with its command, more as a count.
+local function show_running()
+  local running = running_jobs()
+  show_widget(running)
   local text
   if #running == 1 then
     text = string.format("⚙ job %d: %s", running[1], first_line(jobs[running[1]].command, 30))

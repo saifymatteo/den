@@ -31,6 +31,9 @@
 - **Tool group**: tool calls in a row, shown in the TUI as one line that opens into one line per call.
 - **Look**: how the TUI draws the session. The default look is plain; extensions change it through look APIs such as `den.ui.status` and `den.ui.style`.
 - **Style**: the look sections an extension sets with `den.ui.style`: `prompt` bands, `code` frames, the status `bar` and `reply` stamps. The core forwards them to the client.
+- **Widget**: a titled block of live content that an extension supplies, with rows and a one-line summary. Not a **status item**, which is one short text in the footer or the rule.
+- **Sidebar**: the column at the right of a wide screen that shows the widgets.
+- **Summary row**: the row above the input of a narrow screen with the summary of each widget. It opens a panel with the widgets.
 - **Subagent**: a den process that works on one task for the main session and sends back a report. Its **agent file** gives its name, tools, model and instructions.
 - **Option**: a value that `/settings` changes, of den or of an extension.
 - **herdr**: a terminal workspace manager for coding agents. The bundled `herdr` extension reports den's state to the pane den runs in.

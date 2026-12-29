@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'widgets.dart';
+
 /// An extension that `den install` added. [source] is a git source or an
 /// absolute directory; [capabilities] are those the user approved.
 typedef Installed = ({String source, Set<String> capabilities});
@@ -109,7 +111,7 @@ const denOptions = [
 
 /// The settings in the data dir. `auth.json` holds the values of `secret`
 /// options, `{extension: {key: value}}`. `settings.json`: `options`, the values of `/settings` by extension and key; `disabled` and `enabled`, the names of the
-/// extensions the user turned off or on against their default, and `extensions`, the installed ones by name. Keys that den does
+/// extensions the user turned off or on against their default, `extensions`, the installed ones by name, and `widgets`, the choice of `/widgets`. Keys that den does
 /// not know stay in the file.
 class Settings {
   final File _file;
@@ -122,6 +124,9 @@ class Settings {
   final Map<String, Map<String, Object?>> _secrets;
   bool _secretsChanged = false;
 
+  /// The order and visibility of the widgets; one that is not here shows after the others.
+  List<WidgetPlace> widgets;
+
   Settings._(
     this._file,
     this._json,
@@ -131,6 +136,7 @@ class Settings {
     this._options,
     this._secretsFile,
     this._secrets,
+    this.widgets,
   );
 
   /// The values of all `secret` options, by `<extension>.<key>`.
@@ -144,7 +150,7 @@ class Settings {
     final file = File('$dataDir${Platform.pathSeparator}settings.json');
     final secretsFile = File('$dataDir${Platform.pathSeparator}auth.json');
     final secrets = _readSecrets(secretsFile);
-    if (!file.existsSync()) return Settings._(file, {}, {}, {}, {}, {}, secretsFile, secrets);
+    if (!file.existsSync()) return Settings._(file, {}, {}, {}, {}, {}, secretsFile, secrets, []);
     try {
       final json = (jsonDecode(file.readAsStringSync()) as Map).cast<String, Object?>();
       return Settings._(
@@ -165,6 +171,7 @@ class Settings {
         },
         secretsFile,
         secrets,
+        widgetPlaces(json['widgets']),
       );
     } catch (e) {
       // A cast error is an Error, not an Exception; both mean a wrong file here.
@@ -227,6 +234,7 @@ class Settings {
         name: {'source': installed[name]!.source, 'capabilities': installed[name]!.capabilities.toList()..sort()},
     };
     _options.isEmpty ? _json.remove('options') : _json['options'] = _options;
+    widgets.isEmpty ? _json.remove('widgets') : _json['widgets'] = widgetPlacesJson(widgets);
     replaceJson(_file, _json);
   }
 }

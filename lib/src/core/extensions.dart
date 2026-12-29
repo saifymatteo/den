@@ -239,6 +239,7 @@ const events = {
   'stop',
   'shutdown',
   'model',
+  'meter',
 };
 
 /// A key an extension can take: without a modifier it would take typed text.
@@ -262,6 +263,7 @@ const clientCommands = {
   'model': 'Switch the model',
   'tree': 'Go to another point of this session',
   'settings': 'Change the options of den and its extensions',
+  'widgets': 'Order, show and hide the widgets',
 };
 
 /// Everything the loaded extensions registered.
