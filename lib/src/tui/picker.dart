@@ -204,3 +204,28 @@ class _LineInputState extends State<LineInput> {
     ],
   );
 }
+
+/// Waits for one key press and gives it to [onKey]. Esc calls [onClose].
+class KeyInput extends StatelessComponent {
+  const KeyInput({super.key, required this.title, required this.onKey, required this.onClose});
+
+  final String title;
+  final void Function(KeyboardEvent event) onKey;
+  final void Function() onClose;
+
+  @override
+  Component build(BuildContext context) => Focusable(
+    focused: true,
+    onKeyEvent: (event) {
+      event.logicalKey == LogicalKey.escape ? onClose() : onKey(event);
+      return true;
+    },
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(title, style: TextStyle(color: Colors.grey)),
+        ),
+      ],
+    ),
+  );
+}

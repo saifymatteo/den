@@ -8,6 +8,7 @@ import 'core/event_log.dart';
 import 'core/proc.dart' show resumeTokenVariable;
 import 'extension_commands.dart';
 import 'tui/backend.dart';
+import 'tui/keymap.dart';
 import 'tui/program_status.dart';
 import 'tui/prompt_history.dart';
 import 'tui/tui.dart';
@@ -145,6 +146,7 @@ Future<int> runCli(
     return _tui(
       core,
       PromptHistory.open(dataDir, cwd),
+      Keymap.open(dataDir),
       _home(vars),
       resumeToken: vars[resumeTokenVariable],
       resumeCommand: (id) => resumeCommand(
@@ -214,6 +216,7 @@ List<String> resumeCommand(
 Future<int> _tui(
   Core core,
   PromptHistory history,
+  Keymap keymap,
   String? home, {
   required String? resumeToken,
   required List<String> Function(String id) resumeCommand,
@@ -248,6 +251,7 @@ Future<int> _tui(
         quit();
       },
       history: history,
+      keymap: keymap,
       home: home,
     ),
     enableHotReload: false,

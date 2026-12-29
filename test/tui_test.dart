@@ -467,7 +467,7 @@ void main() {
         await tester.pump();
       }
 
-      final label = containsText('↓ Jump to latest message · Ctrl+End');
+      final label = containsText('↓ Jump to latest message · ctrl+end');
       for (var i = 0; i < 60; i++) {
         await stream('line $i\n\n');
       }

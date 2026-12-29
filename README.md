@@ -39,6 +39,8 @@ den also opens without a provider. Use `/model` to choose one; after a change of
 
 Type `/settings` to change the options of den and of the extensions that are on. Enter changes one, Esc saves. They stay in `~/.den/settings.json`. It takes keys and tokens too, and keeps them in `~/.den/auth.json`, which only you can read.
 
+Type `/keys` to change a key, or to give a command a key. The keys stay in `~/.den/keybindings.json`, in pi's format.
+
 ## Extensions
 
 Type `/extensions` in den to turn extensions on or off. Enter changes one, Esc saves. The choice stays in `~/.den/settings.json`.

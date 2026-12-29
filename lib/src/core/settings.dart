@@ -210,7 +210,7 @@ class Settings {
   }
 
   void _write() {
-    if (_secretsChanged) _replace(_secretsFile, _secrets, private: true);
+    if (_secretsChanged) replaceJson(_secretsFile, _secrets, private: true);
     _json['disabled'] = disabled.toList()..sort();
     _json['enabled'] = enabled.toList()..sort();
     _json['extensions'] = {
@@ -218,31 +218,31 @@ class Settings {
         name: {'source': installed[name]!.source, 'capabilities': installed[name]!.capabilities.toList()..sort()},
     };
     _options.isEmpty ? _json.remove('options') : _json['options'] = _options;
-    _replace(_file, _json);
+    replaceJson(_file, _json);
   }
+}
 
-  /// Replaces [file] in one step. A link stays a link, also when its target
-  /// does not exist yet: the file can live in a dotfiles repository. Only the
-  /// user can read a [private] file (Windows protects the home directory itself).
-  static void _replace(File file, Map<String, Object?> json, {bool private = false}) {
-    file.parent.createSync(recursive: true);
-    var path = file.path;
-    while (FileSystemEntity.isLinkSync(path)) {
-      final target = Link(path).targetSync();
-      path = File(target).isAbsolute ? target : '${File(path).parent.path}${Platform.pathSeparator}$target';
+/// Writes [json] to [file] in one step. A link stays a link, also when its target
+/// does not exist yet: the file can live in a dotfiles repository. Only the
+/// user can read a [private] file (Windows protects the home directory itself).
+void replaceJson(File file, Map<String, Object?> json, {bool private = false}) {
+  file.parent.createSync(recursive: true);
+  var path = file.path;
+  while (FileSystemEntity.isLinkSync(path)) {
+    final target = Link(path).targetSync();
+    path = File(target).isAbsolute ? target : '${File(path).parent.path}${Platform.pathSeparator}$target';
+  }
+  final next = File('$path.new-$pid')..writeAsStringSync('');
+  try {
+    // Before the content: at no time can another user read it.
+    if (private && !Platform.isWindows && Process.runSync('chmod', ['600', next.path]).exitCode != 0) {
+      throw StateError('cannot protect ${next.path}');
     }
-    final next = File('$path.new-$pid')..writeAsStringSync('');
-    try {
-      // Before the content: at no time can another user read it.
-      if (private && !Platform.isWindows && Process.runSync('chmod', ['600', next.path]).exitCode != 0) {
-        throw StateError('cannot protect ${next.path}');
-      }
-      next
-        ..writeAsStringSync('${const JsonEncoder.withIndent('  ').convert(json)}\n')
-        ..renameSync(path);
-    } catch (_) {
-      if (next.existsSync()) next.deleteSync();
-      rethrow;
-    }
+    next
+      ..writeAsStringSync('${const JsonEncoder.withIndent('  ').convert(json)}\n')
+      ..renameSync(path);
+  } catch (_) {
+    if (next.existsSync()) next.deleteSync();
+    rethrow;
   }
 }

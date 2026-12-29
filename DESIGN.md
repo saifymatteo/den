@@ -155,7 +155,13 @@ The default look is plain, as in pi and maki. A rich look comes from extensions 
 
 #### Input
 
-The keys follow pi's keymap.
+The keys follow pi's keymap. `/keys` changes them: Enter on an action or a command, then the new key. They are in `~/.den/keybindings.json`, in pi's format and with pi's names, so an entry copied from pi works:
+
+```json
+{"app.session.new": "alt+n", "app.tools.expand": ["ctrl+o", "f2"], "/compact": "alt+c", "app.exit": []}
+```
+
+den does not read pi's file: it may turn off a key there that den needs. Ctrl+C, Enter, Tab and the arrow keys stay as they are.
 
 | Key | Action |
 |---|---|

@@ -58,6 +58,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
 | [lib/src/tui/picker.dart](lib/src/tui/picker.dart) | Picker: a filtered list of items `(id, label, detail)` to choose one from. `/resume`, `/model` and `/extensions` use it. |
 | [lib/src/tui/prompt_history.dart](lib/src/tui/prompt_history.dart) | Prompt history of the TUI: `<data-dir>/prompts/<key>.jsonl` per working directory, one JSON string per line. The key is a 64-bit FNV-1a hash of the absolute path (on Windows with `/` and in lower case). Not part of the event log. |
 | [lib/src/tui/markdown.dart](lib/src/tui/markdown.dart) | Markdown replies as pi renders them, on the `markdown` package; colors from pi's dark theme. |
+| [lib/src/tui/keymap.dart](lib/src/tui/keymap.dart) | The actions with their default keys, and `keybindings.json`, which `/keys` writes and `/reload` reads again. TUI state, not core state. |
 | [lib/src/tui/copy_cell.dart](lib/src/tui/copy_cell.dart) | The copy buttons on a block of a reply while the mouse is on it. `splitBlocks` in `markdown.dart` finds the source of each block. |
 | [lib/src/tui/spinner.dart](lib/src/tui/spinner.dart) | The `Working` line. It has its own state, so a frame does not rebuild the transcript. |
 | [lib/src/tui/copy_area.dart](lib/src/tui/copy_area.dart) | Reads the text that a mouse drag or a double click selects, in the transcript or in one other part of the screen (header, rule, popup, footer); the TUI copies it through OSC 52. |
@@ -115,8 +116,8 @@ A `cancel` message kills the processes and closes the HTTP streams that the runn
 
 ## Keys of extensions
 
-- `den.key(key, fn)` takes a letter or a digit with Ctrl, Alt or both. The `session` message has the `keys`; `/reload` sends a new `keys` message.
-- The TUI checks its own keys first, then sends `{type: key, key}`. The core runs the handler at once, also during a turn.
+- `den.key(key, fn)` takes a letter or a digit with Ctrl, Alt or both. `{action, description}` names it for `/keys`. The `session` message has the `keys` as `{key, action, description}`; `/reload` sends a new `keys` message.
+- [Keymap](lib/src/tui/keymap.dart) finds the action of a key press: first the keys of the user in `<data dir>/keybindings.json`, then the defaults of den, then those of the extensions. For an action of an extension the TUI sends `{type: key, key}` with the key that the extension registered. The core runs the handler at once, also during a turn.
 - `den.ui.insert(text)` sends `insert`; the TUI puts the text into the input at the cursor. A headless client ignores it.
 
 ## Images

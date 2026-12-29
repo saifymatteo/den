@@ -249,6 +249,7 @@ const coreCommands = {
 /// Commands the TUI runs itself. Extensions cannot register these names either.
 const clientCommands = {
   'context': 'Show what the model gets',
+  'keys': 'Change the key bindings',
   'extensions': 'Turn extensions on or off',
   'model': 'Switch the model',
   'settings': 'Change the options of den and its extensions',
@@ -266,6 +267,9 @@ class Registry {
 
   /// Handlers by key, such as `alt+v`.
   final keys = <String, Handler>{};
+
+  /// For clients: `{key, action, description}` of each of [keys].
+  final keyInfo = <Map<String, Object?>>[];
 
   /// The [commands] that also work inside a prompt, not only at its start.
   final inlineCommands = <String>{};
@@ -308,7 +312,16 @@ class Registry {
           throw HostError('den.key: "$name" is no key; use ctrl+, alt+ or both, then a letter or a digit');
         }
         if (keys.containsKey(name)) throw HostError('den.key: key "$name" already exists');
+        final (action, description) = (args['action'], args['description']);
+        if (action is! String? || description is! String?) {
+          throw HostError('den.key: action and description must be strings');
+        }
         keys[name] = handler;
+        keyInfo.add({
+          'key': name,
+          'action': action ?? '${ext.name}.$name',
+          'description': description ?? 'Key of ${ext.name}',
+        });
       case 'event':
         final event = args['event'] as String;
         if (!events.contains(event)) throw HostError('den.on: unknown event "$event"');

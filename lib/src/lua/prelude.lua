@@ -292,9 +292,11 @@ function den.command(name, fn, opts)
 end
 
 --- Runs `fn()` when the user presses `key` in the TUI, also during a turn: "alt+v", "ctrl+g" or "ctrl+alt+x"
---- (a letter or a digit). A key that den uses itself never arrives.
-function den.key(key, fn)
-  host("register", { kind = "key", name = key, handler = handler(fn) })
+--- (a letter or a digit). A key that den uses itself never arrives. The user can give it another key in /keys:
+--- `opts.action` is its name in keybindings.json, `opts.description` one line for the list.
+function den.key(key, fn, opts)
+  host("register", { kind = "key", name = key, handler = handler(fn), action = opts and opts.action,
+    description = opts and opts.description })
 end
 
 --- Sends a prompt, as a client does: it starts a turn, or joins the running one after its tool calls.

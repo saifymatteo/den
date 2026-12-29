@@ -91,7 +91,7 @@ class CoreOptions {
 /// Client to core: `{type: prompt, text}`, `{type: command, name, args}`
 /// (`/compact`, `/new`, `/name`, `/reload` and `/resume <id>` are core commands; extensions add others with
 /// `den.command`), `{type: cancel}` (stops the running turn and kills its processes),
-/// `{type: key, key}` (runs the handler of a key from the `keys` list),
+/// `{type: key, key}` (runs the handler of a key from the `keys` list, whatever key the user pressed for it),
 /// `{type: level, level}` (sets the thinking level from the next provider call),
 /// `{type: model, provider, model}` (switches both from the next turn; model null:
 /// the provider's default), `{type: sessions}` (asks for the sessions to resume),
@@ -110,7 +110,8 @@ class CoreOptions {
 /// `status` {id, text, position, color} (text null removes the item and has no position;
 /// color is `#rrggbb` when the extension gave one),
 /// `style` {style: {section: {field: value}}} (all sections set so far; `session` has `style` too),
-/// `keys` {keys: [name]} after `/reload`: the keys that extensions take, such as `alt+v` (`session` has them too),
+/// `keys` {keys: [{key, action, description}]} after `/reload`: the keys that extensions take, such as `alt+v`
+/// (`session` has them too; action: the name for `keybindings.json`),
 /// `insert` {text} (text to put into the input at the cursor),
 /// `prompt` {text, label, from, notes, request, steered} when a prompt enters the history (label: what to show for
 /// a long text; notes: what extensions added to it; request: the part of an extension's prompt that the user typed;
@@ -349,7 +350,7 @@ class Core {
     }
     _style.clear();
     _out.add({'type': 'style', 'style': <String, Object?>{}});
-    _out.add({'type': 'keys', 'keys': registry.keys.keys.toList()});
+    _out.add({'type': 'keys', 'keys': registry.keyInfo});
     await _fireSessionStart(resumed: true);
     return ['Reloaded ${next.registry.count} extensions.', ...next.warnings].join('\n');
   }
@@ -761,7 +762,7 @@ class Core {
     'status_positions': Map.of(_statusPositions),
     'status_colors': Map.of(_statusColors),
     'style': Map.of(_style),
-    'keys': registry.keys.keys.toList(),
+    'keys': registry.keyInfo,
     'meter': meter(log.entries, _contextWindow),
     if (_resumed) 'transcript': log.entries,
     'warnings': log.warnings,
