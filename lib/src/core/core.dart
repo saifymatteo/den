@@ -743,7 +743,7 @@ class Core {
       _error(_noProvider);
       return _out.add({'type': 'turn_end', 'text': null});
     }
-    await _turn(prompt);
+    await Processes.insideTurn(() => _turn(prompt));
   }
 
   /// Adds the prompts that came in during the turn to the history. Runs only

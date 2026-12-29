@@ -24,6 +24,9 @@ class Processes {
   /// Runs [work] beside the turns: a process that it starts belongs to none, whichever turn runs then.
   static T outsideTurn<T>(T Function() work) => runZoned(work, zoneValues: {#outsideTurn: true});
 
+  /// Runs the turn [work]. It can start in the zone of [outsideTurn], when a `stop` handler sent the prompt.
+  static T insideTurn<T>(T Function() work) => runZoned(work, zoneValues: {#outsideTurn: false});
+
   /// The [turn] of the last [cancel].
   Set<int>? _cancelled;
 

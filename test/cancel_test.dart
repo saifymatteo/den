@@ -174,6 +174,36 @@ void main() {
     expect((await killed)['text'], 'false');
   });
 
+  test('a cancel reaches a process of a turn that a stop handler started', () async {
+    final h = _harness();
+    final ext = h.extension(
+      'again',
+      '''
+      ${provider('last == "again"')}
+      local sent = false
+      den.on("stop", function()
+        if sent then return end
+        sent = true
+        den.prompt("again")
+      end)
+    ''',
+      capabilities: ['proc', 'fs', 'prompt'],
+    );
+    final core = await h.core(provider: 'slow', extensions: [ext]);
+    final seen = <Map<String, Object?>>[];
+    var turns = 0;
+    final done = core.messages.firstWhere((m) {
+      seen.add(m);
+      if (m['type'] == 'status' && m['text'] == 'waiting') core.send({'type': 'cancel'});
+      return m['type'] == 'turn_end' && ++turns == 2;
+    });
+
+    core.send({'type': 'prompt', 'text': 'first'});
+
+    await done.timeout(const Duration(seconds: 20));
+    expect(_errors(seen), ['cancelled']);
+  });
+
   test('a cancel during before_turn never asks the provider', () async {
     final h = _harness();
     final recall = h.extension(
