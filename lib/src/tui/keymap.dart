@@ -21,6 +21,7 @@ const keyActions = <KeyAction>[
   (id: 'app.model.select', description: 'Switch the model', keys: []),
   (id: 'app.thinking.cycle', description: 'Next thinking level', keys: ['shift+tab']),
   (id: 'app.tools.expand', description: 'Open or close all tool calls and thinking', keys: ['ctrl+o']),
+  (id: 'app.widgets.toggle', description: 'Show or hide the widgets', keys: ['ctrl+p']),
   (id: 'tui.altScreen.pageUp', description: 'Scroll up by a page', keys: ['pageup']),
   (id: 'tui.altScreen.pageDown', description: 'Scroll down by a page', keys: ['pagedown']),
   (id: 'tui.altScreen.bottom', description: 'Go to the newest text', keys: ['ctrl+end']),

@@ -155,6 +155,7 @@ The default look is plain, as in pi and maki. A rich look comes from extensions 
 - The input line sits between two rules, as in pi: no prompt sign, no placeholder. While a turn runs, a spinner line `⠋ Working` shows above the rule; Esc cancels.
 - The first line is a dim header: `den ~/project · branch · session name`. It stays while the transcript scrolls.
 - The footer is one row of chips, each in the color its extension gives: the status items and the context meter (a bar, orange from 50%, red from 70%) on the left, `(provider) model • level` on the right.
+- **Widgets** ([ADR 0017](docs/adr/0017-widgets.md)): from 120 columns, a sidebar of 40 columns at the right shows them. On a narrower screen, one row above the input shows the summary of each; a click or Ctrl+P opens them in a panel there, and Esc closes it. A click on a title folds a widget. A widget can replace its footer item while it shows. With no widget, the screen is as described above.
 - Nocterm bugs, such as #23, get a workaround in den code. An upstream report or a fork is the last resort.
 
 #### Input
@@ -188,6 +189,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 | PageUp, PageDown | Scroll the transcript |
 | Ctrl+End | Go to the newest text; a label shows the key while the view is scrolled up |
 | Ctrl+O | Open or close all tool groups and calls |
+| Ctrl+P | Show or hide the widgets |
 
 - den keeps the prompt history per working directory in the data dir.
 - Out of milestone 2: external editor, draft save, session finder.
@@ -226,7 +228,8 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 - `den.ui.style(table)`: colors and borders for prompt bands, code block frames, tool group cards, the status bar and the footer.
 - A bundled extension, `den-look`, uses both APIs to give Matteo's pi look: prompt boxes, framed code blocks, time and duration under each reply, and pi's `● READY > model · level` status in the rule above the input. Without it, den has the default look.
 - `claude-code` shows the Claude usage (`Claude 5h 45% ↻2h18m · 7d 90% ↻3d4h`, with the time to each reset; orange from 75%, red from 90%) as a footer item, only while it is the current provider.
-- Later milestones: side panels, `den.ui.message`, custom renderers.
+- `den.ui.widget(id, {title, count, summary, rows, …})`: a widget as structured rows; the TUI places and draws it (ADR 0017).
+- Later milestones: `den.ui.message`, custom renderers.
 
 #### Terminal status
 
