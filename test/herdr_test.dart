@@ -172,7 +172,9 @@ void main() {
     /// A fake herdr-core whose terminal has [labels]. Returns the file of its calls.
     File gui(Harness h, {Map<String, String> labels = const {'herdr.space': 's', 'herdr.tab': 't'}}) {
       final exe = '${h.root.path}/herdr-core';
-      File(_fakeExe).copySync(exe);
+      // Later calls only change the labels. On Linux, a start right after a copy can fail with
+      // "Text file busy", because a process that another test starts still holds the copy open.
+      if (!File(exe).existsSync()) File(_fakeExe).copySync(exe);
       File('$exe.reply').writeAsStringSync(jsonEncode({'keep': true, 'labels': labels}));
       h.vars.addAll({
         'HC_TERMINAL_ID': 't1',
