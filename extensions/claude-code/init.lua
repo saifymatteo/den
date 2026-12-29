@@ -1041,6 +1041,15 @@ local function launch(path, args, env)
     -- line from starting with a quote, which cmd.exe /c would strip.
     local argv = { "/d", "/c", "call", path }
     for _, a in ipairs(args) do argv[#argv + 1] = a end
+    -- Dart quotes an argument with a space, but not one with `&`, and the shim of npm uses its own path without
+    -- quotes. cmd.exe would run what follows such a character as a command.
+    for _, a in ipairs(argv) do
+      if a:find("[&|<>^%%\r\n]") then
+        error("claude-code: den cannot start " .. path .. " safely: cmd.exe gives the characters & | < > ^ % a meaning "
+          .. "of their own, and one is in " .. a .. ". Install the native claude.exe and set DEN_CLAUDE_BIN to it, "
+          .. "or use a path without these characters.", 0)
+      end
+    end
     return den.env("COMSPEC") or "cmd.exe", argv
   end
   if lower:match("%.ps1$") then

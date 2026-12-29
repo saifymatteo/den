@@ -236,9 +236,12 @@ void main() {
   test('a .cmd shim of claude launches through cmd.exe with its arguments intact', () async {
     final h = Harness.create();
     final calls = _fakeClaude(h, ['plain.jsonl']);
-    final shim = '${h.root.path}/claude-shim.cmd';
-    File(shim).writeAsStringSync('@"%~dp0claude.exe" %*\r\n');
+    // Dart quotes an argument with a space, so the shim and the files of den may be in such a directory.
+    final dir = Directory('${h.root.path}/with space')..createSync();
+    final shim = '${dir.path}/claude-shim.cmd';
+    File(shim).writeAsStringSync('@"%~dp0..\\claude.exe" %*\r\n');
     h.vars['DEN_CLAUDE_BIN'] = shim;
+    h.vars['TMPDIR'] = dir.path;
 
     final (code, out, err) = await h.cli(['--provider', 'claude-code', '--model', 'haiku', '-p', 'Say hi.']);
 
@@ -250,6 +253,21 @@ void main() {
     expect(args[args.indexOf('--tools') + 1], '');
     expect(args[args.indexOf('--mcp-config') + 1], '{"mcpServers":{"den":{"type":"sdk","name":"den"}}}');
     expect(_calls(calls).single['settings'], contains('CLAUDE_CODE_EXTRA_BODY'));
+  }, skip: Platform.isWindows ? null : 'Windows only (cmd.exe)');
+
+  test('a .cmd shim in a path that cmd.exe would run as a command is refused (#24)', () async {
+    final h = Harness.create();
+    final calls = _fakeClaude(h, ['plain.jsonl']);
+    final dir = Directory('${h.root.path}/a&b')..createSync();
+    final shim = '${dir.path}/claude-shim.cmd';
+    File(shim).writeAsStringSync('@"%~dp0..\\claude.exe" %*\r\n');
+    h.vars['DEN_CLAUDE_BIN'] = shim;
+
+    final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'Say hi.']);
+
+    expect(code, 1);
+    expect(err, contains('safely: cmd.exe gives the characters'));
+    expect(calls.existsSync(), isFalse);
   }, skip: Platform.isWindows ? null : 'Windows only (cmd.exe)');
 
   test('a tool round trip: den runs the refused tool call and replays the history with zero turns', () async {
