@@ -1,0 +1,339 @@
+import 'package:nocterm/nocterm.dart';
+
+import 'menus.dart' show slowCommands;
+
+/// One part of the transcript, from top to bottom.
+sealed class Block {}
+
+class Note extends Block {
+  Note(this.text, this.color);
+  final String text;
+  final Color color;
+}
+
+/// The result of a command: a hint for the user, no part of the conversation.
+class Hint extends Block {
+  Hint(this.command, this.text);
+  final String command;
+  final String text;
+}
+
+/// A block that shows its text only while it is [open]. A click or Ctrl+O flips it.
+abstract interface class Foldable {
+  abstract bool open;
+}
+
+/// Text that an extension gave to the model: a skill, the end of a background
+/// job, the report of a subagent. Closed, it shows only its [title].
+class Extra extends Block implements Foldable {
+  Extra(this.title, this.text, {required this.open});
+  final String title;
+  final String text;
+
+  @override
+  bool open;
+}
+
+/// A prompt the user sent. A command does not show, only its result, as in pi.
+class Prompt extends Block {
+  Prompt(this.text);
+  final String text;
+}
+
+/// The local time at the end of a turn and how long the turn took. A turn
+/// adds one only while [Transcript.stamps] is on.
+class Stamp extends Block {
+  Stamp(this.at, this.took);
+  final DateTime at;
+  final Duration took;
+}
+
+class Reply extends Block {
+  final text = StringBuffer();
+
+  /// The rendered text, kept until the text or the look changes. Nocterm
+  /// skips a component that is the same object, so new output does not parse
+  /// the markdown of every old reply again.
+  Component? _view;
+  int _length = 0;
+  Object? _look;
+
+  Component view(Object look, Component Function(String text) render) {
+    if (_view case final view? when _length == text.length && identical(_look, look)) return view;
+    _length = text.length;
+    _look = look;
+    return _view = render('$text');
+  }
+}
+
+/// Thinking text. Closed, it shows as one `Thinking...` line, as in pi.
+class Thinking extends Block implements Foldable {
+  Thinking({required this.open});
+  final text = StringBuffer();
+
+  @override
+  bool open;
+}
+
+/// A compaction: what it did, and the summary that the model now has instead.
+class Compaction extends Block implements Foldable {
+  Compaction(this.data, {required this.open});
+
+  /// The `compact` message, or the data of the log entry, which has only the summary.
+  final Map<String, Object?> data;
+
+  @override
+  bool open;
+}
+
+/// Tool calls in a row, with no text between them: one line that opens into
+/// one line per call.
+class ToolGroup extends Block implements Foldable {
+  ToolGroup({required this.open});
+  final tools = <ToolCall>[];
+
+  @override
+  bool open;
+}
+
+class ToolCall implements Foldable {
+  ToolCall(this.name, this.input, {required this.open});
+  final String name;
+  final Object? input;
+
+  /// Partial output while the tool runs; the result replaces it.
+  final output = StringBuffer();
+  String? result;
+  bool isError = false;
+
+  @override
+  bool open;
+}
+
+/// A prompt or a command that the user sent and the core did not take yet.
+class _Sent {
+  _Sent(this.text, {this.command, this.block});
+  final String text;
+
+  /// The name of a command; null for a prompt.
+  final String? command;
+
+  /// Its block when the transcript has it already; else it shows above the input.
+  Prompt? block;
+}
+
+/// What the conversation shows: its [blocks], what waits for the core, and
+/// whether work runs. It follows the messages of the core and draws nothing.
+class Transcript {
+  final blocks = <Block>[];
+
+  /// The calls without a result, by id.
+  final _tools = <Object?, ToolCall>{};
+
+  /// What the core did not take yet, oldest first.
+  final _sent = <_Sent>[];
+
+  /// Whether a turn runs.
+  bool get busy => _busy;
+  bool _busy = false;
+
+  /// Whether the prompt of the running turn arrived.
+  bool _begun = false;
+
+  /// When the running turn started; null when no turn runs.
+  DateTime? _turnStart;
+
+  /// What a slow command does, for the spinner; null when none runs.
+  String? progress;
+
+  /// Whether each turn ends with a [Stamp].
+  bool stamps = false;
+
+  /// Whether new blocks start open.
+  bool _expanded = false;
+
+  /// Whether new thinking blocks start open.
+  bool _thinkingOpen = false;
+
+  /// Starts the transcript of the session in [info] (a `session` message):
+  /// clears the old one, then shows the warnings and the entries of a resumed log.
+  void start(Map<String, Object?> info) {
+    blocks.clear();
+    for (final sent in _sent) {
+      sent.block = null;
+    }
+    _tools.clear();
+    _expanded = _thinkingOpen = false;
+    for (final warning in (info['warnings'] as List?) ?? const []) {
+      note('warning: $warning', Colors.yellow);
+    }
+    for (final entry in (info['transcript'] as List?) ?? const []) {
+      _replay((entry as Map).cast<String, Object?>());
+    }
+    // A call with no result in the log does not run any more.
+    for (final tool in _tools.values) {
+      tool
+        ..result = 'interrupted'
+        ..isError = true;
+    }
+    _tools.clear();
+  }
+
+  void note(String text, Color color) => blocks.add(Note(text, color));
+
+  /// Whether the core cannot take a new prompt or command at once.
+  bool get _waits => _busy || progress != null || _sent.isNotEmpty;
+
+  /// The user sent the prompt [text].
+  void sentPrompt(String text) {
+    final block = _waits ? null : Prompt(text);
+    _sent.add(_Sent(text, block: block));
+    if (block == null) return;
+    blocks.add(block);
+    _busy = true;
+    _turnStart = DateTime.now();
+  }
+
+  /// The user sent the command [name] as [text].
+  void sentCommand(String text, String name) {
+    if (_waits) {
+      _sent.add(_Sent(text, command: name));
+    } else {
+      progress = slowCommands[name];
+    }
+  }
+
+  /// The prompts and commands that wait. A prompt joins the running turn after
+  /// this step: the reply that streams, with its tool calls. A command waits
+  /// for the end of the turn, and what follows it too.
+  List<({String text, bool afterTurn})> get queue {
+    final waiting = _sent.where((s) => s.block == null).toList();
+    final command = waiting.indexWhere((s) => s.command != null);
+    return [for (final (i, sent) in waiting.indexed) (text: sent.text, afterTurn: command >= 0 && i >= command)];
+  }
+
+  void receive(Map<String, Object?> m) {
+    switch (m['type']) {
+      case 'prompt':
+        final received = m['received'] == true;
+        if (m['from'] == null || received) _taken(received: received);
+        _addExtra(m);
+        if (m['steered'] == true) return;
+        _begun = _busy = true;
+        _turnStart = DateTime.now();
+      case 'text_delta':
+        if (blocks.lastOrNull is! Reply) blocks.add(Reply());
+        (blocks.last as Reply).text.write(m['text']);
+      case 'thinking_delta':
+        if (blocks.lastOrNull is! Thinking) blocks.add(Thinking(open: _thinkingOpen));
+        (blocks.last as Thinking).text.write(m['text']);
+      case 'tool_call':
+        final tool = ToolCall('${m['name']}', m['input'], open: _expanded);
+        _tools[m['id']] = tool;
+        if (blocks.lastOrNull is! ToolGroup) blocks.add(ToolGroup(open: _expanded));
+        (blocks.last as ToolGroup).tools.add(tool);
+      case 'tool_output':
+        _tools[m['id']]?.output.write(m['text']);
+      case 'tool_result':
+        final tool = _tools.remove(m['id']);
+        if (tool == null) return;
+        tool
+          ..result = '${m['content'] ?? ''}'
+          ..isError = m['is_error'] == true;
+      case 'error':
+        note('error: ${m['message']}', Colors.red);
+      case 'compact':
+        blocks.add(Compaction(m, open: _expanded));
+      case 'command_end':
+        progress = null;
+        final name = '${m['name']}';
+        final command = _sent.where((s) => s.command == name).firstOrNull;
+        if (command != null) _sent.remove(command);
+        if (m['text'] case final String text when text.isNotEmpty) {
+          // A hint replaces the one right before it, as in pi; the list of another command stays.
+          if (blocks.lastOrNull case Hint last when last.command == name || !last.text.contains('\n')) {
+            blocks.removeLast();
+          }
+          blocks.add(Hint(name, text));
+        }
+      case 'turn_end':
+        // Without a provider the core takes the prompt with no `prompt` message.
+        if (!_begun) _taken();
+        // A cancelled turn already reported `error: cancelled`.
+        _begun = _busy = false;
+        final start = _turnStart;
+        _turnStart = null;
+        if (start != null && stamps) blocks.add(Stamp(DateTime.now(), DateTime.now().difference(start)));
+    }
+  }
+
+  /// Shows one entry of a resumed log as the live messages showed it.
+  void _replay(Map<String, Object?> entry) {
+    final data = (entry['data'] as Map?)?.cast<String, Object?>() ?? {};
+    switch (entry['type']) {
+      case 'user':
+        if (data['from'] == null) blocks.add(Prompt('${data['label'] ?? data['text']}'));
+        _addExtra(data);
+      case 'assistant':
+        if (data['thinking'] case final String thinking) receive({'type': 'thinking_delta', 'text': thinking});
+        if (data['text'] case final String text when text.isNotEmpty) receive({'type': 'text_delta', 'text': text});
+      case 'branch':
+        if (data['summary'] case final String summary) {
+          blocks.add(Extra('summary of the branch you left', summary, open: _expanded));
+        }
+      case 'tool_call' || 'tool_result' || 'error' || 'compact':
+        receive({...data, 'type': entry['type']});
+    }
+  }
+
+  /// Shows what extensions put into the prompt [m], a `prompt` message or the
+  /// data of a `user` entry.
+  void _addExtra(Map<String, Object?> m) {
+    final (text, label) = ('${m['text']}', m['label'] as String?);
+    final notes = (m['notes'] as List?)?.join(', ');
+    if (m['from'] == null) {
+      if (notes == null) return;
+      final added = label != null && text.startsWith(label) ? text.substring(label.length) : text;
+      return blocks.add(Extra(notes, added.trim(), open: _expanded));
+    }
+    blocks.add(Extra(notes ?? label ?? '${m['from']}', text, open: _expanded));
+    if (m['request'] case final String request) blocks.add(Prompt(request));
+  }
+
+  /// The core took the oldest prompt of [_sent]: it moves to the transcript.
+  /// With [received] it was no prompt of the user, so it leaves the transcript.
+  void _taken({bool received = false}) {
+    final prompt = _sent.where((s) => s.command == null).firstOrNull;
+    if (prompt == null) return;
+    _sent.remove(prompt);
+    if (received) {
+      blocks.remove(prompt.block);
+    } else if (prompt.block == null) {
+      blocks.add(Prompt(prompt.text));
+    }
+  }
+
+  /// Opens or closes all thinking text, also what comes later.
+  void toggleThinking() => _showThinking(!_thinkingOpen);
+
+  void _showThinking(bool open) {
+    _thinkingOpen = open;
+    for (final thinking in blocks.whereType<Thinking>()) {
+      thinking.open = open;
+    }
+  }
+
+  /// Opens or closes thinking text, texts of extensions, compaction summaries and every tool group and call.
+  void toggleAll() {
+    _expanded = !_expanded;
+    _showThinking(_expanded);
+    for (final block in blocks) {
+      if (block case final Foldable foldable) foldable.open = _expanded;
+      if (block is ToolGroup) {
+        for (final tool in block.tools) {
+          tool.open = _expanded;
+        }
+      }
+    }
+  }
+}

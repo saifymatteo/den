@@ -1,0 +1,586 @@
+import 'dart:convert';
+import 'dart:math' show max;
+
+import 'package:nocterm/nocterm.dart';
+
+import '../core/extensions.dart' show clientCommands;
+import '../core/settings.dart' show Option, lastUsed;
+import '../core/widgets.dart' show WidgetPlace, widgetPlacesJson;
+import 'format.dart';
+import 'keymap.dart';
+import 'picker.dart';
+import 'tree.dart';
+import 'widgets.dart';
+
+/// A command that the user can type. An [inline] one also works inside a prompt.
+typedef Command = ({String name, String? description, bool inline});
+
+/// The commands of a `commands` message and [clientCommands], by name.
+List<Command> commandsOf(Map<String, Object?> message) => [
+  for (final MapEntry(:key, :value) in clientCommands.entries) (name: key, description: value, inline: false),
+  for (final c in (message['commands'] as List? ?? const []).cast<Map>())
+    (name: '${c['name']}', description: c['description'] as String?, inline: c['inline'] == true),
+]..sort((a, b) => a.name.compareTo(b.name));
+
+/// The commands that take a while, with the text of the spinner.
+const slowCommands = {'compact': 'Compacting the context', 'reload': 'Reloading the extensions'};
+
+/// An option in `/settings`: the extension that has it, and its saved value.
+typedef _Setting = ({String owner, Option option, Object? value});
+
+/// The commands that open a menu: `/resume`, `/model`, `/thinking`, `/extensions`, `/keys`, `/tree`,
+/// `/context`, `/settings` and `/widgets`.
+///
+/// [run] starts one. Most ask the core first, so [receive] gets each message
+/// and opens the menu when the answer comes. [current] is the open menu, which
+/// takes the keys. [run] and [receive] change the state at once: call them
+/// inside a `setState`. Later changes go through [update].
+class Menus {
+  Menus({
+    required this.send,
+    required this.update,
+    required this.session,
+    required this.keymap,
+    required this.board,
+    required this.note,
+    required this.onSlow,
+  });
+
+  final void Function(Map<String, Object?> message) send;
+
+  /// Runs a change of the state and draws the screen again.
+  final void Function(void Function() change) update;
+
+  /// The last `session` message with the changes since then.
+  final Map<String, Object?> Function() session;
+  final Keymap keymap;
+  final WidgetBoard board;
+
+  /// Adds a line to the transcript.
+  final void Function(String text, Color color) note;
+
+  /// Called when a menu starts work of the core that takes a while, with the text of the spinner.
+  final void Function(String label) onSlow;
+
+  /// The open [Picker], [LineInput] or [KeyInput]; null when none shows.
+  Component? get current => _current;
+  Component? _current;
+
+  /// A text that shows in place of the transcript, as lines; null shows the transcript.
+  List<String>? get page => _page;
+  List<String>? _page;
+  final pageScroll = ScrollController();
+
+  /// Whether the next `commands` message opens `/keys`.
+  bool _keysDue = false;
+
+  /// Gets the next `models` message in place of `/model`.
+  void Function(List<Object?> models)? _onModels;
+
+  void dispose() => pageScroll.dispose();
+
+  void _close() => update(() => _current = _page = null);
+
+  /// Runs the command in [text]; false when it opens no menu.
+  bool run(String text) {
+    switch (text) {
+      case '/resume':
+        send({'type': 'sessions'});
+      case '/model':
+        send({'type': 'models'});
+      case '/thinking':
+        _pickLevel();
+      case _ when text.startsWith('/thinking '):
+        setLevel(text.substring('/thinking '.length).trim());
+      case '/extensions':
+        send({'type': 'extensions'});
+      case '/keys':
+        _keysDue = true;
+        send({'type': 'commands'});
+      case '/tree':
+        send({'type': 'tree'});
+      case '/context':
+        send({'type': 'context'});
+      case '/settings':
+        send({'type': 'settings'});
+      case '/widgets':
+        _pickWidget(board.allPlaces);
+      default:
+        return false;
+    }
+    return true;
+  }
+
+  /// Opens the menu that waits for the message [m], if any.
+  void receive(Map<String, Object?> m) {
+    switch (m['type']) {
+      case 'sessions':
+        _pickSession(m['sessions'] as List? ?? const []);
+      case 'models':
+        final show = _onModels ?? _pickModel;
+        _onModels = null;
+        show(m['models'] as List? ?? const []);
+      case 'extensions':
+        _pickExtensions(m['extensions'] as List? ?? const []);
+      case 'tree':
+        _pickEntry([
+          for (final n in (m['nodes'] as List).cast<Map>())
+            (id: '${n['id']}', parent: n['parent'] as String?, kind: '${n['kind']}', text: _entryText(n)),
+        ], m['leaf'] as String?);
+      case 'context':
+        _showContext(m);
+      case 'settings':
+        _pickSetting([
+          for (final s in (m['settings'] as List? ?? const []).cast<Map>())
+            (owner: '${s['extension']}', option: Option.fromJson('${s['key']}', s), value: s['value']),
+        ]);
+      case 'commands' when _keysDue:
+        _keysDue = false;
+        _pickKey(commandsOf(m));
+    }
+  }
+
+  /// Opens the picker of the sessions in a `sessions` message.
+  void _pickSession(List<Object?> sessions) {
+    if (sessions.isEmpty) return note('no other session in this directory', Colors.grey);
+    String time(Object? ts) => DateTime.tryParse('$ts')?.toLocal().toString().substring(0, 16) ?? '';
+    _current = Picker(
+      title: 'resume a session',
+      items: [for (final s in sessions.cast<Map>()) (id: '${s['id']}', label: '${s['label']}', detail: time(s['ts']))],
+      onSelect: (id) {
+        _close();
+        send({'type': 'command', 'name': 'resume', 'args': id});
+      },
+      onClose: _close,
+    );
+  }
+
+  /// Opens the picker of the models in a `models` message, as `provider/model`.
+  /// A selection switches from the next turn.
+  void _pickModel(List<Object?> models) {
+    String label(Map m) => m['model'] == null ? '${m['provider']}' : '${m['provider']}/${m['model']}';
+    final byId = {for (final m in models.cast<Map>()) label(m): m};
+    _current = Picker(
+      title: 'switch the model',
+      items: [
+        for (final MapEntry(key: id, value: m) in byId.entries)
+          if ([?m['name'] as String?, if (m['context_window'] case final int w) '$w tokens'] case final detail)
+            (id: id, label: id, detail: detail.isEmpty ? null : detail.join(' · ')),
+      ],
+      onSelect: (id) {
+        _close();
+        send({'type': 'model', 'provider': byId[id]!['provider'], 'model': byId[id]!['model']});
+      },
+      onClose: _close,
+    );
+  }
+
+  /// The thinking levels, in the order of the `session` message.
+  List<String> get _levels => [for (final level in session()['levels'] as List? ?? const []) '$level'];
+
+  void setLevel(String level) => send({'type': 'level', 'level': level});
+
+  /// Sets the level after the current one; after the last comes the first.
+  void nextLevel() {
+    final levels = _levels;
+    if (levels.isEmpty) return;
+    setLevel(levels[(levels.indexOf('${session()['level']}') + 1) % levels.length]);
+  }
+
+  /// Opens the picker of the thinking levels, on the current one.
+  void _pickLevel() {
+    _current = Picker(
+      title: 'thinking level',
+      initial: '${session()['level']}',
+      items: [for (final level in _levels) (id: level, label: level, detail: null)],
+      onSelect: (level) {
+        _close();
+        setLevel(level);
+      },
+      onClose: _close,
+    );
+  }
+
+  /// Opens the picker of the extensions in an `extensions` message. Enter
+  /// turns the marked one on or off; Esc saves the changes in one reload,
+  /// because each reload ends the background jobs.
+  void _pickExtensions(List<Object?> extensions, [Map<String, bool> changes = const {}]) {
+    final all = extensions.cast<Map>();
+    final byName = {for (final e in all) '${e['name']}': e};
+    bool on(Map e) => changes[e['name']] ?? e['enabled'] == true;
+    // The description comes last: a narrow screen cuts the end.
+    String detail(Map e) => [
+      if (on(e) && e['problem'] != null) '${e['problem']}',
+      if (e['flag'] != null) 'set by ${e['flag']}',
+      ?e['description'],
+      if (e['origin'] != 'bundled') '${e['origin']}',
+    ].join(' · ');
+    final longestName = byName.keys.fold(0, (longest, name) => max(longest, name.length));
+    _current = Picker(
+      title: 'extensions',
+      keys: 'enter turns on or off · esc saves',
+      labelWidth: '[x] '.length + longestName,
+      items: [
+        for (final e in all) (id: '${e['name']}', label: '${on(e) ? '[x]' : '[ ]'} ${e['name']}', detail: detail(e)),
+      ],
+      onSelect: (id) {
+        final extension = byName[id]!;
+        if (extension['flag'] != null) return;
+        final next = {...changes, id: !on(extension)};
+        if (next[id] == extension['enabled']) next.remove(id);
+        update(() => _pickExtensions(extensions, next));
+      },
+      onClose: () {
+        update(() {
+          _current = null;
+          if (changes.isNotEmpty) onSlow(slowCommands['reload']!);
+        });
+        if (changes.isNotEmpty) send({'type': 'extensions', 'set': changes});
+      },
+    );
+  }
+
+  /// Opens the picker of the widgets. Enter shows or hides the marked one, Alt+Up and Alt+Down move it; the
+  /// screen follows at once, and Esc saves.
+  void _pickWidget(List<WidgetPlace> places) {
+    if (places.isEmpty) return note('no extension has a widget', Colors.grey);
+    void change(List<WidgetPlace> next) => update(() {
+      board.places = next;
+      _pickWidget(next);
+    });
+    String title(String id) => '${board.widgets[id]?['title'] ?? id}';
+    String detail(String id) => [
+      id.split('/').first,
+      if (board.widgets[id] == null)
+        'its extension is off'
+      else if ((board.widgets[id]!['rows'] as List).isEmpty)
+        'nothing to show now',
+    ].join(' · ');
+    final longest = places.fold(0, (longest, place) => max(longest, title(place.id).length));
+    _current = Picker(
+      title: 'widgets',
+      keys: 'enter shows or hides · alt+↑↓ moves · esc saves',
+      labelWidth: '[x] '.length + longest,
+      items: [
+        for (final place in places)
+          (id: place.id, label: '${place.visible ? '[x]' : '[ ]'} ${title(place.id)}', detail: detail(place.id)),
+      ],
+      onSelect: (id) =>
+          change([for (final place in places) place.id == id ? (id: id, visible: !place.visible) : place]),
+      onMove: (id, step) {
+        final at = places.indexWhere((place) => place.id == id);
+        change(
+          [...places]
+            ..removeAt(at)
+            ..insert(at + step, places[at]),
+        );
+      },
+      onClose: () {
+        _close();
+        send({'type': 'widgets', 'set': widgetPlacesJson(places)});
+      },
+    );
+  }
+
+  /// Opens the picker of the parts in a `context` message. Enter shows the
+  /// text of the marked one in place of the transcript.
+  void _showContext(Map<String, Object?> m) {
+    final parts = (m['parts'] as List).cast<Map>();
+    final meter = m['meter'] as Map;
+    final all = parts.fold<int>(0, (sum, p) => sum + (p['tokens'] as int));
+    final longest = parts.fold<int>(0, (longest, p) => max(longest, '${p['title']}'.length));
+    _current = Picker(
+      title: [
+        'context',
+        if (m['sent'] == true)
+          '${formatTokens(meter['used'] as int)} of ${formatTokens(meter['limit'] as int)} tokens, the parts are estimates'
+        else
+          'before the first turn; extensions such as memory can add more',
+      ].join(' · '),
+      keys: 'enter shows · esc closes',
+      labelWidth: longest,
+      items: [
+        for (final (i, p) in parts.indexed)
+          (
+            id: '$i',
+            label: '${p['title']}',
+            detail:
+                '${formatTokens(p['tokens'] as int).padLeft(5)}  '
+                '${(100 * (p['tokens'] as int) / max(1, all)).round().toString().padLeft(3)}%',
+          ),
+      ],
+      onSelect: (id) => update(() {
+        final part = parts[int.parse(id)];
+        _page = ['${part['title']}', '', ...'${part['text']}'.split('\n')];
+        pageScroll.jumpTo(0);
+      }),
+      onKey: (event) {
+        switch (event.logicalKey) {
+          case LogicalKey.pageUp:
+            pageScroll.pageUp();
+          case LogicalKey.pageDown:
+            pageScroll.pageDown();
+          default:
+            return false;
+        }
+        return true;
+      },
+      onClose: _close,
+    );
+  }
+
+  /// The text of a node of the `tree` message: what it is, then its first line.
+  static String _entryText(Map<Object?, Object?> node) {
+    final text = '${node['text']}'.split('\n').first;
+    return switch (node['kind']) {
+      'prompt' => '> $text',
+      'tool' => '${node['tool']} ${callArgument('${node['tool']}', _decoded(text))}',
+      'compact' => 'compacted: $text',
+      'branch' => 'summary of a branch: $text',
+      'note' => '▸ $text',
+      _ => text,
+    };
+  }
+
+  /// The JSON value [text], or [text] itself when it was cut.
+  static Object? _decoded(String text) {
+    try {
+      return jsonDecode(text);
+    } on FormatException {
+      return text;
+    }
+  }
+
+  /// Opens the picker of the entries of all branches. Enter on a prompt goes
+  /// before it and puts its text into the input; on another entry it goes on after it.
+  void _pickEntry(List<TreeNode> nodes, String? leaf, {TreeFilter filter = TreeFilter.noTools, String? marked}) {
+    final (:rows, :here) = treeRows(nodes, leaf, filter);
+    if (nodes.isEmpty) return note('the session has no entries yet', Colors.grey);
+    _current = Picker(
+      key: ValueKey('tree ${filter.name} $marked'),
+      title: 'tree · ${filter.label} (ctrl+o changes)',
+      keys: 'enter goes there · esc closes',
+      labelWidth: 0,
+      initial: marked ?? here,
+      items: [
+        for (final (node, prefix) in rows)
+          (id: node.id, label: '$prefix${node.text}', detail: node.id == here ? '← here' : null),
+      ],
+      onKey: (event) {
+        if (!event.matches(LogicalKey.keyO, ctrl: true)) return false;
+        final next = TreeFilter.values[(filter.index + 1) % TreeFilter.values.length];
+        update(() => _pickEntry(nodes, leaf, filter: next));
+        return true;
+      },
+      onSelect: (id) {
+        if (id == leaf && nodes.any((n) => n.id == id && n.kind != 'prompt')) return _close();
+        update(
+          () => _current = Picker(
+            key: const ValueKey('summary'),
+            title: 'the branch you leave stays in the tree',
+            keys: 'enter goes there · esc goes back',
+            items: const [
+              (id: 'no', label: 'Go there', detail: null),
+              (id: 'yes', label: 'Go there, and give the model a summary of what I leave', detail: null),
+            ],
+            onSelect: (answer) {
+              update(() {
+                _current = null;
+                if (answer == 'yes') onSlow('Summarizing the branch');
+              });
+              send({'type': 'tree', 'go': id, 'summarize': answer == 'yes'});
+            },
+            onClose: () => update(() => _pickEntry(nodes, leaf, filter: filter, marked: id)),
+          ),
+        );
+      },
+      onClose: _close,
+    );
+  }
+
+  /// Opens the picker of the options. With [marked], a position in [settings], it shows the
+  /// options of the same owner and starts on that one; else one row for each owner, and typing
+  /// finds the options of all. Enter changes an option: it flips a `bool`, and opens a list or a
+  /// line for the others. Esc goes back to the owners, and from there saves the [changes] (by
+  /// position) at once, because an option of an extension needs a reload. [from]: the owner to start on.
+  void _pickSetting(List<_Setting> settings, {Map<int, Object?> changes = const {}, int? marked, String? from}) {
+    Object? now(int i) => changes.containsKey(i) ? changes[i] : settings[i].value;
+    String shown(Object? value) => switch (value) {
+      true => 'on',
+      false => 'off',
+      '' => '(not set)',
+      _ => '$value',
+    };
+    void open(int i, [Map<int, Object?>? next]) =>
+        update(() => _pickSetting(settings, changes: next ?? changes, marked: i));
+    void change(int i, Object? value) =>
+        open(i, value == settings[i].value ? ({...changes}..remove(i)) : {...changes, i: value});
+    void choose(int i, List<PickerItem> items) => update(
+      () => _current = Picker(
+        key: const ValueKey('choice'),
+        title: settings[i].option.label,
+        keys: 'enter takes it · esc goes back',
+        initial: '${now(i)}',
+        items: items,
+        onSelect: (id) => change(i, id),
+        onClose: () => open(i),
+      ),
+    );
+
+    PickerItem row(int i, String label) {
+      final option = settings[i].option;
+      final value = option.type != 'secret'
+          ? shown(now(i))
+          : now(i) == true || now(i) is String && now(i) != ''
+          ? 'set'
+          : 'not set';
+      return (id: '$i', label: label, detail: [value, ?option.description].join(' · '));
+    }
+
+    final owner = marked == null ? null : settings[marked].owner;
+    // The positions of the options by owner.
+    final groups = <String, List<int>>{};
+    for (final (i, s) in settings.indexed) {
+      groups.putIfAbsent(s.owner, () => []).add(i);
+    }
+    // The space keeps the id of a group apart from a position.
+    String groupId(String owner) => 'group $owner';
+    final items = owner != null
+        ? [for (final i in groups[owner]!) row(i, settings[i].option.label)]
+        : [
+            for (final MapEntry(:key, :value) in groups.entries)
+              (id: groupId(key), label: key, detail: value.length == 1 ? '1 option' : '${value.length} options'),
+          ];
+    final deeper = [
+      if (owner == null)
+        for (final (i, s) in settings.indexed) row(i, '${s.owner} · ${s.option.label}'),
+    ];
+    _current = Picker(
+      key: ValueKey('settings $owner'),
+      title: ['settings', ?owner].join(' · '),
+      keys: owner == null ? 'enter opens · esc saves' : 'enter changes · esc goes back',
+      labelWidth: items.fold<int>(0, (longest, item) => max(longest, item.label.length)),
+      initial: marked != null ? '$marked' : groupId(from ?? ''),
+      items: items,
+      deeper: deeper,
+      onSelect: (id) {
+        final group = groups.entries.where((g) => groupId(g.key) == id).firstOrNull;
+        if (group != null) return open(group.value.first);
+        final i = int.parse(id);
+        final option = settings[i].option;
+        switch (option.type) {
+          case 'bool':
+            change(i, now(i) != true);
+          case 'choice':
+            choose(i, [for (final c in option.choices) (id: c, label: c, detail: null)]);
+          case 'model':
+            _onModels = (models) => choose(i, [
+              (id: lastUsed, label: lastUsed, detail: null),
+              for (final m in models.cast<Map>())
+                if (m['model'] != null)
+                  (id: '${m['provider']}/${m['model']}', label: '${m['provider']}/${m['model']}', detail: null),
+            ]);
+            send({'type': 'models'});
+          default:
+            final number = option.type == 'number';
+            final secret = option.type == 'secret';
+            Object? parse(String text) => number ? int.tryParse(text) : text;
+            update(
+              () => _current = LineInput(
+                title: [option.label, if (secret) 'empty removes it', ?option.description].join(' · '),
+                text: secret ? '' : '${now(i)}',
+                hidden: secret,
+                check: (text) => option.accepts(parse(text))
+                    ? null
+                    : 'a whole number${option.min == null ? '' : ' from ${option.min}'}'
+                          '${option.max == null ? '' : ' to ${option.max}'}, please',
+                onSubmit: (text) => change(i, parse(text)),
+                onClose: () => open(i),
+              ),
+            );
+        }
+      },
+      onClose: () {
+        _onModels = null;
+        if (owner != null) return update(() => _pickSetting(settings, changes: changes, from: owner));
+        update(() {
+          _current = null;
+          if (changes.keys.any((i) => settings[i].owner != 'den')) onSlow(slowCommands['reload']!);
+        });
+        if (changes.isEmpty) return;
+        send({
+          'type': 'settings',
+          'set': [
+            for (final MapEntry(key: i, :value) in changes.entries)
+              {'extension': settings[i].owner, 'key': settings[i].option.key, 'value': value},
+          ],
+        });
+      },
+    );
+  }
+
+  /// Opens the picker of the key bindings: the actions, then the [commands].
+  /// Enter waits for the new key of the marked one, and each change is saved at once.
+  void _pickKey(List<Command> commands, [int marked = 0]) {
+    final all = <KeyAction>[
+      ...keymap.actions,
+      for (final c in commands) (id: '/${c.name}', description: c.description ?? '', keys: const []),
+    ];
+    String name(KeyAction a) => a.id.startsWith('/') ? a.id : a.description;
+    String keys(KeyAction a) => keymap.keysOf(a.id).join(', ');
+    final longest = keymap.actions.fold(0, (longest, a) => max(longest, a.description.length));
+    void change(int i, void Function() save) {
+      String? failure;
+      try {
+        save();
+      } catch (e) {
+        failure = '$e';
+      }
+      update(() {
+        if (failure != null) note('error: /keys: $failure', Colors.red);
+        _pickKey(commands, i);
+      });
+    }
+
+    void ask(int i, [String? problem]) {
+      final action = all[i];
+      final now = keys(action);
+      _current = KeyInput(
+        title: [
+          ?problem,
+          '${name(action)}${now.isEmpty ? '' : ' ($now)'}: press the new key',
+          'backspace: no key',
+          'delete: the default',
+          'esc goes back',
+        ].join(' · '),
+        onKey: (event) {
+          final key = Keymap.nameOf(event);
+          if (key == 'backspace') return change(i, () => keymap.set(action.id, null));
+          if (key == 'delete') return change(i, () => keymap.reset(action.id));
+          final wrong = Keymap.problem(key);
+          if (wrong != null) return update(() => ask(i, '${key ?? 'that'} $wrong'));
+          change(i, () => keymap.set(action.id, key));
+        },
+        onClose: () => update(() => _pickKey(commands, i)),
+      );
+    }
+
+    _current = Picker(
+      key: const ValueKey('keys'),
+      title: 'keys',
+      keys: 'enter changes · esc closes',
+      labelWidth: longest,
+      initial: '$marked',
+      items: [
+        for (final (i, a) in all.indexed)
+          (
+            id: '$i',
+            label: name(a),
+            detail: [keys(a).isEmpty ? '-' : keys(a), if (a.id.startsWith('/')) a.description else a.id].join(' · '),
+          ),
+      ],
+      onSelect: (id) => update(() => ask(int.parse(id))),
+      onClose: _close,
+    );
+  }
+}

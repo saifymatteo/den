@@ -58,9 +58,16 @@ This file is a map of the code as it is today. It does not describe plans. For t
 | [lib/src/extension_commands.dart](lib/src/extension_commands.dart) | `den list`, `install`, `remove` and `update` of extensions. A git source is fetched to `<data dir>/extensions/.new-*`, checked, then renamed to `<data dir>/extensions/<name>`. |
 | [lib/src/signals.dart](lib/src/signals.dart) | The signals that end den. |
 | [lib/src/update.dart](lib/src/update.dart) | `den update`: finds the latest release and runs its `install.sh` or `install.ps1` on the installed directory. `tool/package.sh` writes the version to `den-version` there; a build that is not a release does not update. |
-| [lib/src/tui/tui.dart](lib/src/tui/tui.dart) | Terminal client (Nocterm). Knows the core only through the client protocol. |
+| [lib/src/tui/tui.dart](lib/src/tui/tui.dart) | Terminal client (Nocterm). Knows the core only through the client protocol. Holds the parts below, gives each its messages and keys, and lays out the screen. |
+| [lib/src/tui/transcript.dart](lib/src/tui/transcript.dart) | What the conversation shows: the blocks, the prompts that wait, and whether work runs. Follows the messages of the core and draws nothing. |
+| [lib/src/tui/block_view.dart](lib/src/tui/block_view.dart) | Draws one block of the transcript. |
+| [lib/src/tui/prompt_editor.dart](lib/src/tui/prompt_editor.dart) | The input: editor keys, the prompts sent before, and the completion popup. |
+| [lib/src/tui/menus.dart](lib/src/tui/menus.dart) | The commands that open a menu, such as `/model` and `/settings`: `run` starts one, `receive` opens it when the core answers, `current` is the open one. |
+| [lib/src/tui/status.dart](lib/src/tui/status.dart) | The status items, and the header, the rule above the input and the footer. |
+| [lib/src/tui/look.dart](lib/src/tui/look.dart) | The sections of `den.ui.style`. |
+| [lib/src/tui/format.dart](lib/src/tui/format.dart) | Short texts for token counts, tool groups and call arguments. |
 | [lib/src/tui/picker.dart](lib/src/tui/picker.dart) | Picker: a filtered list of items `(id, label, detail)` to choose one from. `/resume`, `/model` and `/extensions` use it. |
-| [lib/src/tui/widgets.dart](lib/src/tui/widgets.dart) | Draws the widgets of extensions: the list of the sidebar and the panel, and the summary row. |
+| [lib/src/tui/widgets.dart](lib/src/tui/widgets.dart) | Holds the widgets of extensions with their places, and draws them: the list of the sidebar and the panel, and the summary row. |
 | [lib/src/tui/prompt_history.dart](lib/src/tui/prompt_history.dart) | Prompt history of the TUI: `<data-dir>/prompts/<key>.jsonl` per working directory, one JSON string per line. The key is a 64-bit FNV-1a hash of the absolute path (on Windows with `/` and in lower case). Not part of the event log. |
 | [lib/src/tui/markdown.dart](lib/src/tui/markdown.dart) | Markdown replies as pi renders them, on the `markdown` package; colors from pi's dark theme. |
 | [lib/src/tui/keymap.dart](lib/src/tui/keymap.dart) | The actions with their default keys, and `keybindings.json`, which `/keys` writes and `/reload` reads again. TUI state, not core state. |

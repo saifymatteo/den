@@ -6,7 +6,8 @@ import 'package:nocterm/nocterm.dart';
 // ignore: implementation_imports
 import 'package:nocterm/src/utils/unicode_width.dart';
 
-import '../core/widgets.dart' show WidgetPlace;
+import '../core/widgets.dart' show WidgetPlace, widgetPlaces;
+import 'look.dart';
 
 /// From this width on the sidebar shows; the transcript keeps 80 columns next to it.
 const wideScreen = 80 + sidebarWidth;
@@ -19,27 +20,59 @@ const maxPanelHeight = 14;
 
 const _grey = TextStyle(color: Colors.grey);
 
-/// The widgets that show, in the order of the user. A widget that the user never placed comes after the others.
-List<({String id, Map<String, Object?> widget})> shownWidgets(
-  Map<String, Map<String, Object?>> widgets,
-  List<WidgetPlace> places,
-) => [
-  for (final place in allPlaces(widgets, places))
-    if (widgets[place.id] case final widget? when place.visible && _rows(widget).isNotEmpty)
-      (id: place.id, widget: widget),
-];
+/// The widgets of the extensions, and where the user wants them.
+class WidgetBoard {
+  /// By `<extension>/<id>`.
+  final widgets = <String, Map<String, Object?>>{};
 
-/// The places of the user, then one for each widget without a place.
-List<WidgetPlace> allPlaces(Map<String, Map<String, Object?>> widgets, List<WidgetPlace> places) => [
-  ...places,
-  for (final id in widgets.keys)
-    if (!places.any((place) => place.id == id)) (id: id, visible: true),
-];
+  /// The order and visibility that the user chose.
+  List<WidgetPlace> places = const [];
+
+  /// The widgets of which only the title shows.
+  final folded = <String>{};
+
+  /// Takes the widgets of a `session` message in place of the old ones.
+  void start(Map<String, Object?> info) {
+    widgets
+      ..clear()
+      ..addAll({
+        for (final MapEntry(:key, :value) in ((info['widgets'] as Map?) ?? {}).entries)
+          '$key': (value as Map).cast<String, Object?>(),
+      });
+    places = widgetPlaces(info['widget_places']);
+  }
+
+  void receive(Map<String, Object?> m) {
+    switch (m['type']) {
+      case 'widget':
+        final widget = (m['widget'] as Map?)?.cast<String, Object?>();
+        widget == null ? widgets.remove(m['id']) : widgets['${m['id']}'] = widget;
+      case 'widget_places':
+        places = widgetPlaces(m['places']);
+    }
+  }
+
+  void fold(String id) {
+    if (!folded.remove(id)) folded.add(id);
+  }
+
+  /// The widgets that show, in the order of the user. A widget that the user never placed comes after the others.
+  List<({String id, Map<String, Object?> widget})> get shown => [
+    for (final place in allPlaces)
+      if (widgets[place.id] case final widget? when place.visible && _rows(widget).isNotEmpty)
+        (id: place.id, widget: widget),
+  ];
+
+  /// The places of the user, then one for each widget without a place.
+  List<WidgetPlace> get allPlaces => [
+    ...places,
+    for (final id in widgets.keys)
+      if (!places.any((place) => place.id == id)) (id: id, visible: true),
+  ];
+}
 
 List<Map<Object?, Object?>> _rows(Map<String, Object?> widget) =>
     (widget['rows'] as List).cast<Map<Object?, Object?>>();
-
-Color? _hex(Object? hex) => hex is String ? Color(int.parse(hex.substring(1), radix: 16)) : null;
 
 /// The widgets in [columns] of a part of the screen that is [width] wide. A click on a title calls [onFold]
 /// with the id; only the title of a widget in [folded] shows.
@@ -85,7 +118,7 @@ class WidgetList extends StatelessComponent {
     final isFolded = folded.contains(id);
     final title = [('${isFolded ? '▸ ' : ''}${widget['title']}', const TextStyle(fontWeight: FontWeight.bold))];
     final count = [
-      if (widget['count'] case final String count) (count, TextStyle(color: _hex(widget['color']) ?? Colors.grey)),
+      if (widget['count'] case final String count) (count, TextStyle(color: hexColor(widget['color']) ?? Colors.grey)),
     ];
     return Padding(
       padding: const EdgeInsets.only(left: 1, right: 1, bottom: 1),
@@ -125,7 +158,7 @@ class SummaryRow extends StatelessComponent {
       }
       parts
         ..add((separator, _grey))
-        ..add((text, TextStyle(color: _hex(widget['color']) ?? Colors.grey)));
+        ..add((text, TextStyle(color: hexColor(widget['color']) ?? Colors.grey)));
     }
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -179,10 +212,10 @@ class _WidgetRowState extends State<_WidgetRow> {
   @override
   Component build(BuildContext context) {
     final (row, width) = (component.row, component.width);
-    final color = _hex(row['color']);
+    final color = hexColor(row['color']);
     final right = <_Part>[
       for (final (i, value) in ((row['values'] as List?) ?? const []).cast<Map>().indexed)
-        ('${i > 0 ? ' ' : ''}${value['text']}', TextStyle(color: _hex(value['color']) ?? Colors.grey)),
+        ('${i > 0 ? ' ' : ''}${value['text']}', TextStyle(color: hexColor(value['color']) ?? Colors.grey)),
     ];
     if (row['since'] case final int since) {
       final passed = Duration(milliseconds: max(0, DateTime.now().millisecondsSinceEpoch - since));
