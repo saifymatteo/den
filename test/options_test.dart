@@ -137,7 +137,7 @@ void main() {
     expect((await prompt(core, 'two')).map((m) => m['type']), contains('compact'));
   });
 
-  test('/settings: enter flips, opens a list or a line; esc saves all at once', () async {
+  test('/settings: enter opens a group and changes options; esc goes back, then saves all at once', () async {
     final h = Harness.create();
     final core = await h.core(extensions: [_tuned(h)]);
     await testNocterm('settings', (tester) async {
@@ -147,14 +147,18 @@ void main() {
       await tester.sendEnter();
       await listed;
       await tester.pump();
-      expect(tester.terminalState.getText(), matches(RegExp(r'› den · Model +last · Model of a new den')));
+      expect(tester.terminalState.getText(), matches(RegExp(r'› den +\d+ options')));
+      expect(tester.terminalState, isNot(containsText('Model of a new den')));
 
       await tester.enterText('tuned');
+      await tester.sendEnter();
+      expect(tester.terminalState, containsText('settings · tuned'));
+      expect(tester.terminalState, isNot(containsText('Model of a new den')));
       await tester.sendEnter();
       expect(tester.terminalState, containsText('› one'), reason: 'the list marks the value of now');
       await tester.sendArrowDown();
       await tester.sendEnter();
-      expect(tester.terminalState.getText(), matches(RegExp(r'› tuned · Mode +two')));
+      expect(tester.terminalState.getText(), matches(RegExp(r'› Mode +two')));
 
       await tester.sendArrowDown();
       await tester.sendEnter();
@@ -167,7 +171,10 @@ void main() {
       await tester.sendEnter();
       await tester.sendArrowDown();
       await tester.sendEnter();
-      expect(tester.terminalState.getText(), matches(RegExp(r'› tuned · Loud +on')));
+      expect(tester.terminalState.getText(), matches(RegExp(r'› Loud +on')));
+
+      await tester.sendEscape();
+      expect(tester.terminalState.getText(), matches(RegExp(r'› tuned +4 options')));
 
       final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
       await tester.sendEscape();
@@ -270,15 +277,17 @@ void main() {
         await tester.sendEnter();
         await listed;
         await tester.pump();
-        await tester.enterText('keyed');
+        // Typing finds an option without its group.
+        await tester.enterText('api keyed');
         expect(tester.terminalState, containsText('not set'));
         await tester.sendEnter();
         await tester.enterText(secret);
         expect(tester.terminalState, isNot(containsText('plain')));
         await tester.sendEnter();
-        expect(tester.terminalState.getText(), matches(RegExp(r'keyed · API key +set')));
+        expect(tester.terminalState.getText(), matches(RegExp(r'› API key +set')));
         expect(tester.terminalState, isNot(containsText('plain')));
         final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+        await tester.sendEscape();
         await tester.sendEscape();
         await done;
       });

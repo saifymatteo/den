@@ -20,10 +20,14 @@ class Picker extends StatefulComponent {
     this.labelWidth,
     this.initial,
     this.onKey,
+    this.deeper = const [],
   });
 
   final String title;
   final List<PickerItem> items;
+
+  /// Items of the next level: they show after [items], and only while a filter is typed.
+  final List<PickerItem> deeper;
   final void Function(String id) onSelect;
   final void Function() onClose;
 
@@ -53,7 +57,7 @@ class _PickerState extends State<Picker> {
   List<PickerItem> get _shown {
     final words = _filter.text.toLowerCase().split(' ').where((w) => w.isNotEmpty);
     return [
-      for (final item in component.items)
+      for (final item in [...component.items, if (words.isNotEmpty) ...component.deeper])
         if (words.every('${item.label} ${item.detail ?? ''}'.toLowerCase().contains)) item,
     ];
   }

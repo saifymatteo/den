@@ -569,11 +569,12 @@ class _DenTuiState extends State<DenTui> {
     );
   }
 
-  /// Opens the picker of the options. Enter changes the marked one: it flips a
-  /// `bool`, and opens a list or a line for the others. Esc saves the
-  /// [changes] (by position in [settings]) at once, because an option of an
-  /// extension needs a reload. [marked] is the position to start on.
-  void _pickSetting(List<_Setting> settings, {Map<int, Object?> changes = const {}, int marked = 0}) {
+  /// Opens the picker of the options. With [marked], a position in [settings], it shows the
+  /// options of the same owner and starts on that one; else one row for each owner, and typing
+  /// finds the options of all. Enter changes an option: it flips a `bool`, and opens a list or a
+  /// line for the others. Esc goes back to the owners, and from there saves the [changes] (by
+  /// position) at once, because an option of an extension needs a reload. [from]: the owner to start on.
+  void _pickSetting(List<_Setting> settings, {Map<int, Object?> changes = const {}, int? marked, String? from}) {
     Object? now(int i) => changes.containsKey(i) ? changes[i] : settings[i].value;
     String shown(Object? value) => switch (value) {
       true => 'on',
@@ -597,29 +598,45 @@ class _DenTuiState extends State<DenTui> {
       ),
     );
 
-    final labels = [for (final s in settings) '${s.owner} · ${s.option.label}'];
+    PickerItem row(int i, String label) {
+      final option = settings[i].option;
+      final value = option.type != 'secret'
+          ? shown(now(i))
+          : now(i) == true || now(i) is String && now(i) != ''
+          ? 'set'
+          : 'not set';
+      return (id: '$i', label: label, detail: [value, ?option.description].join(' · '));
+    }
+
+    final owner = marked == null ? null : settings[marked].owner;
+    // The positions of the options by owner.
+    final groups = <String, List<int>>{};
+    for (final (i, s) in settings.indexed) {
+      groups.putIfAbsent(s.owner, () => []).add(i);
+    }
+    // The space keeps the id of a group apart from a position.
+    String groupId(String owner) => 'group $owner';
+    final items = owner != null
+        ? [for (final i in groups[owner]!) row(i, settings[i].option.label)]
+        : [
+            for (final MapEntry(:key, :value) in groups.entries)
+              (id: groupId(key), label: key, detail: value.length == 1 ? '1 option' : '${value.length} options'),
+          ];
+    final deeper = [
+      if (owner == null)
+        for (final (i, s) in settings.indexed) row(i, '${s.owner} · ${s.option.label}'),
+    ];
     _picker = Picker(
-      key: const ValueKey('settings'),
-      title: 'settings',
-      keys: 'enter changes · esc saves',
-      labelWidth: labels.fold<int>(0, (longest, label) => max(longest, label.length)),
-      initial: '$marked',
-      items: [
-        for (final (i, s) in settings.indexed)
-          (
-            id: '$i',
-            label: labels[i],
-            detail: [
-              s.option.type != 'secret'
-                  ? shown(now(i))
-                  : now(i) == true || now(i) is String && now(i) != ''
-                  ? 'set'
-                  : 'not set',
-              ?s.option.description,
-            ].join(' · '),
-          ),
-      ],
+      key: ValueKey('settings $owner'),
+      title: ['settings', ?owner].join(' · '),
+      keys: owner == null ? 'enter opens · esc saves' : 'enter changes · esc goes back',
+      labelWidth: items.fold<int>(0, (longest, item) => max(longest, item.label.length)),
+      initial: marked != null ? '$marked' : groupId(from ?? ''),
+      items: items,
+      deeper: deeper,
       onSelect: (id) {
+        final group = groups.entries.where((g) => groupId(g.key) == id).firstOrNull;
+        if (group != null) return open(group.value.first);
         final i = int.parse(id);
         final option = settings[i].option;
         switch (option.type) {
@@ -656,6 +673,7 @@ class _DenTuiState extends State<DenTui> {
       },
       onClose: () {
         _onModels = null;
+        if (owner != null) return setState(() => _pickSetting(settings, changes: changes, from: owner));
         setState(() {
           _picker = null;
           if (changes.keys.any((i) => settings[i].owner != 'den')) _progress = _slowCommands['reload'];
