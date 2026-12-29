@@ -881,7 +881,7 @@ void main() {
       await prompt(core, 'hello');
       await chip(core, matches(r'^● Hindsight · 2 recalled · saved · 2 queued · server stuck: Rate limit exceeded$'));
       expect(shown, contains(contains('recalling…')));
-      expect(core.info['status_colors'], {'hindsight': '#ff9f43'});
+      expect(core.info['status_colors'], {'hindsight': 'warning'});
 
       final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
       core.send({'type': 'command', 'name': 'hindsight'});
@@ -1036,7 +1036,7 @@ void daemonTests() {
     expect(log.readAsLinesSync(), ['hindsight-embed@latest daemon --profile coding-agent start']);
     expect(server.received.last.path, '/health');
     expect(core.info['status'], {'hindsight': '● Hindsight'});
-    expect(core.info['status_colors'], {'hindsight': '#4ade80'});
+    expect(core.info['status_colors'], {'hindsight': 'good'});
   });
 
   test('the start of the daemon and the wait for its health share one limit (#24)', () async {

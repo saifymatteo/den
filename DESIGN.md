@@ -146,6 +146,7 @@ Done when Matteo uses den instead of pi for one full working day, with no switch
 den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md)). `tool/look-demo.sh` shows it on a scripted session.
 
 - **Sidebar**, from 120 columns: 40 columns at the right with the session name, the place, the branch, the model and the thinking level, then the widgets, then the status items. It has no background. Ctrl+P hides it.
+- **Themes** ([ADR 0019](docs/adr/0019-themes.md)): `/theme` lists them and shows the marked one at once. A file `~/.den/themes/<name>.json` adds one. The background of the screen and the text of replies stay those of the terminal.
 - **Last line**, on a narrower screen or with the sidebar hidden: `folder · branch · session name`, the status items and the context meter (a bar, orange from 50%, red from 70%) on the left, `(provider) model • level` on the right.
 - A prompt of the user, a message of an extension to the model and a group of tool calls are tinted **bands** over the whole width of the transcript, with a bar at the left. Each kind has its own colors. What the model says has no band.
 - A message of an extension is a skill, the end of a job or the report of a subagent: `▸ skill grilling`. A click or Ctrl+O shows its text.
@@ -231,7 +232,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 
 #### Look APIs
 
-- `den.ui.status(id, text, {position, color})`: the item stands at the bottom of the sidebar, or in the last line. `position` is `left` (the default) or `right` in that line. `color` lets each extension color its own item; the TUI knows no item by name.
+- `den.ui.status(id, text, {position, color})`: the item stands at the bottom of the sidebar, or in the last line. `position` is `left` (the default) or `right` in that line. `color` lets each extension color its own item, by a name that follows the theme or as `#rrggbb`; the TUI knows no item by name.
 - `den.ui.style(table)`: changes parts of the look: the colors of the prompt band, of the tool band and of code, and the last line of a turn.
 - `claude-code` shows the Claude usage (`Claude 5h 45% ↻2h18m · 7d 90% ↻3d4h`, with the time to each reset; orange from 75%, red from 90%) as a status item, only while it is the current provider.
 - `den.ui.widget(id, {title, count, summary, rows, …})`: a widget as structured rows; the TUI places and draws it (ADR 0017).

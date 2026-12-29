@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:nocterm/nocterm.dart';
 
+import 'theme.dart';
+
 /// The `⠋ Working` line, or another [label], as pi's loader: braille dots every 80 ms. It has its
 /// own state, so a frame rebuilds this line and not the transcript.
 class Spinner extends StatefulComponent {
@@ -32,6 +34,8 @@ class _SpinnerState extends State<Spinner> {
 
   // One blank row around it.
   @override
-  Component build(BuildContext context) =>
-      Text('\n ${_frames[_frame % _frames.length]} ${component.label}\n', style: TextStyle(color: Colors.grey));
+  Component build(BuildContext context) => Text(
+    '\n ${_frames[_frame % _frames.length]} ${component.label}\n',
+    style: TextStyle(color: Palette.of(context).dim),
+  );
 }

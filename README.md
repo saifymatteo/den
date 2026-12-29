@@ -46,6 +46,14 @@ den also opens without a provider. Use `/model` to choose one; after a change of
 
 Type `/settings` to change the options of den and of the extensions that are on. Each has a group: Enter opens it, or type to find an option in any group. Enter changes an option, Esc goes back, and Esc in the list of groups saves. They stay in `~/.den/settings.json`. It takes keys and tokens too, and keeps them in `~/.den/auth.json`, which only you can read.
 
+Type `/theme` to choose the colors: `den`, `catppuccin-latte`, `catppuccin-mocha`, `dracula`, `gruvbox-dark`, `nord` or `tokyo-night`. To make your own, put the colors that differ from a built-in theme into `~/.den/themes/<name>.json`:
+
+```json
+{"base": "dracula", "accent": "#ffb86c", "tool_background": "#2f3142"}
+```
+
+The colors are `accent`, `extension`, `good`, `warning`, `bad`, `info`, `link`, `code`, `dim`, `line`, `prompt_background`, `extension_background`, `tool_background` and `band_text`.
+
 Type `/keys` to change a key, or to give a command a key. The keys stay in `~/.den/keybindings.json`, in pi's format.
 
 From 120 columns, a sidebar shows the session, the model and the widgets of extensions. On a narrower terminal, the widgets are one row above the input. Ctrl+P shows or hides them. Type `/widgets` to order them and to turn one off. An extension adds its own with `den.ui.widget`; see [prelude.lua](lib/src/lua/prelude.lua).

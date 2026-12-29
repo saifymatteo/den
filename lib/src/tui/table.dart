@@ -5,6 +5,8 @@ import 'package:nocterm/nocterm.dart';
 // ignore: implementation_imports
 import 'package:nocterm/src/utils/unicode_width.dart';
 
+import 'theme.dart';
+
 /// The cells of a row.
 typedef TableCells = List<List<InlineSpan>>;
 
@@ -17,14 +19,12 @@ class TableView extends StatelessComponent {
   final List<TableCells> rows;
   final List<TextAlign> aligns;
 
-  static const _color = Colors.brightBlack;
-
-  /// A line from border to border: the ends reach into the border, where Nocterm draws a tee.
-  static const _line = Divider(color: _color, indent: -1, endIndent: -1);
-
   @override
   Component build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
+      final color = Palette.of(context).line;
+      // From border to border: the ends reach into the border, where Nocterm draws a tee.
+      final line = Divider(color: color, indent: -1, endIndent: -1);
       final count = header.length;
       final natural = [
         for (var i = 0; i < count; i++)
@@ -43,14 +43,14 @@ class TableView extends StatelessComponent {
             children: [
               Container(
                 decoration: BoxDecoration(
-                  border: BoxBorder.all(color: _color, style: BoxBorderStyle.rounded),
+                  border: BoxBorder.all(color: color, style: BoxBorderStyle.rounded),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _row(header, widths, const TextStyle(fontWeight: FontWeight.bold)),
-                    _line,
-                    for (final (i, row) in rows.indexed) ...[if (wraps && i > 0) _line, _row(row, widths, null)],
+                    line,
+                    for (final (i, row) in rows.indexed) ...[if (wraps && i > 0) line, _row(row, widths, null)],
                   ],
                 ),
               ),
@@ -59,7 +59,7 @@ class TableView extends StatelessComponent {
                   left: widths.take(i).fold(0, (sum, width) => sum + width + 3).toDouble(),
                   top: 1,
                   bottom: 1,
-                  child: const VerticalDivider(color: _color, indent: -1, endIndent: -1),
+                  child: VerticalDivider(color: color, indent: -1, endIndent: -1),
                 ),
             ],
           ),

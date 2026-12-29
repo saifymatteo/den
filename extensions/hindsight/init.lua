@@ -118,7 +118,7 @@ local function status(problem)
   end
   if (paused or 0) > 0 then add(paused .. " paused") end
   den.ui.status("hindsight", table.concat(parts, " · "),
-    { color = problem and "#ff5d73" or session.stuck and "#ff9f43" or "#4ade80" })
+    { color = problem and "bad" or session.stuck and "warning" or "good" })
 end
 
 local function try_read(path)

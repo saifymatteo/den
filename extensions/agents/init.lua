@@ -92,7 +92,7 @@ local function show_widget()
   local rows = {}
   for id, run in ipairs(runs) do
     if run.state == "runs" then
-      rows[#rows + 1] = { mark = "◆", color = "#6ea8fe", since = run.started,
+      rows[#rows + 1] = { mark = "◆", color = "info", since = run.started,
         label = run.agent .. " " .. id .. ": " .. run.task:match("^%s*([^\r\n]*)") }
     end
   end
@@ -110,7 +110,7 @@ den.on("model", remember_model)
 local function show_running()
   show_widget()
   local list = running()
-  den.ui.status("agents", #list > 0 and "◆ " .. table.concat(list, ", ") or nil, { color = "#6ea8fe" })
+  den.ui.status("agents", #list > 0 and "◆ " .. table.concat(list, ", ") or nil, { color = "info" })
 end
 
 local function seconds(run) return ((run.ended or den.now()) - run.started) // 1000 end

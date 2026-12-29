@@ -1,9 +1,9 @@
 import 'package:nocterm/nocterm.dart';
 
-import 'markdown.dart' show MarkdownColors;
 import 'menus.dart' show Command, commandsOf;
 import 'picker.dart' show Picker;
 import 'prompt_history.dart';
+import 'theme.dart' show Palette;
 
 /// The input: its text and cursor, the prompts sent before, and the popup
 /// that completes a `/command`.
@@ -227,13 +227,13 @@ class PromptEditor {
 
   /// The rows of the popup, which shows under the input, as in pi: at most [Picker.rows]
   /// commands around the marked one, then `(marked/all)` when more match.
-  List<Component> popup() {
+  List<Component> popup(Palette palette) {
     final matches = _matches;
     if (matches.isEmpty) return const [];
     final last = (matches.length - Picker.rows).clamp(0, matches.length);
     final first = (_marked - Picker.rows ~/ 2).clamp(0, last);
-    const grey = TextStyle(color: Colors.grey);
-    final accent = TextStyle(color: const MarkdownColors().bullet);
+    final grey = TextStyle(color: palette.dim);
+    final accent = TextStyle(color: palette.accent);
     // The description column of pi.
     const nameWidth = 32;
     return [

@@ -15,12 +15,12 @@ printf -- '---\nname: grill\ndescription: Ask hard questions about a plan.\n---\
 echo '{"name": "demo", "capabilities": ["prompt"]}' >"$tmp/demo/extension.json"
 cat >"$tmp/demo/init.lua" <<'EOF'
 den.on("session_start", function()
-  den.ui.status("memory", "● Memory · 10 recalled", { color = "#8fb573" })
+  den.ui.status("memory", "● Memory · 10 recalled", { color = "good" })
   den.ui.widget("usage", { title = "Usage", summary = "5h 45%", rows = {
-    { label = "5 hours", values = { "45%", "2h18m" } }, { bar = 0.45, color = "#e0a458" },
-    { label = "7 days", values = { "61%", "3d4h" } }, { bar = 0.61, color = "#e0a458" } } })
+    { label = "5 hours", values = { "45%", "2h18m" } }, { bar = 0.45, color = "accent" },
+    { label = "7 days", values = { "61%", "3d4h" } }, { bar = 0.61, color = "accent" } } })
   den.ui.widget("agents", { title = "Subagents", count = "1", summary = "1 agent", rows = {
-    { mark = "●", color = "#8fb573", label = "scout: find the callers", since = den.now() - 42000 } } })
+    { mark = "●", color = "good", label = "scout: find the callers", since = den.now() - 42000 } } })
 end)
 -- Messages of an extension to the model, as the end of a job or the report of a subagent.
 den.command("job", function()
@@ -48,7 +48,7 @@ cat >"$tmp/script.json" <<'EOF'
   {"text": "I run one slow command, so you can see the working state.",
    "tool_calls": [{"id": "3", "name": "bash", "input": {"command": "for i in 1 2 3 4 5; do echo step $i; sleep 1; done"}}],
    "usage": {"input": 65000, "output": 20}},
-  {"text": "Done. **Ctrl+P** hides the sidebar. Resize the terminal to see the narrow screen.", "usage": {"input": 66000, "output": 20}},
+  {"text": "Done. **Ctrl+P** hides the sidebar. **/theme** changes the colors.", "usage": {"input": 66000, "output": 20}},
   {"text": "The script has no more replies after this one.", "usage": {"input": 66500, "output": 20}}
 ]
 EOF

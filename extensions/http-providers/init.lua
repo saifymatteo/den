@@ -752,5 +752,5 @@ load()
 
 -- Status items do not serve while the extension loads; show a load problem at the start.
 den.on("session_start", function()
-  if problem then den.ui.status("http-providers", problem, { color = "#ff5d73" }) end
+  if problem then den.ui.status("http-providers", problem, { color = "bad" }) end
 end)

@@ -317,7 +317,8 @@ den.ui = {}
 
 --- Shows a status item. A later call with the same id replaces the item; text
 --- nil removes it. It stands at the bottom of the sidebar, or in the last line of a narrow screen.
---- `opts.position`: "left" (default) or "right" in that line. `opts.color`: "#rrggbb" for the text.
+--- `opts.position`: "left" (default) or "right" in that line. `opts.color`: the color of the text, a name
+--- (accent, good, warning, bad, info, dim), which follows the theme of the user, or "#rrggbb".
 --- Needs no capability.
 function den.ui.status(id, text, opts)
   opts = opts or {}
@@ -333,7 +334,7 @@ end
 --- A row = {mark, label, values, color, cut, since} or {bar, values, color}: `mark` is one sign in `color`;
 --- `values` stand at the right end, each a text or {text, color}; `cut = "start"` keeps the end of a long label,
 --- such as a path; `since` (a time of den.now()) shows the time that passed; `bar` is 0 to 1. At most 50 rows.
---- Colors are "#rrggbb". Needs no capability.
+--- Colors are names or "#rrggbb", as in den.ui.status. Needs no capability.
 function den.ui.widget(id, widget) host("ui.widget", { id = id, widget = widget }) end
 
 --- Puts text into the input of the client, at the cursor. Needs no capability.
@@ -343,7 +344,7 @@ function den.ui.insert(text) host("ui.insert", { text = text }) end
 --- prompt = {background, color} (the band of each sent prompt), code = {color} (the text of code blocks),
 --- reply = {time, color} (the line with time and duration after each turn; time = false hides it),
 --- tool = {background, color} (the band of each tool group and its summary).
---- Colors are "#rrggbb". Needs no capability.
+--- Colors are names or "#rrggbb", as in den.ui.status. They win over the theme of the user. Needs no capability.
 function den.ui.style(style)
   host("ui.style", { style = style })
 end

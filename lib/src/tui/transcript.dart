@@ -1,4 +1,4 @@
-import 'package:nocterm/nocterm.dart';
+import 'package:nocterm/nocterm.dart' show Component;
 
 import 'menus.dart' show slowCommands;
 
@@ -8,7 +8,9 @@ sealed class Block {}
 class Note extends Block {
   Note(this.text, this.color);
   final String text;
-  final Color color;
+
+  /// The name of a color, as extensions give it.
+  final String color;
 }
 
 /// The result of a command: a hint for the user, no part of the conversation.
@@ -168,7 +170,7 @@ class Transcript {
     _tools.clear();
     _expanded = _thinkingOpen = false;
     for (final warning in (info['warnings'] as List?) ?? const []) {
-      note('warning: $warning', Colors.yellow);
+      note('warning: $warning', 'warning');
     }
     for (final entry in (info['transcript'] as List?) ?? const []) {
       _replay((entry as Map).cast<String, Object?>());
@@ -182,7 +184,7 @@ class Transcript {
     _tools.clear();
   }
 
-  void note(String text, Color color) => blocks.add(Note(text, color));
+  void note(String text, String color) => blocks.add(Note(text, color));
 
   /// Whether the core cannot take a new prompt or command at once.
   bool get _waits => _busy || progress != null || _sent.isNotEmpty;
@@ -244,7 +246,7 @@ class Transcript {
           ..result = '${m['content'] ?? ''}'
           ..isError = m['is_error'] == true;
       case 'error':
-        note('error: ${m['message']}', Colors.red);
+        note('error: ${m['message']}', 'bad');
       case 'compact':
         blocks.add(Compaction(m, open: _expanded));
       case 'command_end':

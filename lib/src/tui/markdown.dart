@@ -2,22 +2,8 @@ import 'package:markdown/markdown.dart' as md;
 import 'package:nocterm/nocterm.dart';
 
 import 'copy_button.dart';
-import 'look.dart';
 import 'table.dart';
-
-/// The colors of a markdown reply.
-class MarkdownColors {
-  const MarkdownColors({
-    this.heading = Palette.accent,
-    this.code = Palette.code,
-    this.bullet = Palette.accent,
-    this.link = Palette.link,
-    this.codeBlock = Palette.good,
-    this.muted = Colors.grey,
-  });
-
-  final Color heading, code, bullet, link, codeBlock, muted;
-}
+import 'theme.dart';
 
 /// A markdown reply: headings without their `#` (from h3
 /// on, with it), `- ` bullets, inline code in color, links underlined with
@@ -28,10 +14,12 @@ class MarkdownColors {
 /// Nocterm 0.9.0 has `MarkdownText`, but it keeps `## `, puts no blank line
 /// after a list and has no way to change bullets; den renders on its own.
 class Markdown extends StatelessComponent {
-  const Markdown(this.data, {super.key, this.colors = const MarkdownColors(), this.onCopy});
+  const Markdown(this.data, {super.key, this.codeColor, this.onCopy});
 
   final String data;
-  final MarkdownColors colors;
+
+  /// The color of code blocks as an extension gave it; null: the `good` one of the theme.
+  final Object? codeColor;
 
   /// Gets what a button copies. Null: no buttons.
   final void Function(String text)? onCopy;
@@ -41,8 +29,10 @@ class Markdown extends StatelessComponent {
 
   @override
   Component build(BuildContext context) {
+    final palette = Palette.of(context);
+    final code = palette.colorOf(codeColor) ?? palette.good;
     final blocks = [
-      for (final (source, nodes) in _sources(_parse(data))) ..._Blocks(colors, source, onCopy).blocks(nodes, 0),
+      for (final (source, nodes) in _sources(_parse(data))) ..._Blocks(palette, code, source, onCopy).blocks(nodes, 0),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -121,8 +111,11 @@ List<String> splitBlocks(String text) {
 
 /// Turns markdown nodes into one component per block.
 class _Blocks {
-  _Blocks(this.colors, this.source, this.onCopy);
-  final MarkdownColors colors;
+  _Blocks(this.palette, this.codeColor, this.source, this.onCopy);
+  final Palette palette;
+
+  /// The color of code blocks.
+  final Color codeColor;
 
   /// The markdown that the nodes come from.
   final String source;
@@ -137,7 +130,7 @@ class _Blocks {
       case 'h1' || 'h2' || 'h3' || 'h4' || 'h5' || 'h6':
         final level = int.parse(node.tag.substring(1));
         final style = TextStyle(
-          color: colors.heading,
+          color: palette.accent,
           fontWeight: FontWeight.bold,
           decoration: level == 1 ? TextDecoration.underline : null,
         );
@@ -159,8 +152,8 @@ class _Blocks {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             CodeHeader(label: lang ?? 'code', code: code, onCopy: onCopy),
-            for (final line in code.split('\n')) Text(line, style: TextStyle(color: colors.codeBlock)),
-            const Divider(color: Colors.brightBlack),
+            for (final line in code.split('\n')) Text(line, style: TextStyle(color: codeColor)),
+            Divider(color: palette.line),
           ],
         );
       case 'ul' || 'ol':
@@ -169,7 +162,7 @@ class _Blocks {
         return Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('│ ', style: TextStyle(color: colors.muted)),
+            Text('│ ', style: TextStyle(color: palette.dim)),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -179,7 +172,7 @@ class _Blocks {
           ],
         );
       case 'hr':
-        return Text('─' * 40, style: TextStyle(color: colors.muted));
+        return Text('─' * 40, style: TextStyle(color: palette.dim));
       case 'table':
         return table(node);
       default:
@@ -266,7 +259,7 @@ class _Blocks {
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('${'    ' * depth}$marker', style: TextStyle(color: colors.bullet)),
+            Text('${'    ' * depth}$marker', style: TextStyle(color: palette.accent)),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: itemParts(own)),
             ),
@@ -307,26 +300,26 @@ class _Blocks {
     'code' => [
       TextSpan(
         text: node.textContent,
-        style: TextStyle(color: colors.code),
+        style: TextStyle(color: palette.code),
       ),
     ],
     'a' => [
       TextSpan(
-        style: TextStyle(color: colors.link, decoration: TextDecoration.underline),
+        style: TextStyle(color: palette.link, decoration: TextDecoration.underline),
         children: inline(node.children),
       ),
       if (node.attributes['href'] case final href?
           when href != node.textContent && 'mailto:${node.textContent}' != href)
         TextSpan(
           text: ' ($href)',
-          style: TextStyle(color: colors.muted),
+          style: TextStyle(color: palette.dim),
         ),
     ],
     'br' => [const TextSpan(text: '\n')],
     'img' => [
       TextSpan(
         text: '[image: ${node.attributes['alt'] ?? ''}]',
-        style: TextStyle(color: colors.muted),
+        style: TextStyle(color: palette.dim),
       ),
     ],
     _ => inline(node.children),

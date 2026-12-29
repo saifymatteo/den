@@ -1,12 +1,10 @@
 import 'package:nocterm/nocterm.dart';
 
 import 'format.dart';
-import 'look.dart';
-
-const _grey = TextStyle(color: Colors.grey);
+import 'theme.dart';
 
 /// An item of `den.ui.status`. The position is `left` or `right`.
-typedef StatusItem = ({String id, String text, String position, Color? color});
+typedef StatusItem = ({String id, String text, String position, Object? color});
 
 /// The status items of the extensions.
 class StatusItems {
@@ -29,15 +27,15 @@ class StatusItems {
   }
 
   void _set(String id, String text, Object? position, Object? color) =>
-      _items[id] = (id: id, text: text, position: '${position ?? 'left'}', color: hexColor(color));
+      _items[id] = (id: id, text: text, position: '${position ?? 'left'}', color: color);
 
   /// The items at [position] as text, each in the color its extension gave, without those in [replaced].
-  List<InlineSpan> chips(String position, Set<Object?> replaced) => [
+  List<InlineSpan> chips(String position, Set<Object?> replaced, Palette palette) => [
     for (final item in _items.values)
       if (item.position == position && !replaced.contains(item.id))
         TextSpan(
           text: item.text,
-          style: TextStyle(color: item.color ?? Colors.grey),
+          style: TextStyle(color: palette.colorOf(item.color) ?? palette.dim),
         ),
   ];
 }
@@ -61,12 +59,13 @@ class Footer extends StatelessComponent {
   final Map<String, Object?>? meter;
   final Set<Object?> replaced;
 
-  static List<InlineSpan> _join(List<InlineSpan> chips) => [
-    for (final (i, chip) in chips.indexed) ...[if (i > 0) const TextSpan(text: ' · ', style: _grey), chip],
-  ];
-
   @override
   Component build(BuildContext context) {
+    final palette = Palette.of(context);
+    final grey = TextStyle(color: palette.dim);
+    List<InlineSpan> join(List<InlineSpan> chips) => [
+      for (final (i, chip) in chips.indexed) ...[if (i > 0) TextSpan(text: ' · ', style: grey), chip],
+    ];
     final folder = '${session['cwd']}'.split(RegExp(r'[/\\]')).last;
     final place = [folder, ?session['branch'], ?session['name']].join(' · ');
     final (provider, model, level) = (session['provider'], session['model'], session['level']);
@@ -78,10 +77,10 @@ class Footer extends StatelessComponent {
             text: TextSpan(
               children: [
                 const TextSpan(text: ' '),
-                ..._join([
-                  TextSpan(text: place, style: _grey),
-                  ...status.chips('left', replaced),
-                  if (!replaced.contains('meter')) ?meterChip(meter),
+                ...join([
+                  TextSpan(text: place, style: grey),
+                  ...status.chips('left', replaced, palette),
+                  if (!replaced.contains('meter')) ?meterChip(meter, palette),
                 ]),
               ],
             ),
@@ -91,13 +90,13 @@ class Footer extends StatelessComponent {
           text: TextSpan(
             children: [
               const TextSpan(text: ' '),
-              ..._join([
-                ...status.chips('right', replaced),
+              ...join([
+                ...status.chips('right', replaced, palette),
                 TextSpan(
                   text: provider == null
                       ? 'no model'
                       : ['($provider)${model == null ? '' : ' $model'}', ?level].join(' • '),
-                  style: _grey,
+                  style: grey,
                 ),
               ]),
               // A drag cannot select the last column of the screen.
@@ -112,15 +111,15 @@ class Footer extends StatelessComponent {
 
 /// The context use as a bar and numbers, `█▌       15.9% of 1.0M`: orange from 50%, red from 70%.
 /// Null with no limit.
-InlineSpan? meterChip(Map<String, Object?>? meter) {
+InlineSpan? meterChip(Map<String, Object?>? meter, Palette palette) {
   final (used, limit) = (meter?['used'], meter?['limit']);
   if (used is! num || limit is! num || limit <= 0) return null;
   final percent = used / limit * 100;
   final color = percent >= 70
-      ? const Color(0xff5d73)
+      ? palette.bad
       : percent >= 50
-      ? const Color(0xff9f43)
-      : const Color(0x6ea8fe);
+      ? palette.warning
+      : palette.info;
   const cells = 8;
   final eighths = (percent.clamp(0, 100) / 100 * cells * 8).round();
   final bar = '█' * (eighths ~/ 8) + const ['', '▏', '▎', '▍', '▌', '▋', '▊', '▉'][eighths % 8];
@@ -128,13 +127,16 @@ InlineSpan? meterChip(Map<String, Object?>? meter) {
     children: [
       TextSpan(
         text: bar.padRight(cells),
-        style: TextStyle(color: color, backgroundColor: const Color(0x3a3d42)),
+        style: TextStyle(color: color, backgroundColor: palette.toolBackground),
       ),
       TextSpan(
         text: ' ${percent.toStringAsFixed(1)}%',
         style: TextStyle(color: color),
       ),
-      TextSpan(text: ' of ${formatTokens(limit.toInt())}', style: _grey),
+      TextSpan(
+        text: ' of ${formatTokens(limit.toInt())}',
+        style: TextStyle(color: palette.dim),
+      ),
     ],
   );
 }

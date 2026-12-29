@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:nocterm/nocterm.dart';
 
-import 'look.dart';
+import 'theme.dart';
 
 /// What a [CopyButton] shows and copies.
 typedef CopyAction = ({String label, String text});
@@ -47,21 +47,24 @@ class _CopyButtonState extends State<CopyButton> {
   }
 
   @override
-  Component build(BuildContext context) => MouseRegion(
-    onEnter: (_) => _hover(true),
-    onExit: (_) => _hover(false),
-    child: GestureDetector(
-      onTap: _copy,
-      child: Text(
-        '${_copied != null ? '✓' : '\u00a0'}\u00a0${component.action.label}\u00a0',
-        style: _copied != null
-            ? const TextStyle(color: Palette.good)
-            : _hovered
-            ? const TextStyle(color: Color(0x1d1f21), backgroundColor: Palette.accent)
-            : const TextStyle(color: Colors.grey),
+  Component build(BuildContext context) {
+    final palette = Palette.of(context);
+    return MouseRegion(
+      onEnter: (_) => _hover(true),
+      onExit: (_) => _hover(false),
+      child: GestureDetector(
+        onTap: _copy,
+        child: Text(
+          '${_copied != null ? '✓' : '\u00a0'}\u00a0${component.action.label}\u00a0',
+          style: _copied != null
+              ? TextStyle(color: palette.good)
+              : _hovered
+              ? TextStyle(color: palette.onAccent, backgroundColor: palette.accent)
+              : TextStyle(color: palette.dim),
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// The line above a code block: `── dart ───────  copy ──`. It has no sides, so a selection of the
@@ -76,15 +79,19 @@ class CodeHeader extends StatelessComponent {
   final void Function(String text)? onCopy;
 
   @override
-  Component build(BuildContext context) => Row(
-    children: [
-      const SizedBox(width: 2, child: Divider(color: Colors.brightBlack)),
-      Text(unselectable(label), style: const TextStyle(color: Colors.grey)),
-      Expanded(child: const Divider(color: Colors.brightBlack)),
-      if (onCopy case final onCopy?) ...[
-        CopyButton(action: (label: 'copy', text: code), onCopy: onCopy),
-        const SizedBox(width: 2, child: Divider(color: Colors.brightBlack)),
+  Component build(BuildContext context) {
+    final palette = Palette.of(context);
+    final line = Divider(color: palette.line);
+    return Row(
+      children: [
+        SizedBox(width: 2, child: line),
+        Text(unselectable(label), style: TextStyle(color: palette.dim)),
+        Expanded(child: line),
+        if (onCopy case final onCopy?) ...[
+          CopyButton(action: (label: 'copy', text: code), onCopy: onCopy),
+          SizedBox(width: 2, child: line),
+        ],
       ],
-    ],
-  );
+    );
+  }
 }

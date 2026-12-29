@@ -2,11 +2,10 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:den/den.dart';
-import 'package:den/src/tui/look.dart' show Palette;
 import 'package:den/src/tui/markdown.dart';
 import 'package:den/src/tui/table.dart' show columnWidths;
-import 'package:nocterm/nocterm.dart'
-    show ClipboardManager, Color, Colors, FontStyle, FontWeight, ListView, Size, TextStyle;
+import 'package:den/src/tui/theme.dart';
+import 'package:nocterm/nocterm.dart' show ClipboardManager, Color, FontStyle, FontWeight, ListView, Size, TextStyle;
 import 'package:nocterm/nocterm_test.dart';
 import 'package:test/test.dart';
 
@@ -47,6 +46,8 @@ Future<void> ctrlO(NoctermTester tester) =>
 
 const reply =
     '## Plan\n\nThis is **bold** and *italic*. See [docs](https://example.com).\n\n- first\n- second\n\n```dart\nprint(42);\n```\n';
+
+final palette = builtInThemes[defaultTheme]!;
 
 void main() {
   test('consecutive tool calls show as one closed group line', () async {
@@ -134,8 +135,8 @@ void main() {
           return tester.terminalState.getCellAt(at.x, at.y)!.style;
         }
 
-        expect(style('the plan').backgroundColor, Palette.band);
-        expect(style('skill grill').backgroundColor, Palette.extensionBand);
+        expect(style('the plan').backgroundColor, palette.promptBackground);
+        expect(style('skill grill').backgroundColor, palette.extensionBackground);
         expect(style('skill grill').color, isNot(style('the plan').color));
         final at = tester.terminalState.findText('skill grill').single;
         await tester.tap(at.x, at.y);
@@ -192,7 +193,7 @@ void main() {
         expect(tester.terminalState, isNot(containsText('Reloaded 16')));
         final at = tester.terminalState.findText('· Reloaded 17 extensions.').single;
         expect(tester.terminalState.getText().split('\n')[at.y + 1].trim(), '', reason: 'off the rule');
-        expect(tester.terminalState.getCellAt(at.x, at.y)!.style.color, Colors.grey);
+        expect(tester.terminalState.getCellAt(at.x, at.y)!.style.color, palette.dim);
 
         await end('jobs', 'job 1\njob 2');
         expect(tester.terminalState, isNot(containsText('Reloaded')));
@@ -507,9 +508,9 @@ void main() {
     await testNocterm('meter', (tester) async {
       await tester.pumpComponent(DenTui(messages: messages.stream, send: core.send, info: core.info));
       for (final (used, bar, color) in [
-        (25, '██       25.0% of 100', const Color(0x6ea8fe)),
-        (50, '████     50.0% of 100', const Color(0xff9f43)),
-        (75, '██████   75.0% of 100', const Color(0xff5d73)),
+        (25, '██       25.0% of 100', palette.info),
+        (50, '████     50.0% of 100', palette.warning),
+        (75, '██████   75.0% of 100', palette.bad),
       ]) {
         messages.add({'type': 'meter', 'used': used, 'limit': 100});
         await Future<void>.delayed(Duration.zero);
@@ -769,9 +770,9 @@ void main() {
       expect(lines[good], startsWith('┃ ▸ ✓ Read 1 file  a.txt'));
       expect(lines[bad], startsWith('┃ ▸ ✗ Read 1 file'));
       expect(lines[bad + 1], startsWith('┃   ▸ ✗ read gone.txt'));
-      expect(state.getCellAt(0, good)!.style.color, Palette.good);
-      expect(state.getCellAt(0, bad)!.style.color, Palette.bad);
-      expect(state.getCellAt(79, good)!.style.backgroundColor, Palette.toolBand);
+      expect(state.getCellAt(0, good)!.style.color, palette.good);
+      expect(state.getCellAt(0, bad)!.style.color, palette.bad);
+      expect(state.getCellAt(79, good)!.style.backgroundColor, palette.toolBackground);
       expect(state.getCellAt(1, state.findText('Good.').single.y)!.style.backgroundColor, isNull);
     });
   });
@@ -1299,7 +1300,7 @@ void main() {
       final label = tester.terminalState.findText('Thinking...').single;
       final cell = tester.terminalState.getCellAt(label.x, label.y)!.style;
       expect(cell.fontStyle, FontStyle.italic);
-      expect(cell.color, Colors.grey);
+      expect(cell.color, palette.dim);
       expect(tester.terminalState, isNot(containsText('idea 1')));
       expect(tester.terminalState, containsText('Answer.'));
 
@@ -1366,16 +1367,16 @@ void main() {
       // No `## ` for h2, bold, in the heading color.
       final heading = state.findText('Plan').single;
       expect(state.getCellAt(heading.x, heading.y)!.style.fontWeight, FontWeight.bold);
-      expect(state.getCellAt(heading.x, heading.y)!.style.color, Palette.accent);
+      expect(state.getCellAt(heading.x, heading.y)!.style.color, palette.accent);
       expect(screen, isNot(contains('## Plan')));
       // The read tool output keeps its `#`, unstyled.
       final rawHeading = state.findText('# raw heading').single;
       expect(state.getCellAt(rawHeading.x + 2, rawHeading.y)!.style.fontWeight, isNot(FontWeight.bold));
       // Bullets are `- ` in the bullet color; a line with the language stands above the code.
       final bullet = state.findText('- first').single;
-      expect(state.getCellAt(bullet.x, bullet.y)!.style.color, Palette.accent);
+      expect(state.getCellAt(bullet.x, bullet.y)!.style.color, palette.accent);
       final code = state.findText('print(42)').single;
-      expect(state.getCellAt(code.x, code.y)!.style.color, Palette.good);
+      expect(state.getCellAt(code.x, code.y)!.style.color, palette.good);
       expect(screen, contains('──\u00a0dart\u00a0──'));
       expect(screen, isNot(contains('```')));
       expect(screen, isNot(contains('**')));
@@ -1471,10 +1472,10 @@ void main() {
       expect(lines[one + 4].trim(), '');
       expect(lines[one + 5].trim(), 'Two docs (https://example.com).');
       final code = state.findText('x here').single;
-      expect(state.getCellAt(code.x, code.y)!.style.color, Palette.code);
-      expect(state.getCellAt(code.x + 2, code.y)!.style.color, isNot(Palette.code));
+      expect(state.getCellAt(code.x, code.y)!.style.color, palette.code);
+      expect(state.getCellAt(code.x + 2, code.y)!.style.color, isNot(palette.code));
       final link = state.findText('docs').single;
-      expect(state.getCellAt(link.x, link.y)!.style.color, Palette.link);
+      expect(state.getCellAt(link.x, link.y)!.style.color, palette.link);
     });
   });
   test('a reply that streams in parts renders the same as one that arrives whole', () async {
@@ -2077,7 +2078,7 @@ void main() {
 
         final state = tester.terminalState;
         final band = state.findText('┃ show code').single;
-        expect(state.getCellAt(79, band.y)!.style.backgroundColor, Palette.band);
+        expect(state.getCellAt(79, band.y)!.style.backgroundColor, palette.promptBackground);
         expect(state.getText(), contains(stamp));
       });
     });

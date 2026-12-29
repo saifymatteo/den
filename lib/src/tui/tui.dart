@@ -11,6 +11,7 @@ import 'prompt_editor.dart';
 import 'prompt_history.dart';
 import 'spinner.dart';
 import 'status.dart';
+import 'theme.dart';
 import 'transcript.dart';
 import 'widgets.dart';
 
@@ -41,6 +42,7 @@ class DenTui extends StatefulComponent {
     this.onQuit,
     this.history,
     this.keymap,
+    this.themes,
     this.home,
   });
 
@@ -58,6 +60,9 @@ class DenTui extends StatefulComponent {
   /// The keys of the user. Default: the default keys.
   final Keymap? keymap;
 
+  /// The themes to choose from. Default: the built-in ones.
+  final Themes? themes;
+
   /// The home directory, which the sidebar shows as `~`; null shows full paths.
   final String? home;
 
@@ -71,6 +76,7 @@ class _DenTuiState extends State<DenTui> {
   final _board = WidgetBoard();
   final _status = StatusItems();
   late final _keymap = component.keymap ?? Keymap.memory();
+  late final _themes = component.themes ?? Themes.builtIn();
   late final _editor = PromptEditor(
     history: component.history ?? PromptHistory.memory(),
     update: setState,
@@ -83,6 +89,9 @@ class _DenTuiState extends State<DenTui> {
     session: () => _session,
     keymap: _keymap,
     board: _board,
+    themes: _themes,
+    theme: () => _theme,
+    onPreview: (name) => setState(() => _preview = name),
     note: _transcript.note,
     onSlow: (label) => _transcript.progress = label,
   );
@@ -93,6 +102,13 @@ class _DenTuiState extends State<DenTui> {
 
   /// From each `session` and `style` message.
   Look _look = Look(null);
+
+  /// The name of the theme, from each `session` and `theme` message; and the one that `/theme` marks while it is open.
+  String _theme = defaultTheme;
+  String? _preview;
+
+  /// A theme that is gone gives the default one.
+  Palette get _palette => _themes[_preview ?? _theme] ?? builtInThemes[defaultTheme]!;
 
   /// The key that each action of an extension has in the core, such as `alt+v`.
   Map<String, String> _extensionKeys = const {};
@@ -127,7 +143,7 @@ class _DenTuiState extends State<DenTui> {
       setState(() => _following = _scroll.isAutoScrollEnabled);
     });
     _showSession(component.info);
-    _showKeyProblems();
+    _showProblems();
     _sub = component.messages.listen((m) => setState(() => _receive(m)));
   }
 
@@ -149,6 +165,7 @@ class _DenTuiState extends State<DenTui> {
     _status.start(info);
     _board.start(info);
     _setLook(info['style']);
+    _theme = '${info['theme'] ?? defaultTheme}';
     _setKeys(info['keys']);
     _transcript.start(info);
   }
@@ -165,11 +182,14 @@ class _DenTuiState extends State<DenTui> {
         _meter = m;
       case 'style':
         _setLook(m['style']);
+      case 'theme':
+        _theme = '${m['theme']}';
       case 'keys':
-        // After `/reload`, which reads the file of the user again too.
+        // After `/reload`, which reads the files of the user again too.
         _keymap.load();
+        _themes.load();
         _setKeys(m['keys']);
-        _showKeyProblems();
+        _showProblems();
       case 'insert':
         _editor.insert('${m['text']}');
       case 'commands':
@@ -195,13 +215,16 @@ class _DenTuiState extends State<DenTui> {
     ];
   }
 
-  void _showKeyProblems() {
+  /// Shows what is wrong with the keys and the themes of the user.
+  void _showProblems() {
     final unknown = _keymap.unknown;
     for (final problem in [
       ..._keymap.problems,
       if (unknown.isNotEmpty) 'keybindings.json: den has no action ${unknown.join(', ')}',
+      ..._themes.problems,
+      if (_themes[_theme] == null) 'no theme is named $_theme; /theme shows the list',
     ]) {
-      _transcript.note('warning: $problem', Colors.yellow);
+      _transcript.note('warning: $problem', 'warning');
     }
   }
 
@@ -306,67 +329,70 @@ class _DenTuiState extends State<DenTui> {
   String _keyHint(String id) => _keymap.keysOf(id).firstOrNull ?? 'click';
 
   @override
-  Component build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      // Nocterm unmounts what a LayoutBuilder dropped only in the next frame. Until then the timer of a dropped
-      // spinner still ticks, on an element that must not rebuild. So this unmounts it at the end of this frame.
-      SchedulerBinding.instance.addPostFrameCallback((_) => NoctermBinding.instance.buildOwner.finalizeTree());
-      final widgets = _board.shown;
-      final width = constraints.maxWidth.toInt();
-      _wide = width >= wideScreen;
-      final beside = _wide && _sidebar;
-      final narrow = !_wide && widgets.isNotEmpty;
-      // A widget that shows takes the place of the status item with the same data.
-      final replaced = {
-        if (beside || narrow)
-          for (final item in widgets) ?item.widget['replaces'],
-      };
-      final menu = _menus.current;
-      // The input and what belongs to it go over the whole width: a selection of the terminal there gets no sidebar.
-      return Column(
-        children: [
-          Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(child: _conversation()),
-                if (beside) ...[
-                  const VerticalDivider(color: Colors.brightBlack),
-                  SizedBox(
-                    width: sidebarWidth - 1,
-                    child: _copyable(
-                      Sidebar(
-                        session: _session,
-                        home: component.home,
-                        widgets: _widgetList(widgets, sidebarWidth - 1),
-                        status: _status,
-                        meter: _meter,
-                        replaced: replaced,
-                      ),
+  Component build(BuildContext context) => PaletteScope(
+    palette: _palette,
+    child: LayoutBuilder(builder: _screen),
+  );
+
+  Component _screen(BuildContext context, BoxConstraints constraints) {
+    // Nocterm unmounts what a LayoutBuilder dropped only in the next frame. Until then the timer of a dropped
+    // spinner still ticks, on an element that must not rebuild. So this unmounts it at the end of this frame.
+    SchedulerBinding.instance.addPostFrameCallback((_) => NoctermBinding.instance.buildOwner.finalizeTree());
+    final widgets = _board.shown;
+    final width = constraints.maxWidth.toInt();
+    _wide = width >= wideScreen;
+    final beside = _wide && _sidebar;
+    final narrow = !_wide && widgets.isNotEmpty;
+    // A widget that shows takes the place of the status item with the same data.
+    final replaced = {
+      if (beside || narrow)
+        for (final item in widgets) ?item.widget['replaces'],
+    };
+    final menu = _menus.current;
+    // The input and what belongs to it go over the whole width: a selection of the terminal there gets no sidebar.
+    return Column(
+      children: [
+        Expanded(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: _conversation()),
+              if (beside) ...[
+                VerticalDivider(color: _palette.line),
+                SizedBox(
+                  width: sidebarWidth - 1,
+                  child: _copyable(
+                    Sidebar(
+                      session: _session,
+                      home: component.home,
+                      widgets: _widgetList(widgets, sidebarWidth - 1),
+                      status: _status,
+                      meter: _meter,
+                      replaced: replaced,
                     ),
                   ),
-                ],
+                ),
               ],
-            ),
+            ],
           ),
-          // The picker needs the rows of the panel.
-          if (narrow && _panel && menu == null)
-            ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: panelHeight(constraints.maxHeight).toDouble()),
-              child: _copyable(_widgetList(widgets, width, columns: width >= 100 ? 3 : 1)),
-            ),
-          if (narrow)
-            SummaryRow(widgets: widgets, width: width, open: _panel, onTap: () => setState(() => _panel = !_panel)),
-          const Divider(),
-          menu ?? _editor.field(_onKey),
-          const Divider(),
-          if (menu == null)
-            if (_editor.popup() case final rows when rows.isNotEmpty) _copyable(Column(children: rows)),
-          if (!beside) _copyable(Footer(session: _session, status: _status, meter: _meter, replaced: replaced)),
-        ],
-      );
-    },
-  );
+        ),
+        // The picker needs the rows of the panel.
+        if (narrow && _panel && menu == null)
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: panelHeight(constraints.maxHeight).toDouble()),
+            child: _copyable(_widgetList(widgets, width, columns: width >= 100 ? 3 : 1)),
+          ),
+        if (narrow)
+          SummaryRow(widgets: widgets, width: width, open: _panel, onTap: () => setState(() => _panel = !_panel)),
+        Divider(color: _palette.dim),
+        menu ?? _editor.field(_onKey),
+        Divider(color: _palette.dim),
+        if (menu == null)
+          if (_editor.popup(_palette) case final rows when rows.isNotEmpty) _copyable(Column(children: rows)),
+        if (!beside) _copyable(Footer(session: _session, status: _status, meter: _meter, replaced: replaced)),
+      ],
+    );
+  }
 
   WidgetList _widgetList(List<({String id, Map<String, Object?> widget})> widgets, int width, {int columns = 1}) =>
       WidgetList(
@@ -397,7 +423,7 @@ class _DenTuiState extends State<DenTui> {
             children: [
               CopyArea(onCopy: _copy, child: page != null ? _renderPage(page) : _renderTranscript()),
               if (!_following && page == null) _jumpLabel(),
-              if (_copied != null) Positioned(top: 0, right: 0, child: const Text(' Copied ', style: _labelStyle)),
+              if (_copied != null) Positioned(top: 0, right: 0, child: Text(' Copied ', style: _labelStyle)),
             ],
           ),
         ),
@@ -423,7 +449,14 @@ class _DenTuiState extends State<DenTui> {
           // A hint or the end of a turn keeps off what stands below.
           bottom: i == blocks.length - 1 && (blocks[i] is Hint || blocks[i] is Stamp) ? 1 : 0,
         ),
-        child: BlockView(block: blocks[i], look: _look, expandKey: expandKey, onCopy: _copy, update: setState),
+        child: BlockView(
+          block: blocks[i],
+          look: _look,
+          palette: _palette,
+          expandKey: expandKey,
+          onCopy: _copy,
+          update: setState,
+        ),
       ),
     );
   }
@@ -449,11 +482,11 @@ class _DenTuiState extends State<DenTui> {
                 children: [
                   TextSpan(
                     text: ' queued, after this ${afterTurn ? 'turn' : 'step'}: ',
-                    style: const TextStyle(color: Colors.yellow),
+                    style: TextStyle(color: _palette.warning),
                   ),
                   TextSpan(
                     text: text.split('\n').first,
-                    style: const TextStyle(color: Colors.grey),
+                    style: TextStyle(color: _palette.dim),
                   ),
                 ],
               ),
@@ -468,7 +501,7 @@ class _DenTuiState extends State<DenTui> {
   Component _copyable(Component part) => CopyArea(onCopy: _copy, child: part);
 
   /// A label over the transcript.
-  static const _labelStyle = TextStyle(color: Color(0x1d1f21), backgroundColor: Palette.accent);
+  TextStyle get _labelStyle => TextStyle(color: _palette.onAccent, backgroundColor: _palette.accent);
 
   /// The label over the last row of the transcript while it does not follow
   /// new output, as in pi. A click on it, or Ctrl+End, goes to the end.

@@ -9,6 +9,7 @@ import '../core/widgets.dart' show WidgetPlace, widgetPlacesJson;
 import 'format.dart';
 import 'keymap.dart';
 import 'picker.dart';
+import 'theme.dart';
 import 'tree.dart';
 import 'widgets.dart';
 
@@ -28,7 +29,7 @@ const slowCommands = {'compact': 'Compacting the context', 'reload': 'Reloading 
 /// An option in `/settings`: the extension that has it, and its saved value.
 typedef _Setting = ({String owner, Option option, Object? value});
 
-/// The commands that open a menu: `/resume`, `/model`, `/thinking`, `/extensions`, `/keys`, `/tree`,
+/// The commands that open a menu: `/resume`, `/model`, `/thinking`, `/theme`, `/extensions`, `/keys`, `/tree`,
 /// `/context`, `/settings` and `/widgets`.
 ///
 /// [run] starts one. Most ask the core first, so [receive] gets each message
@@ -42,6 +43,9 @@ class Menus {
     required this.session,
     required this.keymap,
     required this.board,
+    required this.themes,
+    required this.theme,
+    required this.onPreview,
     required this.note,
     required this.onSlow,
   });
@@ -55,9 +59,16 @@ class Menus {
   final Map<String, Object?> Function() session;
   final Keymap keymap;
   final WidgetBoard board;
+  final Themes themes;
+
+  /// The name of the theme that the user chose.
+  final String Function() theme;
+
+  /// Shows the screen in the theme of this name; null: in the chosen one.
+  final void Function(String? name) onPreview;
 
   /// Adds a line to the transcript.
-  final void Function(String text, Color color) note;
+  final void Function(String text, String color) note;
 
   /// Called when a menu starts work of the core that takes a while, with the text of the spinner.
   final void Function(String label) onSlow;
@@ -92,6 +103,10 @@ class Menus {
         _pickLevel();
       case _ when text.startsWith('/thinking '):
         setLevel(text.substring('/thinking '.length).trim());
+      case '/theme':
+        _pickTheme();
+      case _ when text.startsWith('/theme '):
+        _setTheme(text.substring('/theme '.length).trim());
       case '/extensions':
         send({'type': 'extensions'});
       case '/keys':
@@ -142,7 +157,7 @@ class Menus {
 
   /// Opens the picker of the sessions in a `sessions` message.
   void _pickSession(List<Object?> sessions) {
-    if (sessions.isEmpty) return note('no other session in this directory', Colors.grey);
+    if (sessions.isEmpty) return note('no other session in this directory', 'dim');
     String time(Object? ts) => DateTime.tryParse('$ts')?.toLocal().toString().substring(0, 16) ?? '';
     _current = Picker(
       title: 'resume a session',
@@ -201,6 +216,56 @@ class Menus {
     );
   }
 
+  void _setTheme(String name) {
+    if (themes[name] == null) return note('error: no theme is named $name; /theme shows the list', 'bad');
+    send({
+      'type': 'settings',
+      'set': [
+        {'extension': 'den', 'key': 'theme', 'value': name},
+      ],
+    });
+  }
+
+  List<PickerItem> get _themeItems => [
+    for (final name in themes.names)
+      (
+        id: name,
+        label: name,
+        detail: themes.isOwn(name)
+            ? 'from your themes'
+            : lightThemes.contains(name)
+            ? 'for a light terminal'
+            : null,
+      ),
+  ];
+
+  /// Opens the picker of the themes, on the current one. The screen shows the marked one at once.
+  void _pickTheme() {
+    // The user can have changed a file.
+    themes.load();
+    for (final problem in themes.problems) {
+      note('warning: $problem', 'warning');
+    }
+    void close() {
+      onPreview(null);
+      _close();
+    }
+
+    _current = Picker(
+      title: 'theme',
+      keys: 'enter takes it · esc goes back',
+      labelWidth: themes.names.fold<int>(0, (longest, name) => max(longest, name.length)),
+      initial: theme(),
+      items: _themeItems,
+      onMark: onPreview,
+      onSelect: (name) {
+        close();
+        _setTheme(name);
+      },
+      onClose: close,
+    );
+  }
+
   /// Opens the picker of the extensions in an `extensions` message. Enter
   /// turns the marked one on or off; Esc saves the changes in one reload,
   /// because each reload ends the background jobs.
@@ -243,7 +308,7 @@ class Menus {
   /// Opens the picker of the widgets. Enter shows or hides the marked one, Alt+Up and Alt+Down move it; the
   /// screen follows at once, and Esc saves.
   void _pickWidget(List<WidgetPlace> places) {
-    if (places.isEmpty) return note('no extension has a widget', Colors.grey);
+    if (places.isEmpty) return note('no extension has a widget', 'dim');
     void change(List<WidgetPlace> next) => update(() {
       board.places = next;
       _pickWidget(next);
@@ -355,7 +420,7 @@ class Menus {
   /// before it and puts its text into the input; on another entry it goes on after it.
   void _pickEntry(List<TreeNode> nodes, String? leaf, {TreeFilter filter = TreeFilter.noTools, String? marked}) {
     final (:rows, :here) = treeRows(nodes, leaf, filter);
-    if (nodes.isEmpty) return note('the session has no entries yet', Colors.grey);
+    if (nodes.isEmpty) return note('the session has no entries yet', 'dim');
     _current = Picker(
       key: ValueKey('tree ${filter.name} $marked'),
       title: 'tree · ${filter.label} (ctrl+o changes)',
@@ -473,6 +538,8 @@ class Menus {
             change(i, now(i) != true);
           case 'choice':
             choose(i, [for (final c in option.choices) (id: c, label: c, detail: null)]);
+          case 'theme':
+            choose(i, _themeItems);
           case 'model':
             _onModels = (models) => choose(i, [
               (id: lastUsed, label: lastUsed, detail: null),
@@ -537,7 +604,7 @@ class Menus {
         failure = '$e';
       }
       update(() {
-        if (failure != null) note('error: /keys: $failure', Colors.red);
+        if (failure != null) note('error: /keys: $failure', 'bad');
         _pickKey(commands, i);
       });
     }

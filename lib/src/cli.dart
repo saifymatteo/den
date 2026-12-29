@@ -12,6 +12,7 @@ import 'extension_commands.dart';
 import 'signals.dart';
 import 'tui/backend.dart';
 import 'tui/keymap.dart';
+import 'tui/theme.dart';
 import 'tui/program_status.dart';
 import 'tui/prompt_history.dart';
 import 'tui/tui.dart';
@@ -153,6 +154,7 @@ Future<int> runCli(
         core,
         PromptHistory.open(dataDir, cwd),
         Keymap.open(dataDir),
+        Themes.open(dataDir),
         _home(vars),
         resumeToken: vars[resumeTokenVariable],
         resumeCommand: (id) => resumeCommand(
@@ -240,6 +242,7 @@ Future<int> _tui(
   Core core,
   PromptHistory history,
   Keymap keymap,
+  Themes themes,
   String? home, {
   required String? resumeToken,
   required List<String> Function(String id) resumeCommand,
@@ -275,6 +278,7 @@ Future<int> _tui(
       },
       history: history,
       keymap: keymap,
+      themes: themes,
       home: home,
     ),
     enableHotReload: false,

@@ -128,7 +128,7 @@ void main() {
       ]);
     final core = await h.core(interactive: true);
     Map<Object?, Object?> widget() => (core.info['widgets'] as Map)['meter/context'] as Map;
-    expect(widget(), allOf(containsPair('count', '0%'), containsPair('color', '#6ea8fe')));
+    expect(widget(), allOf(containsPair('count', '0%'), containsPair('color', 'info')));
 
     await prompt(core, 'hello');
 
@@ -136,12 +136,12 @@ void main() {
       'title': 'Context',
       'count': '60%',
       'summary': '60% context',
-      'color': '#ff9f43',
+      'color': 'warning',
       'replaces': 'meter',
       'rows': [
         {
           'bar': 0.6,
-          'color': '#ff9f43',
+          'color': 'warning',
           'values': [
             {'text': '120k of 200k'},
           ],

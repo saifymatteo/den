@@ -1,4 +1,5 @@
 import '../lua/host.dart';
+import 'colors.dart';
 import 'extensions.dart' show Extension;
 import 'widgets.dart';
 
@@ -53,7 +54,7 @@ class ExtensionUi {
           throw HostError('den.ui.status: position must be left or right');
         }
         final color = args['color'];
-        if (color != null && !_isColor(color)) throw HostError('den.ui.status: color must be a #rrggbb color');
+        if (color != null && !isColor(color)) throw HostError('den.ui.status: color $colorRule');
         _setStatus(id, text, position: position, color: color as String?);
       case 'ui.widget':
         final (id, widget) = (args['id'], args['widget']);
@@ -89,15 +90,13 @@ class ExtensionUi {
 const _statusPositions = {'left', 'right'};
 
 /// The fields of each `den.ui.style` section and the kind of value each takes:
-/// `color` (`#rrggbb`) or `bool`.
+/// `color` ([isColor]) or `bool`.
 const _styleFields = {
   'prompt': {'background': 'color', 'color': 'color'},
   'code': {'color': 'color'},
   'reply': {'time': 'bool', 'color': 'color'},
   'tool': {'background': 'color', 'color': 'color'},
 };
-
-bool _isColor(Object? value) => value is String && RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(value);
 
 /// Checks a `den.ui.style` table against [_styleFields]; throws [HostError].
 Map<String, Map<String, Object?>> _checkStyle(Object? style) {
@@ -120,9 +119,9 @@ Map<Object?, Object?> _section(Object? section, Object? fields) {
 Object? _checkField(String name, String? kind, Object? value) {
   final ok = switch (kind) {
     null => throw HostError('den.ui.style: unknown field $name'),
-    'color' => _isColor(value),
+    'color' => isColor(value),
     _ => value is bool,
   };
   if (ok) return value;
-  throw HostError('den.ui.style: $name must be ${kind == 'color' ? 'a #rrggbb color' : 'a boolean'}');
+  throw HostError('den.ui.style: $name ${kind == 'color' ? colorRule : 'must be a boolean'}');
 }

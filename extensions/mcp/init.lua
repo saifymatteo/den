@@ -495,7 +495,7 @@ local function show()
     if servers[name].state == "failed" then failed[#failed + 1] = name end
   end
   local text = config_problem or #failed > 0 and table.concat(failed, ", ") .. " failed; see /mcp" or nil
-  den.ui.status("mcp", text and "● MCP · " .. text, { color = "#ff5d73" })
+  den.ui.status("mcp", text and "● MCP · " .. text, { color = "bad" })
 end
 
 local function disconnect(s)

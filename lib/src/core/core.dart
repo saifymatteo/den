@@ -54,10 +54,10 @@ const shutdownTimeout = Duration(seconds: 3);
 /// (turns extensions on or off in the settings and reloads; answers with `command_end`),
 /// `{type: context}` (asks for what the model gets), `{type: tree}` (asks for the entries of all branches),
 /// `{type: tree, go: id, summarize: bool}` (goes to an entry; answers with `session` and `command_end`), `{type: settings}` (asks for the options), `{type: settings, set: [{extension, key, value}]}` (saves options,
-/// and reloads when one of an extension changed; answers with `command_end`),
+/// and reloads when one of an extension changed; answers with `command_end`, and with `theme` {theme} when that changed),
 /// `{type: widgets, set: [{id, visible}]}` (saves the order and visibility of the widgets; answers with `widget_places`).
 /// Core to client: `session` {id, log, provider (null: none selected yet), model, level, name, cwd, branch,
-/// status, status_positions, status_colors, style, widgets, widget_places, keys, meter, warnings} (model, name and branch can be null;
+/// status, status_positions, status_colors, style, widgets, widget_places, theme, keys, meter, warnings} (model, name and branch can be null;
 /// also after `/new`; after `/resume`, `/fork` and `/tree` with `transcript`, the entries of the
 /// active branch; after `/tree` to a prompt with `draft`, its text), `sessions` {sessions: [{id, label, ts}]} (last used first), `models` {models: [{provider, model, name,
 /// context_window}]} (model null: a provider without a list, at its default; name and context_window only when
@@ -679,6 +679,7 @@ class Core {
     'branch': gitBranch(options.cwd),
     ..._ui.info,
     'widget_places': _preferences.places,
+    'theme': _preferences.theme,
     'keys': registry.keyInfo,
     'meter': _meter,
     if (_resumed) 'transcript': log.path.where((e) => e['type'] != EntryType.record).toList(),

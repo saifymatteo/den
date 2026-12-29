@@ -146,12 +146,16 @@ class Preferences {
       } else {
         loaded().settings = Settings.read(_options.dataDir);
         text = 'Saved the settings.';
+        if (next.keys.any((o) => o.$2.key == 'theme')) send({'type': 'theme', 'theme': theme});
       }
     } catch (e) {
       onError('/settings: $e');
     }
     send({'type': 'command_end', 'name': 'settings', 'text': text});
   }
+
+  /// The name of the theme.
+  Object? get theme => loaded().option('theme');
 
   /// The order and visibility of the widgets, as JSON.
   List<Map<String, Object?>> get places => widgetPlacesJson(loaded().settings.widgets);

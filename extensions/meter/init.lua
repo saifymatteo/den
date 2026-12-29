@@ -20,7 +20,7 @@ den.on("meter", function(event)
   if event.limit > 0 then
     local share = event.used / event.limit
     local percent = string.format("%.0f%%", share * 100)
-    widget.color = share >= 0.7 and "#ff5d73" or share >= 0.5 and "#ff9f43" or "#6ea8fe"
+    widget.color = share >= 0.7 and "bad" or share >= 0.5 and "warning" or "info"
     widget.count, widget.summary = percent, percent .. " context"
     widget.rows[1] = { bar = math.min(share, 1), color = widget.color,
       values = { tokens(event.used) .. " of " .. tokens(event.limit) } }

@@ -30,6 +30,7 @@
 - **Prompt history**: the prompts sent in one working directory, which the TUI browses with Up and Down. The TUI keeps it in `<data-dir>/prompts/`; it is not part of the event log.
 - **Tool group**: tool calls in a row, shown in the TUI as one line that opens into one line per call.
 - **Look**: how the TUI draws the session. den has one look of its own (ADR 0018); extensions change parts of it with `den.ui.style`.
+- **Theme**: a named set of colors by role, chosen with `/theme`. It changes no layout.
 - **Style**: the look sections an extension sets with `den.ui.style`: `prompt` bands, `code` color, `tool` bands and the `reply` line. The core forwards them to the client.
 - **Extension message**: text that an extension gives to the model, such as a skill, the end of a background job or the report of a subagent. The TUI shows it apart from the prompts of the user.
 - **Widget**: a titled block of live content that an extension supplies, with rows and a one-line summary. Not a **status item**, which is one short text at the bottom of the sidebar or in the last line.

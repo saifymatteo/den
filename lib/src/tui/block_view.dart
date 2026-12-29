@@ -5,6 +5,7 @@ import 'copy_button.dart';
 import 'format.dart';
 import 'look.dart';
 import 'markdown.dart';
+import 'theme.dart';
 import 'transcript.dart';
 
 /// Lines of the output of a running tool shown before they are cut.
@@ -16,6 +17,7 @@ class BlockView extends StatelessComponent {
     super.key,
     required this.block,
     required this.look,
+    required this.palette,
     required this.expandKey,
     required this.onCopy,
     required this.update,
@@ -23,6 +25,7 @@ class BlockView extends StatelessComponent {
 
   final Block block;
   final Look look;
+  final Palette palette;
 
   /// The key that opens all blocks, for the hints.
   final String expandKey;
@@ -31,14 +34,14 @@ class BlockView extends StatelessComponent {
   /// Runs a change of a block and draws the screen again.
   final void Function(void Function() change) update;
 
-  static const _grey = TextStyle(color: Colors.grey);
+  TextStyle get _grey => TextStyle(color: palette.dim);
 
   /// Whether [block] is a [Band], which starts at the left edge of the screen.
   static bool isBand(Block block) => block is Prompt || block is Extra || block is ToolGroup;
 
   @override
   Component build(BuildContext context) => switch (block) {
-    Note(:final text, :final color) => Text(text, style: TextStyle(color: color)),
+    Note(:final text, :final color) => Text(text, style: TextStyle(color: palette.colorOf(color))),
     Hint(:final text) => Text('· ${text.replaceAll('\n', '\n  ')}', style: _grey),
     final Extra extra => _extra(extra),
     Prompt(:final text) => _prompt(text),
@@ -53,20 +56,19 @@ class BlockView extends StatelessComponent {
 
   /// A sent prompt.
   Component _prompt(String text) => Band(
-    bar: Palette.accent,
-    background: look.color('prompt', 'background') ?? Palette.band,
+    bar: palette.accent,
+    background: palette.colorOf(look.color('prompt', 'background')) ?? palette.promptBackground,
     blankRows: 1,
     child: Text(
       text,
-      style: TextStyle(color: look.color('prompt', 'color') ?? Palette.bandText, fontWeight: FontWeight.bold),
+      style: TextStyle(
+        color: palette.colorOf(look.color('prompt', 'color')) ?? palette.bandText,
+        fontWeight: FontWeight.bold,
+      ),
     ),
   );
 
-  Component _reply(String text) => Markdown(
-    text.trimRight(),
-    colors: MarkdownColors(codeBlock: look.color('code', 'color') ?? Palette.good),
-    onCopy: onCopy,
-  );
+  Component _reply(String text) => Markdown(text.trimRight(), codeColor: look.color('code', 'color'), onCopy: onCopy);
 
   /// The end of a turn: `14:32 · 3.1s`, and a button that copies the last reply as markdown.
   Component _stamp(Stamp stamp) {
@@ -75,7 +77,7 @@ class BlockView extends StatelessComponent {
       children: [
         Text(
           '${two(stamp.at.hour)}:${two(stamp.at.minute)} · ${(stamp.took.inMilliseconds / 1000).toStringAsFixed(1)}s',
-          style: TextStyle(color: look.color('reply', 'color') ?? Colors.grey),
+          style: TextStyle(color: palette.colorOf(look.color('reply', 'color')) ?? palette.dim),
         ),
         if (stamp.reply case final reply?) ...[
           const SizedBox(width: 2),
@@ -90,7 +92,7 @@ class BlockView extends StatelessComponent {
     onTap: () => _flip(thinking),
     child: Text(
       thinking.open ? '${thinking.text}'.trimRight() : 'Thinking...',
-      style: const TextStyle(color: Colors.grey, fontStyle: FontStyle.italic),
+      style: TextStyle(color: palette.dim, fontStyle: FontStyle.italic),
     ),
   );
 
@@ -99,8 +101,8 @@ class BlockView extends StatelessComponent {
   Component _extra(Extra extra) => GestureDetector(
     onTap: () => _flip(extra),
     child: Band(
-      bar: Palette.extension,
-      background: Palette.extensionBand,
+      bar: palette.extension,
+      background: palette.extensionBackground,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -109,13 +111,17 @@ class BlockView extends StatelessComponent {
               children: [
                 TextSpan(
                   text: '${extra.open ? '▾' : '▸'} ${extra.title}',
-                  style: const TextStyle(color: Palette.extension, fontWeight: FontWeight.bold),
+                  style: TextStyle(color: palette.extension, fontWeight: FontWeight.bold),
                 ),
                 TextSpan(text: ' ($expandKey to ${extra.open ? 'collapse' : 'show'})', style: _grey),
               ],
             ),
           ),
-          if (extra.open) Padding(padding: const EdgeInsets.only(left: 2, top: 1, bottom: 1), child: Text(extra.text)),
+          if (extra.open)
+            Padding(
+              padding: const EdgeInsets.only(left: 2, top: 1, bottom: 1),
+              child: Text(extra.text, style: TextStyle(color: palette.bandText)),
+            ),
         ],
       ),
     ),
@@ -161,10 +167,10 @@ class BlockView extends StatelessComponent {
   /// nested ones, Nocterm would run both.
   Component _group(ToolGroup group) {
     final (sign, state) = group.tools.any((t) => t.result == null)
-        ? ('…', Palette.accent)
+        ? ('…', palette.accent)
         : group.tools.any((t) => t.isError)
-        ? ('✗', Palette.bad)
-        : ('✓', Palette.good);
+        ? ('✗', palette.bad)
+        : ('✓', palette.good);
     final last = group.tools.last;
     // A closed group still shows the calls that run or failed.
     final shown = group.open ? group.tools : group.tools.where((t) => t.result == null || t.isError);
@@ -184,7 +190,10 @@ class BlockView extends StatelessComponent {
                 ),
                 TextSpan(
                   text: groupSummary([for (final t in group.tools) t.name]),
-                  style: TextStyle(color: look.color('tool', 'color'), fontWeight: FontWeight.bold),
+                  style: TextStyle(
+                    color: palette.colorOf(look.color('tool', 'color')) ?? palette.bandText,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
                 // A call that shows its own line needs no second one here.
                 if (shown.isEmpty) TextSpan(text: '  ${callArgument(last.name, last.input)}', style: _grey),
@@ -195,7 +204,11 @@ class BlockView extends StatelessComponent {
         for (final tool in shown) _tool(tool),
       ],
     );
-    return Band(bar: state, background: look.color('tool', 'background') ?? Palette.toolBand, child: rows);
+    return Band(
+      bar: state,
+      background: palette.colorOf(look.color('tool', 'background')) ?? palette.toolBackground,
+      child: rows,
+    );
   }
 
   /// A call line, `▸ ✓ read a.txt`; under it the output: all of it when the
@@ -209,11 +222,11 @@ class BlockView extends StatelessComponent {
     final cut = lines.length > limit;
     final shown = cut ? lines.take(limit) : lines;
     final (mark, markColor) = switch ((result, tool.isError)) {
-      (null, _) => ('…', Colors.grey),
-      (_, true) => ('✗', Palette.bad),
-      _ => ('✓', Palette.good),
+      (null, _) => ('…', palette.dim),
+      (_, true) => ('✗', palette.bad),
+      _ => ('✓', palette.good),
     };
-    final output = tool.isError ? Palette.bad : Colors.grey;
+    final output = tool.isError ? palette.bad : palette.dim;
     return GestureDetector(
       onTap: () => _flip(tool),
       child: Column(
@@ -222,24 +235,24 @@ class BlockView extends StatelessComponent {
           RichText(
             text: TextSpan(
               children: [
-                TextSpan(text: '  ${tool.open ? '▾' : '▸'} '),
+                TextSpan(text: '  ${tool.open ? '▾' : '▸'} ', style: _grey),
                 TextSpan(
                   text: '$mark ',
                   style: TextStyle(color: markColor),
                 ),
                 TextSpan(
                   text: tool.name,
-                  style: const TextStyle(fontWeight: FontWeight.bold),
+                  style: TextStyle(color: palette.bandText, fontWeight: FontWeight.bold),
                 ),
                 TextSpan(
                   text: ' ${callArgument(tool.name, tool.input)}',
-                  style: const TextStyle(color: Palette.code),
+                  style: TextStyle(color: palette.code),
                 ),
               ],
             ),
             maxLines: tool.open ? null : 1,
           ),
-          if (result == null) const Text('    running…', style: _grey),
+          if (result == null) Text('    running…', style: _grey),
           for (final line in shown) Text('    $line', style: TextStyle(color: output)),
           if (cut && limit > 0) Text('    … ${lines.length - limit} more lines (click to open)', style: _grey),
         ],
