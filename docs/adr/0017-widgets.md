@@ -1,6 +1,6 @@
 # 0017: Extensions send widgets as rows, and the TUI places them
 
-Status: proposed (2026-12-29, widget grilling). Adds the side panels that [ADR 0004](0004-rich-look-as-extensions.md) left for later.
+Status: accepted (2026-12-29, widget grilling). Adds the side panels that [ADR 0004](0004-rich-look-as-extensions.md) left for later.
 
 ## Context
 
@@ -12,8 +12,9 @@ A prototype compared three layouts in the real TUI with fake data (branch `proto
 
 ### The API
 
-- `den.ui.widget(id, {title, count, summary, rows, replaces})` shows a widget. A later call with the same id replaces it, and `nil` removes it. It needs no capability, as `den.ui.status`.
-- A row has a `label` with an optional `mark`, `color` and `values`, or it is a progress `bar`. With `since`, the TUI shows the time that passed and counts it itself.
+- `den.ui.widget(id, {title, count, summary, color, rows, replaces})` shows a widget. A later call with the same id replaces it, and `nil` removes it. It needs no capability, as `den.ui.status`.
+- A widget with no rows does not show, but `/widgets` lists it. So the user can hide or move a widget such as Jobs before a job runs.
+- A row has a `label` with an optional `mark`, `color` and `values`, or it is a progress `bar`. With `cut = "start"`, a long path keeps its file name. With `since`, the TUI shows the time that passed and counts it itself.
 - The extension never learns the width. The TUI cuts, aligns and scrolls.
 - The core checks the data, removes control characters and forwards it in the client protocol. A widget belongs to its extension: two extensions can use the same id.
 - `den.on("meter", fn)` is a new event with the context meter.

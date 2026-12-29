@@ -239,6 +239,7 @@ const events = {
   'stop',
   'shutdown',
   'model',
+  'meter',
 };
 
 /// A key an extension can take: without a modifier it would take typed text.

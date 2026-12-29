@@ -13,6 +13,7 @@ import 'images.dart';
 import 'meter.dart';
 import 'proc.dart';
 import 'settings.dart';
+import 'widgets.dart';
 
 const systemPrompt =
     '''You are an agent working in a project directory. Use the tools to inspect and change it. Decide the workflow yourself. Be brief.''';
@@ -106,9 +107,10 @@ class CoreOptions {
 /// (turns extensions on or off in the settings and reloads; answers with `command_end`),
 /// `{type: context}` (asks for what the model gets), `{type: tree}` (asks for the entries of all branches),
 /// `{type: tree, go: id, summarize: bool}` (goes to an entry; answers with `session` and `command_end`), `{type: settings}` (asks for the options), `{type: settings, set: [{extension, key, value}]}` (saves options,
-/// and reloads when one of an extension changed; answers with `command_end`).
+/// and reloads when one of an extension changed; answers with `command_end`),
+/// `{type: widgets, set: [{id, visible}]}` (saves the order and visibility of the widgets; answers with `widget_places`).
 /// Core to client: `session` {id, log, provider (null: none selected yet), model, level, name, cwd, branch,
-/// status, status_positions, status_colors, style, keys, meter, warnings} (model, name and branch can be null;
+/// status, status_positions, status_colors, style, widgets, widget_places, keys, meter, warnings} (model, name and branch can be null;
 /// also after `/new`; after `/resume`, `/fork` and `/tree` with `transcript`, the entries of the
 /// active branch; after `/tree` to a prompt with `draft`, its text), `sessions` {sessions: [{id, label, ts}]} (last used first), `models` {models: [{provider, model, name,
 /// context_window}]} (model null: a provider without a list, at its default; name and context_window only when
@@ -116,6 +118,8 @@ class CoreOptions {
 /// level (context_window only when the model list gave one), `name` {name} after `/name`,
 /// `status` {id, text, position, color} (text null removes the item and has no position;
 /// color is `#rrggbb` when the extension gave one),
+/// `widget` {id, widget} (id: `<extension>/<id>`; widget: see [checkWidget], null removes it; `session` has all
+/// as `widgets` {id: widget}), `widget_places` {places: [{id, visible}]} (the choice of the user, in order),
 /// `style` {style: {section: {field: value}}} (all sections set so far; `session` has `style` too),
 /// `keys` {keys: [{key, action, description}]} after `/reload`: the keys that extensions take, such as `alt+v`
 /// (`session` has them too; action: the name for `keybindings.json`),
@@ -183,6 +187,9 @@ class Core {
   /// Position of each status item: `left`, `right` or `bar`.
   final _statusPositions = <String, String>{};
   final _statusColors = <String, String>{};
+
+  /// The widgets of `den.ui.widget` by `<extension>/<id>`, as [checkWidget] gives them.
+  final _widgets = <String, Map<String, Object?>>{};
 
   /// The look sections set with `den.ui.style`; a later call replaces a section.
   final _style = <String, Map<String, Object?>>{};
@@ -325,10 +332,19 @@ class Core {
     await _fireSessionStart(resumed: resumed);
   }
 
-  Future<void> _fireSessionStart({required bool resumed}) {
+  Future<void> _fireSessionStart({required bool resumed}) async {
     _contributions = null;
     final payload = _sessionStart(resumed: resumed);
-    return _fireEach('session_start', (extension) => {...payload, 'records': _recordsOf(extension)});
+    await _fireEach('session_start', (extension) => {...payload, 'records': _recordsOf(extension)});
+    await _fire('meter', _meter);
+  }
+
+  Map<String, int> get _meter => meter(log.path, _contextWindow);
+
+  /// Tells the clients and the extensions how full the context is.
+  Future<void> _sendMeter() async {
+    _out.add({'type': 'meter', ..._meter});
+    await _fire('meter', _meter);
   }
 
   /// What [extension] wrote with `den.record` on the active branch, oldest first.
@@ -376,6 +392,9 @@ class Core {
     _lists.clear();
     for (final id in _status.keys.toList()) {
       _setStatus(id, null);
+    }
+    for (final id in _widgets.keys.toList()) {
+      _setWidget(id, null);
     }
     _style.clear();
     _out.add({'type': 'style', 'style': <String, Object?>{}});
@@ -514,6 +533,18 @@ class Core {
     _out.add({'type': 'command_end', 'name': 'settings', 'text': text});
   }
 
+  /// Saves [places], the order and visibility of the widgets.
+  void _placeWidgets(Object? places) {
+    try {
+      final next = widgetPlaces(places);
+      Settings.change(options.dataDir, (settings) => settings.widgets = next);
+      _loaded.settings.widgets = next;
+    } catch (e) {
+      _error('/widgets: $e');
+    }
+    _out.add({'type': 'widget_places', 'places': widgetPlacesJson(_loaded.settings.widgets)});
+  }
+
   /// `/new`: closes the current log and starts a new session in the same
   /// working directory. Sends a new `session` message.
   Future<void> _newSession() async {
@@ -627,6 +658,7 @@ class Core {
         if (model != null && '${_lastModel(log)}' != '$_modelData') log.append(EntryType.model, _modelData);
         final payload = {'session_id': log.sessionId, 'history': deriveHistory(log.path)};
         await _fireEach('branch', (extension) => {...payload, 'records': _recordsOf(extension)});
+        await _fire('meter', _meter);
         _resumed = true;
         _out.add({...info, if (again) 'draft': data['label'] ?? data['text']});
       }
@@ -686,6 +718,8 @@ class Core {
       case 'settings':
         final changes = message['set'];
         changes is List ? _enqueue(() => _setSettings(changes)) : _sendSettings();
+      case 'widgets':
+        _placeWidgets(message['set']);
       case 'commands':
         final names = [...coreCommands.keys, ...registry.commands.keys]..sort();
         _out.add({
@@ -863,7 +897,7 @@ class Core {
       // No list: the provider's registered window stands until its first reply.
     }
     await _fire('model', _modelChanged());
-    _out.add({'type': 'meter', ...meter(log.path, _contextWindow)});
+    await _sendMeter();
   }
 
   /// Records the provider, model and level in a `model` entry and tells the
@@ -891,8 +925,10 @@ class Core {
     'status_positions': Map.of(_statusPositions),
     'status_colors': Map.of(_statusColors),
     'style': Map.of(_style),
+    'widgets': Map.of(_widgets),
+    'widget_places': widgetPlacesJson(_loaded.settings.widgets),
     'keys': registry.keyInfo,
-    'meter': meter(log.path, _contextWindow),
+    'meter': _meter,
     if (_resumed) 'transcript': log.path.where((e) => e['type'] != EntryType.record).toList(),
     'warnings': log.warnings,
   };
@@ -964,7 +1000,7 @@ class Core {
           'usage': reply.usage,
         });
         await _pin(reply.model);
-        _out.add({'type': 'meter', ...meter(log.path, _contextWindow)});
+        await _sendMeter();
         if (reply.toolCalls.isEmpty) break;
         for (final call in reply.toolCalls) {
           if (_cancelled) break;
@@ -1056,7 +1092,7 @@ class Core {
       final images = d['images'];
       return '${d['content']}${images is List ? '\n[${images.length} images]' : ''}';
     });
-    _out.add({'type': 'context', 'parts': parts, 'sent': sent != null, 'meter': meter(log.path, _contextWindow)});
+    _out.add({'type': 'context', 'parts': parts, 'sent': sent != null, 'meter': _meter});
   }
 
   /// Fires `stop` after a turn, a failed one too. Slow `stop` work (memory retain) must not hold
@@ -1184,7 +1220,7 @@ class Core {
       'prompts': count(EntryType.user),
       'tool_calls': count(EntryType.toolCall),
     });
-    _out.add({'type': 'meter', ...after});
+    await _sendMeter();
     return true;
   }
 
@@ -1353,6 +1389,12 @@ class Core {
     _out.add({'type': 'status', 'id': id, 'text': text, if (text != null) 'position': position, 'color': ?color});
   }
 
+  /// Shows [widget] under [id], or removes it when null.
+  void _setWidget(String id, Map<String, Object?>? widget) {
+    widget == null ? _widgets.remove(id) : _widgets[id] = widget;
+    _out.add({'type': 'widget', 'id': id, 'widget': widget});
+  }
+
   Future<Object?> _serveHost(LuaExtension ext, String op, Map<String, Object?> args, Registry registry) async {
     switch (op) {
       case 'emit':
@@ -1430,6 +1472,13 @@ class Core {
           throw HostError('den.ui.status: color must be a #rrggbb color');
         }
         _setStatus(id, text, position: position, color: color as String?);
+        return null;
+      case 'ui.widget':
+        final (id, widget) = (args['id'], args['widget']);
+        if (id is! String || id.isEmpty) throw HostError('den.ui.widget: id must be a string');
+        final checked = widget == null ? null : checkWidget(widget);
+        // An extension that /reload replaced has no say any more.
+        if (registry == this.registry) _setWidget('${ext.name}/$id', checked);
         return null;
       case 'ui.insert':
         final text = args['text'];
@@ -1748,8 +1797,8 @@ Object? _checkField(String name, String? kind, Object? value) {
   });
 }
 
-/// Host functions each capability grants. `register`, `emit`, `ui.status`, `ui.style`, `ui.insert`, `record`, `name`,
-/// `platform`, `cwd`, `date`, `now`, `sleep`, `task`, `unregister`, `cancelled` and `tool.output` need none.
+/// Host functions each capability grants. `register`, `emit`, `ui.status`, `ui.style`, `ui.widget`, `ui.insert`, `record`,
+/// `name`, `platform`, `cwd`, `date`, `now`, `sleep`, `task`, `unregister`, `cancelled` and `tool.output` need none.
 const _capabilityOf = {
   'fs.read': 'fs',
   'fs.write': 'fs',
