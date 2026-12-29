@@ -163,6 +163,8 @@ class Core {
 
   /// Whether an extension sent a prompt since the running command started.
   var _prompted = false;
+
+  /// Whether the client cancelled the running turn. False between turns.
   var _cancelled = false;
   final _stops = <Future<void>>[];
 
@@ -897,7 +899,6 @@ class Core {
       _fire('shutdown', {'reason': reason}).timeout(shutdownTimeout, onTimeout: () => const []);
 
   Future<void> _turn(_Prompt sent) async {
-    _cancelled = false;
     _procs.turn = {};
     _http.turn = {};
     try {
@@ -906,9 +907,17 @@ class Core {
       final context = _contributions = await _contribute(prompt.text);
       var text = '';
       while (true) {
-        await _autoCompact();
+        if (!_cancelled) await _autoCompact();
+        if (_cancelled) break;
         final reply = await _ask([systemPrompt, for (final c in context) c.text].join('\n\n'), deriveHistory(log.path));
         text = reply.text;
+        if (_cancelled) {
+          // The user saw this text, so the model gets it too. A provider refuses a message without text.
+          if (text.trim().isNotEmpty) {
+            log.append(EntryType.assistant, {'text': text, 'stop_reason': 'cancelled', 'usage': reply.usage});
+          }
+          break;
+        }
         log.append(EntryType.assistant, {
           'text': reply.text,
           if (reply.thinking.isNotEmpty) 'thinking': reply.thinking,
@@ -917,7 +926,7 @@ class Core {
         });
         await _pin(reply.model);
         _out.add({'type': 'meter', ...meter(log.path, _contextWindow)});
-        if (reply.toolCalls.isEmpty || _cancelled) break;
+        if (reply.toolCalls.isEmpty) break;
         for (final call in reply.toolCalls) {
           if (_cancelled) break;
           await _runTool(call);
@@ -933,6 +942,7 @@ class Core {
       _out.add({'type': 'turn_end', 'text': null});
       _stop({'text': null, 'error': '$e'});
     } finally {
+      _cancelled = false;
       _procs.turn = null;
       _http.turn = null;
     }
@@ -944,6 +954,7 @@ class Core {
     final added = <_Contribution>[];
     for (final handler in registry.handlers['before_turn'] ?? const <Handler>[]) {
       if (preview && !registry.previews.contains(handler)) continue;
+      if (_cancelled && !preview) break;
       try {
         final answer = await handler.call([
           {'prompt': prompt},
@@ -1071,7 +1082,7 @@ class Core {
     try {
       await _compact();
     } catch (e) {
-      _error('compaction failed: $e');
+      if (!_cancelled) _error('compaction failed: $e');
     }
   }
 
@@ -1089,7 +1100,10 @@ class Core {
         ],
       },
     ];
-    return (await _ask(systemPrompt, request, purpose: 'compact')).text;
+    final reply = await _ask(systemPrompt, request, purpose: 'compact');
+    // Half a summary must not replace the conversation.
+    if (_cancelled) throw StateError('cancelled');
+    return reply.text;
   }
 
   /// Replaces everything before the last user prompt with a summary from the
@@ -1125,6 +1139,7 @@ class Core {
 
   /// Asks the provider. A turn ([purpose] `turn`) sends the tools and streams
   /// text deltas to the client; a summary request ([purpose] `compact`) does neither.
+  /// After a cancel, returns what arrived: the error is only that of the killed provider.
   Future<_Reply> _ask(String system, List<Message> messages, {String purpose = 'turn'}) async {
     final provider = _provider ?? (throw StateError(_noProvider));
     final stream = purpose == 'turn';
@@ -1176,7 +1191,7 @@ class Core {
         },
       ]);
     } on LuaError catch (e) {
-      throw LuaError('provider ${provider.name}: $e');
+      if (!_cancelled) throw LuaError('provider ${provider.name}: $e');
     } finally {
       _emit = null;
     }
@@ -1314,7 +1329,7 @@ class Core {
         await Future<void>.delayed(Duration(milliseconds: ms.toInt()));
         return null;
       case 'cancelled':
-        return _cancelled && _procs.turn != null;
+        return _cancelled;
       case 'tool.output':
         var text = '${args['text'] ?? ''}';
         // A tool_output handler returning a string replaces the text. Handlers of the tool's own

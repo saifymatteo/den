@@ -1,0 +1,145 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:den/den.dart';
+import 'package:test/test.dart';
+
+import 'support/harness.dart';
+
+/// Lua that waits for a process that never ends, as a provider or a recall does, and fails when it is
+/// killed. `waiting` shows as a status item once the process runs.
+final hang =
+    '''
+  local function hang()
+    local p = den.proc.spawn({ cmd = ${jsonEncode(Platform.resolvedExecutable)}, args = { "hang.dart" }, lines = true })
+    p:read()
+    den.ui.status("hang", "waiting")
+    local exit = p:wait()
+    error("the process exited with code " .. exit.exit, 0)
+  end
+''';
+
+/// Answers with the messages it got, as JSON; `where` names the purpose or the prompt that hangs.
+String provider(String where) =>
+    '''
+  $hang
+  den.provider({ name = "slow", context_window = 1000, stream = function(request, emit)
+    den.fs.write("asked-" .. #den.fs.list(".") .. ".txt", request.purpose)
+    local last = request.messages[#request.messages].content[1].text
+    if $where then
+      emit({ type = "thinking", text = "Hm." })
+      emit({ type = "text", text = "Half an " })
+      emit({ type = "text", text = "answer" })
+      emit({ type = "tool_call", id = "t1", name = "read", input = { path = "a.txt" } })
+      hang()
+    end
+    emit({ type = "text", text = den.json.encode(request.messages) })
+    emit({ type = "usage", input = 900, output = 1 })
+  end })
+''';
+
+Harness _harness() => Harness.create()
+  ..file('hang.dart', '''
+      import 'dart:io';
+      void main() {
+        print('up');
+        stdin.readLineSync();
+      }
+    ''');
+
+Future<List<Map<String, Object?>>> _prompt(Core core, String text, {bool cancel = false}) async {
+  final seen = <Map<String, Object?>>[];
+  final done = core.messages.firstWhere((m) {
+    seen.add(m);
+    if (cancel && m['type'] == 'status' && m['text'] == 'waiting') core.send({'type': 'cancel'});
+    return m['type'] == 'turn_end';
+  });
+  core.send({'type': 'prompt', 'text': text});
+  await done;
+  return seen;
+}
+
+List<Object?> _errors(List<Map<String, Object?>> seen) => [
+  for (final m in seen)
+    if (m['type'] == 'error') m['message'],
+];
+
+/// The purposes of the provider calls so far.
+List<String> _asked(Harness h) => [
+  for (final f in Directory(h.workDir).listSync().whereType<File>().toList()..sort((a, b) => a.path.compareTo(b.path)))
+    if (f.path.contains('asked-')) f.readAsStringSync(),
+];
+
+Map<String, Object?> _message(String role, String text) => {
+  'role': role,
+  'content': [
+    {'type': 'text', 'text': text},
+  ],
+};
+
+void main() {
+  test('a cancel during a provider stream keeps the partial text only', () async {
+    final h = _harness();
+    final ext = h.extension('slow', provider('last == "one"'), capabilities: ['proc', 'fs']);
+    final core = await h.core(extensions: [ext], provider: 'slow');
+
+    final seen = await _prompt(core, 'one', cancel: true);
+
+    expect(_errors(seen), ['cancelled']);
+    expect(seen.last, {'type': 'turn_end', 'text': 'Half an answer'});
+    final reply = h.entries.singleWhere((e) => e['type'] == 'assistant')['data'] as Map;
+    expect(reply['text'], 'Half an answer');
+    expect(reply, isNot(contains('thinking')));
+    expect(h.entries.where((e) => e['type'] == 'tool_call'), isEmpty);
+
+    final next = await _prompt(core, 'two');
+    expect(jsonDecode(next.last['text'] as String), [
+      _message('user', 'one'),
+      _message('assistant', 'Half an answer'),
+      _message('user', 'two'),
+    ]);
+  });
+
+  test('a cancel during before_turn never asks the provider', () async {
+    final h = _harness();
+    final recall = h.extension(
+      'recall',
+      '''
+      $hang
+      den.on("before_turn", function(turn) if turn.prompt == "one" then hang() end end)
+    ''',
+      capabilities: ['proc'],
+    );
+    final ext = h.extension('slow', provider('false'), capabilities: ['proc', 'fs']);
+    final core = await h.core(extensions: [recall, ext], provider: 'slow');
+
+    final seen = await _prompt(core, 'one', cancel: true);
+
+    expect(_errors(seen).last, 'cancelled');
+    expect(_asked(h), isEmpty);
+    expect(h.entries.where((e) => e['type'] == 'assistant'), isEmpty);
+    final next = await _prompt(core, 'two');
+    expect(jsonDecode(next.last['text'] as String), [_message('user', 'one'), _message('user', 'two')]);
+  });
+
+  test('a cancel during the auto-compaction is no failed compaction, and the turn ends', () async {
+    final h = _harness();
+    final ext = h.extension(
+      'slow',
+      provider('request.purpose == "compact" and #request.messages == 3'),
+      capabilities: ['proc', 'fs'],
+    );
+    final core = await h.core(extensions: [ext], provider: 'slow');
+    await _prompt(core, 'one');
+
+    final seen = await _prompt(core, 'two', cancel: true);
+
+    expect(_errors(seen), ['cancelled']);
+    expect(_asked(h), ['turn', 'compact']);
+    expect(h.entries.where((e) => e['type'] == 'compact'), isEmpty);
+    // The session goes on: the next turn compacts first.
+    final next = await _prompt(core, 'three');
+    expect(_errors(next), isEmpty);
+    expect(next.where((m) => m['type'] == 'compact'), hasLength(1));
+  });
+}
