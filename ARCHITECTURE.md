@@ -166,6 +166,8 @@ Each extension declares capabilities in `extension.json`. The gate in [core.dart
 | `secrets` | `den.secrets` (the secrets of every extension; its own ones an extension gets from `den.setting`) |
 | none | `den.tool`, `den.remove_tool`, `den.cancelled`, `den.provider`, `den.on`, `den.command`, `den.key`, `den.ui.status`, `den.ui.style`, `den.ui.insert`, `den.setting`, `den.platform`, `den.executable`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, `den.record`, `den.task`, tool output, provider `emit` |
 
+With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` for an extension with `"confinable": true` in its `extension.json`: `read`, `write` and `edit`. `bash` stays free, so this is no sandbox ([ADR 0015](docs/adr/0015-confine-file-tools.md)).
+
 Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, fs; `skills` env, fs, prompt; `web` env, http; `clipboard` env, fs, proc; `agents` env, fs, proc, prompt; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` and `mcp` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env, secrets; `herdr` and `agent-messages` env, proc; `den-look` none.
 
 ## Event log and sessions

@@ -1475,7 +1475,8 @@ class _Loaded {
             if (op == 'setting') return Future.sync(() => _setting(src.manifest, settings, args['key']));
             if (!_granted(src.manifest, op)) return _denied(e, op);
             if (op == 'secrets') return Future.value(settings.secrets);
-            return loaded._serve(options, dotenv, e, op, _confined(src.manifest, op, args, options.cwd));
+            final confined = _isConfined(src.manifest, confineFiles: loaded.option('confine_files') == true);
+            return loaded._serve(options, dotenv, e, op, confined ? _confine(op, args, options.cwd) : args);
           });
           loaded.registry.track(ext);
         } catch (e) {
@@ -1707,11 +1708,16 @@ bool _granted(Manifest manifest, String op) {
   return needed == null || manifest.capabilities.contains(needed);
 }
 
-/// Replaces `args.path` with its real path inside [cwd] when [manifest] has
-/// only `fs:cwd`. Throws [HostError] for a path outside [cwd].
-Map<String, Object?> _confined(Manifest manifest, String op, Map<String, Object?> args, String cwd) {
+/// Whether the `fs` functions of [manifest] stay inside the working directory: it has only `fs:cwd`,
+/// or the option [confineFiles] is on and it is one of those that the option counts for.
+bool _isConfined(Manifest manifest, {required bool confineFiles}) =>
+    !manifest.capabilities.contains('fs') || manifest.confinable && confineFiles;
+
+/// Replaces `args.path` of an `fs` function with its real path inside [cwd].
+/// Throws [HostError] for a path outside [cwd].
+Map<String, Object?> _confine(String op, Map<String, Object?> args, String cwd) {
   final path = args['path'];
-  if (_capabilityOf[op] != 'fs' || manifest.capabilities.contains('fs') || path is! String) return args;
+  if (_capabilityOf[op] != 'fs' || path is! String) return args;
   final real = confine(path, cwd);
   if (real == null) throw HostError('den.$op: $path is outside the working directory');
   return {...args, 'path': real};

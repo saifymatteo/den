@@ -71,6 +71,62 @@ void main() {
     expect(File('${h.workDir}/copy.txt').readAsStringSync(), 'from a file');
   });
 
+  test('confine_files keeps read, write and edit in the working directory, at once and only while it is on', () async {
+    final h = Harness.create()..file('in.txt', 'inside');
+    final outside = File('${h.root.path}/out.txt')..writeAsStringSync('outside');
+    final calls = {
+      'tool_calls': [
+        call('c1', 'read', {'path': 'in.txt'}),
+        call('c2', 'read', {'path': outside.path}),
+        call('c3', 'write', {'path': '../new.txt', 'content': 'x'}),
+        call('c4', 'edit', {
+          'path': '../out.txt',
+          'edits': [
+            {'oldText': 'outside', 'newText': 'changed'},
+          ],
+        }),
+        call('c5', 'free'),
+      ],
+    };
+    h.script([
+      calls,
+      {'text': 'One.'},
+      calls,
+      {'text': 'Two.'},
+    ]);
+    // An extension with files of its own does not declare `confinable`.
+    final free = h.extension(
+      'free',
+      '''
+      den.tool({ name = "free", run = function() return den.fs.read("../out.txt") end })
+    ''',
+      capabilities: ['fs'],
+    );
+    final core = await h.core(extensions: [free]);
+    Future<void> confine(bool on) async {
+      final saved = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      core.send({
+        'type': 'settings',
+        'set': [
+          {'extension': 'den', 'key': 'confine_files', 'value': on},
+        ],
+      });
+      await saved;
+    }
+
+    await confine(true);
+    await prompt(core, 'go');
+    expect(toolResults(h).map((r) => r['is_error']), [false, true, true, true, false]);
+    expect(toolResults(h)[1]['content'], contains('is outside the working directory'));
+    expect(outside.readAsStringSync(), 'outside');
+    expect(File('${h.root.path}/new.txt').existsSync(), isFalse);
+
+    await confine(false);
+    await prompt(core, 'again');
+    expect(toolResults(h).skip(5).map((r) => r['is_error']), everyElement(isFalse));
+    expect(outside.readAsStringSync(), 'changed');
+  });
+
   test('the capability gate also holds while an extension loads', () async {
     final h = Harness.create();
     final ext = h.extension('early', 'den.env("HOME")');

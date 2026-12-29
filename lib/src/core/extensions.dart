@@ -17,6 +17,10 @@ class Manifest {
   /// `den.http.open`), `http.serve` (`den.http.serve`), `prompt` (`den.prompt`) and `secrets` (`den.secrets`).
   final Set<String> capabilities;
 
+  /// Whether `fs` means `fs:cwd` while the option `confine_files` is on: its tools take the paths
+  /// that the model gives. An extension with files of its own leaves this out. See ADR 0015.
+  final bool confinable;
+
   /// Whether a bundled extension is on until the user chooses.
   final bool onByDefault;
 
@@ -30,6 +34,7 @@ class Manifest {
     this.name,
     this.capabilities, {
     this.description,
+    this.confinable = false,
     this.onByDefault = true,
     this.hidden = false,
     this.options = const [],
@@ -39,6 +44,7 @@ class Manifest {
     json['name'] as String,
     {...(json['capabilities'] as List? ?? []).cast<String>()},
     description: json['description'] as String?,
+    confinable: json['confinable'] == true,
     onByDefault: json['default'] != false,
     hidden: json['hidden'] == true,
     options: [
