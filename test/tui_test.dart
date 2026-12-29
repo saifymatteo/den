@@ -1248,6 +1248,22 @@ void main() {
       expect(tester.terminalState, containsText('saving…'), reason: 'stop handlers can hold the exit');
     });
   });
+  test('a quit during a turn shows that den closes', () async {
+    final core = await Harness.create().core();
+    final messages = StreamController<Map<String, Object?>>.broadcast();
+    addTearDown(messages.close);
+
+    await testNocterm('quit in a turn', (tester) async {
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info, onQuit: () {}));
+      await tester.enterText('hi');
+      await tester.sendEnter();
+      expect(tester.terminalState, containsText('Working'));
+
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyD));
+
+      expect(tester.terminalState, containsText('saving…'));
+    });
+  });
   test('the input is bare, as in pi; Working shows only while a turn runs (#68, #23)', () async {
     final h = Harness.create()
       ..script([

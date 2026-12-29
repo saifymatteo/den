@@ -1258,15 +1258,15 @@ class _DenTuiState extends State<DenTui> {
         ),
         // While a turn runs, as pi: the state shows here, not in the input (#23).
         // Left-aligned: the outer column centres a line narrower than the screen.
-        if (_busy)
-          _copyable(const Align(alignment: Alignment.centerLeft, child: Spinner()))
-        else if (_quitting)
+        if (_quitting)
           _copyable(
             const Align(
               alignment: Alignment.centerLeft,
               child: Spinner(label: 'saving…'),
             ),
           )
+        else if (_busy)
+          _copyable(const Align(alignment: Alignment.centerLeft, child: Spinner()))
         else if (_progress case final label?)
           _copyable(
             Align(
