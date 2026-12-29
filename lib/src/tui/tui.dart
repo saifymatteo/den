@@ -28,7 +28,7 @@ const shortResultLines = 4;
 /// turn, Ctrl+C copies the selected input text, else clears the input, and a
 /// second Ctrl+C in a row quits,
 /// Ctrl+D on an empty input quits, Ctrl+O opens or closes thinking text and
-/// all tool groups and calls, Shift+Tab sets the next thinking level,
+/// all tool groups and calls, Ctrl+T only thinking text, Shift+Tab sets the next thinking level,
 /// Ctrl+P shows or hides the widgets ([WidgetList], [SummaryRow]), PageUp/PageDown scroll, Ctrl+End jumps to the newest text, Up on the top line of the input shows the
 /// previous prompt of [history] and Down on the bottom line the next one,
 /// then the draft. A click on a group line or a call line opens or
@@ -242,6 +242,9 @@ class _DenTuiState extends State<DenTui> {
   String? _progress;
   bool _expanded = false;
 
+  /// Whether new thinking blocks start open.
+  bool _thinkingOpen = false;
+
   /// The key that each action of an extension has in the core, such as `alt+v`.
   Map<String, String> _extensionKeys = const {};
 
@@ -318,7 +321,7 @@ class _DenTuiState extends State<DenTui> {
       sent.block = null;
     }
     _tools.clear();
-    _expanded = false;
+    _expanded = _thinkingOpen = false;
     final positions = (info['status_positions'] as Map?) ?? {};
     final colors = (info['status_colors'] as Map?) ?? {};
     _status
@@ -813,7 +816,7 @@ class _DenTuiState extends State<DenTui> {
         if (_blocks.lastOrNull is! _Reply) _blocks.add(_Reply());
         (_blocks.last as _Reply).text.write(m['text']);
       case 'thinking_delta':
-        if (_blocks.lastOrNull is! _Thinking) _blocks.add(_Thinking(open: _expanded));
+        if (_blocks.lastOrNull is! _Thinking) _blocks.add(_Thinking(open: _thinkingOpen));
         (_blocks.last as _Thinking).text.write(m['text']);
       case 'tool_call':
         final tool = _Tool('${m['name']}', m['input'])..open = _expanded;
@@ -1133,6 +1136,8 @@ class _DenTuiState extends State<DenTui> {
         component.send({'type': 'level', 'level': levels[next]});
       case 'app.tools.expand':
         setState(_toggleAll);
+      case 'app.thinking.toggle':
+        setState(() => _showThinking(!_thinkingOpen));
       case 'app.widgets.toggle':
         setState(() => _wide ? _sidebar = !_sidebar : _panel = !_panel);
       case 'tui.altScreen.pageUp':
@@ -1299,6 +1304,14 @@ class _DenTuiState extends State<DenTui> {
     return true;
   }
 
+  /// Opens or closes all thinking text, also what comes later.
+  void _showThinking(bool open) {
+    _thinkingOpen = open;
+    for (final thinking in _blocks.whereType<_Thinking>()) {
+      thinking.open = open;
+    }
+  }
+
   /// Ctrl+O: opens or closes thinking text, texts of extensions, compaction summaries and every tool group and call.
   void _toggleAll() {
     _expanded = !_expanded;
@@ -1308,9 +1321,7 @@ class _DenTuiState extends State<DenTui> {
     for (final extra in _blocks.whereType<_Extra>()) {
       extra.open = _expanded;
     }
-    for (final thinking in _blocks.whereType<_Thinking>()) {
-      thinking.open = _expanded;
-    }
+    _showThinking(_expanded);
     for (final group in _blocks.whereType<_ToolGroup>()) {
       group.open = _expanded;
       for (final tool in group.tools) {

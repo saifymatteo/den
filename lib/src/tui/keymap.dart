@@ -20,6 +20,7 @@ const keyActions = <KeyAction>[
   (id: 'app.session.fork', description: 'Go on in a copy of this session', keys: []),
   (id: 'app.model.select', description: 'Switch the model', keys: []),
   (id: 'app.thinking.cycle', description: 'Next thinking level', keys: ['shift+tab']),
+  (id: 'app.thinking.toggle', description: 'Open or close all thinking', keys: ['ctrl+t']),
   (id: 'app.tools.expand', description: 'Open or close all tool calls and thinking', keys: ['ctrl+o']),
   (id: 'app.widgets.toggle', description: 'Show or hide the widgets', keys: ['ctrl+p']),
   (id: 'tui.altScreen.pageUp', description: 'Scroll up by a page', keys: ['pageup']),

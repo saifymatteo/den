@@ -1318,6 +1318,33 @@ void main() {
       expect(tester.terminalState, containsText('idea 1'));
     });
   });
+  test('ctrl+t opens and closes only the thinking, also what comes later', () async {
+    final core = await Harness.create().core();
+    final messages = StreamController<Map<String, Object?>>.broadcast();
+
+    await testNocterm('ctrl+t', (tester) async {
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: core.send, info: core.info));
+      Future<void> receive(Map<String, Object?> message) async {
+        messages.add(message);
+        await Future<void>.delayed(Duration.zero);
+        await tester.pump();
+      }
+
+      await receive({'type': 'thinking_delta', 'text': 'first idea'});
+      await receive({'type': 'tool_call', ...readCall('c1', 'a.txt')});
+      await receive({'type': 'tool_result', 'id': 'c1', 'content': 'alpha'});
+
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyT));
+      expect(tester.terminalState, containsText('first idea'));
+      expect(tester.terminalState, isNot(containsText('alpha')));
+      await receive({'type': 'thinking_delta', 'text': 'second idea'});
+      expect(tester.terminalState, containsText('second idea'));
+
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyT));
+      expect(tester.terminalState, isNot(containsText('idea')));
+    });
+  });
+
   test('a reply renders as markdown; thinking and tool output stay plain', () async {
     final h = Harness.create()
       ..file('notes.md', '# raw heading\n- raw item')
