@@ -4,10 +4,13 @@ import 'dart:io';
 String resolvePath(String path, String cwd) => File(path).isAbsolute ? path : '$cwd${Platform.pathSeparator}$path';
 
 /// [path] as an absolute path without `.` and `..` parts, so its parents are the real ones.
+/// `..` after a symlink goes where the system goes: then this is the real path.
 String absolutePath(String path) {
   final full = Directory(path).absolute.path;
   if (!RegExp(r'[/\\]\.\.?([/\\]|$)').hasMatch(full)) return full;
   final clean = Directory(full).uri.normalizePath().toFilePath();
+  final real = Directory(full);
+  if (real.existsSync() && !FileSystemEntity.identicalSync(full, clean)) return real.resolveSymbolicLinksSync();
   return File(clean).parent.path == clean ? clean : clean.replaceFirst(RegExp(r'[/\\]$'), '');
 }
 
