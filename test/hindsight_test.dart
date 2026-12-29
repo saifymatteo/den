@@ -804,6 +804,31 @@ void main() {
       await chip(core, '● Hindsight · saved');
     });
 
+    test('keeps the count when a reply is broken, and counts again after it', () async {
+      final server = await FakeHttp.start(routes());
+      final h = replies(4);
+      final core = await h.core(env: hindsightHome(h, selfHosted(server, _quiet)), interactive: true);
+      await chip(core, '● Hindsight · 3 paused');
+
+      final good = server.routes[banks]!;
+      final broken = [
+        (banks, answer({'banks': true})),
+        ('$banks/other/stats', answer('down', status: 503)),
+        ('$banks/other/stats', answer(<String, Object?>{})),
+      ];
+      for (final (path, reply) in broken) {
+        server.routes[path] = reply;
+        await prompt(core, 'hello');
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        await chip(core, '● Hindsight · saved · 3 paused');
+        server.routes[banks] = good;
+      }
+
+      server.routes['$banks/other/stats'] = stats(6);
+      await prompt(core, 'hello');
+      await chip(core, '● Hindsight · saved · 7 paused');
+    });
+
     test('shows a failed retain until one works again', () async {
       final server = await FakeHttp.start(routes()..['$_bankPath/memories'] = answer('down', status: 503));
       final h = replies(2);

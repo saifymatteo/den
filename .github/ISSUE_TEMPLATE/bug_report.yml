@@ -1,0 +1,43 @@
+name: Bug report
+description: Something in den does not work.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "⚠ Remove every token, API key and auth header before you paste output. Replace it with `<redacted>`."
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `den --provider ...`
+        2. Type ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: Include the error message.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: den version
+      description: The output of `den --version`.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and terminal
+      placeholder: macOS 27, Ghostty
+    validations:
+      required: true
