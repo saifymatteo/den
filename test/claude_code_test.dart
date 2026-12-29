@@ -113,7 +113,7 @@ void main() {
       _fakeExe,
     ]);
     if (built.exitCode != 0) throw StateError('cannot compile the fake claude: ${built.stderr}');
-    addTearDown(() => dir.deleteSync(recursive: true));
+    addTearDown(() => deleteTemp(dir));
   });
 
   test('a plain reply streams through den with the model flag and the window of the model', () async {
@@ -522,7 +522,7 @@ void main() {
 
       test('a 4 MB body is rewritten within the Lua budget', () async {
         final big = Directory.systemTemp.createTempSync('den_big_');
-        addTearDown(() => big.deleteSync(recursive: true));
+        addTearDown(() => deleteTemp(big));
         final text = 'x' * 20000;
         final messages = [
           for (var i = 0; i < 100; i++) ...[

@@ -118,7 +118,7 @@ void main() {
       ...['compile', 'exe', 'test/support/fake_mcp.dart', '-o', _exe],
     ]);
     if (built.exitCode != 0) throw StateError('cannot compile the fake MCP server: ${built.stderr}');
-    addTearDown(() => dir.deleteSync(recursive: true));
+    addTearDown(() => deleteTemp(dir));
   });
 
   for (final mode in ['modern', 'legacy', 'silent', 'strict']) {

@@ -7,6 +7,20 @@ import 'package:test/test.dart';
 /// The bundled extensions that are off by default.
 const optionalExtensions = ['agents', 'den-look', 'herdr', 'hindsight', 'web'];
 
+/// Deletes [dir]. On Windows a child process that just ended can still hold a file for a moment, so a failed
+/// delete runs again for about 5 s; then its error counts.
+Future<void> deleteTemp(Directory dir) async {
+  for (var retries = 50; ; retries--) {
+    try {
+      dir.deleteSync(recursive: true);
+      return;
+    } on FileSystemException {
+      if (retries == 0) rethrow;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+  }
+}
+
 /// A temporary den setup: data dir, working dir and an echo script.
 class Harness {
   final Directory root;
@@ -14,7 +28,7 @@ class Harness {
 
   static Harness create() {
     final root = Directory.systemTemp.createTempSync('den_test_');
-    addTearDown(() => root.deleteSync(recursive: true));
+    addTearDown(() => deleteTemp(root));
     Directory('${root.path}/data').createSync();
     Directory('${root.path}/work').createSync();
     return Harness._(root);

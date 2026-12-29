@@ -56,7 +56,7 @@ void main() {
       _fakeExe,
     ]);
     if (built.exitCode != 0) throw StateError('cannot compile the fake herdr: ${built.stderr}');
-    addTearDown(() => dir.deleteSync(recursive: true));
+    addTearDown(() => deleteTemp(dir));
   });
 
   test('a TUI session reports idle with its resume command, working during a turn, then idle', () async {
