@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../lua/host.dart';
+import 'confine.dart';
 
 /// Processes that extensions start with `den.proc.spawn`. Output arrives as
 /// events that Lua takes one at a time with `read`: `{stream = "stdout" |
@@ -56,7 +57,7 @@ class Processes {
     final cmd = args['cmd'];
     if (cmd is! String || cmd.isEmpty) throw HostError('den.proc.spawn: cmd is required');
     final argv = [for (final a in args['args'] as List? ?? const []) '$a'];
-    final dir = args['cwd'] is String ? _resolve(args['cwd'] as String, cwd) : cwd;
+    final dir = args['cwd'] is String ? resolvePath(args['cwd'] as String, cwd) : cwd;
     final env = _environment(args['env'], _dotenv);
     final timeout = args['timeout'];
     final Process process;
@@ -120,8 +121,6 @@ String? _which(String cmd, Map<String, String> env) {
   }
   return null;
 }
-
-String _resolve(String path, String cwd) => File(path).isAbsolute ? path : '$cwd${Platform.pathSeparator}$path';
 
 /// Time the output pipes may stay open after the process exited (a background
 /// child can hold them). Output after that is dropped.

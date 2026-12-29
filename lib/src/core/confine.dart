@@ -1,5 +1,8 @@
 import 'dart:io';
 
+/// [path] as an absolute path; a relative one starts at [cwd].
+String resolvePath(String path, String cwd) => File(path).isAbsolute ? path : '$cwd${Platform.pathSeparator}$path';
+
 /// Resolves [path] (relative to [root] or absolute) to a real path inside
 /// [root], following symlinks. Returns null when the path leaves [root].
 ///
@@ -9,7 +12,7 @@ import 'dart:io';
 String? confine(String path, String root) {
   final sep = Platform.pathSeparator;
   final realRoot = Directory(root).resolveSymbolicLinksSync();
-  var head = File(path).isAbsolute ? path : '$root$sep$path';
+  var head = resolvePath(path, root);
   final tail = <String>[];
   while (FileSystemEntity.typeSync(head, followLinks: false) == FileSystemEntityType.notFound) {
     final parent = File(head).parent.path;

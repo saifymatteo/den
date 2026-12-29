@@ -1466,7 +1466,7 @@ class _Loaded {
     'env' when args['name'] == null => {...dotenv, ...options.env},
     'env' => options.env[args['name']] ?? dotenv[args['name']],
     'fs.image' => switch (args['path']) {
-      final String path => images.add(_resolve(path, options.cwd)),
+      final String path => images.add(resolvePath(path, options.cwd)),
       _ => throw HostError('den.fs.image: path must be a string'),
     },
     'fs.read' || 'fs.write' || 'fs.list' || 'http' => _serveOptions(options, op, args),
@@ -1534,10 +1534,8 @@ String _absolute(String cwd) {
   return File(clean).parent.path == clean ? clean : clean.replaceFirst(RegExp(r'[/\\]$'), '');
 }
 
-String _resolve(String path, String cwd) => File(path).isAbsolute ? path : '$cwd${Platform.pathSeparator}$path';
-
 Future<Object?> _serveFs(String cwd, String op, Map<String, Object?> args) async {
-  String resolve(String path) => _resolve(path, cwd);
+  String resolve(String path) => resolvePath(path, cwd);
   switch (op) {
     case 'fs.read':
       final path = args['path'];
