@@ -12,7 +12,7 @@ class Option {
 
   /// `bool`, `text`, `number` (whole), `choice` (one of [choices]), `secret` (a
   /// text in `auth.json`, which no client sees; see ADR 0012), or `model`
-  /// (`<provider>/<model>` or `last`; only the core has one).
+  /// (`<provider>/<model>` or `last`).
   final String type;
   final String label;
   final String? description;

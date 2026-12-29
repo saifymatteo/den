@@ -33,6 +33,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
    clipboard    Alt+V: puts the image on the clipboard into the prompt
    agent-messages  tool: message_agent, for agents in other Herdr GUI terminals
    agents       tool: delegate, which runs a subagent as a den of its own
+   session-rename  names a session from its first prompt
    echo         provider: plays a scripted reply list (tests, smoke runs)
    claude-code  provider: `claude -p` through a loopback relay
    http-providers  providers: the endpoints of ~/.den/providers.json
@@ -86,7 +87,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
 
 1. The client sends `{type: prompt, text}`.
 2. The core appends a `user` entry to the event log and sends a `prompt` message.
-3. The core fires `before_turn`. Each string a handler returns joins the system prompt.
+3. The core fires `before_turn` with the prompt, the session name and the first prompt that the user typed in the session. Each string a handler returns joins the system prompt.
 4. The core checks the meter. At the option `compact_at` (80 % of the context window by default) it compacts first (see step 11).
 5. The core derives the history from the event log and calls the provider's `stream` handler. The request holds `system`, `messages`, `tools`, `purpose`, `model` and the thinking `level` (`off` to `xhigh`, default `medium`).
 6. The provider emits `text`, `thinking`, `tool_call`, `usage` and `stop` events. The core sends deltas to the client. A `usage` event may name the `model` that answered; when the session has no model, the core pins that one after the `assistant` entry (a `model` entry and message), so the bar names it and the next start uses it. `claude-code` reports its default (`modelUsage`) and, for a pinned default, still launches without `--model`.
@@ -164,11 +165,11 @@ Each extension declares capabilities in `extension.json`. The gate in [core.dart
 | `http.serve` | `den.http.serve` and its request methods |
 | `prompt` | `den.prompt` |
 | `secrets` | `den.secrets` (the secrets of every extension; its own ones an extension gets from `den.setting`) |
-| none | `den.tool`, `den.remove_tool`, `den.cancelled`, `den.provider`, `den.on`, `den.command`, `den.key`, `den.ui.status`, `den.ui.style`, `den.ui.insert`, `den.setting`, `den.platform`, `den.executable`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, `den.record`, `den.task`, tool output, provider `emit` |
+| none | `den.tool`, `den.remove_tool`, `den.cancelled`, `den.provider`, `den.on`, `den.command`, `den.key`, `den.ui.status`, `den.ui.style`, `den.ui.insert`, `den.setting`, `den.platform`, `den.executable`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, `den.record`, `den.name`, `den.task`, tool output, provider `emit` |
 
 With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` for an extension with `"confinable": true` in its `extension.json`: `read`, `write` and `edit`. `bash` stays free, so this is no sandbox ([ADR 0015](docs/adr/0015-confine-file-tools.md)).
 
-Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, fs; `skills` env, fs, prompt; `web` env, http; `clipboard` env, fs, proc; `agents` env, fs, proc, prompt; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` and `mcp` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env, secrets; `herdr` and `agent-messages` env, proc; `den-look` none.
+Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, fs; `skills` env, fs, prompt; `web` env, http; `clipboard` env, fs, proc; `agents` env, fs, proc, prompt; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` and `mcp` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env, secrets; `herdr`, `agent-messages` and `session-rename` env, proc; `den-look` none.
 
 ## Event log and sessions
 
@@ -181,7 +182,7 @@ Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, 
 - The `models` client message asks for the models of every provider. The core answers `models` `{models: [{provider, model, name, context_window}]}`. A provider registers an optional `models` function; it runs once per core, and its list is kept. A provider without a list shows once with model null.
 - The `model` client message `{provider, model}` switches both from the next turn (model null: the provider's default). It also appends a `model` entry and sends a `model` client message. After each change of provider, model or level the core fires the `model` hooks with `{provider, model, level}`.
 - The context window of the meter is the window of the current model: the model list gives it at a switch, a `usage` event with `context_window` replaces it, and else the provider's registered window holds. A switch sends a `meter` message. When the history no longer fits the new window, the next turn compacts first (step 4 below). The derived history is neutral, so a switch needs no conversion (ADR 0005).
-- `/name <text>` is a core command. It appends a `name` entry `{name}` and sends a `name` client message. The latest entry wins; the derived history ignores it.
+- `/name <text>` is a core command. It appends a `name` entry `{name}` and sends a `name` client message. The latest entry wins; the derived history ignores it. An extension names the session with `den.name(text)`, but only while it has no name.
 - The core appends and flushes each entry. It never rewrites the file.
 - `/new` closes the log and starts a new session in the same working directory: a new file, a `session_start` entry, the `session_start` hooks, then a new `session` message to the client.
 - `/reload` is a core command: it loads every extension and `<data dir>/.env` again, and the session goes on (same log, model and level). The core loads the new set (`_Loaded` in [core.dart](lib/src/core/core.dart)) before it stops the old one. A set that fails to load, or that lacks the current provider, is an `error`, and the old set stays. Then the core waits for `stop` work, fires `shutdown` on the old set, kills its processes, closes its servers and Lua states, removes its status items and style, and fires `session_start` (`resumed: true`, with the history) on the new one. The extensions lose what they kept in memory, but get their records back (see "Records"). So a reload, or an extension turned on or off, leaves the start of the request as it was, and the prompt cache holds: a new tool is a `tool_addition` late in the request (models with the tool changes beta only; elsewhere the tools stand before the conversation, and a change of them writes the whole context again). A tool whose definition changed has no such block and costs the cache once. Bundled extensions come from the binary: to work on one, start den with `--extension extensions/<name>`. `/extensions` saves its changes and then reloads once; when that fails, it restores the saved choice. It shows the optional `description` of each `extension.json`. A bundled extension with `"hidden": true` (`echo`, for tests) is in no list.
@@ -262,6 +263,7 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 - **mcp** ([extensions/mcp/init.lua](extensions/mcp/init.lua), [ADR 0009](docs/adr/0009-mcp-servers.md)): connects in tasks from `session_start`; `before_turn` waits up to 10 s for servers that still start. A stdio server is a `background` process, so a cancel stops the call and not the server. One that stopped starts again at the next call; den never repeats a call that was running. `shutdown` closes the input of each server and waits 500 ms.
 - **agents** ([extensions/agents/init.lua](extensions/agents/init.lua), [ADR 0011](docs/adr/0011-subagents.md)): `delegate` starts `den -p` with `--tools`, `--level`, `--session-dir <data dir>/agents` and `--disable agents`. In the TUI a `den.task` waits for the end and sends the report as a prompt; a headless run waits in the call. Agent files: `~/.den/agents`, then `agents` in pi's agent directory. The status item `agents` shows what runs; `/agents` lists the runs and `/agents stop <number>` ends one. After `/new`, a report is dropped.
 - **clipboard** ([extensions/clipboard/init.lua](extensions/clipboard/init.lua)): on Alt+V a clipboard program writes a PNG to `<data-dir>/clipboard/`, and `[Image #<n>] ` goes into the input. A `prompt` handler adds the path of each image the prompt still names, and the model uses `read`. The numbers live until `/reload` or the exit.
+- **session-rename** ([extensions/session-rename/init.lua](extensions/session-rename/init.lua), [ADR 0016](docs/adr/0016-automatic-session-names.md)): in the TUI, `before_turn` of a session without a name starts `den -p` in a `den.task`, with `--tools ""`, the options `model` and `level`, and `--session-dir <data dir>/session-rename`. The answer goes to `den.name`. A failure shows once per session, and the next prompt tries again.
 
 ## The herdr extension
 

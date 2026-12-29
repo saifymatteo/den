@@ -267,7 +267,8 @@ end
 --- prompt gets {text} of each prompt before the model does; a string it returns replaces the text, and clients
 --- go on showing what the user sent. It may return {text, note} too: clients show the note, such as "skill grilling".
 --- With `received = true` clients show the text as a message that the extension received, not as one of the user.
---- before_turn gets {prompt}; a string it returns joins the system prompt. steer gets {prompt}: a prompt that
+--- before_turn gets {prompt, name, first_prompt}: the session name, and the first prompt that the user typed in
+--- this session (each can be nil). A string it returns joins the system prompt. steer gets {prompt}: a prompt that
 --- joined the running turn, for which before_turn does not run.
 --- branch gets {session_id, history, records} after /tree went to another point of the session.
 --- session_start and branch have `records`: what the extension wrote with den.record, oldest first.
@@ -412,6 +413,10 @@ function den.now() return host("now") end
 --- Write only what changed. Never write a secret. Needs no capability.
 function den.record(data) host("record", { data = data }) end
 
+--- Names the session, unless it has a name: one that the user typed always stays. Returns whether it did.
+--- Needs no capability.
+function den.name(text) return host("name", { text = text }) end
+
 --- Waits `ms` milliseconds; other tasks run meanwhile. Needs no capability.
 function den.sleep(ms) host("sleep", { ms = ms }) end
 
@@ -431,8 +436,8 @@ end
 function den.env(name) return host("env", { name = name }) end
 
 --- The value of an option that `settings` of extension.json declares: {"<key>": {type, label, description,
---- default, choices, min, max}} with type "bool", "text", "number", "choice" or "secret" (a key or a token: a
---- text in auth.json, "" when not set). The user changes it in
+--- default, choices, min, max}} with type "bool", "text", "number", "choice", "model" ("<provider>/<model>",
+--- or "last" for no choice) or "secret" (a key or a token: a text in auth.json, "" when not set). The user changes it in
 --- /settings, which reloads the extensions. Works while the extension loads. Needs no capability.
 function den.setting(key) return host("setting", { key = key }) end
 
