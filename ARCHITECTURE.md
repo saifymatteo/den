@@ -231,7 +231,7 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 
 [extensions/hindsight/init.lua](extensions/hindsight/init.lua) gives memory over the Hindsight HTTP API. It reads `~/.hindsight/coding-agent.json` (or `$HINDSIGHT_CONFIG`). Without a config it does nothing.
 
-- `session_start`: in daemon mode it starts the daemon with `uvx` when `/health` fails.
+- `session_start`: in daemon mode it starts the daemon with `uvx` when `/health` fails. The start and the wait for `/health` share one limit of 30 s (`DEN_HINDSIGHT_READY_TIMEOUT_MS` replaces it).
 - `before_turn`: autoInject (`pages`, `recall`, `reflect` or `none`) once per session, plus the page roster on a cadence. The text stays the same bytes across turns, so the prompt cache holds.
 - `stop`: retains the whole session as one document (`document_id` = session id).
 - Tools: `hindsight_search_pages`, `hindsight_list_pages`, `hindsight_read_page`, `hindsight_reflect`, and the write tools `hindsight_capture_initiative` and `hindsight_ingest_document`.
