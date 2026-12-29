@@ -4,7 +4,7 @@
 // Config `<exe>.json`: {"fixtures": [path, ...], "overage": bool, "body": path,
 // "requests": n, "bodies": [path, ...]}; call N plays fixture N and sends
 // body N of `bodies` (default: `body`). Each call appends {args, env, stdin,
-// relay} to `<exe>.calls.jsonl`.
+// relay, settings} to `<exe>.calls.jsonl`; `settings` is the text of the `--settings` file.
 //
 // Like the real CLI, before its model reply it POSTs the recorded request body
 // (`body`, `requests` times, default 0) to `$ANTHROPIC_BASE_URL/v1/messages`
@@ -79,6 +79,7 @@ Future<void> main(List<String> args) async {
   final slot = calls.readAsLinesSync().length - 1;
 
   final input = StreamIterator(stdin.transform(utf8.decoder).transform(const LineSplitter()));
+  final settings = File(args[args.indexOf('--settings') + 1]).readAsStringSync();
   final received = <Map>[];
   var zeroTurns = 0;
   final relayed = <Map>[];
@@ -90,7 +91,7 @@ Future<void> main(List<String> args) async {
     };
     // One line for each process, rewritten after each play: den may kill a warm process.
     final all = calls.readAsLinesSync();
-    all[slot] = jsonEncode({'args': args, 'env': env, 'stdin': received, 'relay': relayed});
+    all[slot] = jsonEncode({'args': args, 'env': env, 'stdin': received, 'relay': relayed, 'settings': settings});
     calls.writeAsStringSync('${all.join('\n')}\n');
   }
 

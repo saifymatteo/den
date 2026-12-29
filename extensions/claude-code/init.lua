@@ -58,24 +58,6 @@ local child_env = {
   ENABLE_TOOL_SEARCH = "false",
 }
 
--- One system prompt file for each den process, rewritten for each request.
--- den.env serves only after loading, so the path is set on first use.
-local prompt_file, settings_file
-local function temp_path(name)
-  return (den.env("TMPDIR") or den.env("TEMP") or den.env("TMP") or "/tmp")
-    .. (den.platform() == "windows" and "\\" or "/") .. name
-end
-local function system_prompt_file(text)
-  prompt_file = prompt_file or temp_path(string.format("den-claude-%08x.txt", math.random(0, 0x7fffffff)))
-  den.fs.write(prompt_file, text)
-  return prompt_file
-end
-local function write_settings(text)
-  settings_file = settings_file or temp_path(string.format("den-claude-%08x.json", math.random(0, 0x7fffffff)))
-  den.fs.write(settings_file, text)
-  return settings_file
-end
-
 -- Tool schemas (transcript.ts withoutNullVariant, normalizeInputSchema, prepareTools).
 local function clone(value)
   if type(value) ~= "table" or value == json.null then return value end
@@ -1214,12 +1196,17 @@ local function spawn_worker(request, upstream, fingerprint)
   local path = claude_path()
   if not path then error("claude-code: " .. INSTALL_HINT, 0) end
   ready_check(path, env)
+  -- The prompt holds AGENTS.md and private memories. `claude` may read both files late, so they stay until
+  -- den closes; the next launch replaces them.
+  local prompt_file = den.fs.temp("claude-system.txt", request.system or "")
+  local settings_file = den.fs.temp("claude-settings.json",
+    json.encode({ env = { CLAUDE_CODE_EXTRA_BODY = json.encode(request.extra_body) } }))
   local relay = start_relay(upstream)
   local args = { "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-    "--include-partial-messages", "--tools", "", "--system-prompt-file", system_prompt_file(request.system),
+    "--include-partial-messages", "--tools", "", "--system-prompt-file", prompt_file,
     "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands", "--max-turns", "1",
     "--permission-mode", "dontAsk", "--no-session-persistence",
-    "--settings", write_settings(json.encode({ env = { CLAUDE_CODE_EXTRA_BODY = json.encode(request.extra_body) } })),
+    "--settings", settings_file,
     "--mcp-config", '{"mcpServers":{"den":{"type":"sdk","name":"den"}}}' }
   if request.model then
     table.insert(args, 2, "--model")

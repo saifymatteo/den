@@ -249,7 +249,7 @@ void main() {
     // The empty value and the JSON with quotes are the arguments cmd.exe is most likely to change.
     expect(args[args.indexOf('--tools') + 1], '');
     expect(args[args.indexOf('--mcp-config') + 1], '{"mcpServers":{"den":{"type":"sdk","name":"den"}}}');
-    expect(File(args[args.indexOf('--settings') + 1] as String).existsSync(), isTrue);
+    expect(_calls(calls).single['settings'], contains('CLAUDE_CODE_EXTRA_BODY'));
   }, skip: Platform.isWindows ? null : 'Windows only (cmd.exe)');
 
   test('a tool round trip: den runs the refused tool call and replays the history with zero turns', () async {
@@ -321,6 +321,32 @@ void main() {
     expect(err, contains('ANTHROPIC_BASE_URL is set'));
     expect(calls.existsSync(), isFalse);
   });
+
+  test(
+    'the system prompt and the settings of claude are private files that den deletes when it closes (#24)',
+    () async {
+      final h = Harness.create();
+      h.file('AGENTS.md', 'Private rule.');
+      final calls = _fakeClaude(h, ['plain.jsonl']);
+      final core = await h.core(provider: 'claude-code');
+      final end = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+      core.send({'type': 'prompt', 'text': 'Say hi in two words.'});
+      await end;
+
+      // The process is still warm and may read its files.
+      final args = _calls(calls).single['args'] as List;
+      final [prompt, settings] = [
+        for (final flag in ['--system-prompt-file', '--settings']) File(args[args.indexOf(flag) + 1] as String),
+      ];
+      expect(prompt.readAsStringSync(), contains('Private rule.'));
+      expect(settings.readAsStringSync(), contains('CLAUDE_CODE_EXTRA_BODY'));
+      for (final file in [prompt, settings]) {
+        if (!Platform.isWindows) expect(file.parent.statSync().modeString(), 'rwx------');
+      }
+      await core.close();
+      expect([prompt.existsSync(), settings.existsSync()], [false, false]);
+    },
+  );
 
   group('relay', () {
     const secret = 'sk-ant-fake-secret-value';
@@ -1335,8 +1361,7 @@ void main() {
       expect(bare, {'type': 'object', 'properties': <String, Object?>{}});
 
       // The settings file carries the extra body: native tools and the no-reasoning thinking branch.
-      final args = (call['args'] as List).cast<String>();
-      final settings = jsonDecode(File(args[args.indexOf('--settings') + 1]).readAsStringSync()) as Map;
+      final settings = jsonDecode(call['settings'] as String) as Map;
       final body = jsonDecode((settings['env'] as Map)['CLAUDE_CODE_EXTRA_BODY'] as String) as Map;
       expect([
         for (final t in body['tools'] as List) (t as Map)['name'],

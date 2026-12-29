@@ -196,6 +196,7 @@ Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, 
 1. The provider refuses to start when a variable that changes billing is set.
 2. It starts a loopback relay with `den.http.serve`: `http://127.0.0.1:<port>/<random 256-bit path>`.
 3. It starts `claude -p` with `ANTHROPIC_BASE_URL` set to the relay. A worker (process plus relay) is kept warm between calls when the next request exactly continues its history; see ADR 0003, "Process reuse". Any other request replays on a fresh worker.
+   The system prompt and the settings (the tools and the thinking level) go to `claude` in two files of `den.fs.temp`, so no other user can read them and they are gone after den closes.
 4. It writes the history to stdin as zero-turn lines. The last user line starts the one real request.
 5. The relay accepts one `POST /v1/messages` per call. A second request gets HTTP 400.
 6. The relay places cache breakpoints, sends the body upstream with `den.http.open`, and streams the reply back.
