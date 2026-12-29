@@ -25,7 +25,7 @@ If the format check fails, run `dart format .`.
 
 CI does not test on macOS. If you have a Mac, run `bash tool/mac-test.sh`. It runs `dart test` over SSH on `$DEN_MAC_HOST` (default `mac`).
 
-Windows has no local script. Push the branch and read the `windows-latest` job of the `ci` workflow.
+On Windows, run the script in Git Bash. Without Bash, push the branch and read the `windows-latest` job of the `ci` workflow.
 
 ## Bundled extensions
 
