@@ -204,6 +204,15 @@ class Transcript {
 
   void note(String text, String color) => blocks.add(Note(text, color));
 
+  /// Shows the result [text] of [command]. It replaces the hint right before it, as in pi; the list of another
+  /// command stays.
+  void hint(String command, String text) {
+    if (blocks.lastOrNull case Hint last when last.command == command || !last.text.contains('\n')) {
+      blocks.removeLast();
+    }
+    blocks.add(Hint(command, text));
+  }
+
   /// Whether the core cannot take a new prompt or command at once.
   bool get _waits => _busy || progress != null || _sent.isNotEmpty;
 
@@ -272,13 +281,7 @@ class Transcript {
         final name = '${m['name']}';
         final command = _sent.where((s) => s.command == name).firstOrNull;
         if (command != null) _sent.remove(command);
-        if (m['text'] case final String text when text.isNotEmpty) {
-          // A hint replaces the one right before it, as in pi; the list of another command stays.
-          if (blocks.lastOrNull case Hint last when last.command == name || !last.text.contains('\n')) {
-            blocks.removeLast();
-          }
-          blocks.add(Hint(name, text));
-        }
+        if (m['text'] case final String text when text.isNotEmpty) hint(name, text);
       case 'turn_end':
         // Without a provider the core takes the prompt with no `prompt` message.
         if (!_begun) _taken();

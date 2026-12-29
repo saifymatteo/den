@@ -7,6 +7,7 @@ import 'copy_area.dart';
 import 'keymap.dart';
 import 'look.dart';
 import 'menus.dart';
+import 'prompt_draft.dart';
 import 'prompt_editor.dart';
 import 'prompt_history.dart';
 import 'spinner.dart';
@@ -41,6 +42,7 @@ class DenTui extends StatefulComponent {
     required this.info,
     this.onQuit,
     this.history,
+    this.draft,
     this.keymap,
     this.themes,
     this.home,
@@ -56,6 +58,9 @@ class DenTui extends StatefulComponent {
 
   /// The prompts of the working directory. Default: a history in memory.
   final PromptHistory? history;
+
+  /// The unsent prompt of the working directory. Default: it is not kept.
+  final PromptDraft? draft;
 
   /// The keys of the user. Default: the default keys.
   final Keymap? keymap;
@@ -77,8 +82,10 @@ class _DenTuiState extends State<DenTui> {
   final _status = StatusItems();
   late final _keymap = component.keymap ?? Keymap.memory();
   late final _themes = component.themes ?? Themes.builtIn();
+  late final _draft = component.draft ?? PromptDraft.memory();
   late final _editor = PromptEditor(
     history: component.history ?? PromptHistory.memory(),
+    draft: _draft,
     update: setState,
     onSubmit: _run,
     onCommandsNeeded: () => component.send({'type': 'commands'}),
@@ -144,12 +151,16 @@ class _DenTuiState extends State<DenTui> {
     });
     _showSession(component.info);
     _showProblems();
+    _restoreDraft();
     _sub = component.messages.listen((m) => setState(() => _receive(m)));
   }
 
   @override
   void dispose() {
     _sub.cancel();
+    _draft
+      ..onSaved = null
+      ..save();
     _copied?.cancel();
     _editor.dispose();
     _scroll.dispose();
@@ -163,6 +174,7 @@ class _DenTuiState extends State<DenTui> {
     _meter = (info['meter'] as Map?)?.cast<String, Object?>();
     _scroll.scrollToBottom();
     _status.start(info);
+    _showDraft();
     _board.start(info);
     _setLook(info['style']);
     _theme = '${info['theme'] ?? defaultTheme}';
@@ -201,6 +213,22 @@ class _DenTuiState extends State<DenTui> {
     _board.receive(m);
     _status.receive(m);
   }
+
+  /// Puts the unsent prompt of an earlier den into the input.
+  void _restoreDraft() {
+    if (_draft.load() case final text when text.isNotEmpty) {
+      _editor.replace(text);
+      _transcript.hint('draft', 'Restored the unsent prompt.');
+    }
+    _showDraft();
+    _draft.onSaved = () => setState(_showDraft);
+  }
+
+  /// Shows whether the draft is on disk.
+  void _showDraft() => switch (_draft.problem) {
+    final problem? => _status.showOwn('draft', '✎ draft not saved: $problem', color: 'bad'),
+    null => _status.showOwn('draft', _draft.saved ? '✎ draft saved' : null),
+  };
 
   void _setLook(Object? style) {
     _look = Look(style);
@@ -278,6 +306,7 @@ class _DenTuiState extends State<DenTui> {
   /// Work of the turn before, such as a memory retain, can hold the exit for seconds.
   void _quit() {
     setState(() => _quitting = true);
+    _draft.save();
     (component.onQuit ?? shutdownApp)();
   }
 
@@ -308,6 +337,12 @@ class _DenTuiState extends State<DenTui> {
         setState(_transcript.toggleAll);
       case 'app.thinking.toggle':
         setState(_transcript.toggleThinking);
+      case 'app.draft.save':
+        _draft.save();
+        if (_draft.problem != null) return;
+        setState(
+          () => _transcript.hint('draft', _draft.saved ? 'Saved the draft.' : 'The input is empty: no draft to save.'),
+        );
       case 'app.widgets.toggle':
         setState(() => _wide ? _sidebar = !_sidebar : _panel = !_panel);
       case 'tui.altScreen.pageUp':

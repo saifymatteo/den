@@ -62,4 +62,7 @@ run --continue -p "Move the footer code to its own file." >/dev/null 2>&1
 run --continue --extension "$tmp/demo" -p "/job" >/dev/null 2>&1
 run --continue --extension "$tmp/demo" -p "/report" >/dev/null 2>&1
 run --continue -p "Is the plan good? /skill:grill" >/dev/null 2>&1
-run --continue --extension "$tmp/demo"
+run --continue --extension "$tmp/demo" || true
+while read -r -p "Enter opens den again: a prompt that you did not send comes back. Ctrl+C ends the demo. "; do
+  run --continue --extension "$tmp/demo" || true
+done

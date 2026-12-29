@@ -14,6 +14,7 @@ import 'tui/backend.dart';
 import 'tui/keymap.dart';
 import 'tui/theme.dart';
 import 'tui/program_status.dart';
+import 'tui/prompt_draft.dart';
 import 'tui/prompt_history.dart';
 import 'tui/tui.dart';
 import 'update.dart';
@@ -153,6 +154,7 @@ Future<int> runCli(
       () => _tui(
         core,
         PromptHistory.open(dataDir, cwd),
+        PromptDraft.open(dataDir, cwd),
         Keymap.open(dataDir),
         Themes.open(dataDir),
         _home(vars),
@@ -236,11 +238,12 @@ Future<int> _survivingHangup(Core core, Future<int> Function() tui) {
 }
 
 /// Terminal client: runs [DenTui] until the user quits, then closes [core].
-/// [home] shows as `~` in the header. [resumeToken] and [resumeCommand] go
+/// [home] shows as `~` in the sidebar. [resumeToken] and [resumeCommand] go
 /// to [ProgramStatus].
 Future<int> _tui(
   Core core,
   PromptHistory history,
+  PromptDraft draft,
   Keymap keymap,
   Themes themes,
   String? home, {
@@ -266,7 +269,10 @@ Future<int> _tui(
   // shutdownApp exits the process, so the core closes before it.
   void quit() => close().whenComplete(shutdownApp);
   // The backend takes SIGINT as Ctrl+C.
-  final signals = onEndSignal((_) => _terminateTui(core), interrupt: false);
+  final signals = onEndSignal((_) {
+    draft.save();
+    return _terminateTui(core);
+  }, interrupt: false);
   await runApp(
     DenTui(
       messages: core.messages,
@@ -277,6 +283,7 @@ Future<int> _tui(
         quit();
       },
       history: history,
+      draft: draft,
       keymap: keymap,
       themes: themes,
       home: home,

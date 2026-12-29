@@ -22,6 +22,7 @@ const keyActions = <KeyAction>[
   (id: 'app.thinking.cycle', description: 'Next thinking level', keys: ['shift+tab']),
   (id: 'app.thinking.toggle', description: 'Open or close all thinking', keys: ['ctrl+t']),
   (id: 'app.tools.expand', description: 'Open or close all tool calls and thinking', keys: ['ctrl+o']),
+  (id: 'app.draft.save', description: 'Save the draft of the prompt now', keys: ['alt+s']),
   (id: 'app.widgets.toggle', description: 'Show or hide the widgets', keys: ['ctrl+p']),
   (id: 'tui.altScreen.pageUp', description: 'Scroll up by a page', keys: ['pageup']),
   (id: 'tui.altScreen.pageDown', description: 'Scroll down by a page', keys: ['pagedown']),

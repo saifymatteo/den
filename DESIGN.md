@@ -195,6 +195,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 | Ctrl+U, Ctrl+K | Delete to the start or end of the line |
 | Alt+V | Put the image on the clipboard into the prompt (the `clipboard` extension) |
 | Shift+Tab | Next thinking level |
+| Alt+S | Save the draft of the prompt now |
 | PageUp, PageDown | Scroll the transcript |
 | Ctrl+End | Go to the newest text; a label shows the key while the view is scrolled up |
 | Ctrl+O | Open or close all tool groups and calls |
@@ -202,6 +203,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 | Ctrl+P | Show or hide the sidebar; on a narrow screen, the widgets |
 
 - den keeps the prompt history per working directory in the data dir.
+- den saves the unsent prompt while you type, as Matteo's `pi-draft` does. After a quit or a crash, the next den in the same directory puts it back. `✎ draft saved` shows while it is on disk, and Alt+S saves it at once.
 - Out of milestone 2: external editor, draft save, session finder.
 
 #### Sessions

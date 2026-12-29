@@ -2,6 +2,7 @@ import 'package:nocterm/nocterm.dart';
 
 import 'menus.dart' show Command, commandsOf;
 import 'picker.dart' show Picker;
+import 'prompt_draft.dart';
 import 'prompt_history.dart';
 import 'theme.dart' show Palette;
 
@@ -11,9 +12,20 @@ import 'theme.dart' show Palette;
 /// Changes from a key go through [update]. [replace] and [takeCommands]
 /// change the state at once: call them inside a `setState`.
 class PromptEditor {
-  PromptEditor({required this.history, required this.update, required this.onSubmit, required this.onCommandsNeeded});
+  PromptEditor({
+    required this.history,
+    required this.draft,
+    required this.update,
+    required this.onSubmit,
+    required this.onCommandsNeeded,
+  }) {
+    _input.addListener(() => draft.typed(text));
+  }
 
   final PromptHistory history;
+
+  /// Gets each change of the text.
+  final PromptDraft draft;
 
   /// Runs a change of the state and draws the screen again.
   final void Function(void Function() change) update;
@@ -46,7 +58,7 @@ class PromptEditor {
   bool _cursorDue = false;
 
   /// The index in [history] that the input shows; null while it shows the
-  /// draft, which [_draft] keeps during browsing.
+  /// text of the user, which [_draft] keeps during browsing.
   int? _shown;
   String _draft = '';
 

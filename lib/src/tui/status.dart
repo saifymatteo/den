@@ -26,6 +26,10 @@ class StatusItems {
     text == null ? _items.remove(id) : _set(id, text, m['position'], m['color']);
   }
 
+  /// Shows an item of the TUI itself, or removes it when [text] is null.
+  void showOwn(String id, String? text, {String color = 'dim'}) =>
+      text == null ? _items.remove('den/$id') : _set('den/$id', text, 'left', color);
+
   void _set(String id, String text, Object? position, Object? color) =>
       _items[id] = (id: id, text: text, position: '${position ?? 'left'}', color: color);
 
