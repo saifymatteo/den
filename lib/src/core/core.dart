@@ -300,30 +300,32 @@ class Core {
 
   /// Appends the `session_start` entry and fires the `session_start` hooks. A
   /// new session on a known model logs it too, so the next start finds it.
-  Future<void> _startSession({required bool resumed}) async {
+  Future<void> _startSession({required bool resumed, String? forkedFrom}) async {
     _resumed = resumed;
     log.append(EntryType.sessionStart, {
       'cwd': options.cwd,
       'provider': _provider?.name,
       if (resumed) 'resumed': true,
-      'forked_from': ?_forkedFrom,
+      'forked_from': ?forkedFrom,
     });
     if (!resumed && _model != null) log.append(EntryType.model, _modelData);
     await _fireSessionStart(resumed: resumed);
   }
 
-  /// [kept]: what each extension returned from `shutdown` before a reload.
-  Future<void> _fireSessionStart({required bool resumed, Map<String, Object?> kept = const {}}) {
+  Future<void> _fireSessionStart({required bool resumed}) {
     _contributions = null;
     final payload = _sessionStart(resumed: resumed);
-    return _fireEach('session_start', (extension) => {...payload, 'kept': ?kept[extension]});
+    return _fireEach('session_start', (extension) => {...payload, 'records': _recordsOf(extension)});
   }
 
-  /// The session that the current one was copied from by `/fork` just now.
-  String? _forkedFrom;
+  /// What [extension] wrote with `den.record` on the active branch, oldest first.
+  List<Object?> _recordsOf(String extension) => [
+    for (final entry in log.path)
+      if (entry['type'] == EntryType.record && (entry['data'] as Map)['extension'] == extension)
+        (entry['data'] as Map)['data'],
+  ];
 
   Map<String, Object?> _sessionStart({required bool resumed}) => {
-    'forked_from': ?_forkedFrom,
     'session_id': log.sessionId,
     'cwd': options.cwd,
     'interactive': options.interactive,
@@ -352,10 +354,7 @@ class Core {
       throw StateError('provider "${_provider!.name}" is gone; the old extensions stay');
     }
     await Future.wait(List.of(_stops));
-    final kept = <String, Object?>{};
-    for (final (extension, answer) in await _fireShutdown('reload')) {
-      if (answer != null) kept[extension] = answer;
-    }
+    await _fireShutdown('reload');
     final old = _loaded;
     _loaded = next..core = this;
     _provider = nextProvider;
@@ -368,7 +367,7 @@ class Core {
     _style.clear();
     _out.add({'type': 'style', 'style': <String, Object?>{}});
     _out.add({'type': 'keys', 'keys': registry.keyInfo});
-    await _fireSessionStart(resumed: true, kept: kept);
+    await _fireSessionStart(resumed: true);
     return ['Reloaded ${next.registry.count} extensions.', ...next.warnings].join('\n');
   }
 
@@ -537,16 +536,12 @@ class Core {
     final title = '${log.name ?? first['label'] ?? first['text']}'.split('\n').first;
     final short = title.length > 60 ? '${title.substring(0, 60).trimRight()}…' : title;
     final next = EventLog.fork(options.sessionDir, path);
-    _forkedFrom = log.sessionId;
+    final from = log.sessionId;
     _log.close();
     _log = next;
     // The name tells the two apart in `/resume`.
     log.append(EntryType.name, {'name': short.endsWith('(fork)') ? short : '$short (fork)'});
-    try {
-      await _startSession(resumed: true);
-    } finally {
-      _forkedFrom = null;
-    }
+    await _startSession(resumed: true, forkedFrom: from);
     _out.add(info);
   }
 
@@ -610,7 +605,8 @@ class Core {
         log.append(EntryType.branch, {'from': log.leaf, 'summary': ?summary}, parent: target);
         // The model stays; the other branch may have ended on another one.
         if (model != null && '${_lastModel(log)}' != '$_modelData') log.append(EntryType.model, _modelData);
-        await _fire('branch', {'session_id': log.sessionId, 'history': deriveHistory(log.path)});
+        final payload = {'session_id': log.sessionId, 'history': deriveHistory(log.path)};
+        await _fireEach('branch', (extension) => {...payload, 'records': _recordsOf(extension)});
         _resumed = true;
         _out.add({...info, if (again) 'draft': data['label'] ?? data['text']});
       }
@@ -878,7 +874,7 @@ class Core {
     'style': Map.of(_style),
     'keys': registry.keyInfo,
     'meter': meter(log.path, _contextWindow),
-    if (_resumed) 'transcript': log.path,
+    if (_resumed) 'transcript': log.path.where((e) => e['type'] != EntryType.record).toList(),
     'warnings': log.warnings,
   };
 
@@ -897,8 +893,8 @@ class Core {
   }
 
   /// `shutdown` handlers get a short time; a hung one must not keep den open.
-  Future<List<(String, Object?)>> _fireShutdown(String reason) =>
-      _fireEach('shutdown', (_) => {'reason': reason}).timeout(shutdownTimeout, onTimeout: () => const []);
+  Future<void> _fireShutdown(String reason) =>
+      _fire('shutdown', {'reason': reason}).timeout(shutdownTimeout, onTimeout: () => const []);
 
   Future<void> _turn(_Prompt sent) async {
     _cancelled = false;
@@ -1241,17 +1237,15 @@ class Core {
 
   /// Runs the handlers of [event] in load order and returns their results.
   /// A failing handler becomes an error message; the others still run.
-  Future<List<Object?>> _fire(String event, Map<String, Object?> payload) async => [
-    for (final (_, answer) in await _fireEach(event, (_) => payload)) answer,
-  ];
+  Future<List<Object?>> _fire(String event, Map<String, Object?> payload) => _fireEach(event, (_) => payload);
 
-  /// [_fire] with a payload for each extension; the results name their extension.
-  Future<List<(String, Object?)>> _fireEach(String event, Map<String, Object?> Function(String) payload) async {
-    final results = <(String, Object?)>[];
+  /// [_fire] with a payload for each extension.
+  Future<List<Object?>> _fireEach(String event, Map<String, Object?> Function(String) payload) async {
+    final results = <Object?>[];
     for (final handler in registry.handlers[event] ?? const <Handler>[]) {
       final extension = handler.extension.name;
       try {
-        results.add((extension, await handler.call([payload(extension)])));
+        results.add(await handler.call([payload(extension)]));
       } on LuaError catch (e) {
         _error('${handler.extension.name}: $event handler failed: $e');
       }
@@ -1307,6 +1301,12 @@ class Core {
         if (registry != this.registry) return null;
         _prompted = true;
         _prompt(_Prompt(text, label: label, from: ext.name, session: log.sessionId, notes: [?note], request: request));
+        return null;
+      case 'record':
+        final data = args['data'];
+        if (data is! Map) throw HostError('den.record: data must be a table with names');
+        // An extension that /reload replaced has no say any more.
+        if (registry == this.registry) log.append(EntryType.record, {'extension': ext.name, 'data': data});
         return null;
       case 'sleep':
         final ms = args['ms'];
@@ -1618,7 +1618,7 @@ Object? _checkField(String name, String? kind, Object? value) {
   });
 }
 
-/// Host functions each capability grants. `register`, `emit`, `ui.status`, `ui.style`, `ui.insert`,
+/// Host functions each capability grants. `register`, `emit`, `ui.status`, `ui.style`, `ui.insert`, `record`,
 /// `platform`, `cwd`, `date`, `now`, `sleep`, `task`, `unregister`, `cancelled` and `tool.output` need none.
 const _capabilityOf = {
   'fs.read': 'fs',

@@ -258,21 +258,27 @@ local register_tools
 -- /new and /resume fire session_start again; the tools stay registered.
 local registered = false
 
--- What memory put into the system prompt. A reload or a fork goes on with it: a new recall would change
--- the prompt, and the provider would have to cache the whole context again.
+-- What memory put into the system prompt. A session that opens again goes on with it: a new recall would
+-- change the prompt, and the provider would have to cache the whole context again.
 local INJECTED = { "turns", "attempts", "answer", "injected_at", "pages", "pages_at", "preamble", "memory", "refresh",
   "deferred", "recalled" }
 
-den.on("shutdown", function(event)
-  if event.reason ~= "reload" or not session.id then return nil end
-  local kept = { id = session.id, bank = session.bank }
-  for _, key in ipairs(INJECTED) do kept[key] = session[key] end
-  return kept
-end)
+local function compose()
+  local parts = {}
+  for _, key in ipairs({ "preamble", "memory", "refresh" }) do
+    if session[key] then parts[#parts + 1] = session[key] end
+  end
+  if #parts == 0 then return nil end
+  return table.concat(parts, "\n\n")
+end
+
+local function record_injected()
+  local data = { bank = session.bank }
+  for _, key in ipairs(INJECTED) do data[key] = session[key] end
+  den.record(data)
+end
 
 den.on("session_start", function(event)
-  local before = event.kept or session
-  local goes_on = before.id and (before.id == event.session_id or before.id == event.forked_from)
   config = read_config()
   session = {}
   if not config then return end
@@ -289,8 +295,10 @@ den.on("session_start", function(event)
   session.bank = bank_id(event.cwd)
   session.turns = 0
   session.attempts = 0
-  if goes_on and before.bank == session.bank then
+  local before = event.records and event.records[#event.records]
+  if before and before.bank == session.bank and before.turns then
     for _, key in ipairs(INJECTED) do session[key] = before[key] end
+    session.recorded = compose()
   end
   if not registered then register_tools() end
   registered = true
@@ -600,15 +608,6 @@ local function fetch_roster()
   return tree_pages(reply)
 end
 
-local function compose()
-  local parts = {}
-  for _, key in ipairs({ "preamble", "memory", "refresh" }) do
-    if session[key] then parts[#parts + 1] = session[key] end
-  end
-  if #parts == 0 then return nil end
-  return table.concat(parts, "\n\n")
-end
-
 -- Compaction drops the session state: the next prompt is turn 1 again (new preamble and search).
 den.on("compact", function()
   if not config then return end
@@ -617,6 +616,8 @@ den.on("compact", function()
   session.pages, session.pages_at = nil, nil
   session.preamble, session.memory, session.refresh = nil, nil, nil
   session.deferred = nil
+  if session.recorded then record_injected() end
+  session.recorded = nil
 end)
 
 local DEFER_TIMEOUT = 5000
@@ -690,7 +691,12 @@ den.on("before_turn", function(event)
   if turns == 1 then session.preamble = build_preamble(count) end
   if cadence > 0 and turns % cadence == 0 and turns > 1 then session.refresh = build_refresh(count) end
 
-  return compose()
+  local text = compose()
+  if text ~= session.recorded then
+    session.recorded = text
+    record_injected()
+  end
+  return text
 end)
 
 ---------------------------------------------------------------- retain

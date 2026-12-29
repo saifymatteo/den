@@ -1400,16 +1400,24 @@ void main() {
           ],
         );
         h.vars['DEN_CLAUDE_UPSTREAM'] = up.url;
-        final core = await Core.start(
-          CoreOptions(dataDir: h.dataDir, cwd: h.workDir, provider: 'claude-code', extensionDirs: [], env: h.env),
-        );
-        addTearDown(core.close);
+        Future<Core> open([String? resume]) async {
+          final core = await Core.start(
+            CoreOptions(dataDir: h.dataDir, cwd: h.workDir, provider: 'claude-code', resume: resume, env: h.env),
+          );
+          addTearDown(core.close);
+          return core;
+        }
+
+        var core = await open();
         for (final p in ['q1', 'q2']) {
           final done = core.messages.firstWhere((m) => m['type'] == 'turn_end');
           core.send({'type': 'prompt', 'text': p});
           await done;
           if (p == 'q1') edit?.call(core);
-          if (p == 'q1' && command != null) {
+          if (p == 'q1' && command == 'restart') {
+            await core.close();
+            core = await open(core.log.sessionId);
+          } else if (p == 'q1' && command != null) {
             final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
             core.send({'type': 'command', 'name': command});
             await done;
@@ -1430,8 +1438,8 @@ void main() {
         );
       });
 
-      for (final command in ['reload', 'fork']) {
-        test('the signed thinking stays after /$command', () async {
+      for (final command in ['reload', 'fork', 'restart']) {
+        test('the signed thinking stays after a $command', () async {
           final body = await twoTurns(command: command, second: 'relay_thinking_edited.request.json');
           expect(body, contains('"signature":"$signature"'));
         });

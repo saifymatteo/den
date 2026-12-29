@@ -131,6 +131,40 @@ void main() {
     ]);
   });
 
+  test('the signed thinking returns after a restart too; after a switch away and back it is gone', () async {
+    final h = Harness.create();
+    List<Map<String, Object?>> reply(String text, {bool thinks = false}) => [
+      messageStart(),
+      if (thinks) ...thinkingBlock(0, 'Hm.', 'sig-1'),
+      ...textBlock(thinks ? 1 : 0, [text]),
+      ...messageEnd('end_turn'),
+    ];
+    final up = await FakeAnthropic.start([
+      ChatReply(reply('One.', thinks: true)),
+      ChatReply(reply('Two.')),
+      ChatReply(reply('Three.')),
+    ]);
+    providersFile(h, {'claude': _entry(up, models: _oneModel)});
+    Future<Core> open([String? resume]) => h.core(provider: resume == null ? 'claude' : null, resume: resume);
+
+    var core = await open();
+    await _ask(core, 'one');
+    await core.close();
+    core = await open(core.log.sessionId);
+    await _ask(core, 'two');
+    expect(jsonEncode((up.calls[1].body as Map)['messages']), contains('sig-1'));
+
+    for (final provider in ['echo', 'claude']) {
+      final told = core.messages.firstWhere((m) => m['type'] == 'meter');
+      core.send({'type': 'model', 'provider': provider, 'model': provider == 'echo' ? null : 'claude-a'});
+      await told;
+    }
+    await core.close();
+    core = await open(core.log.sessionId);
+    await _ask(core, 'three');
+    expect(jsonEncode((up.calls[2].body as Map)['messages']), isNot(contains('sig-1')));
+  });
+
   test('the thinking level maps to adaptive thinking and effort; a model without reasoning gets neither', () async {
     final h = Harness.create();
     final end = [

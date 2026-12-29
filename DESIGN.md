@@ -62,6 +62,7 @@ Both transports use the same extension API.
 | `den.key(...)` | `registerShortcut` | 9 |
 | `den.ui.insert(...)` | `ctx.ui.pasteToEditor` | new |
 | `den.setting(...)` | settings of packages | new |
+| `den.record(...)` | `pi.appendEntry` | new |
 
 - Events: `session_start`, `prompt` (changes the text the model gets), `before_turn`, `steer` (a prompt joined the running turn), `tool_call`, `tool_result`, `compact`, `branch` (after `/tree`), `stop` (the agent stops; for example retain to memory).
   - A `tool_call` handler that returns `{block = "reason"}` blocks the call: the tool does not run and the model gets an error result with the reason. The first block wins.

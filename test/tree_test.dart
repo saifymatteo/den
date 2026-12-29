@@ -19,7 +19,6 @@ const _mirror = '''
     emit({ type = "text", text = (request.purpose == "compact" and "SUMMARY of " or "") .. #texts .. ":" .. texts[#texts] })
   end })
   den.on("branch", function(event) den.ui.status("branch", #event.history .. " messages") end)
-  den.on("session_start", function(event) den.ui.status("from", event.forked_from or "none") end)
 ''';
 
 Future<Core> _core(Harness h) => h.core(extensions: [h.extension('mirror', _mirror)], provider: 'mirror');
@@ -64,7 +63,7 @@ void main() {
       expect(error, isNull);
       expect(core.log.sessionId, isNot(old));
       expect(session!['name'], 'one (fork)');
-      expect((session['status'] as Map)['from'], old);
+      expect((core.log.entries.last['data'] as Map)['forked_from'], old);
       expect((session['transcript'] as List).where((e) => (e as Map)['type'] == 'user'), hasLength(2));
       expect((await prompt(core, 'three')).last['text'], '5:three');
       expect(File('${h.dataDir}/sessions/$old.jsonl').readAsStringSync(), before);

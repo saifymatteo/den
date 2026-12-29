@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:den/den.dart';
@@ -130,16 +131,50 @@ void main() {
     expect(core.registry.tools['bash']!.description, 'mine');
   });
 
-  test('what shutdown returns before a reload comes back to the same extension only', () async {
-    final h = Harness.create();
+  test('a record comes back to its extension only: after a reload, a restart, a fork and on its branch', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'One.'},
+        {'text': 'Two.'},
+      ]);
     String source(String name) =>
         '''
-      den.on("shutdown", function(e) return e.reason == "reload" and { note = "from $name" } or nil end)
-      den.on("session_start", function(e) den.ui.status("$name", e.kept and e.kept.note or "nothing") end)
+      local function show(e) den.ui.status("$name", #e.records .. " " .. den.json.encode(e.records[#e.records] or {})) end
+      den.on("session_start", show)
+      den.on("branch", show)
+      den.on("before_turn", function(e) den.record({ from = "$name", prompt = e.prompt, list = den.json.decode("[]") }) end)
     ''';
-    final core = await h.core(extensions: [h.extension('a', source('a')), h.extension('b', source('b'))]);
-    expect(core.info['status'], {'a': 'nothing', 'b': 'nothing'});
-    await reload(core);
-    expect(core.info['status'], {'a': 'from a', 'b': 'from b'});
+    final dirs = [h.extension('a', source('a')), h.extension('b', source('b'))];
+    var core = await h.core(extensions: dirs);
+    expect(core.info['status'], {'a': '0 {}', 'b': '0 {}'});
+    await prompt(core, 'one');
+    await prompt(core, 'two');
+    Map<String, String> want(int n, String text) => {
+      for (final name in ['a', 'b']) name: '$n {"from":"$name","list":[],"prompt":"$text"}',
+    };
+
+    final seen = await reload(core);
+    expect(core.info['status'], want(2, 'two'));
+    expect(jsonEncode(seen), isNot(contains('"record"')));
+    final id = core.log.sessionId;
+    await core.close();
+    core = await h.core(extensions: dirs, resume: id);
+    expect(core.info['status'], want(2, 'two'));
+    expect(jsonEncode(core.info['transcript']), isNot(contains('"record"')));
+    expect(jsonEncode(deriveHistory(core.log.path)), isNot(contains('from')));
+
+    Future<void> run(Map<String, Object?> message) async {
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      core.send(message);
+      await done;
+    }
+
+    final second = core.log.entries.lastWhere((e) => e['type'] == 'user')['id'];
+    await run({'type': 'tree', 'go': second});
+    expect(core.info['status'], want(1, 'one'));
+    await run({'type': 'command', 'name': 'fork'});
+    expect(core.info['status'], want(1, 'one'));
+    await run({'type': 'command', 'name': 'new'});
+    expect(core.info['status'], {'a': '0 {}', 'b': '0 {}'});
   });
 }

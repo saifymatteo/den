@@ -20,6 +20,10 @@ abstract final class EntryType {
   /// summary}`: the entry that was the last one, and a summary of what was left, if any.
   static const branch = 'branch';
 
+  /// Something an extension wrote for itself: `{extension, data}`. Neither the
+  /// model nor a client gets it.
+  static const record = 'record';
+
   /// A change of provider, model or thinking level: `{provider, model, level}`.
   static const model = 'model';
 }

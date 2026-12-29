@@ -264,14 +264,13 @@ end
 --- shutdown or model. session_start gets {session_id, cwd, data_dir, interactive, resumed, provider, model, level, history};
 --- interactive is false for `den -p`. stop gets {text} after each turn, and {error} after a failed one.
 --- shutdown gets {reason}: "quit", "signal" (SIGTERM) or "reload"; den waits for it a few seconds at most.
---- Before a reload, a value that shutdown returns comes back as `kept` in the next session_start of the extension.
 --- prompt gets {text} of each prompt before the model does; a string it returns replaces the text, and clients
 --- go on showing what the user sent. It may return {text, note} too: clients show the note, such as "skill grilling".
 --- With `received = true` clients show the text as a message that the extension received, not as one of the user.
 --- before_turn gets {prompt}; a string it returns joins the system prompt. steer gets {prompt}: a prompt that
 --- joined the running turn, for which before_turn does not run.
---- branch gets {session_id, history} after /tree went to another point of the session. After /fork, session_start has
---- `forked_from`, the id of the session that the new one is a copy of.
+--- branch gets {session_id, history, records} after /tree went to another point of the session.
+--- session_start and branch have `records`: what the extension wrote with den.record, oldest first.
 --- A model handler gets {provider, model, level} after a change of any of them (model nil: the default).
 --- A compact handler gets {summary, messages, from, to}; a string it returns replaces the summary.
 --- A tool_call handler gets {id, name, input}; returning {block = "reason"} stops the call: the tool does
@@ -403,6 +402,11 @@ function den.date() return host("date") end
 
 --- Milliseconds since the Unix epoch.
 function den.now() return host("now") end
+
+--- Writes the table `data` into the session file, for this extension only: not the model, not the screen. It comes
+--- back in `records` of the next session_start of this session (a restart, /reload, /resume, /fork) and of branch.
+--- Write only what changed. Never write a secret. Needs no capability.
+function den.record(data) host("record", { data = data }) end
 
 --- Waits `ms` milliseconds; other tasks run meanwhile. Needs no capability.
 function den.sleep(ms) host("sleep", { ms = ms }) end
