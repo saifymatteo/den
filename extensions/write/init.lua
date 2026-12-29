@@ -2,7 +2,8 @@
 
 den.tool({
   name = "write",
-  description = "Create or overwrite a file with the given content. Creates parent directories.",
+  description = "Create or overwrite a file with the given content. This is the way to create a file, not a "
+    .. "shell command. Creates parent directories.",
   parameters = {
     type = "object",
     properties = {

@@ -17,7 +17,8 @@ end
 
 den.tool({
   name = "edit",
-  description = "Edit a file by exact text replacement. Each oldText must match exactly once in the original file; edits must not overlap.",
+  description = "Edit a file by exact text replacement. This is the way to change an existing file, not a shell command or a "
+    .. "script. Each oldText must match exactly once in the original file; edits must not overlap.",
   parameters = {
     type = "object",
     properties = {

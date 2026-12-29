@@ -899,16 +899,22 @@ void main() {
     expect(core.info['status'], isEmpty);
   });
 
-  group('daemon', daemonTests, skip: Platform.isWindows ? 'the fake uvx is a shell script' : null);
+  group('daemon', daemonTests);
 }
 
+/// The fake `uvx` (test/support/fake_uvx.dart), compiled once.
+late String _fakeUvx;
+
 /// Daemon mode on the port of [server], with a fake `uvx` on PATH that logs
-/// its arguments to `uvx.log` (no `uvx` with [withUvx] false).
+/// its arguments to `uvx.log`. With [withUvx] false there is none; on Windows, which would then
+/// search the PATH of the test itself for a real one, it is a file that cannot run.
 Map<String, String> daemonHome(Harness h, FakeHttp server, {bool withUvx = true}) {
   final bin = Directory('${h.root.path}/bin')..createSync();
+  final uvx = '${bin.path}/uvx${Platform.isWindows ? '.exe' : ''}';
   if (withUvx) {
-    final uvx = File('${bin.path}/uvx')..writeAsStringSync('#!/bin/sh\necho "\$@" >> "${h.root.path}/uvx.log"\n');
-    Process.runSync('chmod', ['+x', uvx.path]);
+    File(_fakeUvx).copySync(uvx);
+  } else if (Platform.isWindows) {
+    File(uvx).writeAsStringSync('not a program');
   }
   final port = Uri.parse(server.url).port;
   return {
@@ -918,6 +924,16 @@ Map<String, String> daemonHome(Harness h, FakeHttp server, {bool withUvx = true}
 }
 
 void daemonTests() {
+  setUpAll(() async {
+    final dir = Directory.systemTemp.createTempSync('den_fake_uvx_');
+    _fakeUvx = '${dir.path}/uvx${Platform.isWindows ? '.exe' : ''}';
+    final built = await Process.run(Platform.resolvedExecutable, [
+      ...['compile', 'exe', 'test/support/fake_uvx.dart', '-o', _fakeUvx],
+    ]);
+    if (built.exitCode != 0) throw StateError('cannot compile the fake uvx: ${built.stderr}');
+    addTearDown(() => deleteTemp(dir));
+  });
+
   test('daemon mode with a healthy daemon: no start', () async {
     final server = await FakeHttp.start({
       '/health': answer({'status': 'healthy'}),
@@ -946,6 +962,19 @@ void daemonTests() {
     expect(server.received.last.path, '/health');
     expect(core.info['status'], {'hindsight': '● Hindsight'});
     expect(core.info['status_colors'], {'hindsight': '#4ade80'});
+  });
+
+  test('the start of the daemon and the wait for its health share one limit (#24)', () async {
+    final server = await FakeHttp.start({'/health': answer('down', status: 503)});
+    final h = Harness.create();
+    final env = daemonHome(h, server);
+    File('${h.root.path}/bin/uvx${Platform.isWindows ? '.exe' : ''}.wait').writeAsStringSync('1500');
+
+    final core = await h.core(env: {...env, 'DEN_HINDSIGHT_READY_TIMEOUT_MS': '2000'});
+
+    expect((core.info['status'] as Map)['hindsight'], contains('daemon not ready after 2 s'));
+    // One check before the start. uvx leaves less than one pause between two checks, so one more fits at most.
+    expect(server.received.length, lessThanOrEqualTo(2));
   });
 
   test('daemon mode without uvx: a status item says so and the session continues without memory', () async {

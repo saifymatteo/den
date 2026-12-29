@@ -1439,6 +1439,9 @@ class _Loaded {
   /// The settings as they were when this set loaded, or when the user last saved a core option.
   Settings settings;
 
+  /// The directory of each extension that wrote a temp file. [close] deletes them.
+  final _temps = <LuaExtension, Directory>{};
+
   _Loaded._(this.procs, this.images, this.settings) : http = HttpStreams(images);
 
   /// The value of the core option [key].
@@ -1524,13 +1527,56 @@ class _Loaded {
       final String path => images.add(resolvePath(path, options.cwd)),
       _ => throw HostError('den.fs.image: path must be a string'),
     },
+    'fs.temp' => _writeTemp(options, ext, args),
     'fs.read' || 'fs.write' || 'fs.list' || 'http' => _serveOptions(options, op, args),
     _ => (core ?? (throw HostError('$op does not work while an extension loads')))._serveHost(ext, op, args, registry),
   };
 
-  /// Kills the processes, closes the streams and closes the Lua states.
+  /// Writes a temp file of [ext] and returns its path. Its directory is private before the file is in it, so
+  /// no other user ever reaches the file, not even after a crash.
+  Future<String> _writeTemp(CoreOptions options, LuaExtension ext, Map<String, Object?> args) async {
+    final (name, content) = (args['name'], args['content']);
+    if (name is! String || !RegExp(r'^\w[\w.-]*$').hasMatch(name)) {
+      throw HostError('den.fs.temp: name must be a file name of letters, digits, ".", "_" and "-"');
+    }
+    if (content is! String) throw HostError('den.fs.temp: content must be a string');
+    try {
+      var dir = _temps[ext];
+      // The system may have cleaned up its temp directory since the last call.
+      if (dir == null || !dir.existsSync()) {
+        final parent = Directory(options.env['TMPDIR'] ?? Directory.systemTemp.path);
+        dir = parent.createTempSync('den-');
+        _makePrivate(dir);
+        _temps[ext] = dir;
+      }
+      final file = File('${dir.path}${Platform.pathSeparator}$name');
+      await file.writeAsString(content, flush: true);
+      return file.path;
+    } on FileSystemException catch (e) {
+      throw HostError('den.fs.temp: ${e.message}: ${e.path}${e.osError == null ? '' : ' (${e.osError!.message})'}');
+    }
+  }
+
+  /// Lets only the user enter [dir]. createTemp makes it 0700 on macOS, but 0755 on Linux. The temp directory of
+  /// Windows belongs to the user.
+  static void _makePrivate(Directory dir) {
+    if (Platform.isWindows) return;
+    try {
+      if (Process.runSync('chmod', ['700', dir.path]).exitCode == 0) return;
+    } on ProcessException {
+      // No chmod on PATH.
+    }
+    dir.deleteSync();
+    throw HostError('den.fs.temp: cannot make ${dir.path} private');
+  }
+
+  /// Kills the processes, deletes the temp files they used, closes the streams and closes the Lua states.
   Future<void> close() async {
     await procs.kill();
+    for (final dir in _temps.values) {
+      // A file that something still holds (Windows) must not stop the exit.
+      await dir.delete(recursive: true).then<void>((_) {}, onError: (_) {});
+    }
     await http.closeAll();
     registry.close();
   }
@@ -1685,6 +1731,7 @@ const _capabilityOf = {
   'fs.write': 'fs',
   'fs.list': 'fs',
   'fs.image': 'fs',
+  'fs.temp': 'fs',
   'env': 'env',
   'http': 'http',
   'prompt': 'prompt',

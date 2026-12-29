@@ -64,7 +64,7 @@ void main() {
       'compile', 'exe', 'test/support/fake_den.dart', '-o', _fakeExe, //
     ]);
     if (built.exitCode != 0) throw StateError('cannot compile the fake den: ${built.stderr}');
-    addTearDown(() => dir.deleteSync(recursive: true));
+    addTearDown(() => deleteTemp(dir));
   });
 
   test('the call returns at once; the report of the agent starts a turn', () async {

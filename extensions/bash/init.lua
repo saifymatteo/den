@@ -154,8 +154,10 @@ end
 
 den.tool({
   name = "bash",
-  description = "Run a shell command in the working directory. Returns stdout and stderr in arrival order and the exit code. "
-    .. "This machine uses " .. shell_name .. (shell_name == "PowerShell" and " (no bash found)" or "")
+  description = "Run a shell command in the working directory. Do not read, create or change files with it (cat, sed -i, "
+    .. "heredocs, scripts) when a read, write or edit tool can do that. "
+    .. "Returns stdout and stderr in arrival order and the exit code. This machine uses " .. shell_name
+    .. (shell_name == "PowerShell" and " (no bash found)" or "")
     .. ". Default timeout " .. default_timeout .. " s. Output above " .. (max_output // 1024)
     .. " KB keeps only the end. For a server or a long command set background: the call returns a job number at once, "
     .. "and a message tells you when the job ends. Do other work or end your turn; do not poll.",
