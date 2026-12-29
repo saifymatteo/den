@@ -158,6 +158,7 @@ void main() {
       await tester.sendArrowDown(); // past agents
       await tester.sendEnter();
       expect(tester.terminalState, containsText('› [ ] bash'));
+      await tester.sendArrowDown(); // past changes
       await tester.sendArrowDown();
       await tester.sendEnter();
       expect(tester.terminalState, containsText('› [ ] claude-code'));

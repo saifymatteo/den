@@ -1322,7 +1322,7 @@ local function acquire(session, request, upstream, fingerprint, hashes, last_use
   return w, false, retain
 end
 
--- The Claude usage footer item: shown while claude-code is the current provider.
+-- The Claude usage, as footer item and widget: shown while claude-code is the current provider.
 local usage_info
 local shown_usage
 
@@ -1336,12 +1336,14 @@ local function time_left(resets_at)
 end
 
 -- "Claude 5h 45% ↻2h18m · 7d 90% ↻3d4h" from a rate_limit_info, and its color:
--- red from 90% or when a limit stops the account, orange from 75%. Nil without
--- windows. A window whose reset passed counts as 0%.
+-- red from 90% or when a limit stops the account, orange from 75%; then the rows of
+-- the widget, and its summary. Nil without windows. A window whose reset passed counts as 0%.
+local function usage_color(percent) return percent >= 90 and "#ff5d73" or percent >= 75 and "#ff9f43" or nil end
+
 local function format_usage(info)
   local windows = info and info.unifiedWindows
   if type(windows) ~= "table" then return nil end
-  local parts, peak = {}, 0
+  local parts, short, rows, peak = {}, {}, {}, 0
   for _, w in ipairs({ { "five_hour", "5h" }, { "seven_day", "7d" } }) do
     local window = type(windows[w[1]]) == "table" and windows[w[1]] or {}
     local percent, resets_at = tonumber(window.utilization), tonumber(window.resetsAt)
@@ -1355,19 +1357,29 @@ local function format_usage(info)
       end
       peak = math.max(peak, percent)
       parts[#parts + 1] = string.format("%s %d%%%s", w[2], percent, left)
+      short[#short + 1] = string.format("%s %d%%", w[2], percent)
+      rows[#rows + 1] = { label = w[2], values = { { text = percent .. "%", color = usage_color(percent) } } }
+      if left ~= "" then table.insert(rows[#rows].values, (left:sub(2))) end
     end
   end
   if #parts == 0 then return nil end
   local stopped = info.status == "rejected" or info.isUsingOverage
-  local color = (stopped or peak >= 90) and "#ff5d73" or peak >= 75 and "#ff9f43" or "#f472b6"
-  return "Claude " .. table.concat(parts, " · "), color
+  local color = stopped and "#ff5d73" or usage_color(peak) or "#f472b6"
+  return "Claude " .. table.concat(parts, " · "), color, rows, "Claude " .. table.concat(short, " ")
 end
+
+local function show_usage_widget(color, rows, summary)
+  den.ui.widget("usage", { title = "Claude usage", color = color, summary = summary, replaces = "claude-usage",
+    rows = rows or {} })
+end
+den.on("session_start", function() if not shown_usage then show_usage_widget() end end)
 
 -- Shows the usage of `info`; nil removes the item. The same text shows once.
 local function show_usage(info)
-  local text, color = format_usage(info)
+  local text, color, rows, summary = format_usage(info)
   if text == shown_usage then return end
   shown_usage = text
+  show_usage_widget(color, rows, summary)
   den.ui.status("claude-usage", text, { color = color })
 end
 

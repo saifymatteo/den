@@ -1,10 +1,17 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:den/den.dart';
 import 'package:test/test.dart';
 
 import 'core_test.dart' show prompt;
 import 'support/harness.dart';
+
+/// The widgets that a client sees, without those of the bundled extensions.
+Map<Object?, Object?> widgetsOf(Core core) => {
+  for (final MapEntry(:key, :value) in (core.info['widgets'] as Map).entries)
+    if (const {'one', 'two'}.contains('$key'.split('/').first)) key: value,
+};
 
 void main() {
   test('den.ui.widget sends a widget, replaces it and removes it; ids of two extensions do not clash', () async {
@@ -28,7 +35,7 @@ void main() {
     ''');
     final core = await h.core(extensions: [one, two]);
 
-    expect(core.info['widgets'], {
+    expect(widgetsOf(core), {
       'one/jobs': {'title': 'Jobs', 'rows': <Object?>[]},
       'two/jobs': {
         'title': 'Other',
@@ -72,7 +79,7 @@ void main() {
       },
       {'type': 'widget', 'id': 'one/jobs', 'widget': null},
     ]);
-    expect((core.info['widgets'] as Map).keys, ['two/jobs']);
+    expect(widgetsOf(core).keys, ['two/jobs']);
   });
 
   test('a widget keeps no control characters, and a wrong one is a clear error', () async {
@@ -120,13 +127,13 @@ void main() {
       den.on("session_start", function(e) if not e.resumed then den.ui.widget("a", { title = "A", rows = {} }) end end)
     ''');
     final core = await h.core(extensions: [ext]);
-    expect(core.info['widgets'], isNotEmpty);
+    expect(widgetsOf(core), isNotEmpty);
 
     final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
     core.send({'type': 'command', 'name': 'reload'});
     await done;
 
-    expect(core.info['widgets'], isEmpty);
+    expect(widgetsOf(core), isEmpty);
   });
 
   test('the meter event comes at the session start and after a reply', () async {
