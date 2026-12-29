@@ -2,7 +2,7 @@
 
 `den` is a minimal agent harness: a room where an agent works. The core supplies the room. Extensions supply everything the agent uses in it.
 
-Status: milestone 1 passed on 2026-12-12: den ran a real task in another repository (unit tests for a shell script) through the TUI, the `claude-code` provider and Hindsight. Open follow-ups: #21 (Hindsight like the pi client), #24 (review findings), #25 (models skip `edit`). Milestone 2 (the TUI) is planned below.
+Status: milestone 1 passed on 2026-12-12: den ran a real task in another repository (unit tests for a shell script) through the TUI, the `claude-code` provider and Hindsight. Its follow-ups #21, #24 and #25 are done. Milestone 2 (the TUI) is planned below.
 
 ## Why den exists
 
@@ -67,7 +67,7 @@ Both transports use the same extension API.
 - Events: `session_start`, `prompt` (changes the text the model gets), `before_turn`, `steer` (a prompt joined the running turn), `tool_call`, `tool_result`, `compact`, `branch` (after `/tree`), `stop` (the agent stops; for example retain to memory).
   - A `tool_call` handler that returns `{block = "reason"}` blocks the call: the tool does not run and the model gets an error result with the reason. The first block wins.
   - A `tool_result` handler that returns a table `{content, is_error}` replaces the result, but keeps its images; later handlers see the replacement.
-- Host functions: `den.proc` (start a process, stream its output), `den.fs` (with `den.fs.list`, `den.fs.image` and `den.fs.temp`), `den.http`, `den.task` (work that goes on after a call returns). [ADR 0007](docs/adr/0007-host-functions-for-daily-extensions.md) gives the reasons for the newer ones.
+- Host functions: `den.proc` (start a process, stream its output), `den.fs` (with `den.fs.list`, `den.fs.image` and `den.fs.temp`), `den.http`, `den.task` (work that goes on after a call returns). Small ones: `den.env`, `den.sleep`, `den.cwd`, `den.date`, `den.now`, `den.platform`, `den.executable` and `den.proc.which`. The [capabilities table](ARCHITECTURE.md#capabilities) lists all, with the capability each needs. [ADR 0007](docs/adr/0007-host-functions-for-daily-extensions.md) gives the reasons for the newer ones.
 - Each extension declares the capabilities it needs. The core grants nothing else. For a third-party extension, the user approves them first ([ADR 0008](docs/adr/0008-extension-settings-and-installs.md)).
 - Custom TUI overlays are out of version 1.
 
@@ -195,7 +195,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 - `/resume` opens a picker of the sessions of the working directory, the one used last first. The label is the session name, or the first prompt. The TUI replays the history of the selected session.
 - `/reload` loads the extensions and `.env` again without a restart; the session goes on. A broken extension changes nothing. The core itself (Dart) needs `den update` and a restart.
 - `/extensions` turns extensions on or off, for every project. `den install`, `den remove`, `den list` and `den update` manage third-party ones.
-- `/settings` changes the options of den (model and thinking level of a new den, when to compact) and those that extensions declare ([ADR 0010](docs/adr/0010-settings-screen.md)). Keys and tokens go to `auth.json`.
+- `/settings` changes the options of den (model and thinking level of a new den, when to compact, whether `read`, `write` and `edit` stay in the working directory) and those that extensions declare ([ADR 0010](docs/adr/0010-settings-screen.md)). Keys and tokens go to `auth.json`.
 - `/context` shows what the model gets: each part of the system prompt, the tools and the conversation, with an estimate of its tokens. Enter shows the full text.
 - `/tree` goes to another point of the session, as in pi: Enter on a prompt puts it back into the input to edit it, on another entry the session goes on after it. The branch that is left stays in the tree, and the model can get a summary of it. Ctrl+O shows more or fewer entries.
 - `/fork` goes on in a copy of the session as it is now, as pi's `/clone`. pi's `/fork` starts from an earlier prompt; in den `/fork` and then `/tree` does that.

@@ -106,12 +106,13 @@ class HttpStreams {
     }
   }
 
-  /// Closes every request, connection and server.
-  Future<void> closeAll() async {
-    for (final r in _responses.values.toList()) {
+  /// Closes every request, connection and server, or only those of [owner].
+  Future<void> closeAll([Object? owner]) async {
+    bool closes(_Owned handle) => owner == null || handle.owner == owner;
+    for (final r in _responses.values.where(closes).toList()) {
       r.abort();
     }
-    await Future.wait([for (final s in _servers.values.toList()) s.close()]);
+    await Future.wait([for (final s in _servers.values.where(closes).toList()) s.close()]);
   }
 
   /// The handle `args.id` when [owner] opened it; another extension's handle

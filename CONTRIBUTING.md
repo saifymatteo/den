@@ -23,7 +23,7 @@ Run `bash tool/check.sh` before you push. It checks the format, analyzes the cod
 
 If the format check fails, run `dart format .`.
 
-CI does not test on macOS. If you have a Mac, run `bash tool/mac-test.sh`. It runs `dart test` over SSH on `$DEN_MAC_HOST` (default `mac`).
+CI does not test on macOS, so run the checks on a Mac too before each merge to `main`. On the Mac itself, run `bash tool/check.sh`. From another machine, run `bash tool/mac-test.sh`: it runs `dart test` over SSH on `$DEN_MAC_HOST` (default `mac`). Without a Mac, say so in the PR.
 
 On Windows, run the script in Git Bash. Without Bash, push the branch and read the `windows-latest` job of the `ci` workflow.
 
@@ -48,7 +48,7 @@ The binary embeds `lib/src/lua/prelude.lua` and `extensions/`. After you change 
 - Put one behaviour in each commit. Each commit passes the checks alone.
 - Do each ticket on its own branch.
 - Merge ticket branches into the integration branch of the milestone (for example `m1`).
-- Merge the integration branch into `main` after review.
+- Merge the integration branch into `main` after review, with CI green and the checks passed on a Mac.
 
 ## Release
 

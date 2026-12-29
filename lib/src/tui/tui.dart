@@ -213,6 +213,9 @@ class _DenTuiState extends State<DenTui> {
   String? _name;
   bool _busy = false;
 
+  /// The user quit, and den still closes.
+  bool _quitting = false;
+
   /// What the core did not take yet, oldest first.
   final _sent = <_Sent>[];
 
@@ -983,7 +986,7 @@ class _DenTuiState extends State<DenTui> {
         _ctrlC = false;
         return true;
       }
-      ctrlCBefore ? (component.onQuit ?? shutdownApp)() : setState(() => _setInput(''));
+      ctrlCBefore ? _quit() : setState(() => _setInput(''));
       _shown = null;
       return true;
     }
@@ -1005,13 +1008,19 @@ class _DenTuiState extends State<DenTui> {
     return _keymap.isIdle(event);
   }
 
+  /// Work of the turn before, such as a memory retain, can hold the exit for seconds.
+  void _quit() {
+    setState(() => _quitting = true);
+    (component.onQuit ?? shutdownApp)();
+  }
+
   /// Runs the action [id] of [Keymap].
   void _act(String id) {
     switch (id) {
       case 'app.interrupt':
         if (_busy) component.send({'type': 'cancel'});
       case 'app.exit':
-        if (_input.text.isEmpty) (component.onQuit ?? shutdownApp)();
+        if (_input.text.isEmpty) _quit();
       case 'app.session.new':
         _run('/new');
       case 'app.session.resume':
@@ -1249,7 +1258,14 @@ class _DenTuiState extends State<DenTui> {
         ),
         // While a turn runs, as pi: the state shows here, not in the input (#23).
         // Left-aligned: the outer column centres a line narrower than the screen.
-        if (_busy)
+        if (_quitting)
+          _copyable(
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: Spinner(label: 'saving…'),
+            ),
+          )
+        else if (_busy)
           _copyable(const Align(alignment: Alignment.centerLeft, child: Spinner()))
         else if (_progress case final label?)
           _copyable(

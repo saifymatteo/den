@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../core/confine.dart';
+
 /// The prompts a user sent in one working directory, oldest first. The TUI
 /// browses them with Up and Down. They are not part of the event log.
 class PromptHistory {
@@ -13,7 +15,7 @@ class PromptHistory {
   /// one JSON string per line. A missing file is an empty history; a bad line
   /// is skipped.
   factory PromptHistory.open(String dataDir, String cwd) {
-    final key = historyKey(Directory(cwd).absolute.path, windows: Platform.isWindows);
+    final key = historyKey(absolutePath(cwd), windows: Platform.isWindows);
     final file = File('$dataDir${Platform.pathSeparator}prompts${Platform.pathSeparator}$key.jsonl');
     final prompts = <String>[];
     if (file.existsSync()) {
@@ -52,15 +54,10 @@ class PromptHistory {
 }
 
 /// A file name for the absolute path [cwd]: 16 hex digits of the 64-bit
-/// FNV-1a hash of the normalized path. Normalized: no trailing separator;
-/// on Windows (case-insensitive) `\` becomes `/` and the path is lower case.
+/// FNV-1a hash of its [comparablePath].
 String historyKey(String cwd, {required bool windows}) {
-  var path = windows ? cwd.replaceAll(r'\', '/').toLowerCase() : cwd;
-  while (path.length > 1 && path.endsWith('/')) {
-    path = path.substring(0, path.length - 1);
-  }
   var hash = 0xcbf29ce484222325;
-  for (final byte in utf8.encode(path)) {
+  for (final byte in utf8.encode(comparablePath(cwd, windows: windows))) {
     hash = (hash ^ byte) * 0x100000001b3;
   }
   String half(int bits) => bits.toRadixString(16).padLeft(8, '0');

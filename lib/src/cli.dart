@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:args/args.dart';
@@ -7,6 +8,7 @@ import 'core/core.dart';
 import 'core/event_log.dart';
 import 'core/proc.dart' show resumeTokenVariable;
 import 'extension_commands.dart';
+import 'signals.dart';
 import 'tui/backend.dart';
 import 'tui/keymap.dart';
 import 'tui/program_status.dart';
@@ -67,13 +69,14 @@ Usage: den [-p "<prompt>"] [--provider <name>]
 install and update ask before they give an extension access; --yes agrees.
 ''';
 
-/// Runs den with [args]. Returns the exit code.
+/// Runs den with [args]. Returns the exit code. [watchSignal] stands in for the signals of the system in tests.
 Future<int> runCli(
   List<String> args, {
   Map<String, String>? env,
   StringSink? out,
   StringSink? err,
   Confirm confirm = confirmOnTerminal,
+  Stream<ProcessSignal> Function(ProcessSignal signal)? watchSignal,
 }) async {
   out ??= stdout;
   err ??= stderr;
@@ -143,21 +146,24 @@ Future<int> runCli(
   }
   if (prompt == null) {
     final vars = env ?? Platform.environment;
-    return _tui(
+    return _survivingHangup(
       core,
-      PromptHistory.open(dataDir, cwd),
-      Keymap.open(dataDir),
-      _home(vars),
-      resumeToken: vars[resumeTokenVariable],
-      resumeCommand: (id) => resumeCommand(
-        id,
-        dataDir: dataDir == _defaultDataDir(vars) ? null : dataDir,
-        extensions: opts.multiOption('extension'),
-        disabled: opts.multiOption('disable'),
+      () => _tui(
+        core,
+        PromptHistory.open(dataDir, cwd),
+        Keymap.open(dataDir),
+        _home(vars),
+        resumeToken: vars[resumeTokenVariable],
+        resumeCommand: (id) => resumeCommand(
+          id,
+          dataDir: dataDir == _defaultDataDir(vars) ? null : dataDir,
+          extensions: opts.multiOption('extension'),
+          disabled: opts.multiOption('disable'),
+        ),
       ),
     );
   }
-  return _headless(core, prompt, out, err, showMeter: opts.flag('meter'));
+  return _headless(core, prompt, out, err, showMeter: opts.flag('meter'), watchSignal: watchSignal);
 }
 
 /// Runs `den list`, `install`, `remove` or `update`.
@@ -210,6 +216,22 @@ List<String> resumeCommand(
   id,
 ];
 
+/// Closes [core] after a signal, then leaves the terminal and the process.
+void _terminateTui(Core core) => core.terminate().whenComplete(shutdownApp);
+
+/// Runs [tui]. A write to a closed terminal fails in the zone that wrote first, where nobody can
+/// catch it, and would end den before [core] closed its processes. So this zone catches it.
+Future<int> _survivingHangup(Core core, Future<int> Function() tui) {
+  final code = Completer<int>();
+  stdout.done.ignore(); // The same error again.
+  runZonedGuarded(() => code.complete(tui()), (error, stack) {
+    // Only stdout has no path.
+    if (error case FileSystemException(path: '')) return _terminateTui(core);
+    Zone.root.handleUncaughtError(error, stack);
+  });
+  return code.future;
+}
+
 /// Terminal client: runs [DenTui] until the user quits, then closes [core].
 /// [home] shows as `~` in the header. [resumeToken] and [resumeCommand] go
 /// to [ProgramStatus].
@@ -236,11 +258,11 @@ Future<int> _tui(
   }
 
   Future<void>? closing;
-  Future<void> close({String reason = 'quit'}) => closing ??= core.close(reason: reason);
+  Future<void> close() => closing ??= core.close();
   // shutdownApp exits the process, so the core closes before it.
-  void quit({String reason = 'quit'}) => close(reason: reason).whenComplete(shutdownApp);
-  // SIGTERM exits at once; Windows has no SIGTERM watch.
-  final term = Platform.isWindows ? null : ProcessSignal.sigterm.watch().listen((_) => quit(reason: 'signal'));
+  void quit() => close().whenComplete(shutdownApp);
+  // The backend takes SIGINT as Ctrl+C.
+  final signals = onEndSignal((_) => _terminateTui(core), interrupt: false);
   await runApp(
     DenTui(
       messages: core.messages,
@@ -257,15 +279,38 @@ Future<int> _tui(
     enableHotReload: false,
     backend: backend,
   );
-  await term?.cancel();
+  for (final signal in signals) {
+    await signal.cancel();
+  }
   await reports.cancel();
   await close();
   return 0;
 }
 
 /// Headless client: sends one prompt, prints errors to [err] and the final
-/// answer to [out]. With [showMeter], prints the last meter to [err].
-Future<int> _headless(Core core, String prompt, StringSink out, StringSink err, {bool showMeter = false}) async {
+/// answer to [out]. With [showMeter], prints the last meter to [err]. Returns 1 when
+/// the turn or the command failed; another error, as of a handler, is only printed.
+/// A signal ends it without an answer.
+Future<int> _headless(
+  Core core,
+  String prompt,
+  StringSink out,
+  StringSink err, {
+  bool showMeter = false,
+  Stream<ProcessSignal> Function(ProcessSignal signal)? watchSignal,
+}) async {
+  ProcessSignal? endedBy;
+  final terminated = Completer<void>();
+  final signals = onEndSignal(
+    (signal) {
+      if (endedBy != null) return;
+      endedBy = signal;
+      terminated.complete(core.terminate());
+    },
+    interrupt: true,
+    watch: watchSignal,
+  );
+
   for (final warning in core.log.warnings) {
     err.writeln('den: warning: $warning');
   }
@@ -290,12 +335,12 @@ Future<int> _headless(Core core, String prompt, StringSink out, StringSink err, 
       case 'meter':
         meter = m;
       case 'error':
-        failed = true;
         err.writeln('den: ${m['message']}');
       case 'turn_end':
         answer = m['text'] as String?;
         return true;
       case 'command_end':
+        failed = m['failed'] == true;
         if (m['prompted'] == true) break; // The answer is that of the turn the command started.
         answer = (m['text'] as String?) ?? '';
         return true;
@@ -312,8 +357,13 @@ Future<int> _headless(Core core, String prompt, StringSink out, StringSink err, 
   } else {
     core.send({'type': 'prompt', 'text': prompt});
   }
-  await done;
+  await Future.any([done, terminated.future]);
   await core.close();
+  for (final signal in signals) {
+    await signal.cancel();
+  }
+  // As a shell reports a program that a signal ended.
+  if (endedBy case final signal?) return 128 + signal.signalNumber;
   if (answer != null && (answer!.isNotEmpty || !isCommand)) out.writeln(answer);
   if (showMeter && meter != null) err.writeln('meter: ${meter!['used']} / ${meter!['limit']} tokens');
   return failed || answer == null ? 1 : 0;

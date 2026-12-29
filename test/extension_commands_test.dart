@@ -198,16 +198,57 @@ void main() {
     expect(await loadedCommands(h), contains('one'));
   });
 
-  test('a broken installed extension names the way to start without it', () async {
+  test('a broken installed extension gives a warning, and den starts without it', () async {
     final h = Harness.create()
       ..script([
         {'text': 'Hi.'},
       ]);
     await h.cli(['install', h.extension('mine', 'den.command('), '--yes']);
-    final (code, _, err) = await h.cli(['--provider', 'echo', '-p', 'hi']);
+    final (code, out, err) = await h.cli(['--provider', 'echo', '-p', 'hi']);
+    expect((code, out), (0, 'Hi.\n'));
+    expect(err, contains('warning: extension "mine" is not loaded: mine:1:'));
+    expect(await h.cli(['--provider', 'echo', '--disable', 'mine', '-p', 'hi']), (0, 'Hi.\n', ''));
+  });
+
+  test('an extension that fails half-way leaves nothing behind', () async {
+    final h = Harness.create();
+    String source(String end) =>
+        '''
+      den.tool({ name = "half_tool", run = function() end })
+      den.provider({ name = "half", context_window = 1000, stream = function() end })
+      den.command("half", function() end, { description = "Half", inline = true })
+      den.key("ctrl+alt+h", function() end)
+      den.on("session_start", function() den.ui.status("half", "on") end)
+      den.on("before_turn", function() return "half" end, { preview = true })
+      $end
+    ''';
+    final ext = h.extension('half', source('error("no more")'));
+
+    final core = await h.core(extensions: [ext]);
+
+    expect(core.info['warnings'], [contains('extension "half" is not loaded: half:7: no more')]);
+    expect(core.info['status'], isNot(contains('half')));
+    final registry = core.registry;
+    expect(registry.tools, isNot(contains('half_tool')));
+    expect(registry.providers, isNot(contains('half')));
+    expect(registry.commands, isNot(contains('half')));
+    expect(registry.inlineCommands, isNot(contains('half')));
+    expect(registry.commandDescriptions, isNot(contains('half')));
+    expect(registry.keyInfo.map((k) => k['key']), isNot(contains('ctrl+alt+h')));
+
+    // Once it is repaired, /reload takes it: no name is in use.
+    h.extension('half', source(''));
+    final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+    core.send({'type': 'command', 'name': 'reload', 'args': ''});
+    expect((await done)['text'], startsWith('Reloaded'));
+    expect(core.registry.tools, contains('half_tool'));
+  });
+
+  test('a missing provider names the extension that did not load', () async {
+    final h = Harness.create();
+    final (code, _, err) = await h.cli(['--provider', 'mine', '-e', h.extension('mine', 'den.provider('), '-p', 'hi']);
     expect(code, 1);
-    expect(err, contains('--disable mine'));
-    expect((await h.cli(['--provider', 'echo', '--disable', 'mine', '-p', 'hi'])).$2, 'Hi.\n');
+    expect(err, allOf(contains('unknown provider "mine"'), contains('extension "mine" is not loaded')));
   });
 
   test('update den and update of extensions stay apart', () async {

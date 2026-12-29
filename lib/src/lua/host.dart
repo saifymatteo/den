@@ -67,7 +67,7 @@ class LuaExtension {
   void _runPrelude() {
     using((arena) {
       final (data, len) = _utf8(prelude, arena);
-      final status = den_dostring(_state, data, len, '=prelude'.toNativeUtf8(allocator: arena).cast());
+      final status = den_prelude(_state, data, len);
       if (status != luaOk) throw LuaError('$name: prelude failed: ${_stringAt(_state, -1)}');
     });
   }
@@ -76,11 +76,10 @@ class LuaExtension {
     if (_closed) throw LuaError('$name: extension is closed');
     final ref = calloc<Int>();
     final nresults = calloc<Int>();
-    final entry = '__den_entry'.toNativeUtf8();
     final (data, len) = _utf8(jsonEncode(message), calloc);
     L thread = nullptr;
     try {
-      thread = den_task(_state, entry.cast(), data, len, ref);
+      thread = den_task(_state, data, len, ref);
       if (thread == nullptr) throw LuaError('$name: out of memory');
       var status = den_resume(_state, thread, nullptr, 0, _budgetPerResume, nresults);
       while (status == luaYield) {
@@ -103,13 +102,11 @@ class LuaExtension {
       return result['value'];
     } finally {
       if (thread != nullptr && !_closed) {
-        lua_settop(thread, 0);
-        den_release(_state, ref.value);
+        den_release(_state, thread, ref.value);
       }
       calloc
         ..free(ref)
         ..free(nresults)
-        ..free(entry)
         ..free(data);
     }
   }

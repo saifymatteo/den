@@ -17,6 +17,10 @@ class Manifest {
   /// `den.http.open`), `http.serve` (`den.http.serve`), `prompt` (`den.prompt`) and `secrets` (`den.secrets`).
   final Set<String> capabilities;
 
+  /// Whether `fs` means `fs:cwd` while the option `confine_files` is on: its tools take the paths
+  /// that the model gives. An extension with files of its own leaves this out. See ADR 0015.
+  final bool confinable;
+
   /// Whether a bundled extension is on until the user chooses.
   final bool onByDefault;
 
@@ -30,6 +34,7 @@ class Manifest {
     this.name,
     this.capabilities, {
     this.description,
+    this.confinable = false,
     this.onByDefault = true,
     this.hidden = false,
     this.options = const [],
@@ -39,6 +44,7 @@ class Manifest {
     json['name'] as String,
     {...(json['capabilities'] as List? ?? []).cast<String>()},
     description: json['description'] as String?,
+    confinable: json['confinable'] == true,
     onByDefault: json['default'] != false,
     hidden: json['hidden'] == true,
     options: [
@@ -338,6 +344,21 @@ class Registry {
   /// Removes the tool `args.name` when [ext] registered it.
   void unregister(LuaExtension ext, Map<String, Object?> args) {
     if (tools[args['name']]?.run.extension == ext) tools.remove(args['name']);
+  }
+
+  /// Removes everything that [ext] registered, after it failed to load.
+  void drop(LuaExtension ext) {
+    tools.removeWhere((_, tool) => tool.run.extension == ext);
+    providers.removeWhere((_, provider) => provider.stream.extension == ext);
+    commands.removeWhere((_, handler) => handler.extension == ext);
+    keys.removeWhere((_, handler) => handler.extension == ext);
+    previews.removeWhere((handler) => handler.extension == ext);
+    for (final list in handlers.values) {
+      list.removeWhere((handler) => handler.extension == ext);
+    }
+    keyInfo.removeWhere((info) => !keys.containsKey(info['key']));
+    inlineCommands.removeWhere((name) => !commands.containsKey(name));
+    commandDescriptions.removeWhere((name, _) => !commands.containsKey(name));
   }
 
   /// How many extensions are loaded.

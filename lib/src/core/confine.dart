@@ -1,5 +1,34 @@
 import 'dart:io';
 
+/// [path] as an absolute path; a relative one starts at [cwd].
+String resolvePath(String path, String cwd) => File(path).isAbsolute ? path : '$cwd${Platform.pathSeparator}$path';
+
+/// [path] as an absolute path without `.` and `..` parts, so its parents are the real ones.
+/// `..` after a symlink goes where the system goes: then this is the real path.
+String absolutePath(String path) {
+  final full = Directory(path).absolute.path;
+  if (!RegExp(r'[/\\]\.\.?([/\\]|$)').hasMatch(full)) return full;
+  final clean = Directory(full).uri.normalizePath().toFilePath();
+  final real = Directory(full);
+  if (real.existsSync() && !FileSystemEntity.identicalSync(full, clean)) return real.resolveSymbolicLinksSync();
+  return File(clean).parent.path == clean ? clean : clean.replaceFirst(RegExp(r'[/\\]$'), '');
+}
+
+/// The absolute [path] in the form that compares: no trailing separator, and
+/// on Windows, which ignores case, `/` for `\` and lower case.
+String comparablePath(String path, {required bool windows}) {
+  final plain = windows ? path.replaceAll(r'\', '/').toLowerCase() : path;
+  return plain.replaceFirst(RegExp(r'(?<=.)/+$'), '');
+}
+
+/// Whether [logged], the `cwd` of a session, is the directory [cwd]. A relative
+/// one in an old log can be any directory, so it never is.
+bool isSameDirectory(Object? logged, String cwd) {
+  if (logged is! String || !File(logged).isAbsolute) return false;
+  String key(String path) => comparablePath(absolutePath(path), windows: Platform.isWindows);
+  return key(logged) == key(cwd);
+}
+
 /// Resolves [path] (relative to [root] or absolute) to a real path inside
 /// [root], following symlinks. Returns null when the path leaves [root].
 ///
@@ -9,7 +38,7 @@ import 'dart:io';
 String? confine(String path, String root) {
   final sep = Platform.pathSeparator;
   final realRoot = Directory(root).resolveSymbolicLinksSync();
-  var head = File(path).isAbsolute ? path : '$root$sep$path';
+  var head = resolvePath(path, root);
   final tail = <String>[];
   while (FileSystemEntity.typeSync(head, followLinks: false) == FileSystemEntityType.notFound) {
     final parent = File(head).parent.path;

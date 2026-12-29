@@ -24,7 +24,7 @@ Lua is the common language for modding, and maki and Neovim use it. Process exte
 
 All five checks passed on Linux x64, macOS arm64 and Windows x64 (GitHub Actions). One Dart-to-Lua call costs 69-111 ns.
 
-Patterns the core must keep from the spike (branch `spike/lua-ffi`):
+Patterns the core must keep from the spike (tag `spike/lua-ffi-m0`):
 
 - `dart build cli` with a build hook compiles the vendored Lua source per platform (`native_toolchain_c`). No system Lua.
 - A C shim owns the sandbox: a capped allocator, an instruction-count hook, and only the safe standard libraries.

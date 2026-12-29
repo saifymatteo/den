@@ -1,1 +1,1 @@
-{"name": "edit", "description": "Tool: replaces exact text in a file", "capabilities": ["fs"]}
+{"name": "edit", "description": "Tool: replaces exact text in a file", "capabilities": ["fs"], "confinable": true}

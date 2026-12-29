@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'confine.dart';
+
 /// One line of the event log.
 typedef Entry = Map<String, Object?>;
 
@@ -77,7 +79,7 @@ class EventLog {
   /// The id of the session of [cwd] that was used last, or null. A session
   /// with no prompt and no name does not count: a den that was only opened.
   static String? latest(String dataDir, String cwd) {
-    final used = summaries(dataDir).where((s) => s.cwd == cwd && s.label != null).toList()
+    final used = summaries(dataDir).where((s) => isSameDirectory(s.cwd, cwd) && s.label != null).toList()
       ..sort((a, b) => (b.used ?? '').compareTo(a.used ?? ''));
     return used.firstOrNull?.id;
   }

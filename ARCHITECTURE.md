@@ -44,7 +44,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
    den-look     look: den.ui.style and the `● READY > model · level` status in the rule
 ```
 
-`findExtensions` in [extensions.dart](lib/src/core/extensions.dart) gives the load order: bundled, installed (`den install`), then each `--extension <dir>`. A later one replaces an earlier one of the same name. An extension does not load when its name is in `disabled` of `<data dir>/settings.json`, when its manifest has `"default": false` and its name is not in `enabled` there, or when it is in `--disable <name>` (repeatable; `CoreOptions.disabled`; an unknown name stops the start). An installed one that is missing, or that declares more capabilities than the user approved, gives a warning, and a bundled one of its name loads instead. One from `--extension` always loads, also when its name is disabled ([ADR 0008](docs/adr/0008-extension-settings-and-installs.md)).
+`findExtensions` in [extensions.dart](lib/src/core/extensions.dart) gives the load order: bundled, installed (`den install`), then each `--extension <dir>`. A later one replaces an earlier one of the same name. An extension does not load when its name is in `disabled` of `<data dir>/settings.json`, when its manifest has `"default": false` and its name is not in `enabled` there, or when it is in `--disable <name>` (repeatable; `CoreOptions.disabled`; an unknown name stops the start). An installed one that is missing, or that declares more capabilities than the user approved, gives a warning, and a bundled one of its name loads instead. At the start, one of these two kinds whose Lua code fails to load is skipped with a warning, and nothing that it registered stays; a bundled one that fails stops the start. One from `--extension` always loads, also when its name is disabled ([ADR 0008](docs/adr/0008-extension-settings-and-installs.md)).
 
 ## Files
 
@@ -53,6 +53,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
 | [bin/den.dart](bin/den.dart) | Entry point. Calls `runCli`. |
 | [lib/src/cli.dart](lib/src/cli.dart) | Parses flags. Starts the core, then the TUI or the headless client. |
 | [lib/src/extension_commands.dart](lib/src/extension_commands.dart) | `den list`, `install`, `remove` and `update` of extensions. A git source is fetched to `<data dir>/extensions/.new-*`, checked, then renamed to `<data dir>/extensions/<name>`. |
+| [lib/src/signals.dart](lib/src/signals.dart) | The signals that end den. |
 | [lib/src/update.dart](lib/src/update.dart) | `den update`: finds the latest release and runs its `install.sh` or `install.ps1` on the installed directory. `tool/package.sh` writes the version to `den-version` there; a build that is not a release does not update. |
 | [lib/src/tui/tui.dart](lib/src/tui/tui.dart) | Terminal client (Nocterm). Knows the core only through the client protocol. |
 | [lib/src/tui/picker.dart](lib/src/tui/picker.dart) | Picker: a filtered list of items `(id, label, detail)` to choose one from. `/resume`, `/model` and `/extensions` use it. |
@@ -73,7 +74,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
 | [lib/src/core/proc.dart](lib/src/core/proc.dart) | `den.proc`: processes, streamed output, tree kill. |
 | [lib/src/core/http.dart](lib/src/core/http.dart) | `den.http`, `den.http.open`, `den.http.serve`. |
 | [lib/src/core/images.dart](lib/src/core/images.dart) | `den.fs.image`: the image store, scaling, and the bytes in request bodies. |
-| [lib/src/core/confine.dart](lib/src/core/confine.dart) | Path check for the `fs:cwd` capability. |
+| [lib/src/core/confine.dart](lib/src/core/confine.dart) | Path helpers, and the path check for the `fs:cwd` capability. |
 | [lib/src/lua/ffi.dart](lib/src/lua/ffi.dart) | FFI bindings to the shim and a few Lua stack calls. |
 | [lib/src/lua/host.dart](lib/src/lua/host.dart) | One Lua state per extension; runs tasks as coroutines. |
 | [lib/src/lua/prelude.lua](lib/src/lua/prelude.lua) | The `den` API and `den.json`. |
@@ -99,7 +100,15 @@ This file is a map of the code as it is today. It does not describe plans. For t
 10. The core sends `turn_end`. Then it fires `stop` in the background, so slow work (memory retain) does not hold the next prompt. A failed turn fires `stop` too, with `error`.
 11. Compaction ([`_compact`](lib/src/core/core.dart)): the provider summarizes everything before the last user prompt (`purpose: compact`, no tools). The `compact` hook can replace the summary. The core appends one `compact` entry `{from, to, summary}`. The client message adds the used tokens `before` and `after`, and the `prompts` and `tool_calls` that the summary replaces; the TUI shows them, and the summary on a click or Ctrl+O. With no new prompt to summarize, nothing happens. `/compact` runs the same code.
 
-A `cancel` message kills the processes and closes the HTTP streams that the running turn started. Handler errors become `error` messages; the other handlers still run.
+A `cancel` message kills the processes and closes the HTTP streams that the running turn started. A cancelled turn asks the provider no more and runs no further tool. The text that a reply had so far becomes an `assistant` entry (stop reason `cancelled`) without its thinking and tool calls, and a compaction that was running leaves no entry. The client gets the error `cancelled` and `turn_end`. Handler errors become `error` messages; the other handlers still run.
+
+## Signals
+
+- SIGTERM and SIGHUP (a closed terminal), and SIGINT in `den -p`, call `Core.terminate`. Windows has no SIGTERM. In the TUI, SIGINT stays Ctrl+C.
+- `terminate` cancels the running turn, drops the prompts that wait, and waits up to 5 s for the turn and the `stop` handlers. Then it runs `shutdown` (up to 3 s) and kills every process. `den -p` prints no answer then, and exits with 128 plus the number of the signal.
+- A signal that den was started to ignore stays ignored, so `nohup den -p` survives a logout.
+- After a hangup each write to the terminal fails. The TUI catches that error, because it would end den before the core closed.
+- A signal while den still starts ends it at once, as before.
 
 ## Prompts and steering
 
@@ -111,7 +120,7 @@ A `cancel` message kills the processes and closes the HTTP streams that the runn
 - The TUI shows a prompt of an extension, and each addition, as a closed block of its own (`▸ skill grilling`), not as a prompt of the user. A click or Ctrl+O shows the text.
 - A prompt or a command that the core did not take yet shows above the input: `queued, after this step` (the prompt joins the running turn) or `queued, after this turn`. The `prompt` message moves it to the transcript, to the place where the model got it.
 - The `prompt` client message `{text, label, from, notes, request, steered}` marks each prompt that enters the history. A steered one has no `turn_end` of its own.
-- `command_end` has `prompted: true` when the command sent a prompt, so `den -p "/skill:x"` waits for the turn.
+- `command_end` has `prompted: true` when the command sent a prompt, so `den -p "/skill:x"` waits for the turn. It has `failed: true` when the command failed. `den -p` exits with 1 for that and for a failed turn (`turn_end` without a text), not for another `error`, such as that of a handler.
 - A prompt of an extension is dropped when den closes, when `/new` or `/resume` replaced its session, or when `/reload` replaced the extension.
 
 ## Keys of extensions
@@ -134,10 +143,10 @@ A `cancel` message kills the processes and closes the HTTP streams that the runn
 ## Dart and Lua
 
 - Data crosses the boundary only as JSON strings ([ADR 0001](docs/adr/0001-lua-extensions-gated-by-spike.md)).
-- Each call into Lua is a task: a new coroutine that runs `__den_entry` in [prelude.lua](lib/src/lua/prelude.lua).
+- Each call into Lua is a task: a new coroutine that runs the function that [prelude.lua](lib/src/lua/prelude.lua) returns. The shim keeps it in the registry of the state.
 - A host function yields `{op, args}` as JSON. [host.dart](lib/src/lua/host.dart) serves it, then resumes the coroutine with `{value}` or `{error}`.
 - Lua never calls into Dart. Every shim call that can allocate runs inside `lua_pcall`, so a Lua error never unwinds through a Dart frame.
-- The shim gives each state a 64 MB allocator cap and an instruction budget of 200 million per resume. The budget hook re-arms itself, so `pcall` cannot swallow it.
+- The shim gives each state a 64 MB allocator cap and an instruction budget of 200 million per resume. The budget hook re-arms itself, so `pcall` cannot swallow it. The main state has no hook, so no code of an extension runs there, and `setmetatable` refuses `__gc`, because Lua runs finalizers with the hooks off. The budget counts Lua instructions only: one long call of a C function, such as `string.find` with a pattern that backtracks much, can still hold den.
 - Safe libraries only: base, coroutine, table, string, math, utf8. `dofile` and `loadfile` are removed. `load` accepts text chunks only.
 - An extension error, a memory error or a budget error fails only that call. The other extensions keep working.
 
@@ -156,6 +165,8 @@ Each extension declares capabilities in `extension.json`. The gate in [core.dart
 | `prompt` | `den.prompt` |
 | `secrets` | `den.secrets` (the secrets of every extension; its own ones an extension gets from `den.setting`) |
 | none | `den.tool`, `den.remove_tool`, `den.cancelled`, `den.provider`, `den.on`, `den.command`, `den.key`, `den.ui.status`, `den.ui.style`, `den.ui.insert`, `den.setting`, `den.platform`, `den.executable`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, `den.record`, `den.task`, tool output, provider `emit` |
+
+With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` for an extension with `"confinable": true` in its `extension.json`: `read`, `write` and `edit`. `bash` stays free, so this is no sandbox ([ADR 0015](docs/adr/0015-confine-file-tools.md)).
 
 Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, fs; `skills` env, fs, prompt; `web` env, http; `clipboard` env, fs, proc; `agents` env, fs, proc, prompt; `echo` env, fs; `claude-code` env, fs, proc, http, http.serve; `http-providers` and `mcp` env, fs, http, proc; `hindsight` env, fs, http, proc; `redact` env, secrets; `herdr` and `agent-messages` env, proc; `den-look` none.
 
@@ -182,7 +193,7 @@ Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, 
 - `/resume <id>` is a core command: it closes the log, opens session `<id>`, continues on its last `model` entry, appends `session_start` (`resumed: true`) and fires the `session_start` hooks. Its `session` message (`Core.info`) also holds `transcript`: the entries of the log, which the TUI replays. A start with `--continue` or `--resume` gives the same. An unknown id is an `error`; the session stays.
 - The `sessions` client message asks for the sessions of the working directory. The core answers `sessions` `{sessions: [{id, label, ts}]}`, the one used last first, without the current session. The label is the session name, else the first prompt; a session with neither is left out. The TUI `/resume` shows them in a [Picker](lib/src/tui/picker.dart). The TUI `/model` sends `models` and shows `provider/model` items in a Picker; a selection sends `model`.
 - The `commands` client message asks for the commands. The core answers `commands` `{commands: [{name, description, inline}]}`: the core commands and the `den.command` ones, sorted by name, without the `/`; a command with no description has no such field. The TUI sends it when the word at the cursor starts with `/` and shows the matches in a popup under the input. Inside a text it shows only commands registered with `inline = true`, because the others work only at the start.
-- `--resume <id|path>` opens a session; `--continue` opens the session of the working directory that was used last: the one with the latest prompt or name. One that was only opened does not count. A cut line is skipped with a warning.
+- `--resume <id|path>` opens a session; `--continue` opens the session of the working directory that was used last: the one with the latest prompt or name. One that was only opened does not count. Two paths are the same directory when their absolute forms are, on Windows without case (`isSameDirectory` in [confine.dart](lib/src/core/confine.dart)); symlinks are not resolved. A cut line is skipped with a warning.
 - [history.dart](lib/src/core/history.dart) derives the model history: the path from the root to the last entry, with each `compact` entry in place of its range. Compactions nest.
 - The `session` client message (`Core.info`) gives a client the `cwd`, the git `branch` (null outside git), the `model`, the thinking `level`, the `levels` in Shift+Tab order and the session `name` (null until `/name`). The core reads the branch from `.git/HEAD`, also through the `gitdir:` file of a worktree, so it needs no git binary. The TUI header shows the place and the name, the footer the rest.
 - The transcript of the TUI shows no `/command`, only its result, as in pi: a grey hint, which replaces the hint right before it. A list of another command stays. `/compact` and `/reload` show a spinner while they run.
@@ -313,6 +324,7 @@ A change must keep all of these true.
 - Clients know the core only through the client protocol.
 - `den.http.serve` binds only to 127.0.0.1 and uses a random path prefix.
 - Tokens and auth headers never reach the event log, a status item, an error, a message to a client or a file, except `<data dir>/auth.json`, which only the user can read ([ADR 0012](docs/adr/0012-secrets-in-auth-json.md)).
+- A signal leaves no child process behind (see "Signals").
 - No child process gets `OSC7577_TOKEN`; with it, a command could register what the terminal runs after a restart.
 - A cancel kills every process the turn started, with its children, except `background` ones. The exit of den kills all.
 - Image bytes never enter a Lua state, the event log or a client message.

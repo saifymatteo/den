@@ -492,8 +492,9 @@ function den.http.serve(spec)
   return server
 end
 
--- Entry point of every task the core starts: load the extension, or call a handler.
-function __den_entry(input)
+-- Entry point of every task the core starts: load the extension, or call a handler. The shim keeps
+-- it out of the globals, where an extension could replace it.
+return function(input)
   local msg = json.decode(input)
   local ok, value = pcall(function()
     if msg.op == "load" then

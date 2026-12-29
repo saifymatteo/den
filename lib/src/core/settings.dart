@@ -96,6 +96,15 @@ const denOptions = [
     max: 95,
     description: 'Context use at which den summarizes the session',
   ),
+  Option(
+    'confine_files',
+    'bool',
+    'Confine file tools',
+    byDefault: false,
+    description:
+        'read, write and edit reach only the working directory. bash is NOT confined: '
+        'this guards against mistakes and is no sandbox',
+  ),
 ];
 
 /// The settings in the data dir. `auth.json` holds the values of `secret`

@@ -29,11 +29,16 @@ const _noProvider =
 /// Thinking levels, from least to most reasoning. Each provider maps them to its API.
 const thinkingLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
 
+/// How long [Core.terminate] waits for the running turn and the `stop` handlers.
+const terminateTimeout = Duration(seconds: 5);
+
 /// How long [Core.close] waits for the `shutdown` handlers.
 const shutdownTimeout = Duration(seconds: 3);
 
 class CoreOptions {
   final String dataDir;
+
+  /// The working directory, absolute.
   final String cwd;
 
   /// Name of the provider to use. Must be registered by an extension.
@@ -42,7 +47,7 @@ class CoreOptions {
   /// Directories of extra extensions, loaded after the bundled ones.
   final List<String> extensionDirs;
 
-  /// Environment visible to extensions through `den.env`; the `.env` file of
+  /// Environment of the processes, and visible to extensions through `den.env`; the `.env` file of
   /// [dataDir] adds the variables it does not set.
   final Map<String, String> env;
 
@@ -70,7 +75,7 @@ class CoreOptions {
 
   CoreOptions({
     required this.dataDir,
-    required this.cwd,
+    required String cwd,
     this.provider,
     this.resume,
     this.model,
@@ -81,7 +86,8 @@ class CoreOptions {
     this.tools,
     String? sessionDir,
     Map<String, String>? env,
-  }) : sessionDir = sessionDir ?? dataDir,
+  }) : cwd = absolutePath(cwd),
+       sessionDir = sessionDir ?? dataDir,
        env = env ?? Platform.environment;
 }
 
@@ -121,10 +127,10 @@ class CoreOptions {
 /// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
 /// a running tool), `tool_result` {id, content, is_error, images} (images: references
 /// `{id, media_type}` to files in `<data dir>/images`, when the result has any),
-/// `meter` {used, limit} after each provider reply, `turn_end` {text},
+/// `meter` {used, limit} after each provider reply, `turn_end` {text} (text null: the turn failed),
 /// `compact` {from, to, summary, before, after, prompts, tool_calls} after a compaction (the used tokens before
-/// and after it, and what the summary replaces), `command_end` {name, text, prompted} (prompted: the
-/// command sent a prompt, so a turn follows),
+/// and after it, and what the summary replaces), `command_end` {name, text, prompted, failed} (prompted: the
+/// command sent a prompt, so a turn follows; failed: a `command` message failed, and an `error` says why),
 /// `commands` {commands: [name]} (core and extension commands, sorted, without `/`),
 /// `extensions` {extensions: [{name, origin, enabled, flag, problem}]} (flag: the command-line flag that decides
 /// `enabled`; problem: why an enabled one does not load; both can be null),
@@ -134,7 +140,7 @@ class CoreOptions {
 /// what some extensions add is not known),
 /// `settings` {settings: [{extension, key, type, label, description, default, choices, min, max, value}]}
 /// (extension `den`: the core; value of a `secret`: whether it is set; see [Option]),
-/// `error` {message}.
+/// `error` {message} (also a problem that ends nothing, such as a handler that failed).
 class Core {
   final CoreOptions options;
 
@@ -163,6 +169,11 @@ class Core {
 
   /// Whether an extension sent a prompt since the running command started.
   var _prompted = false;
+
+  /// Whether the running command failed.
+  var _failed = false;
+
+  /// Whether the client cancelled the running turn. False between turns.
   var _cancelled = false;
   final _stops = <Future<void>>[];
 
@@ -203,7 +214,7 @@ class Core {
   /// session is missing, or the provider: the one the caller names, or any in a
   /// headless run. An interactive session starts without one, with a warning.
   static Future<Core> start(CoreOptions options) async {
-    final loaded = await _Loaded.load(options);
+    final loaded = await _Loaded.load(options, skipBroken: true);
     final registry = loaded.registry;
     final Core core;
     try {
@@ -228,10 +239,12 @@ class Core {
       }
       if (provider == null && !canWait) {
         log.close();
+        // The extension that has the provider may be the one that did not load.
+        final skipped = [for (final warning in loaded.warnings) '\n$warning'].join();
         final from = options.provider != null
             ? ''
             : ' (from ${fixed == null ? 'the last session' : '/settings'}; use --provider <name>)';
-        throw StateError('unknown provider "$name"$from; known: $known');
+        throw StateError('unknown provider "$name"$from; known: $known$skipped');
       }
       core = loaded.core = Core._(options, log, loaded, provider);
       core._model = options.model;
@@ -344,7 +357,7 @@ class Core {
   Future<String> _reload() async {
     final _Loaded next;
     try {
-      next = await _Loaded.load(options);
+      next = await _Loaded.load(options, skipBroken: false);
     } catch (e) {
       throw StateError('$e; the old extensions stay');
     }
@@ -515,7 +528,7 @@ class Core {
   /// `/resume <id>`: closes the current log and continues the session [id].
   /// Sends a `session` message with the `transcript` of the old session.
   Future<void> _resume(String id) async {
-    if (id.isEmpty) return _error('/resume: give a session id');
+    if (id.isEmpty) return _fail('/resume: give a session id');
     final next = EventLog.open(options.sessionDir, id);
     await Future.wait(List.of(_stops));
     _log.close();
@@ -531,7 +544,7 @@ class Core {
   Future<void> _fork() async {
     final path = log.path;
     final first = path.where((e) => e['type'] == EntryType.user).firstOrNull?['data'] as Map?;
-    if (first == null) return _error('/fork: the session has no prompt yet');
+    if (first == null) return _fail('/fork: the session has no prompt yet');
     await Future.wait(List.of(_stops));
     final title = '${log.name ?? first['label'] ?? first['text']}'.split('\n').first;
     final short = title.length > 60 ? '${title.substring(0, 60).trimRight()}…' : title;
@@ -622,7 +635,7 @@ class Core {
   List<Map<String, Object?>> get sessions {
     final others = EventLog.summaries(
       options.sessionDir,
-    ).where((s) => s.cwd == options.cwd && s.label != null && s.id != log.sessionId).toList();
+    ).where((s) => isSameDirectory(s.cwd, options.cwd) && s.label != null && s.id != log.sessionId).toList();
     others.sort((a, b) => (b.used ?? '').compareTo(a.used ?? ''));
     return [
       for (final s in others) {'id': s.id, 'label': s.label, 'ts': s.used},
@@ -680,10 +693,9 @@ class Core {
           ],
         });
       case 'cancel':
-        final running = _procs.turn;
-        if (running == null) return;
+        if (_procs.turn == null) return;
         _cancelled = true;
-        _procs.kill(running);
+        _procs.cancel();
         _http.cancel();
       default:
         _error('unknown client message ${message['type']}');
@@ -723,15 +735,15 @@ class Core {
   }
 
   /// Runs the turn of [prompt]. Drops a prompt that an extension sent to an
-  /// earlier session, or that comes at exit, when nobody would see the turn.
+  /// earlier session, or that comes at exit, when nobody would see the turn. After [terminate], drops any.
   Future<void> _start(_Prompt prompt) async {
-    if (prompt.from != null && (_closing != null || prompt.session != log.sessionId)) return;
+    if (_terminated || prompt.from != null && (_closing != null || prompt.session != log.sessionId)) return;
     if (_provider == null) {
       // The prompt stays out of the log: no model ever saw it.
       _error(_noProvider);
       return _out.add({'type': 'turn_end', 'text': null});
     }
-    await _turn(prompt);
+    await Processes.insideTurn(() => _turn(prompt));
   }
 
   /// Adds the prompts that came in during the turn to the history. Runs only
@@ -866,7 +878,7 @@ class Core {
     'level': _level,
     'levels': thinkingLevels,
     'name': log.name,
-    'cwd': Directory(options.cwd).absolute.path,
+    'cwd': options.cwd,
     'branch': gitBranch(options.cwd),
     'status': Map.of(_status),
     'status_positions': Map.of(_statusPositions),
@@ -883,11 +895,33 @@ class Core {
   Future<void> close({String reason = 'quit'}) => _closing ??= _close(reason);
   Future<void>? _closing;
 
+  /// Closes the core because the system ends den: cancels the running turn, drops the prompts that
+  /// wait, and gives up on slow work after [limit]. Also hurries a [close] that already waits.
+  Future<void> terminate({Duration limit = terminateTimeout}) async {
+    if (_terminated) return close();
+    _terminated = true;
+    send({'type': 'cancel'});
+    final timer = Timer(limit, _giveUp.complete);
+    await close(reason: 'signal');
+    timer.cancel();
+  }
+
+  var _terminated = false;
+  final _giveUp = Completer<void>();
+
   Future<void> _close(String reason) async {
-    await _queue;
-    await Future.wait(List.of(_stops));
+    var finished = false;
+    Future<void> finish() async {
+      await _queue;
+      await Future.wait(List.of(_stops));
+      finished = true;
+    }
+
+    await Future.any([finish(), _giveUp.future]);
     await _fireShutdown(reason);
     await _loaded.close();
+    // Work that den gave up on may still write; the exit of the process ends it.
+    if (!finished) return;
     log.close();
     await _out.close();
   }
@@ -897,7 +931,6 @@ class Core {
       _fire('shutdown', {'reason': reason}).timeout(shutdownTimeout, onTimeout: () => const []);
 
   Future<void> _turn(_Prompt sent) async {
-    _cancelled = false;
     _procs.turn = {};
     _http.turn = {};
     try {
@@ -906,9 +939,17 @@ class Core {
       final context = _contributions = await _contribute(prompt.text);
       var text = '';
       while (true) {
-        await _autoCompact();
+        if (!_cancelled) await _autoCompact();
+        if (_cancelled) break;
         final reply = await _ask([systemPrompt, for (final c in context) c.text].join('\n\n'), deriveHistory(log.path));
         text = reply.text;
+        if (_cancelled) {
+          // The user saw this text, so the model gets it too. A provider refuses a message without text.
+          if (text.trim().isNotEmpty) {
+            log.append(EntryType.assistant, {'text': text, 'stop_reason': 'cancelled', 'usage': reply.usage});
+          }
+          break;
+        }
         log.append(EntryType.assistant, {
           'text': reply.text,
           if (reply.thinking.isNotEmpty) 'thinking': reply.thinking,
@@ -917,7 +958,7 @@ class Core {
         });
         await _pin(reply.model);
         _out.add({'type': 'meter', ...meter(log.path, _contextWindow)});
-        if (reply.toolCalls.isEmpty || _cancelled) break;
+        if (reply.toolCalls.isEmpty) break;
         for (final call in reply.toolCalls) {
           if (_cancelled) break;
           await _runTool(call);
@@ -933,6 +974,7 @@ class Core {
       _out.add({'type': 'turn_end', 'text': null});
       _stop({'text': null, 'error': '$e'});
     } finally {
+      _cancelled = false;
       _procs.turn = null;
       _http.turn = null;
     }
@@ -944,6 +986,7 @@ class Core {
     final added = <_Contribution>[];
     for (final handler in registry.handlers['before_turn'] ?? const <Handler>[]) {
       if (preview && !registry.previews.contains(handler)) continue;
+      if (_cancelled && !preview) break;
       try {
         final answer = await handler.call([
           {'prompt': prompt},
@@ -1012,7 +1055,9 @@ class Core {
   /// Fires `stop` after a turn, a failed one too. Slow `stop` work (memory retain) must not hold
   /// the prompt back, so the turn does not wait for it; [close] does.
   void _stop(Map<String, Object?> payload) {
-    final stop = _fire('stop', payload).then<void>((_) {}, onError: (Object e) => _error('$e'));
+    final stop = Processes.outsideTurn(
+      () => _fire('stop', payload),
+    ).then<void>((_) {}, onError: (Object e) => _error('$e'));
     _stops.add(stop);
     stop.whenComplete(() => _stops.remove(stop));
   }
@@ -1027,10 +1072,10 @@ class Core {
 
   Future<void> _command(String name, String args) async {
     String? text;
-    _prompted = false;
+    _prompted = _failed = false;
     try {
       if (name == 'compact') {
-        if (!await _compact()) _error('/compact: nothing to compact');
+        if (!await _compact()) _fail('/compact: nothing to compact');
       } else if (name == 'new') {
         await _newSession();
       } else if (name == 'resume') {
@@ -1044,21 +1089,27 @@ class Core {
       } else {
         final handler = registry.commands[name];
         if (handler == null) {
-          _error('unknown command /$name');
+          _fail('unknown command /$name');
         } else {
           final result = await handler.call([args]);
           if (result is String) text = result;
         }
       }
     } catch (e) {
-      _error('/$name: $e');
+      _fail('/$name: $e');
     }
-    _out.add({'type': 'command_end', 'name': name, 'text': text, if (_prompted) 'prompted': true});
+    _out.add({
+      'type': 'command_end',
+      'name': name,
+      'text': text,
+      if (_prompted) 'prompted': true,
+      if (_failed) 'failed': true,
+    });
   }
 
   /// Names the session: appends a `name` entry and tells clients.
   void _name(String text) {
-    if (text.isEmpty) return _error('/name: give a name, as in /name fix the footer');
+    if (text.isEmpty) return _fail('/name: give a name, as in /name fix the footer');
     log.append(EntryType.name, {'name': text});
     _out.add({'type': 'name', 'name': text});
   }
@@ -1071,7 +1122,7 @@ class Core {
     try {
       await _compact();
     } catch (e) {
-      _error('compaction failed: $e');
+      if (!_cancelled) _error('compaction failed: $e');
     }
   }
 
@@ -1089,7 +1140,10 @@ class Core {
         ],
       },
     ];
-    return (await _ask(systemPrompt, request, purpose: 'compact')).text;
+    final reply = await _ask(systemPrompt, request, purpose: 'compact');
+    // Half a summary must not replace the conversation.
+    if (_cancelled) throw StateError('cancelled');
+    return reply.text;
   }
 
   /// Replaces everything before the last user prompt with a summary from the
@@ -1125,6 +1179,7 @@ class Core {
 
   /// Asks the provider. A turn ([purpose] `turn`) sends the tools and streams
   /// text deltas to the client; a summary request ([purpose] `compact`) does neither.
+  /// After a cancel, returns what arrived: the error is only that of the killed provider.
   Future<_Reply> _ask(String system, List<Message> messages, {String purpose = 'turn'}) async {
     final provider = _provider ?? (throw StateError(_noProvider));
     final stream = purpose == 'turn';
@@ -1176,7 +1231,7 @@ class Core {
         },
       ]);
     } on LuaError catch (e) {
-      throw LuaError('provider ${provider.name}: $e');
+      if (!_cancelled) throw LuaError('provider ${provider.name}: $e');
     } finally {
       _emit = null;
     }
@@ -1262,6 +1317,12 @@ class Core {
     }
   }
 
+  /// Reports why the running command failed.
+  void _fail(String message) {
+    _failed = true;
+    _error(message);
+  }
+
   void _error(String message) {
     log.append(EntryType.error, {'message': message});
     _out.add({'type': 'error', 'message': message});
@@ -1314,7 +1375,7 @@ class Core {
         await Future<void>.delayed(Duration(milliseconds: ms.toInt()));
         return null;
       case 'cancelled':
-        return _cancelled && _procs.turn != null;
+        return _cancelled;
       case 'tool.output':
         var text = '${args['text'] ?? ''}';
         // A tool_output handler returning a string replaces the text. Handlers of the tool's own
@@ -1386,11 +1447,12 @@ class _Loaded {
   /// The value of the core option [key].
   Object? option(String key) => settings.valueOf('den', denOptions.firstWhere((o) => o.key == key));
 
-  /// Loads the extensions of [findExtensions] that are on.
-  static Future<_Loaded> load(CoreOptions options) async {
+  /// Loads the extensions of [findExtensions] that are on. With [skipBroken], one of
+  /// the user that fails gives a warning; a bundled one that fails always throws.
+  static Future<_Loaded> load(CoreOptions options, {required bool skipBroken}) async {
     final dotenv = readDotEnv(options.dataDir, options.env);
     final settings = Settings.read(options.dataDir);
-    final loaded = _Loaded._(Processes(dotenv), ImageStore(options.dataDir), settings);
+    final loaded = _Loaded._(Processes(options.env, dotenv), ImageStore(options.dataDir), settings);
     final known = {for (final src in ExtensionSource.bundled()) src.manifest.name, ...settings.installed.keys};
     final unknown = options.disabled.difference(known);
     if (unknown.isNotEmpty) throw StateError('cannot disable "${unknown.join('", "')}": no such extension');
@@ -1407,21 +1469,29 @@ class _Loaded {
         }
         if (!extension.loads) continue;
         final src = extension.source!;
-        final LuaExtension ext;
+        LuaExtension? partial;
         try {
-          ext = await LuaExtension.load(src.manifest.name, src.source, (e, op, args) {
+          final ext = await LuaExtension.load(src.manifest.name, src.source, (e, op, args) {
+            partial = e;
             if (op == 'register') return Future.sync(() => loaded.registry.register(e, args));
             if (op == 'unregister') return Future.sync(() => loaded.registry.unregister(e, args));
             if (op == 'setting') return Future.sync(() => _setting(src.manifest, settings, args['key']));
             if (!_granted(src.manifest, op)) return _denied(e, op);
             if (op == 'secrets') return Future.value(settings.secrets);
-            return loaded._serve(options, dotenv, e, op, _confined(src.manifest, op, args, options.cwd));
+            final confined = _isConfined(src.manifest, confineFiles: loaded.option('confine_files') == true);
+            return loaded._serve(options, dotenv, e, op, confined ? _confine(op, args, options.cwd) : args);
           });
+          loaded.registry.track(ext);
         } catch (e) {
-          if (!settings.installed.containsKey(extension.name)) rethrow;
-          throw StateError('$e; to start without it, use --disable ${extension.name}');
+          if (extension.origin == 'bundled') rethrow;
+          if (!skipBroken) throw StateError('extension "${extension.name}": $e');
+          loaded.warnings.add('extension "${extension.name}" is not loaded: $e');
+          if (partial case final ext?) {
+            loaded.registry.drop(ext);
+            await loaded.procs.killOf(ext);
+            await loaded.http.closeAll(ext);
+          }
         }
-        loaded.registry.track(ext);
       }
     } catch (_) {
       await loaded.close();
@@ -1446,7 +1516,7 @@ class _Loaded {
   ) async => switch (op) {
     'platform' => Platform.operatingSystem,
     'executable' => Platform.resolvedExecutable,
-    'cwd' => _absolute(options.cwd),
+    'cwd' => options.cwd,
     'now' => DateTime.now().millisecondsSinceEpoch,
     'date' => DateTime.now().toIso8601String().substring(0, 10),
     _ when op.startsWith('proc.') => procs.serve(ext, op, args, options.cwd),
@@ -1454,7 +1524,7 @@ class _Loaded {
     'env' when args['name'] == null => {...dotenv, ...options.env},
     'env' => options.env[args['name']] ?? dotenv[args['name']],
     'fs.image' => switch (args['path']) {
-      final String path => images.add(_resolve(path, options.cwd)),
+      final String path => images.add(resolvePath(path, options.cwd)),
       _ => throw HostError('den.fs.image: path must be a string'),
     },
     'fs.temp' => _writeTemp(options, ext, args),
@@ -1557,18 +1627,8 @@ Future<Object?> _serveOptions(CoreOptions options, String op, Map<String, Object
   _ => await _serveFs(options.cwd, op, args),
 };
 
-/// [cwd] as an absolute path without `.` and `..` parts, so its parents are the real ones.
-String _absolute(String cwd) {
-  final path = Directory(cwd).absolute.path;
-  if (!RegExp(r'[/\\]\.\.?([/\\]|$)').hasMatch(path)) return path;
-  final clean = Directory(path).uri.normalizePath().toFilePath();
-  return File(clean).parent.path == clean ? clean : clean.replaceFirst(RegExp(r'[/\\]$'), '');
-}
-
-String _resolve(String path, String cwd) => File(path).isAbsolute ? path : '$cwd${Platform.pathSeparator}$path';
-
 Future<Object?> _serveFs(String cwd, String op, Map<String, Object?> args) async {
-  String resolve(String path) => _resolve(path, cwd);
+  String resolve(String path) => resolvePath(path, cwd);
   switch (op) {
     case 'fs.read':
       final path = args['path'];
@@ -1695,11 +1755,16 @@ bool _granted(Manifest manifest, String op) {
   return needed == null || manifest.capabilities.contains(needed);
 }
 
-/// Replaces `args.path` with its real path inside [cwd] when [manifest] has
-/// only `fs:cwd`. Throws [HostError] for a path outside [cwd].
-Map<String, Object?> _confined(Manifest manifest, String op, Map<String, Object?> args, String cwd) {
+/// Whether the `fs` functions of [manifest] stay inside the working directory: it has only `fs:cwd`,
+/// or the option [confineFiles] is on and it is one of those that the option counts for.
+bool _isConfined(Manifest manifest, {required bool confineFiles}) =>
+    !manifest.capabilities.contains('fs') || manifest.confinable && confineFiles;
+
+/// Replaces `args.path` of an `fs` function with its real path inside [cwd].
+/// Throws [HostError] for a path outside [cwd].
+Map<String, Object?> _confine(String op, Map<String, Object?> args, String cwd) {
   final path = args['path'];
-  if (_capabilityOf[op] != 'fs' || manifest.capabilities.contains('fs') || path is! String) return args;
+  if (_capabilityOf[op] != 'fs' || path is! String) return args;
   final real = confine(path, cwd);
   if (real == null) throw HostError('den.$op: $path is outside the working directory');
   return {...args, 'path': real};
