@@ -29,4 +29,38 @@ void main() {
 
     expect((await runTool(h, [ext], 'gc'))['content'], 'still works: false __gc is not available in den');
   });
+
+  // The prelude looks pcall up when a task starts. This one leaves a variable to close on a dead task.
+  String openTask({required String work, required String close}) =>
+      '''
+      den.tool({ name = "open", run = function() end })
+      local real = pcall
+      den.on("tool_call", function()
+        pcall = function()
+          pcall = real
+          local open <close> = setmetatable({}, { __close = function() $close end })
+          $work
+        end
+      end)
+    ''';
+
+  Future<Map> open({required String work, required String close}) {
+    final h = Harness.create();
+    return runTool(h, [h.extension('open', openTask(work: work, close: close))], 'open');
+  }
+
+  test('an error in __close on a dead task is contained', () async {
+    final result = await open(work: 'local first; first.field = 1', close: 'error("again")');
+    expect(result['is_error'], isTrue);
+    expect(result['content'], contains("local 'first'"));
+  });
+
+  test('a loop in __close on a dead task has the budget', () async {
+    expect((await open(work: 'local first; first.field = 1', close: 'while true do end'))['is_error'], isTrue);
+  });
+
+  test('a loop in __close cannot run once the budget is spent', () async {
+    final result = await open(work: 'while true do end', close: 'while true do end');
+    expect(result['content'], contains('instruction budget exceeded'));
+  });
 }

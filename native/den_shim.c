@@ -216,5 +216,13 @@ DEN_API int den_resume(lua_State *L, lua_State *T, const char *data, size_t len,
   return lua_resume(T, L, nargs, nresults);
 }
 
-/* Drops the registry anchor of a finished task so the GC can free it. */
-DEN_API void den_release(lua_State *L, int ref) { luaL_unref(L, LUA_REGISTRYINDEX, ref); }
+/* Ends task T and drops its registry anchor, so the GC can free it. A task that
+ * failed can have variables to close; lua_closethread calls their __close
+ * protected and on what is left of the budget. After a budget error the hooks
+ * of T can be off, so then nothing is closed. */
+DEN_API void den_release(lua_State *L, lua_State *T, int ref) {
+  void *ud;
+  lua_getallocf(L, &ud);
+  if (((DenLimits *)ud)->budget > 0) lua_closethread(T, L);
+  luaL_unref(L, LUA_REGISTRYINDEX, ref);
+}

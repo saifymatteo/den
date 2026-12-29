@@ -31,13 +31,11 @@ external int den_prelude(L state, Pointer<Char> data, int len);
 external L den_task(L state, Pointer<Char> data, int len, Pointer<Int> ref);
 @Native<Int Function(L, L, Pointer<Char>, Size, LongLong, Pointer<Int>)>()
 external int den_resume(L state, L thread, Pointer<Char> data, int len, int budget, Pointer<Int> nresults);
-@Native<Void Function(L, Int)>()
-external void den_release(L state, int ref);
+@Native<Void Function(L, L, Int)>()
+external void den_release(L state, L thread, int ref);
 
 @Native<Int Function(L)>()
 external int lua_gettop(L state);
-@Native<Void Function(L, Int)>()
-external void lua_settop(L state, int index);
 @Native<Int Function(L, Int)>()
 external int lua_type(L state, int index);
 @Native<Pointer<Char> Function(L, Int, Pointer<Size>)>()

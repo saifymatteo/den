@@ -102,8 +102,7 @@ class LuaExtension {
       return result['value'];
     } finally {
       if (thread != nullptr && !_closed) {
-        lua_settop(thread, 0);
-        den_release(_state, ref.value);
+        den_release(_state, thread, ref.value);
       }
       calloc
         ..free(ref)
