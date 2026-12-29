@@ -27,7 +27,7 @@ Learned on milestone 1. Each rule has its reason after the dash.
 
 ## Commands
 
-- Test: `dart test` (CI also runs `dart format --set-exit-if-changed .` and `dart analyze --fatal-infos`).
+- Check: `bash tool/check.sh` runs format, analyze and `dart test`, as CI does. It must exit 0 before you report done. `mise.toml` pins the Dart version; without an active mise, use `mise exec -- bash tool/check.sh`.
 - Test on macOS: `bash tool/mac-test.sh` runs `dart test` over SSH on `$DEN_MAC_HOST` (default `mac`); CI does not test on macOS, only the release build runs there.
 - Build: `dart build cli -t bin/den.dart`; the binary is in `build/cli/<os>_<arch>/bundle/bin/`.
 - Install: `bash tool/install.sh` builds den and replaces the `den` on PATH. Never `cp` over an installed den: that rewrites `libden_lua.so` inside every running den, you included, and kills it with SIGBUS.

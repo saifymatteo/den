@@ -23,9 +23,7 @@ jobs:
         with:
           sdk: 3.13.7
       - run: dart pub get
-      - run: dart format --output=none --set-exit-if-changed .
-      - run: dart analyze --fatal-infos
-      - run: dart test
+      - run: bash tool/check.sh
       - run: bash tool/package.sh
       - name: Install the package (Linux)
         if: runner.os == 'Linux'

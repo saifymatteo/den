@@ -4,7 +4,7 @@ Read [DESIGN.md](DESIGN.md) first. Then read [ARCHITECTURE.md](ARCHITECTURE.md) 
 
 ## Prerequisites
 
-- Dart SDK 3.13.7, the version CI uses. The Flutter SDK 3.47.9 includes it. `pubspec.yaml` needs Dart 3.10 or later.
+- Dart SDK 3.13.7, the version CI uses. With [mise](https://mise.jdx.dev), run `mise install`: `mise.toml` pins it. The Flutter SDK 3.47.9 includes it too. `pubspec.yaml` needs Dart 3.10 or later.
 - A C compiler: gcc or clang on Linux, Xcode command line tools on macOS, Visual Studio Build Tools on Windows. The build hook compiles the vendored Lua with it.
 
 ## Build and run
@@ -19,12 +19,11 @@ Without `-p`, den starts the TUI. Use `dart run bin/den.dart` to run without a b
 
 ## Checks
 
-Run all of these before you push. CI runs the first three on Linux and Windows.
+Run `bash tool/check.sh` before you push. It checks the format, analyzes the code and runs the tests. CI runs it on Linux and Windows.
 
-1. Format: `dart format --set-exit-if-changed .`
-2. Analyze: `dart analyze --fatal-infos`
-3. Test: `dart test`
-4. macOS, if you have a Mac: `bash tool/mac-test.sh`. It runs `dart test` over SSH on `$DEN_MAC_HOST` (default `mac`). CI does not test on macOS.
+If the format check fails, run `dart format .`.
+
+CI does not test on macOS. If you have a Mac, run `bash tool/mac-test.sh`. It runs `dart test` over SSH on `$DEN_MAC_HOST` (default `mac`).
 
 Windows has no local script. Push the branch and read the `windows-latest` job of the `ci` workflow.
 
