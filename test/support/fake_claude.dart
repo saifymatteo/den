@@ -21,6 +21,9 @@
 // Config `dieWith`: at the last user line the process prints this text to stdout and to stderr, and exits with
 // code 3 without a reply.
 //
+// Config `hang`: at real user line N (from 1) the process stops for good: no reply and no exit. Config
+// `beats`: it first writes this many lines, one every 100 ms, before each reply.
+//
 // Config `dieOnContinue`: a further real user line makes the process exit with code 3, with no output.
 //
 // `claude auth status`: prints config `auth` (default a logged-in JSON) and exits with `authExit` (default 0);
@@ -173,6 +176,11 @@ Future<void> main(List<String> args) async {
             'the last user line',
             () => received.where((l) => isUser(l) && l['shouldQuery'] == null).length > playsHere,
           );
+          if (config['hang'] == playsHere + 1) await Completer<void>().future;
+          for (var beat = 0; !relayedThisPlay && beat < (config['beats'] as int? ?? 0); beat++) {
+            stdout.writeln('{"type":"system","subtype":"status"}');
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+          }
           if (config['dieWith'] case final String text) {
             stdout.writeln(text);
             stderr.writeln(text);

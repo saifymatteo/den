@@ -20,6 +20,7 @@
 -- `claude` executable (default: `claude` on PATH); DEN_CLAUDE_UPSTREAM the
 -- upstream (https, or http on loopback; default https://api.anthropic.com);
 -- DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS=1 allows overage billing;
+-- DEN_CLAUDE_CODE_IDLE_TIMEOUT_MS is the time without output after which a running turn counts as hung;
 -- DEN_CLAUDE_CONFIG_DIR sets CLAUDE_CONFIG_DIR for the child.
 -- Setup checks (ADR 0003, ported from src/claude-cli.ts, src/index.ts): `claude auth
 -- status` runs before the first spawn (a good result is cached for 60 s);
@@ -881,6 +882,7 @@ local function start_relay(upstream)
       while true do
         local chunk = res:read()
         if chunk == nil then break end
+        relay.pulse.count = relay.pulse.count + 1
         if res.status == 200 then
           relay.capture:feed(chunk)
         elseif #relay.error_body < 65536 then
@@ -905,7 +907,8 @@ local function start_relay(upstream)
     return type(message) == "string" and message or ""
   end
   -- Arms the relay for one turn (turn-relay.ts beginTurn).
-  function relay:begin_turn(on_event, lines, natives, plan)
+  function relay:begin_turn(on_event, lines, natives, plan, pulse)
+    self.pulse = pulse
     self.used, self.denied, self.error_body = false, 0, ""
     self.status, self.failure, self.rewrite_error, self.upstream_failed = nil, nil, nil, nil
     self.capture = new_capture(on_event)
@@ -924,6 +927,32 @@ end
 local max_workers = 2
 local function max_age_ms()
   return tonumber(den.env("DEN_CLAUDE_CODE_MAX_AGE_MS")) or 5 * 60 * 1000
+end
+
+-- A turn whose `claude` gives no output for this long hangs. It is above the timeout of the upstream request
+-- (180 s), so a slow API ends with its own error first.
+local function idle_timeout_ms()
+  return tonumber(den.env("DEN_CLAUDE_CODE_IDLE_TIMEOUT_MS")) or 4 * 60 * 1000
+end
+
+-- Kills `proc` when the turn it runs gives no output. Returns the pulse of the turn: each output adds to
+-- `count`, the end of the turn sets `over`, and `hung` tells that the process was killed. The task checks
+-- once per limit, so it stops a hung process after one to two limits. It outlives the turn, so it must not
+-- hold on to more than these two values.
+local function watch_turn(proc)
+  local pulse = { count = 0 }
+  local limit = idle_timeout_ms()
+  den.task(function()
+    local seen
+    repeat
+      seen = pulse.count
+      den.sleep(limit)
+      if pulse.over then return end
+    until pulse.count == seen
+    pulse.hung = true
+    pcall(proc.kill, proc)
+  end)
+  return pulse
 end
 
 -- FNV-1a style, 64 bits, eight bytes at a time. A cache key in memory, not a security tool.
@@ -1178,14 +1207,20 @@ end
 
 local workers = {} -- session id -> idle or busy worker
 
--- Closes a worker. A graceful close ends stdin and waits for the exit, as claude does at the end of its input.
+-- Closes a worker. A graceful close ends stdin and waits for the exit, as claude does at the end of its input;
+-- one that hangs is killed after 10 s.
 local function close_worker(w, graceful)
   for id, other in pairs(workers) do
     if other == w then workers[id] = nil end
   end
   if graceful then
-    pcall(w.proc.close_stdin, w.proc)
-    pcall(w.proc.wait, w.proc)
+    local proc, limit = w.proc, math.min(idle_timeout_ms(), 10000)
+    pcall(proc.close_stdin, proc)
+    den.task(function()
+      den.sleep(limit)
+      pcall(proc.kill, proc)
+    end)
+    pcall(proc.wait, proc)
   end
   pcall(w.proc.kill, w.proc)
   pcall(w.relay.close, w.relay)
@@ -1372,6 +1407,7 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
   local relay_usage, native
   w.output = false
   w.stderr = {}
+  w.pulse = watch_turn(w.proc)
   local function out(e)
     w.output = true
     if e.type == "text" then reply_text = reply_text .. e.text end
@@ -1384,7 +1420,7 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
     elseif e.type == "content_block_delta" and e.delta.type == "thinking_delta" then
       out({ type = "thinking", text = e.delta.thinking })
     end
-  end, lines, natives, plan)
+  end, lines, natives, plan, w.pulse)
   local proc, stderr = w.proc, w.stderr
   local function send(value) proc:write(json.encode(value) .. "\n") end
   local function fail(message)
@@ -1398,8 +1434,9 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
   local function pump(uuid, on_line)
     while true do
       local event = proc:read()
+      w.pulse.count = w.pulse.count + 1
       if event.exit ~= nil then
-        if event.killed then
+        if event.killed and not w.pulse.hung then
           w.cancelled = true
           error("claude-code: cancelled", 0)
         end
@@ -1608,6 +1645,11 @@ local function stream_turn(request, emit)
   for attempt = 1, 2 do
     local w, continuation, retained = acquire(session, request, upstream, fingerprint, hashes, last_user)
     local ok, result = pcall(run_turn, w, request, lines, natives, last_user, continuation, emit, plan)
+    w.pulse.over = true
+    if not ok and w.pulse.hung then
+      result = "claude-code: claude gave no output for " .. idle_timeout_ms() // 1000
+        .. " s, so den stopped it. Send the prompt again."
+    end
     if ok then
       -- A reply with a tool_use is never a stable tip: Claude Code holds its
       -- inert result, den will append the real one.

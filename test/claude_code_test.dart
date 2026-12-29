@@ -1124,6 +1124,51 @@ void main() {
       await gone(all.first);
     });
 
+    test('a claude that hangs is stopped after the idle limit, and the turn fails (#24)', () async {
+      final h = Harness.create();
+      _fakeClaude(h, plain(1), extra: {'hang': 1});
+      final core = await start(h, env: {'DEN_CLAUDE_CODE_IDLE_TIMEOUT_MS': '300'});
+      final error = core.messages.firstWhere((m) => m['type'] == 'error');
+      final end = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+
+      core.send({'type': 'prompt', 'text': 'one'});
+
+      expect((await error)['message'], contains('claude gave no output for'));
+      await end;
+    });
+
+    test('a warm claude that hangs is replaced, and the prompt runs again (#24)', () async {
+      final h = Harness.create();
+      final calls = _fakeClaude(h, ['plain.jsonl', _plainAfterZeroTurns(h, 1)], extra: {'hang': 2});
+      final core = await start(h, env: {'DEN_CLAUDE_CODE_IDLE_TIMEOUT_MS': '2000'});
+
+      await ask(core, 'one');
+      await ask(core, 'two');
+
+      final all = pids(calls);
+      expect(all, hasLength(2));
+      await gone(all.first);
+    });
+
+    test('the idle limit stops no claude that streams, and none that waits for a prompt (#24)', () async {
+      const limit = 2000;
+      Future<void> session({required int beats, required Duration pause}) async {
+        final h = Harness.create();
+        final calls = _fakeClaude(h, plain(2), extra: {'beats': beats});
+        final core = await start(h, env: {'DEN_CLAUDE_CODE_IDLE_TIMEOUT_MS': '$limit'});
+        await ask(core, 'one');
+        await Future<void>.delayed(pause);
+        await ask(core, 'two');
+        expect(pids(calls), hasLength(1));
+      }
+
+      // The limit counts from one check to the next, so a wrong stop comes within two limits.
+      await Future.wait([
+        session(beats: 25, pause: Duration.zero),
+        session(beats: 0, pause: const Duration(milliseconds: 2 * limit + 200)),
+      ]);
+    });
+
     test('a continuation that fails before output retries once on a fresh process', () async {
       final h = Harness.create();
       final calls = _fakeClaude(h, ['plain.jsonl', _plainAfterZeroTurns(h, 1)], extra: {'dieOnContinue': true});

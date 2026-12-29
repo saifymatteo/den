@@ -201,6 +201,7 @@ Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, 
 5. The relay accepts one `POST /v1/messages` per call. A second request gets HTTP 400.
 6. The relay places cache breakpoints, sends the body upstream with `den.http.open`, and streams the reply back.
 7. The relay parses the SSE stream into den events. A `tool_use` becomes a den tool call.
+8. A turn whose `claude` and upstream give no output for 4 minutes (`DEN_CLAUDE_CODE_IDLE_TIMEOUT_MS`) hangs: den kills the process within one more such period. The limit is above the 180 s of the upstream request, and it does not run between turns. A warm process that hung before it sent a request is replaced once, as any failed continuation.
 
 A switch to another provider drops the signed thinking and the tool tracking of the session: after a switch back, the provider replays den's neutral history only (ADR 0005). Its `models` list comes from the `initialize` answer of a probe process. It shows the full model ids (`claude-opus-5-6`, not `opus`), without `default`. That answer has no context window, so the extension keeps a table of windows by model id; an unknown model counts as 200k until its first reply reports the real window.
 
