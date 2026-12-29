@@ -248,7 +248,7 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 
 ## The hindsight extension
 
-[extensions/hindsight/init.lua](extensions/hindsight/init.lua) gives memory over the Hindsight HTTP API. It reads `~/.hindsight/coding-agent.json` (or `$HINDSIGHT_CONFIG`). Without a config it does nothing.
+[extensions/hindsight/init.lua](extensions/hindsight/init.lua) gives memory over the Hindsight HTTP API. It reads `~/.hindsight/coding-agent.json` (or `$HINDSIGHT_CONFIG`). Without a config it does nothing. With `requireGitRepo: true` it also does nothing outside a git repository, so a scratch directory gets no bank.
 
 - `session_start`: in daemon mode it starts the daemon with `uvx` when `/health` fails. The start and the wait for `/health` share one limit of 30 s (`DEN_HINDSIGHT_READY_TIMEOUT_MS` replaces it).
 - `before_turn`: autoInject (`pages`, `recall`, `reflect` or `none`) once per session, plus the page roster on a cadence. The text stays the same bytes across turns, so the prompt cache holds.
@@ -256,7 +256,7 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 - Tools: `hindsight_search_pages`, `hindsight_list_pages`, `hindsight_read_page`, `hindsight_reflect`, and the write tools `hindsight_capture_initiative` and `hindsight_ingest_document`.
 - A new initiative page refreshes on `pageTriggerCron` (default `H * * * *`). The API rejects Jenkins' `H`, so each `H` or `H(lo-hi)` field becomes a number hashed from the bank and page name, as the coding-agent client does (with FNV-1a, not its SHA-256).
 - A failure shows in the status item `hindsight`. Memory never blocks a turn.
-- In the TUI, the status item also tells what memory did: `recalling…` and `10 recalled` (once per session), `saving…` and `saved` (after each turn), and `2 queued` for the operations that wait on the server. The server makes memories later, with a model of its own: when a waiting operation has an error, the item turns orange and names it (`server stuck: Rate limit exceeded`). One task follows the queue from every 15 s to every 10 minutes until it is empty. `/hindsight` shows the bank, the queue, the last new memory and the whole error.
+- In the TUI, the status item also tells what memory did: `recalling…` and `10 recalled` (once per session), `saving…` and `saved` (after each turn), and `2 queued` for the operations that wait on the server. The server makes memories later, with a model of its own: when a waiting operation has an error, the item turns orange and names it (`server stuck: Rate limit exceeded`). One task follows the queue from every 15 s to every 10 minutes until it is empty. `/hindsight` shows the bank, the queue, the last new memory and the whole error. `/hindsight refresh` refreshes the paused pages of all banks, and `/hindsight refresh all` each page of this bank.
 - In the TUI, the status item also counts the paused pages of all banks (`● Hindsight · 5 paused`), as in pi: `paused_mental_models` of `GET /banks/<bank>/stats`, read in tasks at `session_start` and after each turn. The server pauses a page after a failed refresh. A server that does not answer at the start shows as a problem; a retain that works clears a problem.
 
 ## The daily-use extensions

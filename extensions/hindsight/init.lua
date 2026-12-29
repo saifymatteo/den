@@ -171,7 +171,7 @@ local function parent(dir) return dir:match("^(.+)[/\\][^/\\]+$") end
 local function basename(dir) return dir:match("([^/\\]+)[/\\]*$") or dir end
 
 --- Name of the git project of `dir`: the main worktree for a linked worktree,
---- else the directory that holds `.git`, else `dir` itself.
+--- else the directory that holds `.git`, else `dir` itself. The second value is true in a git repository.
 local function git_project(dir)
   local at = dir:gsub("[/\\]+$", "")
   while at and at ~= "" do
@@ -179,9 +179,9 @@ local function git_project(dir)
     if link then
       local gitdir = link:match("^gitdir:%s*(.-)%s*$")
       local main = gitdir and gitdir:match("^(.*)[/\\]%.git[/\\]worktrees[/\\]")
-      return basename(main or at)
+      return basename(main or at), true
     end
-    if try_read(at .. "/.git/HEAD") then return basename(at) end
+    if try_read(at .. "/.git/HEAD") then return basename(at), true end
     at = parent(at)
   end
   return basename(dir)
@@ -285,6 +285,14 @@ den.on("session_start", function(event)
   config = read_config()
   session = {}
   if not config then return end
+  if config.requireGitRepo then
+    local _, in_repo = git_project(event.cwd)
+    if not in_repo then
+      -- Memory stays off, so a scratch directory gets no bank.
+      config = nil
+      return
+    end
+  end
   if config.serverMode == "daemon" and not healthy() then
     local err = start_daemon()
     if err then
@@ -403,8 +411,50 @@ end
 
 den.on("session_start", watch_queue)
 
-den.command("hindsight", function()
+--- Asks the server to refresh pages of `bank` now: the paused ones, or all. Adds to `count`.
+local function refresh_bank(bank, all, count)
+  local base = "/" .. encode(bank)
+  local tree, err = send("GET", base .. "/pages/tree?detail=basic", nil, TOOL_TIMEOUT)
+  if not tree then error("refresh stopped at " .. bank .. ": " .. err, 0) end
+  local function walk(nodes)
+    for _, node in ipairs(nodes or {}) do
+      -- A refresh that works clears the failure, so a page with one is paused.
+      local paused = type(node.last_refresh_failed_at) == "string"
+      if node.kind == "page" and type(node.mental_model_id) == "string" and (all or paused) then
+        -- A paused page is built from scratch: its normal update is what failed.
+        local ok = send("POST", base .. "/mental-models/" .. encode(node.mental_model_id) .. "/refresh",
+          { mode = paused and "full" or nil }, TOOL_TIMEOUT)
+        local key = ok and "queued" or "failed"
+        count[key] = count[key] + 1
+      end
+      walk(node.children)
+    end
+  end
+  walk(tree.roots)
+end
+
+--- `/hindsight refresh`: the paused pages of all banks, as the status item counts them. The server pauses a
+--- page after a failed refresh, and only a refresh by hand ends the pause. With `all`: each page of this bank.
+local function refresh_pages(all)
+  local count = { queued = 0, failed = 0 }
+  if all then
+    refresh_bank(session.bank, true, count)
+  else
+    local reply, err = send("GET", "", nil, TOOL_TIMEOUT)
+    if not reply then error("refresh stopped: " .. err, 0) end
+    for _, bank in ipairs(reply.banks or {}) do refresh_bank(bank.bank_id, false, count) end
+  end
+  watch_queue()
+  if count.queued + count.failed == 0 then return all and "This project has no pages." or "No paused pages." end
+  local text = count.queued .. (count.queued == 1 and " page refreshes" or " pages refresh") .. " in the background."
+  return count.failed == 0 and text or text .. " The server refused " .. count.failed .. "."
+end
+
+den.command("hindsight", function(args)
   if not config then return "Hindsight has no config, or it is off: ~/.hindsight/coding-agent.json" end
+  local action = args:gsub("%s+", " "):match("^ ?(.-) ?$")
+  if action == "refresh" or action == "refresh all" then return refresh_pages(action == "refresh all") end
+  if action ~= "" then error("use /hindsight, /hindsight refresh or /hindsight refresh all", 0) end
   local lines = { "server: " .. api_url(), "bank: " .. session.bank }
   local function add(label, value) lines[#lines + 1] = label .. ": " .. value end
   if last_problem then add("problem", last_problem) end
@@ -421,7 +471,7 @@ den.command("hindsight", function()
     and stats.last_memory_write_at:sub(1, 16):gsub("T", " ") .. " UTC" or "never")
   if failure then add("the server cannot process the queue", failure:gsub("%s+", " "):sub(1, 400)) end
   return table.concat(lines, "\n")
-end, { description = "Show what the memory recalled, saved and still processes" })
+end, { description = "[refresh [all]] — what the memory does; refresh the paused pages, or all of this project" })
 
 ---------------------------------------------------------------- autoInject
 -- The text before_turn returns is the same bytes on every turn, so the system

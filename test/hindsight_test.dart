@@ -670,6 +670,26 @@ void main() {
   });
 
   group('config keys', () {
+    test('requireGitRepo turns memory off outside a git repository, and only there', () async {
+      Future<List<String>> pathsAfterAPrompt({required bool inRepo}) async {
+        final server = await FakeHttp.start(pagesRoutes());
+        final h = Harness.create()
+          ..script([
+            {'text': 'ok'},
+          ]);
+        final env = hindsightHome(h, selfHosted(server, {'autoInject': 'pages', 'requireGitRepo': true}));
+        if (!inRepo) File('${h.workDir}/.git').deleteSync();
+        final core = await h.core(env: env);
+        final seen = await prompt(core, 'hi');
+        expect(seen.last, containsPair('text', 'ok'));
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        return [for (final r in server.received) r.path];
+      }
+
+      expect(await pathsAfterAPrompt(inRepo: false), isEmpty);
+      expect(await pathsAfterAPrompt(inRepo: true), contains('$_bankPath/memories'));
+    });
+
     test('recallTags and recallTagsMatch go on recall and reflect', () async {
       final server = await FakeHttp.start({
         '$_bankPath/memories/recall': answer({'results': []}),
@@ -875,6 +895,61 @@ void main() {
           contains('free-models-per-day'),
         ),
       );
+    });
+
+    test('/hindsight refresh refreshes the paused pages of all banks; with all, each page of this bank', () async {
+      Map<String, Object?> page(String id, {bool paused = false}) => {
+        'kind': 'page',
+        'mental_model_id': id,
+        'last_refresh_failed_at': paused ? '2026-12-29T00:00:00Z' : null,
+        'children': <Object?>[],
+      };
+      Answer tree(List<Object?> roots) => answer({'roots': roots});
+      final server = await FakeHttp.start({
+        ...routes(),
+        '$_bankPath/pages/tree': tree([
+          page('fine'),
+          {
+            'kind': 'folder',
+            'children': [page('stuck', paused: true)],
+          },
+        ]),
+        '$banks/other/pages/tree': tree([page('refused', paused: true)]),
+        '$banks/broken/pages/tree': tree([]),
+        for (final id in ['fine', 'stuck']) '$_bankPath/mental-models/$id/refresh': answer({'status': 'queued'}),
+      });
+      final h = replies(0);
+      final core = await h.core(env: hindsightHome(h, selfHosted(server, _quiet)), interactive: true);
+      Future<Object?> run(String args) async {
+        server.received.clear();
+        Object? error;
+        final errors = core.messages.where((m) => m['type'] == 'error').listen((m) => error = m['message']);
+        final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+        core.send({'type': 'command', 'name': 'hindsight', 'args': args});
+        final text = (await done)['text'];
+        await errors.cancel();
+        return text ?? error;
+      }
+
+      Map<String, Object?> posts() => {
+        for (final r in server.received)
+          if (r.method == 'POST') r.path.split('/mental-models/').last: jsonDecode(r.body),
+      };
+
+      expect(await run('refresh'), '1 page refreshes in the background. The server refused 1.');
+      expect(posts(), {
+        'stuck/refresh': {'mode': 'full'},
+        'refused/refresh': {'mode': 'full'},
+      });
+      expect(await run('refresh all'), '2 pages refresh in the background.');
+      expect(posts(), {
+        'fine/refresh': <String, Object?>{},
+        'stuck/refresh': {'mode': 'full'},
+      });
+      server.routes['$banks/broken/pages/tree'] = answer('down', status: 503);
+      expect(await run('refresh'), contains('refresh stopped at broken: HTTP 503'));
+      expect(await run('refesh'), contains('use /hindsight, /hindsight refresh or /hindsight refresh all'));
+      expect(posts(), isEmpty);
     });
 
     test('says at the start that the server does not answer', () async {
