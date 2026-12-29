@@ -1,0 +1,60 @@
+import 'dart:io';
+
+import 'confine.dart';
+
+/// How den was started: the flags, the directories and the environment.
+class CoreOptions {
+  final String dataDir;
+
+  /// The working directory, absolute.
+  final String cwd;
+
+  /// Name of the provider to use. Must be registered by an extension.
+  final String? provider;
+
+  /// Directories of extra extensions, loaded after the bundled ones.
+  final List<String> extensionDirs;
+
+  /// Environment of the processes, and visible to extensions through `den.env`; the `.env` file of
+  /// [dataDir] adds the variables it does not set.
+  final Map<String, String> env;
+
+  /// Session id or log path to continue. Null starts a new session.
+  final String? resume;
+
+  /// Model name for the provider, sent as `model` in each request. Null: the provider's default.
+  final String? model;
+
+  /// Names of extensions that do not load in this run, such as `den-look`. The settings can turn off more.
+  final Set<String> disabled;
+
+  /// True when a person drives the session (the TUI); false for `den -p`. Extensions get it in
+  /// `session_start`, so one that claims the terminal (herdr) can stay quiet in a headless run.
+  final bool interactive;
+
+  /// The thinking level to start on. Null: the one of the session or of `/settings`.
+  final String? level;
+
+  /// The only tools the model gets. Null: all.
+  final Set<String>? tools;
+
+  /// Holds `sessions/`, the event logs. Default: [dataDir].
+  final String sessionDir;
+
+  CoreOptions({
+    required this.dataDir,
+    required String cwd,
+    this.provider,
+    this.resume,
+    this.model,
+    this.extensionDirs = const [],
+    this.disabled = const {},
+    this.interactive = false,
+    this.level,
+    this.tools,
+    String? sessionDir,
+    Map<String, String>? env,
+  }) : cwd = absolutePath(cwd),
+       sessionDir = sessionDir ?? dataDir,
+       env = env ?? Platform.environment;
+}

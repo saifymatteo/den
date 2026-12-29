@@ -4,9 +4,11 @@ import 'dart:io';
 
 import '../lua/host.dart';
 import 'confine.dart';
-import 'dotenv.dart';
+import 'core_options.dart';
 import 'event_log.dart';
+import 'extension_set.dart';
 import 'extensions.dart';
+import 'git.dart';
 import 'history.dart';
 import 'http.dart';
 import 'images.dart';
@@ -35,62 +37,6 @@ const terminateTimeout = Duration(seconds: 5);
 
 /// How long [Core.close] waits for the `shutdown` handlers.
 const shutdownTimeout = Duration(seconds: 3);
-
-class CoreOptions {
-  final String dataDir;
-
-  /// The working directory, absolute.
-  final String cwd;
-
-  /// Name of the provider to use. Must be registered by an extension.
-  final String? provider;
-
-  /// Directories of extra extensions, loaded after the bundled ones.
-  final List<String> extensionDirs;
-
-  /// Environment of the processes, and visible to extensions through `den.env`; the `.env` file of
-  /// [dataDir] adds the variables it does not set.
-  final Map<String, String> env;
-
-  /// Session id or log path to continue. Null starts a new session.
-  final String? resume;
-
-  /// Model name for the provider, sent as `model` in each request. Null: the provider's default.
-  final String? model;
-
-  /// Names of extensions that do not load in this run, such as `den-look`. The settings can turn off more.
-  final Set<String> disabled;
-
-  /// True when a person drives the session (the TUI); false for `den -p`. Extensions get it in
-  /// `session_start`, so one that claims the terminal (herdr) can stay quiet in a headless run.
-  final bool interactive;
-
-  /// The thinking level to start on. Null: the one of the session or of `/settings`.
-  final String? level;
-
-  /// The only tools the model gets. Null: all.
-  final Set<String>? tools;
-
-  /// Holds `sessions/`, the event logs. Default: [dataDir].
-  final String sessionDir;
-
-  CoreOptions({
-    required this.dataDir,
-    required String cwd,
-    this.provider,
-    this.resume,
-    this.model,
-    this.extensionDirs = const [],
-    this.disabled = const {},
-    this.interactive = false,
-    this.level,
-    this.tools,
-    String? sessionDir,
-    Map<String, String>? env,
-  }) : cwd = absolutePath(cwd),
-       sessionDir = sessionDir ?? dataDir,
-       env = env ?? Platform.environment;
-}
 
 /// The core: runs the agent loop and talks to clients through the client
 /// protocol. Clients send messages with [send] and read [messages].
@@ -153,7 +99,7 @@ class Core {
   EventLog _log;
 
   /// The loaded extensions. `/reload` replaces them.
-  _Loaded _loaded;
+  ExtensionSet _loaded;
   Registry get registry => _loaded.registry;
   Processes get _procs => _loaded.procs;
   HttpStreams get _http => _loaded.http;
@@ -221,7 +167,7 @@ class Core {
   /// session is missing, or the provider: the one the caller names, or any in a
   /// headless run. An interactive session starts without one, with a warning.
   static Future<Core> start(CoreOptions options) async {
-    final loaded = await _Loaded.load(options, skipBroken: true);
+    final loaded = await ExtensionSet.load(options, skipBroken: true);
     final registry = loaded.registry;
     final Core core;
     try {
@@ -253,7 +199,8 @@ class Core {
             : ' (from ${fixed == null ? 'the last session' : '/settings'}; use --provider <name>)';
         throw StateError('unknown provider "$name"$from; known: $known$skipped');
       }
-      core = loaded.core = Core._(options, log, loaded, provider);
+      core = Core._(options, log, loaded, provider);
+      loaded.core = core._serveHost;
       core._model = options.model;
       core._restoreModel(last, log.warnings, keepModel: true);
       final level = loaded.option('level') as String;
@@ -371,9 +318,9 @@ class Core {
   /// goes on. The new set loads before the old one stops, so a broken
   /// extension throws here and changes nothing. Returns a line for the client.
   Future<String> _reload() async {
-    final _Loaded next;
+    final ExtensionSet next;
     try {
-      next = await _Loaded.load(options, skipBroken: false);
+      next = await ExtensionSet.load(options, skipBroken: false);
     } catch (e) {
       throw StateError('$e; the old extensions stay');
     }
@@ -385,7 +332,7 @@ class Core {
     await Future.wait(List.of(_stops));
     await _fireShutdown('reload');
     final old = _loaded;
-    _loaded = next..core = this;
+    _loaded = next..core = _serveHost;
     _provider = nextProvider;
     await old.close();
     // What the old extensions showed goes; `session_start` shows the new.
@@ -1497,166 +1444,6 @@ class Core {
   }
 }
 
-/// One loaded set of extensions, with the processes and the HTTP streams they
-/// started. `/reload` replaces the whole set.
-class _Loaded {
-  final registry = Registry();
-  final ImageStore images;
-  final HttpStreams http;
-  final Processes procs;
-
-  /// The enabled extensions that did not load, and why.
-  final warnings = <String>[];
-
-  /// The core the extensions talk to. Null while they load.
-  Core? core;
-
-  /// The settings as they were when this set loaded, or when the user last saved a core option.
-  Settings settings;
-
-  /// The directory of each extension that wrote a temp file. [close] deletes them.
-  final _temps = <LuaExtension, Directory>{};
-
-  _Loaded._(this.procs, this.images, this.settings) : http = HttpStreams(images);
-
-  /// The value of the core option [key].
-  Object? option(String key) => settings.valueOf('den', denOptions.firstWhere((o) => o.key == key));
-
-  /// Loads the extensions of [findExtensions] that are on. With [skipBroken], one of
-  /// the user that fails gives a warning; a bundled one that fails always throws.
-  static Future<_Loaded> load(CoreOptions options, {required bool skipBroken}) async {
-    final dotenv = readDotEnv(options.dataDir, options.env);
-    final settings = Settings.read(options.dataDir);
-    final loaded = _Loaded._(Processes(options.env, dotenv), ImageStore(options.dataDir), settings);
-    final known = {for (final src in ExtensionSource.bundled()) src.manifest.name, ...settings.installed.keys};
-    final unknown = options.disabled.difference(known);
-    if (unknown.isNotEmpty) throw StateError('cannot disable "${unknown.join('", "')}": no such extension');
-    final extensions = findExtensions(
-      options.dataDir,
-      settings,
-      disabled: options.disabled,
-      extraDirs: options.extensionDirs,
-    );
-    try {
-      for (final extension in extensions) {
-        if (extension.enabled && extension.problem != null) {
-          loaded.warnings.add('extension "${extension.name}" is not loaded: ${extension.problem}');
-        }
-        if (!extension.loads) continue;
-        final src = extension.source!;
-        LuaExtension? partial;
-        try {
-          final ext = await LuaExtension.load(src.manifest.name, src.source, (e, op, args) {
-            partial = e;
-            if (op == 'register') return Future.sync(() => loaded.registry.register(e, args));
-            if (op == 'unregister') return Future.sync(() => loaded.registry.unregister(e, args));
-            if (op == 'setting') return Future.sync(() => _setting(src.manifest, settings, args['key']));
-            if (!_granted(src.manifest, op)) return _denied(e, op);
-            if (op == 'secrets') return Future.value(settings.secrets);
-            final confined = _isConfined(src.manifest, confineFiles: loaded.option('confine_files') == true);
-            return loaded._serve(options, dotenv, e, op, confined ? _confine(op, args, options.cwd) : args);
-          });
-          loaded.registry.track(ext);
-        } catch (e) {
-          if (extension.origin == 'bundled') rethrow;
-          if (!skipBroken) throw StateError('extension "${extension.name}": $e');
-          loaded.warnings.add('extension "${extension.name}" is not loaded: $e');
-          if (partial case final ext?) {
-            loaded.registry.drop(ext);
-            await loaded.procs.killOf(ext);
-            await loaded.http.closeAll(ext);
-          }
-        }
-      }
-    } catch (_) {
-      await loaded.close();
-      rethrow;
-    }
-    return loaded;
-  }
-
-  static Object? _setting(Manifest manifest, Settings settings, Object? key) {
-    final option = manifest.options.where((o) => o.key == key).firstOrNull;
-    if (option == null) throw HostError('den.setting: extension.json has no setting "$key"');
-    return settings.valueOf(manifest.name, option);
-  }
-
-  /// Serves a host function. Those that need the [core] fail while the extensions load.
-  Future<Object?> _serve(
-    CoreOptions options,
-    Map<String, String> dotenv,
-    LuaExtension ext,
-    String op,
-    Map<String, Object?> args,
-  ) async => switch (op) {
-    'platform' => Platform.operatingSystem,
-    'executable' => Platform.resolvedExecutable,
-    'cwd' => options.cwd,
-    'now' => DateTime.now().millisecondsSinceEpoch,
-    'date' => DateTime.now().toIso8601String().substring(0, 10),
-    _ when op.startsWith('proc.') => procs.serve(ext, op, args, options.cwd),
-    _ when op.startsWith('http.') => http.serve(ext, op, args),
-    'env' when args['name'] == null => {...dotenv, ...options.env},
-    'env' => options.env[args['name']] ?? dotenv[args['name']],
-    'fs.image' => switch (args['path']) {
-      final String path => images.add(resolvePath(path, options.cwd)),
-      _ => throw HostError('den.fs.image: path must be a string'),
-    },
-    'fs.temp' => _writeTemp(options, ext, args),
-    'fs.read' || 'fs.write' || 'fs.list' || 'http' => _serveOptions(options, op, args),
-    _ => (core ?? (throw HostError('$op does not work while an extension loads')))._serveHost(ext, op, args, registry),
-  };
-
-  /// Writes a temp file of [ext] and returns its path. Its directory is private before the file is in it, so
-  /// no other user ever reaches the file, not even after a crash.
-  Future<String> _writeTemp(CoreOptions options, LuaExtension ext, Map<String, Object?> args) async {
-    final (name, content) = (args['name'], args['content']);
-    if (name is! String || !RegExp(r'^\w[\w.-]*$').hasMatch(name)) {
-      throw HostError('den.fs.temp: name must be a file name of letters, digits, ".", "_" and "-"');
-    }
-    if (content is! String) throw HostError('den.fs.temp: content must be a string');
-    try {
-      var dir = _temps[ext];
-      // The system may have cleaned up its temp directory since the last call.
-      if (dir == null || !dir.existsSync()) {
-        final parent = Directory(options.env['TMPDIR'] ?? Directory.systemTemp.path);
-        dir = parent.createTempSync('den-');
-        _makePrivate(dir);
-        _temps[ext] = dir;
-      }
-      final file = File('${dir.path}${Platform.pathSeparator}$name');
-      await file.writeAsString(content, flush: true);
-      return file.path;
-    } on FileSystemException catch (e) {
-      throw HostError('den.fs.temp: ${e.message}: ${e.path}${e.osError == null ? '' : ' (${e.osError!.message})'}');
-    }
-  }
-
-  /// Lets only the user enter [dir]. createTemp makes it 0700 on macOS, but 0755 on Linux. The temp directory of
-  /// Windows belongs to the user.
-  static void _makePrivate(Directory dir) {
-    if (Platform.isWindows) return;
-    try {
-      if (Process.runSync('chmod', ['700', dir.path]).exitCode == 0) return;
-    } on ProcessException {
-      // No chmod on PATH.
-    }
-    dir.deleteSync();
-    throw HostError('den.fs.temp: cannot make ${dir.path} private');
-  }
-
-  /// Kills the processes, deletes the temp files they used, closes the streams and closes the Lua states.
-  Future<void> close() async {
-    await procs.kill();
-    for (final dir in _temps.values) {
-      // A file that something still holds (Windows) must not stop the exit.
-      await dir.delete(recursive: true).then<void>((_) {}, onError: (_) {});
-    }
-    await http.closeAll();
-    registry.close();
-  }
-}
-
 /// Text that [extension] adds to the system prompt.
 typedef _Contribution = ({String extension, String text});
 
@@ -1693,58 +1480,6 @@ class _Reply {
 
   /// The model that answered, from the `usage` event, if the provider names it.
   String? model;
-}
-
-/// Host functions that need only [options], so they also serve extensions
-/// while they load: `fs.read`, `fs.write`, `fs.list` and `http`.
-Future<Object?> _serveOptions(CoreOptions options, String op, Map<String, Object?> args) async => switch (op) {
-  'http' => await httpRequest(args),
-  _ => await _serveFs(options.cwd, op, args),
-};
-
-Future<Object?> _serveFs(String cwd, String op, Map<String, Object?> args) async {
-  String resolve(String path) => resolvePath(path, cwd);
-  switch (op) {
-    case 'fs.read':
-      final path = args['path'];
-      if (path is! String) throw HostError('den.fs.read: path must be a string');
-      final file = File(resolve(path));
-      try {
-        return await file.readAsString();
-      } on FileSystemException catch (e) {
-        throw HostError('den.fs.read: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
-      }
-    case 'fs.list':
-      final path = args['path'];
-      if (path is! String) throw HostError('den.fs.list: path must be a string');
-      try {
-        final names = {
-          await for (final e in Directory(resolve(path)).list())
-            e.path.substring(e.parent.path.length).replaceFirst(RegExp(r'^[/\\]'), ''):
-                // A link counts as what it points to.
-                await FileSystemEntity.isDirectory(e.path) ? 'dir' : 'file',
-        };
-        return [
-          for (final name in names.keys.toList()..sort()) {'name': name, 'type': names[name]},
-        ];
-      } on FileSystemException catch (e) {
-        throw HostError('den.fs.list: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
-      }
-    case 'fs.write':
-      final path = args['path'];
-      final content = args['content'];
-      if (path is! String) throw HostError('den.fs.write: path must be a string');
-      if (content is! String) throw HostError('den.fs.write: content must be a string');
-      final file = File(resolve(path));
-      try {
-        await file.parent.create(recursive: true);
-        await file.writeAsString(content, flush: true);
-        return null;
-      } on FileSystemException catch (e) {
-        throw HostError('den.fs.write: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
-      }
-  }
-  throw HostError('unknown host function $op');
 }
 
 /// Places of a status item: the left or right of the footer, or the bar above the input.
@@ -1797,78 +1532,4 @@ Object? _checkField(String name, String? kind, Object? value) {
     'text' => 'den.ui.style: $name must be a string',
     _ => 'den.ui.style: $name must be a boolean',
   });
-}
-
-/// Host functions each capability grants. `register`, `emit`, `ui.status`, `ui.style`, `ui.widget`, `ui.insert`, `record`,
-/// `name`, `platform`, `cwd`, `date`, `now`, `sleep`, `task`, `unregister`, `cancelled` and `tool.output` need none.
-const _capabilityOf = {
-  'fs.read': 'fs',
-  'fs.write': 'fs',
-  'fs.list': 'fs',
-  'fs.image': 'fs',
-  'fs.temp': 'fs',
-  'env': 'env',
-  'http': 'http',
-  'prompt': 'prompt',
-  'secrets': 'secrets',
-};
-
-/// `fs:cwd` grants the `fs` host functions, limited to the working directory.
-const _fsCwd = 'fs:cwd';
-
-/// Host functions with a prefix, such as `proc.spawn`, need the prefix as capability.
-String? _capability(String op) => switch (op) {
-  _ when op.startsWith('proc.') => 'proc',
-  'http.open' || 'http.read' || 'http.close' => 'http',
-  _ when op.startsWith('http.') => 'http.serve',
-  _ => _capabilityOf[op],
-};
-
-bool _granted(Manifest manifest, String op) {
-  final needed = _capability(op);
-  if (needed == 'fs' && manifest.capabilities.contains(_fsCwd)) return true;
-  return needed == null || manifest.capabilities.contains(needed);
-}
-
-/// Whether the `fs` functions of [manifest] stay inside the working directory: it has only `fs:cwd`,
-/// or the option [confineFiles] is on and it is one of those that the option counts for.
-bool _isConfined(Manifest manifest, {required bool confineFiles}) =>
-    !manifest.capabilities.contains('fs') || manifest.confinable && confineFiles;
-
-/// Replaces `args.path` of an `fs` function with its real path inside [cwd].
-/// Throws [HostError] for a path outside [cwd].
-Map<String, Object?> _confine(String op, Map<String, Object?> args, String cwd) {
-  final path = args['path'];
-  if (_capabilityOf[op] != 'fs' || path is! String) return args;
-  final real = confine(path, cwd);
-  if (real == null) throw HostError('den.$op: $path is outside the working directory');
-  return {...args, 'path': real};
-}
-
-Future<Object?> _denied(LuaExtension ext, String op) =>
-    Future.error(HostError('${ext.name}: $op needs the "${_capability(op)}" capability'));
-
-/// The git branch of the repository around [cwd], or the short commit id of a
-/// detached HEAD. Null outside git. Reads `.git` files, so it needs no git binary.
-String? gitBranch(String cwd) {
-  for (Directory? dir = Directory(cwd).absolute; dir != null; dir = dir.parent.path == dir.path ? null : dir.parent) {
-    final dotGit = '${dir.path}${Platform.pathSeparator}.git';
-    var gitDir = dotGit;
-    if (File(dotGit).existsSync()) {
-      // A worktree or submodule: `.git` is a file with `gitdir: <path>`.
-      final line = File(dotGit).readAsStringSync().trim();
-      if (!line.startsWith('gitdir:')) return null;
-      final path = line.substring('gitdir:'.length).trim();
-      gitDir = File(path).isAbsolute ? path : '${dir.path}${Platform.pathSeparator}$path';
-    } else if (!Directory(dotGit).existsSync()) {
-      continue;
-    }
-    final head = File('$gitDir${Platform.pathSeparator}HEAD');
-    if (!head.existsSync()) return null;
-    final ref = head.readAsStringSync().trim();
-    const prefix = 'ref: refs/heads/';
-    if (ref.startsWith(prefix)) return ref.substring(prefix.length);
-    return ref.length >= 7 ? ref.substring(0, 7) : null;
-  }
-  return null;
 }
