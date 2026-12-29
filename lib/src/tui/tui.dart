@@ -385,7 +385,8 @@ class _DenTuiState extends State<DenTui> {
         if (narrow)
           SummaryRow(widgets: widgets, width: width, open: _panel, onTap: () => setState(() => _panel = !_panel)),
         Divider(color: _palette.dim),
-        menu ?? _editor.field(_onKey),
+        // In line with the replies.
+        Padding(padding: const EdgeInsets.only(left: 1), child: menu ?? _editor.field(_onKey)),
         Divider(color: _palette.dim),
         if (menu == null)
           if (_editor.popup(_palette) case final rows when rows.isNotEmpty) _copyable(Column(children: rows)),

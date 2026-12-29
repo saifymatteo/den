@@ -8,9 +8,6 @@ import 'markdown.dart';
 import 'theme.dart';
 import 'transcript.dart';
 
-/// Lines of the output of a running tool shown before they are cut.
-const shortResultLines = 4;
-
 /// Draws one [Block] of the transcript in the [look].
 class BlockView extends StatelessComponent {
   const BlockView({
@@ -54,11 +51,13 @@ class BlockView extends StatelessComponent {
 
   void _flip(Foldable foldable) => update(() => foldable.open = !foldable.open);
 
+  /// The sign of a block that hides something while it is closed.
+  static String _sign(Foldable foldable) => foldable.open ? '▾ ' : '▸ ';
+
   /// A sent prompt.
   Component _prompt(String text) => Band(
     bar: palette.accent,
     background: palette.colorOf(look.color('prompt', 'background')) ?? palette.promptBackground,
-    blankRows: 1,
     child: Text(
       text,
       style: TextStyle(
@@ -99,7 +98,7 @@ class BlockView extends StatelessComponent {
   /// A message of an extension to the model: `▸ skill grilling` in colors of its own, so it is never taken for a
   /// prompt of the user. Open, it shows the text too. A click opens or closes it.
   Component _extra(Extra extra) => GestureDetector(
-    onTap: () => _flip(extra),
+    onTap: extra.text.isEmpty ? null : () => _flip(extra),
     child: Band(
       bar: palette.extension,
       background: palette.extensionBackground,
@@ -110,16 +109,17 @@ class BlockView extends StatelessComponent {
             text: TextSpan(
               children: [
                 TextSpan(
-                  text: '${extra.open ? '▾' : '▸'} ${extra.title}',
+                  text: '${extra.text.isEmpty ? '' : _sign(extra)}${extra.title}',
                   style: TextStyle(color: palette.extension, fontWeight: FontWeight.bold),
                 ),
-                TextSpan(text: ' ($expandKey to ${extra.open ? 'collapse' : 'show'})', style: _grey),
+                if (extra.text.isNotEmpty)
+                  TextSpan(text: ' ($expandKey to ${extra.open ? 'collapse' : 'show'})', style: _grey),
               ],
             ),
           ),
-          if (extra.open)
+          if (extra.open && extra.text.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(left: 2, top: 1, bottom: 1),
+              padding: const EdgeInsets.only(left: 2, top: 1),
               child: Text(extra.text, style: TextStyle(color: palette.bandText)),
             ),
         ],
@@ -144,7 +144,7 @@ class BlockView extends StatelessComponent {
           RichText(
             text: TextSpan(
               children: [
-                TextSpan(text: '${compaction.open ? '▾' : '▸'} Compacted the context$size'),
+                TextSpan(text: '${_sign(compaction)}Compacted the context$size'),
                 TextSpan(text: ' ($expandKey to ${compaction.open ? 'collapse' : 'show the summary'})', style: _grey),
               ],
             ),
@@ -162,7 +162,8 @@ class BlockView extends StatelessComponent {
   }
 
   /// A group: `▸ ✓ Read 2 files  lib/a.dart`, with the last call while it is closed, then the call lines that
-  /// show. The bar and the sign tell whether a call runs or failed.
+  /// show. The bar and the sign tell whether a call runs or failed. `▸` is there only when a closed group hides a
+  /// call.
   /// A click anywhere on a row counts, also right of its text. The click areas lie side by side: of two
   /// nested ones, Nocterm would run both.
   Component _group(ToolGroup group) {
@@ -172,18 +173,17 @@ class BlockView extends StatelessComponent {
         ? ('✗', palette.bad)
         : ('✓', palette.good);
     final last = group.tools.last;
-    // A closed group still shows the calls that run or failed.
-    final shown = group.open ? group.tools : group.tools.where((t) => t.result == null || t.isError);
+    final shown = group.open ? group.tools : group.urgent;
     final rows = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         GestureDetector(
-          onTap: () => _flip(group),
+          onTap: group.folds ? () => _flip(group) : null,
           child: RichText(
             maxLines: 1,
             text: TextSpan(
               children: [
-                TextSpan(text: group.open ? '▾ ' : '▸ ', style: _grey),
+                if (group.folds) TextSpan(text: _sign(group), style: _grey),
                 TextSpan(
                   text: '$sign ',
                   style: TextStyle(color: state),
@@ -212,15 +212,13 @@ class BlockView extends StatelessComponent {
   }
 
   /// A call line, `▸ ✓ read a.txt`; under it the output: all of it when the
-  /// call is open, the first lines while it runs, the first error line when
-  /// it failed. A click on any of it opens or closes the call.
+  /// call is open, else its [ToolCall.closedLines]. A click on any of it opens or closes the call, and `▸` shows,
+  /// only when there is more to see.
   Component _tool(ToolCall tool) {
     final result = tool.result;
-    final body = result ?? '${tool.output}'.trimRight();
-    final lines = body.isEmpty ? const <String>[] : body.split('\n');
-    final limit = tool.open ? lines.length : (result == null ? shortResultLines : (tool.isError ? 1 : 0));
+    final (lines, folds) = (tool.lines, tool.folds);
+    final limit = tool.open ? lines.length : tool.closedLines;
     final cut = lines.length > limit;
-    final shown = cut ? lines.take(limit) : lines;
     final (mark, markColor) = switch ((result, tool.isError)) {
       (null, _) => ('…', palette.dim),
       (_, true) => ('✗', palette.bad),
@@ -228,14 +226,14 @@ class BlockView extends StatelessComponent {
     };
     final output = tool.isError ? palette.bad : palette.dim;
     return GestureDetector(
-      onTap: () => _flip(tool),
+      onTap: folds ? () => _flip(tool) : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           RichText(
             text: TextSpan(
               children: [
-                TextSpan(text: '  ${tool.open ? '▾' : '▸'} ', style: _grey),
+                TextSpan(text: '  ${folds ? _sign(tool) : '  '}', style: _grey),
                 TextSpan(
                   text: '$mark ',
                   style: TextStyle(color: markColor),
@@ -250,10 +248,11 @@ class BlockView extends StatelessComponent {
                 ),
               ],
             ),
-            maxLines: tool.open ? null : 1,
+            // A finished call that cannot open shows its whole line at once.
+            maxLines: tool.open || result != null && !folds ? null : 1,
           ),
           if (result == null) Text('    running…', style: _grey),
-          for (final line in shown) Text('    $line', style: TextStyle(color: output)),
+          for (final line in lines.take(limit)) Text('    $line', style: TextStyle(color: output)),
           if (cut && limit > 0) Text('    … ${lines.length - limit} more lines (click to open)', style: _grey),
         ],
       ),

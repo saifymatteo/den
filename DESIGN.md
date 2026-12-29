@@ -148,7 +148,7 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md)). `t
 - **Sidebar**, from 120 columns: 40 columns at the right with the session name, the place, the branch, the model and the thinking level, then the widgets, then the status items. It has no background. Ctrl+P hides it.
 - **Themes** ([ADR 0019](docs/adr/0019-themes.md)): `/theme` lists them and shows the marked one at once. A file `~/.den/themes/<name>.json` adds one. The background of the screen and the text of replies stay those of the terminal.
 - **Last line**, on a narrower screen or with the sidebar hidden: `folder · branch · session name`, the status items and the context meter (a bar, orange from 50%, red from 70%) on the left, `(provider) model • level` on the right.
-- A prompt of the user, a message of an extension to the model and a group of tool calls are tinted **bands** over the whole width of the transcript, with a bar at the left. Each kind has its own colors. What the model says has no band.
+- A prompt of the user, a message of an extension to the model and a group of tool calls are tinted **bands** over the whole width of the transcript, with a bar at the left and a blank row above and below. Each kind has its own colors. What the model says has no band.
 - A message of an extension is a skill, the end of a job or the report of a subagent: `▸ skill grilling`. A click or Ctrl+O shows its text.
 - A code block has a line above with its language and a `copy` button, and a line below. It has no sides, so a selection of the terminal gets only the code.
 - A table is a grid; long cells wrap. The buttons `copy` (markdown), `TSV` and `CSV` stand below it.
@@ -160,7 +160,8 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md)). `t
   - A mouse click on a call line opens or closes the full output of that call.
   - Ctrl+O opens or closes all groups and calls.
   - A failed call always shows its line, also in a closed group.
-- The input sits between two rules over the whole width of the screen, also under the sidebar: no sides, no prompt sign, no placeholder. While a turn runs, a spinner line `⠋ Working` shows above the rule; Esc cancels.
+  - The sign `▸` shows only on a block that hides something.
+- The input sits between two rules over the whole width of the screen, also under the sidebar: no sides, no prompt sign, no placeholder. Its text is in line with the replies. While a turn runs, a spinner line `⠋ Working` shows above the rule; Esc cancels.
 - **Widgets** ([ADR 0017](docs/adr/0017-widgets.md)): from 120 columns, the sidebar shows them. On a narrower screen, one row above the input shows the summary of each; a click or Ctrl+P opens them in a panel there, and Esc closes it. A click on a title folds a widget. A widget can replace its status item while it shows.
 - Nocterm bugs, such as #23, get a workaround in den code. An upstream report or a fork is the last resort.
 

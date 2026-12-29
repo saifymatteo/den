@@ -768,12 +768,59 @@ void main() {
       final lines = state.getText().split('\n');
       final [good, bad] = [for (final at in state.findText('Read 1 file')) at.y];
       expect(lines[good], startsWith('┃ ▸ ✓ Read 1 file  a.txt'));
-      expect(lines[bad], startsWith('┃ ▸ ✗ Read 1 file'));
-      expect(lines[bad + 1], startsWith('┃   ▸ ✗ read gone.txt'));
+      expect(lines[bad], startsWith('┃ ✗ Read 1 file'));
+      expect(lines[bad + 1], startsWith('┃     ✗ read gone.txt'));
+      // A blank row above and below, as around a prompt.
+      expect([lines[good - 1].trimRight(), lines[good + 1].trimRight()], ['┃', '┃']);
       expect(state.getCellAt(0, good)!.style.color, palette.good);
       expect(state.getCellAt(0, bad)!.style.color, palette.bad);
       expect(state.getCellAt(79, good)!.style.backgroundColor, palette.toolBackground);
       expect(state.getCellAt(1, state.findText('Good.').single.y)!.style.backgroundColor, isNull);
+    });
+  });
+  test('only what hides something has a fold sign, and a click elsewhere changes nothing', () async {
+    final core = await Harness.create().core();
+    final messages = StreamController<Map<String, Object?>>.broadcast(sync: true);
+    await testNocterm('signs', size: const Size(80, 40), (tester) async {
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info));
+      Future<String> screenAfter(List<Map<String, Object?>> all) async {
+        all.forEach(messages.add);
+        await tester.pump();
+        return tester.terminalState.getText();
+      }
+
+      Map<String, Object?> result(String id, String text, {bool error = false}) => {
+        'type': 'tool_result',
+        'id': id,
+        'content': text,
+        'is_error': error,
+      };
+
+      // One line of error: all of it shows already.
+      var screen = await screenAfter([
+        {'type': 'tool_call', ...readCall('c1', 'one.txt')},
+        result('c1', 'gone', error: true),
+      ]);
+      expect(screen, isNot(contains('▸')));
+      final at = tester.terminalState.findText('Read 1 file').single;
+      await tester.tap(at.x, at.y);
+      expect(tester.terminalState.getText(), screen);
+
+      // A longer error hides lines, and a call that is done hides itself.
+      screen = await screenAfter([
+        {'type': 'tool_call', ...readCall('c2', 'two.txt')},
+        result('c2', 'gone\nfor good', error: true),
+      ]);
+      expect(screen, contains('  ▸ ✗ read two.txt'));
+      expect(screen, contains('┃ ✗ Read 2 files'));
+      screen = await screenAfter([
+        {'type': 'tool_call', ...readCall('c3', 'three.txt')},
+        result('c3', ''),
+      ]);
+      expect(screen, contains('┃ ▸ ✗ Read 3 files'));
+      await ctrlO(tester);
+      // No output: the open group shows the call without a sign.
+      expect(tester.terminalState, containsText('┃     ✓ read three.txt'));
     });
   });
   test('a click on the group line opens its calls; a click on a call line opens its output', () async {

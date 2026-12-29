@@ -91,11 +91,20 @@ class Compaction extends Block implements Foldable {
   bool open;
 }
 
+/// Lines of the output of a running tool that show while it is closed.
+const shortResultLines = 4;
+
 /// Tool calls in a row, with no text between them: one line that opens into
 /// one line per call.
 class ToolGroup extends Block implements Foldable {
   ToolGroup({required this.open});
   final tools = <ToolCall>[];
+
+  /// The calls that show while the group is closed: those that run or failed.
+  Iterable<ToolCall> get urgent => tools.where((t) => t.result == null || t.isError);
+
+  /// Whether the group hides a call while it is closed.
+  bool get folds => urgent.length < tools.length;
 
   @override
   bool open;
@@ -110,6 +119,18 @@ class ToolCall implements Foldable {
   final output = StringBuffer();
   String? result;
   bool isError = false;
+
+  /// The lines of the result, or of the output so far.
+  List<String> get lines {
+    final text = result ?? '$output'.trimRight();
+    return text.isEmpty ? const [] : text.split('\n');
+  }
+
+  /// How many of [lines] show while the call is closed: the first ones while it runs, the first one of an error.
+  int get closedLines => result == null ? shortResultLines : (isError ? 1 : 0);
+
+  /// Whether the call hides lines while it is closed.
+  bool get folds => lines.length > closedLines;
 
   @override
   bool open;
