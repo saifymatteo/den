@@ -28,42 +28,14 @@
 
 local json = den.json
 local sse = require("den.sse")
-local cut = require("den.text")
 local claude = require("claude_messages")
+local billing = require("billing")
+local cli = require("cli")
 local rewrite = require("rewrite")
+local usage_view = require("usage")
 local wire = require("wire")
 local prefix, strip_prefix, clone, canonical_json = wire.prefix, wire.strip_prefix, wire.clone, wire.canonical_json
 local breakpoint, text_block = wire.breakpoint, wire.text_block
-
--- Variables that switch Claude Code away from the subscription billing.
--- The first group refuses any value; the second are flags ("0/false/no/off" = off).
-local billing_values = { "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_FOUNDRY_API_KEY" }
-local billing_flags = { "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY" }
-
-local function flag_on(value)
-  local v = value and value:gsub("^%s+", ""):gsub("%s+$", ""):lower()
-  return v ~= nil and v ~= "" and v ~= "0" and v ~= "false" and v ~= "no" and v ~= "off"
-end
-
-local child_env = {
-  ANTHROPIC_API_KEY = json.null,
-  CLAUDE_CODE_EXTRA_BODY = json.null,
-  CLAUDE_CODE_ENTRYPOINT = "den",
-  CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1",
-  CLAUDE_CODE_DISABLE_CLAUDE_MDS = "1",
-  DISABLE_AUTO_COMPACT = "1",
-  DISABLE_COMPACT = "1",
-  CLAUDE_CODE_MAX_RETRIES = "0",
-  DISABLE_TELEMETRY = "1",
-  DISABLE_ERROR_REPORTING = "1",
-  DISABLE_AUTOUPDATER = "1",
-  DISABLE_FEEDBACK_COMMAND = "1",
-  CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL = "1",
-  CLAUDE_CODE_DISABLE_FILE_MENTIONS = "1",
-  CLAUDE_CODE_TOTAL_TOKENS_REMINDER = "off",
-  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1",
-  ENABLE_TOOL_SEARCH = "false",
-}
 
 -- Tool schemas (transcript.ts withoutNullVariant, normalizeInputSchema, prepareTools).
 
@@ -333,20 +305,6 @@ local function mcp_reply(message, tools)
   return { jsonrpc = "2.0", id = message.id, result = result }
 end
 
-local function check_billing()
-  for _, name in ipairs(billing_values) do
-    local value = den.env(name)
-    if value and value ~= "" then
-      error("claude-code: " .. name .. " is set; it changes the billing away from the Claude subscription. Unset it.", 0)
-    end
-  end
-  for _, name in ipairs(billing_flags) do
-    if flag_on(den.env(name)) then
-      error("claude-code: " .. name .. " is set; it changes the billing away from the Claude subscription. Unset it.", 0)
-    end
-  end
-end
-
 -- The upstream: https, or http on loopback; no user, password, query or fragment.
 local function upstream_url()
   local url = den.env("DEN_CLAUDE_UPSTREAM")
@@ -359,19 +317,6 @@ local function upstream_url()
     error("claude-code: DEN_CLAUDE_UPSTREAM must be https, or http on loopback, without user, password, query or fragment", 0)
   end
   return scheme .. "://" .. authority .. rest:gsub("/+$", "")
-end
-
--- Anthropic reroutes some requests to usage credits with these messages.
-local function usage_credits_rejection(message)
-  local m = message:lower()
-  return m:find("third-party apps now draw from your extra usage", 1, true) or m:find("out of extra usage", 1, true)
-    or m:find("draw from your usage credits", 1, true) or m:find("draws from your usage credits", 1, true)
-end
-
-local function billing_rejection(message)
-  return "Claude Code billing: Anthropic did not accept this request on your Claude plan limits and wants to charge "
-    .. "it to usage credits. Den will not retry it. To allow usage credits, set DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS=1. "
-    .. "Original error: " .. message
 end
 
 -- The text of the `error` of an upstream error event.
@@ -641,233 +586,6 @@ local function new_uuid()
     0x8000 | r(0x3fff), r(0xffffff), r(0xffffff))
 end
 
----------------------------------------------------------------- setup checks
-local INSTALL_HINT = "Claude Code is not installed. Install it with `npm install -g @anthropic-ai/claude-code` "
-  .. "or set DEN_CLAUDE_BIN to the executable."
-local LOGIN_HINT = "Claude Code is installed but not logged in. Run `claude auth login`, or put "
-  .. "the token from `claude setup-token` into /settings."
-
--- The environment of every `claude` child (src/claude-cli.ts:147-165).
-local function child_environment()
-  local env = {}
-  for k, v in pairs(child_env) do env[k] = v end
-  local dir = den.env("DEN_CLAUDE_CONFIG_DIR")
-  if dir and dir ~= "" then env.CLAUDE_CONFIG_DIR = dir end
-  local token = den.setting("token")
-  if token ~= "" then env.CLAUDE_CODE_OAUTH_TOKEN = token end
-  return env
-end
-
-local function claude_path() return den.proc.which(den.env("DEN_CLAUDE_BIN") or "claude") end
-
--- Windows launch (src/claude-cli.ts:415-480). den.proc.spawn starts a program
--- directly, so a .cmd/.bat shim goes through cmd.exe and a .ps1 through PowerShell.
-
-local b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-local function base64_utf16le(text)
-  local bytes = {}
-  for _, code in utf8.codes(text) do
-    local units = { code }
-    if code > 0xFFFF then
-      code = code - 0x10000
-      units = { 0xD800 + (code >> 10), 0xDC00 + (code & 0x3FF) }
-    end
-    for _, u in ipairs(units) do
-      bytes[#bytes + 1] = u & 0xFF
-      bytes[#bytes + 1] = u >> 8
-    end
-  end
-  local out = {}
-  for i = 1, #bytes, 3 do
-    local a, b, c = bytes[i], bytes[i + 1], bytes[i + 2]
-    local n = (a << 16) | ((b or 0) << 8) | (c or 0)
-    local function at(shift) local k = (n >> shift) & 63; return b64:sub(k + 1, k + 1) end
-    out[#out + 1] = at(18) .. at(12) .. (b and at(6) or "=") .. (c and at(0) or "=")
-  end
-  return table.concat(out)
-end
-
-local function launch(path, args, env)
-  if den.platform() ~= "windows" then return path, args end
-  local lower = path:lower()
-  if lower:match("%.cmd$") or lower:match("%.bat$") then
-    -- Dart quotes each argument itself and has no verbatim mode (pi relies on Node's
-    -- windowsVerbatimArguments), so den passes the parts one by one. `call` keeps the
-    -- line from starting with a quote, which cmd.exe /c would strip.
-    local argv = { "/d", "/c", "call", path }
-    for _, a in ipairs(args) do argv[#argv + 1] = a end
-    -- Dart quotes an argument with a space, but not one with `&`, and the shim of npm uses its own path without
-    -- quotes. cmd.exe would run what follows such a character as a command.
-    for _, a in ipairs(argv) do
-      if a:find("[&|<>^%%\r\n]") then
-        error("claude-code: den cannot start " .. path .. " safely: cmd.exe gives the characters & | < > ^ % a meaning "
-          .. "of their own, and one is in " .. a .. ". Install the native claude.exe and set DEN_CLAUDE_BIN to it, "
-          .. "or use a path without these characters.", 0)
-      end
-    end
-    return den.env("COMSPEC") or "cmd.exe", argv
-  end
-  if lower:match("%.ps1$") then
-    local function lit(v) return "'" .. v:gsub("'", "''") .. "'" end
-    local call = { "& " .. lit(path) }
-    for _, a in ipairs(args) do call[#call + 1] = lit(a) end
-    local script = table.concat({ table.concat(call, " "), "$ok = $?", "if ($LASTEXITCODE) { exit $LASTEXITCODE }",
-      "if (-not $ok) { exit 1 }" }, "; ")
-    local shell = den.env("DEN_CLAUDE_POWERSHELL")
-    if not shell or shell == "" then shell = den.proc.which("pwsh") or den.proc.which("powershell") or "powershell.exe" end
-    return shell, { "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand",
-      base64_utf16le(script) }
-  end
-  return path, args
-end
-
--- The end of some output of `claude`, for an error text, which also goes to the event log. Lines that can name
--- the account (its email or organization) are left out.
-local function tail(output)
-  local lines = {}
-  for line in output:gmatch("[^\r\n]+") do
-    if not line:find("@", 1, true) and not line:lower():find("organization", 1, true) then lines[#lines + 1] = line end
-  end
-  local text = table.concat(lines, "\n"):gsub("^%s+", ""):gsub("%s+$", "")
-  if #text <= 500 then return text end
-  return "..." .. cut.tail(text, 500)
-end
-
--- Parses the `claude auth status` payload, tolerating leading noise (claude-cli.ts:201-218).
-local function status_payload(stdout)
-  local text = stdout:gsub("^%s+", ""):gsub("%s+$", "")
-  if text == "" then return nil end
-  local candidates = { text }
-  local brace = text:find("{", 1, true)
-  if brace and brace > 1 then candidates[2] = text:sub(brace) end
-  for _, candidate in ipairs(candidates) do
-    local ok, value = pcall(json.decode, candidate)
-    if ok and type(value) == "table" and value ~= json.null then return value end
-  end
-end
-
--- Runs `claude auth status`. Returns {logged_in, plan, message}; message is set when not ready.
-local function auth_status(path, env)
-  local cmd, argv = launch(path, { "auth", "status" }, env)
-  local ok, proc = pcall(den.proc.spawn, { cmd = cmd, args = argv, env = env, timeout = 30000 })
-  if not ok then return { message = "Claude Code status check failed: " .. tostring(proc) } end
-  local stdout, stderr, event = proc:collect()
-  local payload = status_payload(stdout)
-  if not payload then
-    -- A launch or CLI failure must not pass for a logout.
-    local output = tail(stdout)
-    if output == "" then output = tail(stderr) end
-    if output == "" then output = "(no output to show)" end
-    return { message = "Claude Code status check failed (exit " .. tostring(event.exit)
-      .. "): unexpected auth status output: " .. output }
-  end
-  if payload.loggedIn ~= true then return { message = LOGIN_HINT } end
-  local plan = type(payload.subscriptionType) == "string" and payload.subscriptionType or nil
-  return { logged_in = true, plan = plan }
-end
-
--- A good check is kept for 60 s (claude-cli.ts:271-304).
-local ready_cache = {}
-local function ready_check(path, env)
-  local key = table.concat({ path, den.env("PATH") or "", require("den.paths").home() or "",
-    env.CLAUDE_CONFIG_DIR or "" }, "\0")
-  local hit = ready_cache[key]
-  if hit and hit > den.now() then return end
-  local status = auth_status(path, env)
-  if not status.logged_in then
-    ready_cache[key] = nil
-    error("claude-code: " .. status.message, 0)
-  end
-  ready_cache[key] = den.now() + 60000
-end
-
-den.command("claude-code-status", function()
-  local path = claude_path()
-  if not path then return INSTALL_HINT end
-  local status = auth_status(path, child_environment())
-  if not status.logged_in then return status.message end
-  return "Claude Code is installed and logged in" .. (status.plan and (" (" .. status.plan .. ")") or "")
-end, { description = "Show if Claude Code is installed and logged in" })
-
--- Asks Claude Code for the selectable models: a control `initialize` on a probe process (claude-cli.ts:317-413).
-local function discover_models(path, env)
-  -- With these flags Claude Code lists fewer models, and names them without the version.
-  -- json.null also removes a flag that den inherits.
-  env.DISABLE_TELEMETRY, env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = json.null, json.null
-  local args = { "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model",
-    "default", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
-    "--permission-mode", "dontAsk", "--permission-prompts", "none", "--no-session-persistence",
-    "--mcp-config", '{"mcpServers":{}}' }
-  local cmd, argv = launch(path, args, env)
-  local proc = den.proc.spawn({ cmd = cmd, args = argv, env = env, lines = true, timeout = 20000 })
-  local id = "den-models-" .. den.now()
-  proc:write(json.encode({ type = "control_request", request_id = id, request = { subtype = "initialize" } }) .. "\n")
-  proc:write(json.encode({ type = "user", message = { role = "user", content = { { type = "text",
-    text = "model-catalog-probe" } } }, shouldQuery = false }) .. "\n")
-  proc:close_stdin()
-  local models, stderr = nil, {}
-  while true do
-    local event = proc:read()
-    if event.exit ~= nil then
-      if event.timed_out then error("Claude Code model discovery timed out", 0) end
-      if event.exit ~= 0 then
-        error("Claude Code model discovery failed" .. (#stderr > 0 and ": " .. tail(table.concat(stderr, "\n")) or ""), 0)
-      end
-      break
-    end
-    if event.stream == "stderr" then
-      stderr[#stderr + 1] = event.data
-    else
-      local ok, line = pcall(json.decode, event.data)
-      local r = ok and type(line) == "table" and line.type == "control_response" and line.response
-      if type(r) == "table" and r.request_id == id and r.subtype == "success" and type(r.response) == "table"
-        and type(r.response.models) == "table" then
-        models = {}
-        for _, m in ipairs(r.response.models) do
-          if type(m) == "table" and type(m.value) == "string" and type(m.displayName) == "string"
-            and type(m.description) == "string" then
-            models[#models + 1] = m
-          end
-        end
-      end
-    end
-  end
-  if not models or #models == 0 then error("Claude Code returned no selectable models", 0) end
-  return models
-end
-
--- `initialize` gives no window, so den keeps them by resolved model id (Anthropic's models overview, 2026-12-27).
--- A model that is not here counts as 200k until its first reply reports the real window.
-local model_windows = {
-  ["claude-fable-5"] = 1000000, ["claude-fable-5-1"] = 1000000, ["claude-fable-5-2"] = 1000000,
-  ["claude-haiku-5-5"] = 1000000,
-  ["claude-opus-4-6"] = 1000000, ["claude-opus-4-7"] = 1000000, ["claude-opus-4-8"] = 1000000,
-  ["claude-opus-5"] = 1000000, ["claude-opus-5-5"] = 1000000, ["claude-opus-5-6"] = 1000000,
-  ["claude-sonnet-4-6"] = 1000000, ["claude-sonnet-5"] = 1000000, ["claude-sonnet-5-5"] = 1000000,
-  ["claude-sonnet-5-6"] = 1000000,
-}
-
-local function model_window(m)
-  if m.value:match("%[1m%]$") then return 1000000 end
-  return model_windows[m.resolvedModel or m.value] or 200000
-end
-
--- The model list of the provider (`/model`): the selectable models of Claude Code, by the full id that
--- an alias such as `opus` stands for. `default` is left out: it is one of the others.
-local function list_models()
-  local path = claude_path()
-  if not path then error(INSTALL_HINT, 0) end
-  local list, seen = {}, {}
-  for _, m in ipairs(discover_models(path, child_environment())) do
-    local id = m.resolvedModel or m.value
-    if m.value ~= "default" and not seen[id] then
-      seen[id] = true
-      list[#list + 1] = { id = id, name = m.displayName, context_window = model_window(m) }
-    end
-  end
-  return list
-end
-
 local workers = {} -- session id -> idle or busy worker
 
 -- Closes a worker. A graceful close ends stdin and waits for the exit, as claude does at the end of its input;
@@ -897,10 +615,10 @@ local function expire_workers()
 end
 
 local function spawn_worker(request, upstream, fingerprint)
-  local env = child_environment()
-  local path = claude_path()
-  if not path then error("claude-code: " .. INSTALL_HINT, 0) end
-  ready_check(path, env)
+  local env = cli.environment()
+  local path = cli.path()
+  if not path then error("claude-code: " .. cli.install_hint, 0) end
+  cli.check_login(path, env)
   -- The prompt holds AGENTS.md and private memories. `claude` may read both files late, so they stay until
   -- den closes; the next launch replaces them.
   local prompt_file = den.fs.temp("claude-system.txt", request.system or "")
@@ -918,7 +636,7 @@ local function spawn_worker(request, upstream, fingerprint)
     table.insert(args, 3, request.model)
   end
   env.ANTHROPIC_BASE_URL = relay.server.url
-  local cmd, argv = launch(path, args, env)
+  local cmd, argv = cli.launch(path, args)
   local ok, proc = pcall(den.proc.spawn, { cmd = cmd, args = argv, env = env, lines = true })
   if not ok then
     relay:close()
@@ -931,7 +649,7 @@ end
 -- Hash of everything that must match for a launch to be reusable.
 local function launch_fingerprint(request, upstream)
   local bin = den.env("DEN_CLAUDE_BIN") or "claude"
-  local env = child_environment()
+  local env = cli.environment()
   return digest(digest_seed, canonical_json({ bin = bin, cwd = den.cwd(), env = env, model = request.model or json.null,
     system = request.system or "", tools = request.tools or {}, extra_body = den.env("CLAUDE_CODE_EXTRA_BODY") or "",
     -- The thinking settings live in the launch's --settings file, so a level change needs a new process.
@@ -976,67 +694,6 @@ local function acquire(session, request, upstream, fingerprint, hashes, last_use
   return w, false, retain
 end
 
--- The Claude usage, as footer item and widget: shown while claude-code is the current provider.
-local usage_info
-local shown_usage
-
--- "2h18m", "3d4h" or "5m" until `resets_at` (epoch seconds), as pi-claude-usage.
-local function time_left(resets_at)
-  local minutes = math.max(0, math.ceil((resets_at * 1000 - den.now()) / 60000))
-  local d, h, m = minutes // 1440, minutes % 1440 // 60, minutes % 60
-  if d > 0 then return string.format("%dd%dh", d, h) end
-  if h > 0 then return string.format("%dh%02dm", h, m) end
-  return m .. "m"
-end
-
--- "Claude 5h 45% ↻2h18m · 7d 90% ↻3d4h" from a rate_limit_info, and its color:
--- red from 90% or when a limit stops the account, orange from 75%; then the rows of
--- the widget, and its summary. Nil without windows. A window whose reset passed counts as 0%.
-local function usage_color(percent) return percent >= 90 and "#ff5d73" or percent >= 75 and "#ff9f43" or nil end
-
-local function format_usage(info)
-  local windows = info and info.unifiedWindows
-  if type(windows) ~= "table" then return nil end
-  local parts, short, rows, peak = {}, {}, {}, 0
-  for _, w in ipairs({ { "five_hour", "5h" }, { "seven_day", "7d" } }) do
-    local window = type(windows[w[1]]) == "table" and windows[w[1]] or {}
-    local percent, resets_at = tonumber(window.utilization), tonumber(window.resetsAt)
-    if percent then
-      percent = math.floor(percent * 100 + 0.5)
-      local left = ""
-      if resets_at and resets_at * 1000 <= den.now() then
-        percent = 0
-      elseif resets_at then
-        left = " ↻" .. time_left(resets_at)
-      end
-      peak = math.max(peak, percent)
-      parts[#parts + 1] = string.format("%s %d%%%s", w[2], percent, left)
-      short[#short + 1] = string.format("%s %d%%", w[2], percent)
-      rows[#rows + 1] = { label = w[2], values = { { text = percent .. "%", color = usage_color(percent) } } }
-      if left ~= "" then table.insert(rows[#rows].values, (left:sub(2))) end
-    end
-  end
-  if #parts == 0 then return nil end
-  local stopped = info.status == "rejected" or info.isUsingOverage
-  local color = stopped and "#ff5d73" or usage_color(peak) or "#f472b6"
-  return "Claude " .. table.concat(parts, " · "), color, rows, "Claude " .. table.concat(short, " ")
-end
-
-local function show_usage_widget(color, rows, summary)
-  den.ui.widget("usage", { title = "Claude usage", color = color, summary = summary, replaces = "claude-usage",
-    rows = rows or {} })
-end
-den.on("session_start", function() if not shown_usage then show_usage_widget() end end)
-
--- Shows the usage of `info`; nil removes the item. The same text shows once.
-local function show_usage(info)
-  local text, color, rows, summary = format_usage(info)
-  if text == shown_usage then return end
-  shown_usage = text
-  show_usage_widget(color, rows, summary)
-  den.ui.status("claude-usage", text, { color = color })
-end
-
 -- Another provider hides the item; a switch back shows the last usage again.
 den.on("model", function(e)
   if e.provider ~= "claude-code" then
@@ -1045,30 +702,11 @@ den.on("model", function(e)
     if carriers[session_id] or tracks[session_id] then den.record({ dropped = true }) end
     carriers[session_id], tracks[session_id] = nil, nil
     recorded_track = nil
-    show_usage(nil)
-  elseif usage_info then
-    show_usage(usage_info)
+    usage_view.hide()
+  else
+    usage_view.show_last()
   end
 end)
-
--- After a reply on overage billing den sends nothing more until this time (ms since the epoch): the event
--- comes with the billed reply, so the next request would cost again. Without a reset time it is
--- math.huge, and /reload clears it.
-local overage_until = 0
-
-local function overage_allowed() return flag_on(den.env("DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS")) end
-
-local function overage_error()
-  local wait = "Wait for the limit to reset"
-  if overage_until == math.huge then
-    wait = wait .. ", then run /reload"
-  elseif overage_until > den.now() then
-    wait = wait .. " in " .. time_left(overage_until / 1000)
-  end
-  error("claude-code: the plan limit is used up, and Claude bills requests as overage (usage credits); den stops. "
-    .. wait .. ", or switch to another provider with /model. To allow usage credits, put "
-    .. "DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS=1 into ~/.den/.env and run /reload.", 0)
-end
 
 -- The model that answers with no --model. The core pins it as the session
 -- model after the first reply; a request for it then counts as no model, so
@@ -1120,7 +758,7 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
           error("claude-code: cancelled", 0)
         end
         if relay.rewrite_error then error("claude-code: " .. relay.rewrite_error, 0) end
-        local detail = tail(table.concat(stderr, "\n"))
+        local detail = cli.tail(table.concat(stderr, "\n"))
         error("claude-code: claude exited with code " .. event.exit .. " before its reply"
           .. (detail ~= "" and ": " .. detail or ""), 0)
       end
@@ -1218,7 +856,8 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
       local said = relay:error_text()
       if said ~= "" then
         said = said:sub(1, 500)
-        if usage_credits_rejection(said) then error(billing_rejection(said), 0) end
+        local billed = billing.rejection(said)
+        if billed then error(billed, 0) end
         detail = detail .. ", upstream said: " .. said
       end
       if relay.status == 200 and not cap.complete and said == "" then
@@ -1253,16 +892,8 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
     record_carrier(session_id, request.model, native)
   end
 
-  if format_usage(rate_limit) then
-    usage_info = rate_limit
-    show_usage(rate_limit)
-  end
-
-  if rate_limit and rate_limit.isUsingOverage and not overage_allowed() then
-    local resets_at = tonumber(rate_limit.resetsAt)
-    overage_until = resets_at and resets_at * 1000 or math.huge
-    overage_error()
-  end
+  usage_view.update(rate_limit)
+  billing.after_reply(rate_limit)
 
   -- error_max_turns after a tool call is the normal stop: dontAsk refused the call.
   if result.is_error and relay.denied == 0 and not (result.subtype == "error_max_turns" and tool_calls > 0) then
@@ -1288,8 +919,7 @@ end
 
 local function stream_turn(request, emit)
   if request.model and request.model == default_model then request.model = nil end
-  check_billing()
-  if den.now() < overage_until and not overage_allowed() then overage_error() end
+  billing.check()
   local upstream = upstream_url()
   local prepared, native_tools = prepare_tools(request.tools)
   local lines, natives = history_lines(request.messages, session_id, request.model)
@@ -1393,6 +1023,8 @@ local function restore(event)
   recorded_track = track and #track.deltas .. tostring(track.fallback)
   recorded_snapshot, recorded_default = snapshots[session_id], default_model
 end
+den.command("claude-code-status", cli.status, { description = "Show if Claude Code is installed and logged in" })
+den.on("session_start", usage_view.start)
 den.on("session_start", restore)
 den.on("branch", restore)
 -- The places of the changes count the replies, and a compaction takes replies away.
@@ -1401,7 +1033,7 @@ den.on("compact", function() drop_track() end)
 den.provider({
   name = "claude-code",
   context_window = 200000,
-  models = list_models,
+  models = cli.models,
   stream = function(request, emit)
     stream_turn(request, emit)
   end,
