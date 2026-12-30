@@ -10,6 +10,14 @@ local function ask(op, args, level)
   return reply.value
 end
 
+-- Calls a function of the test file. When it ends with `return den.fs.read(...)`, Lua has no line for an error there;
+-- without the pcall it would name the line of this file.
+local function call(fn)
+  local ok, value = pcall(fn)
+  if not ok then error(value, 0) end
+  return value
+end
+
 local job = ask("job") -- {file, name}: the module with the tests, and the test to run; no name: only list them
 local chosen -- the function of that test
 local defined = false -- whether the test file ran to its end
@@ -74,7 +82,7 @@ function test.read(path) return ask("read", { path = path }) end
 function test.wait(fn)
   local limit = den.now() + 5000
   while true do
-    local value = fn()
+    local value = call(fn)
     if value then return value end
     if den.now() > limit then error("test.wait: nothing came in 5 seconds", 2) end
     den.sleep(10)
@@ -166,4 +174,4 @@ end
 require(job.file)
 defined = true
 if job.name and not chosen then error("the file did not define this test again; use the same names in each run", 0) end
-if chosen then chosen() end
+if chosen then call(chosen) end

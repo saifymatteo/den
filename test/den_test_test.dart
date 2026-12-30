@@ -307,6 +307,68 @@ void main() {
     );
   });
 
+  test('an error of a den function names the line that called it', () async {
+    await passes(
+      '''
+      den.tool({ name = "direct", run = function()
+        local text = den.fs.read("none")
+        return text
+      end })
+      den.tool({ name = "module", run = function()
+        local text = require("reader").read()
+        return text
+      end })
+      den.tool({ name = "den_module", run = function()
+        local home = require("den.paths").home()
+        return home
+      end })
+      den.tool({ name = "no_value", run = function()
+        den.record(1)
+        return ""
+      end })
+      den.on("steer", function()
+        local text = den.fs.read("none")
+        return text
+      end)
+      ''',
+      '''
+      test("in the test", function()
+        local problem = test.fails(function() local _ = den.fs.read("none") end)
+        test.equal(problem:sub(1, 27), "mine/test/mine_test.lua:3: ")
+      end)
+      test("in the extension", function()
+        local function place(tool) return test.tool(tool).content:match("^(.-:%d+): ") end
+        test.equal(place("direct"), "mine:2")
+        test.equal(place("module"), "mine/reader.lua:3")
+        test.equal(place("den_module"), "mine:10")
+        test.equal(place("no_value"), "mine:14")
+        test.fails(function() test.event("steer") end, "failed: mine:18: ")
+      end)
+      ''',
+      capabilities: ['fs'],
+      files: {
+        'reader.lua': 'local reader = {}\nfunction reader.read()\n  return (den.fs.read("none"))\nend\nreturn reader',
+      },
+    );
+
+    final (code, out) = await run(
+      '',
+      '''
+      test("called", function()
+        local text = den.fs.read("none")
+        return text
+      end)
+      test("returned", function() return den.fs.read("none") end)
+      test("waited", function() test.wait(function() return den.fs.read("none") end) end)
+      ''',
+      capabilities: ['fs'],
+    );
+    expect(code, 1);
+    expect(out, contains('mine/test/mine_test.lua:3: '));
+    // Lua forgets the line of a `return f()`. The place of the test stands beside its name; no line of den does.
+    expect(out, isNot(matches(RegExp(r'^\s*(mine|prelude):\d+:', multiLine: true))));
+  });
+
   test('an error of den in the background shows with a failed test', () async {
     final (code, out) = await run(
       'den.on("session_start", function() error("broken start") end)',
