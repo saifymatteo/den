@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+
 import '../bundled.g.dart' show bundledExtensions, bundledModules, bundledShared;
 import '../lua/host.dart';
 import 'collection.dart';
@@ -155,8 +157,18 @@ class Extension {
   bool get hidden => origin == 'bundled' && source!.manifest.hidden;
 }
 
-/// The directory of an installed git extension.
+/// The directory [name] among the installed git extensions.
 String installedDir(String dataDir, String name) => [dataDir, 'extensions', name].join(Platform.pathSeparator);
+
+/// The checkout of [entry], the installed extension [name]: its own one, or that of its collection, which all
+/// extensions from the same source share. Null for a source that is a directory: it loads in place.
+String? checkoutOf(String dataDir, String name, Installed entry) {
+  if (!isGitSource(entry.source)) return null;
+  if (entry.directory == null) return installedDir(dataDir, name);
+  // A long hash: another source must never get the same place. No extension can have a name with "@".
+  final id = sha256.convert(utf8.encode(entry.source)).toString().substring(0, 32);
+  return installedDir(dataDir, 'collection@$id');
+}
 
 /// Whether [source] is a git source, not a directory.
 bool isGitSource(String source) => RegExp(r'^(git:|https://|ssh://|file://|[\w.-]+@[\w.-]+:)').hasMatch(source);
@@ -184,7 +196,8 @@ List<Extension> findExtensions(
   for (final MapEntry(key: name, value: entry) in settings.installed.entries) {
     ExtensionSource? source;
     String? problem;
-    final dir = isGitSource(entry.source) ? installedDir(dataDir, name) : entry.source;
+    final root = checkoutOf(dataDir, name, entry) ?? entry.source;
+    final dir = [root, ?entry.directory].join(Platform.pathSeparator);
     if (!Directory(dir).existsSync()) {
       problem = 'its files are missing; run den update $name';
     } else {

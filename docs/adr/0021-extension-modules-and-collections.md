@@ -36,3 +36,5 @@ An author with many extensions has the same problem, and cannot publish them fro
 
 - A change of a den module can break extensions that den cannot see. This is why the list stays short.
 - An extension that needs a newer den fails to load with an error that names the missing module.
+- The installed extensions of a git collection share one checkout, so they move together or not at all. A no to the new access of one, or an installed extension that left the collection, keeps all of them at the old commit. The user can remove that one, and then update the others.
+- To install one more extension of a collection takes the newest commit, so it updates the installed ones too. den says so before the question.

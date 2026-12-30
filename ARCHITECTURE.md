@@ -55,7 +55,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
 |---|---|
 | [bin/den.dart](bin/den.dart) | Entry point. Calls `runCli`. |
 | [lib/src/cli.dart](lib/src/cli.dart) | Parses flags. Starts the core, then the TUI or the headless client. |
-| [lib/src/extension_commands.dart](lib/src/extension_commands.dart) | `den list`, `install`, `remove` and `update` of extensions. A git source is fetched to `<data dir>/extensions/.new-*`, checked, then renamed to `<data dir>/extensions/<name>`. |
+| [lib/src/extension_commands.dart](lib/src/extension_commands.dart) | `den list`, `install`, `remove` and `update` of extensions. A git source is fetched to `<data dir>/extensions/.new-*`, checked, then renamed to `<data dir>/extensions/<name>`. All extensions of a git collection share `<data dir>/extensions/collection@<hash of the source>`, and `directory` of each in `settings.json` is its place there. The rename and the write of `settings.json` succeed together, or the old files come back. A checkout goes when no installed extension uses it. |
 | [lib/src/signals.dart](lib/src/signals.dart) | The signals that end den. |
 | [lib/src/release_notes.dart](lib/src/release_notes.dart) | The changelogs of den and of extensions that are not bundled: what is new since the versions in `<data dir>/changelog.json`, and `/changelog` ([ADR 0020](docs/adr/0020-changelogs.md)). Only the TUI uses it. |
 | [lib/src/update.dart](lib/src/update.dart) | `den update`: finds the latest release and runs its `install.sh` or `install.ps1` on the installed directory. `tool/package.sh` writes the version to `den-version` there; a build that is not a release does not update. |

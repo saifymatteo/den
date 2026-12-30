@@ -65,10 +65,12 @@ Usage: den [-p "<prompt>"] [--provider <name>]
        den list                  Show the extensions: bundled and installed.
        den install <source>      Add an extension: a directory, or a git repository
                                  such as git:github.com/user/repo@v1.
+       den install <source> <name>...
+                                 Add only these extensions of a collection.
        den remove <name>         Remove an installed extension.
        den update                Update den itself.
        den update --extensions   Update the installed extensions.
-       den update <name>         Update one installed extension.
+       den update <name>         Update one installed extension, with the others of its collection.
        den update --all          Update den and the installed extensions.
 install and update ask before they give an extension access; --yes agrees.
 ''';
@@ -191,8 +193,8 @@ Future<int> _runCommand(
   switch ((command.name, command.rest)) {
     case ('list', []):
       return extensions.list();
-    case ('install', [final source]):
-      return extensions.install(source);
+    case ('install', [final source, ...final names]):
+      return extensions.install(source, names);
     case ('remove', [final name]):
       return extensions.remove(name);
     case ('update', [final name]) when !flag('extensions') && !flag('all'):

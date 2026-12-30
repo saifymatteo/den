@@ -21,6 +21,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - Skills work inside a prompt: type `/` in the text.
 - Copy buttons for each part of the transcript. The mouse also copies text outside the transcript.
 - The unsent prompt survives a quit and a crash.
+- `den install <source>` installs all extensions of a collection after one question, and `den install <source> <name>...` only some. They update together. `/extensions` and `den remove` work on each one.
 - For extension authors: an extension can have several Lua files. `require("text.cut")` loads `text/cut.lua`. `require("den.paths")` finds the home, den and pi directories and joins paths.
 - For extension authors: a directory can hold several extensions that share modules. `collection.json` names their directories, `{"extensions": ["one", "two"]}`, and the shared modules are in `lib/` beside it. `--extension <collection>/one` finds them too.
 - For client authors: the message `{type: session}` asks for the session, and `lib/src/core/protocol.dart` defines every message.
@@ -47,6 +48,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - No child process stays behind after a signal, a cancel or a quit.
 - A command of a tool can no longer take the terminal from den.
 - A broken extension of yours no longer stops the start of den.
+- An update of an extension that fails halfway keeps the old version.
 - `claude-code`: after overage billing, den sends nothing until the limit resets. A `claude` that gives no output is stopped.
 - `den -p` exits with 1 only for a failed turn or command.
 - `mcp`: an empty `PI_CODING_AGENT_DIR` counts as not set, so den finds the servers of pi.
