@@ -1,0 +1,954 @@
+# Write an extension
+
+An extension is a directory with a manifest and Lua files. It adds tools, commands, keys, providers, widgets or event handlers to den. You need only the `den` binary: no Dart and no source of den.
+
+den runs every example on this page in its own tests.
+
+- [Your first tool](#your-first-tool)
+- [The manifest](#the-manifest)
+- [How den runs your code](#how-den-runs-your-code)
+- [Functions and capabilities](#functions-and-capabilities)
+- [Tools](#tools)
+- [Commands and keys](#commands-and-keys)
+- [Events](#events)
+- [Messages and content blocks](#messages-and-content-blocks)
+- [Providers](#providers)
+- [Status items, widgets and style](#status-items-widgets-and-style)
+- [Files](#files)
+- [Processes](#processes)
+- [HTTP](#http)
+- [Modules](#modules)
+- [Collections](#collections)
+- [Tests](#tests)
+- [Editor types](#editor-types)
+- [Publish](#publish)
+- [When den changes](#when-den-changes)
+
+## Your first tool
+
+1. Make a directory `shout`.
+
+2. Write the manifest, `shout/extension.json`:
+
+   ```json
+   {
+     "name": "shout",
+     "description": "Tool: writes a text in capital letters",
+     "version": "0.1.0"
+   }
+   ```
+
+3. Write the code, `shout/init.lua`:
+
+   ```lua
+   den.tool({
+     name = "shout",
+     description = "Write a text in capital letters. Use it when the user wants to shout.",
+     parameters = {
+       type = "object",
+       properties = {
+         text = { type = "string", description = "The text to shout" },
+       },
+       required = { "text" },
+     },
+     run = function(input)
+       if type(input.text) ~= "string" or input.text == "" then error("shout: text is required", 0) end
+       return input.text:upper() .. "!"
+     end,
+   })
+   ```
+
+4. Write a test, `shout/test/shout_test.lua`:
+
+   ```lua
+   local test = require("den.test")
+
+   test("shouts the text", function()
+     test.equal(test.tool("shout", { text = "hi" }).content, "HI!")
+   end)
+
+   test("needs a text", function()
+     local result = test.tool("shout", {})
+     test.equal(result, { content = "shout: text is required", is_error = true })
+   end)
+
+   test("the model shouts", function()
+     test.replies({
+       { tool_calls = { { id = "1", name = "shout", input = { text = "hi" } } } },
+       { text = "Done." },
+     })
+     test.equal(test.prompt("Shout hi"), "Done.")
+     test.equal(test.messages("tool_result")[1].content, "HI!")
+   end)
+   ```
+
+5. Run the test. It needs no model:
+
+   ```bash
+   den test ./shout
+   ```
+
+   ```text
+   shout/test/shout_test.lua
+     ok    shouts the text
+     ok    needs a text
+     ok    the model shouts
+
+   3 passed, 0 failed
+   ```
+
+6. Start den with the extension, and ask it to shout something:
+
+   ```bash
+   den --extension ./shout
+   ```
+
+7. After each change of a file, type `/reload` in den. The session goes on.
+
+`den install ./shout` adds the extension to every den. It loads from its directory, so `/reload` works there too.
+
+## The manifest
+
+`extension.json` is one JSON object.
+
+| Field | Meaning |
+|---|---|
+| `name` | Required. Small letters, digits, `-` and `_`. It starts with a letter or a digit. |
+| `description` | One line for `/extensions`. |
+| `capabilities` | A list of what the extension may do. See [Functions and capabilities](#functions-and-capabilities). |
+| `settings` | The options that `/settings` shows. |
+| `version` | Such as `"1.2.0"`. See [Publish](#publish). |
+| `confinable` | `true`: the option "Confine file tools" of the user limits `fs` to the working directory. Set it when the model chooses the paths. |
+
+The extensions in den also use `default` and `hidden`. They have no effect in yours.
+
+An extension of the same name replaces the one that den bundles. So choose a new name, unless you want that.
+
+### Settings
+
+Each name in `settings` is a key for `den.setting`. This is `greet/extension.json`:
+
+```json
+{
+  "name": "greet",
+  "description": "Greets people, and knows the date",
+  "settings": {
+    "greeting": {
+      "type": "choice",
+      "label": "Greeting",
+      "choices": ["Hello", "Good day"],
+      "default": "Hello",
+      "description": "How /greet starts"
+    },
+    "loud": { "type": "bool", "label": "Loud", "default": false }
+  }
+}
+```
+
+| Type | Value | More fields |
+|---|---|---|
+| `bool` | `true` or `false` | |
+| `text` | A text | |
+| `number` | A whole number | `min`, `max` |
+| `choice` | One of `choices` | `choices` |
+| `model` | `"<provider>/<model>"`, or `"last"` for no choice | |
+| `secret` | A key or a token. It is `""` when the user set none. | |
+
+Every type except `secret` needs a `default`. den keeps a secret in `auth.json`, which only the user can read. A change of a setting loads the extensions again, so read settings once, at the top of `init.lua`.
+
+## How den runs your code
+
+- den runs `init.lua` when it starts and at each `/reload`. There you register tools, commands and handlers. den calls them later.
+- Each extension has its own Lua 5.4 state. Two extensions never share a variable.
+- You have the libraries `string`, `table`, `math`, `utf8` and `coroutine`. There is no `io`, `os`, `debug`, `package`, `dofile` or `loadfile`. For files, processes and time, use `den`.
+- Do not use `print`. It writes over the screen of den.
+- An extension has 64 MB of memory. It may run 200 million Lua instructions between two calls of a `den` function. More gives an error.
+- A failed call never stops den. The user sees an error, and all else goes on.
+
+**Tasks.** Each handler, tool and command runs as a task. While one waits for `den.sleep`, a process or the network, others run. So a variable can change while you wait.
+
+**No `den` function inside a callback of `gsub` or `table.sort`.** Lua cannot wait there, so the call fails. Read the value before. Only `den.json` works there.
+
+**Errors.** `error("text", 0)` shows only your text. Without the `0`, Lua puts the file and the line before it. Use the `0` for a mistake of the model or the user.
+
+**JSON.** `den.json.encode(value)` and `den.json.decode(text)` convert. Three rules matter:
+
+- An empty table becomes `{}`. For an empty list, use `den.json.decode("[]")`.
+- `den.json.null` stands for null in a list, and where you must send one. A null in a decoded object reads as nil.
+- A decoded object keeps the order of its keys when you encode it again.
+
+## Functions and capabilities
+
+Name each capability that you use in `extension.json`. The user sees the list before an install. den refuses a call without its capability, and does not load an extension with a capability that it does not know.
+
+| Capability | What it allows |
+|---|---|
+| `fs` | Read and write any file |
+| `fs:cwd` | The same functions, but only in the working directory. A temp file works too. |
+| `env` | Read environment variables, and those in `~/.den/.env` |
+| `proc` | Run any command |
+| `http` | Use the network |
+| `http.serve` | Run a web server that only this computer can reach |
+| `prompt` | Send prompts to the model |
+| `secrets` | Read the keys and tokens of every extension. For your own ones, use `den.setting`. |
+
+"While loading" says whether a function works at the top of `init.lua` or of a module. The others raise an error there. Call them in a handler, such as that of `session_start`.
+
+| Function | Needs | While loading | What it does |
+|---|---|---|---|
+| `den.tool(spec)` | | yes | Registers a [tool](#tools) |
+| `den.remove_tool(name)` | | yes | Takes away a tool of this extension |
+| `den.command(name, run, opts)` | | yes | Registers a [command](#commands-and-keys) |
+| `den.key(key, run, opts)` | | yes | Registers a [key](#commands-and-keys) |
+| `den.on(event, handler, opts)` | | yes | Registers a handler of an [event](#events) |
+| `den.provider(spec)` | | yes | Registers a [provider](#providers) |
+| `den.setting(key)` | | yes | The value of a [setting](#settings) |
+| `den.platform()` | | yes | `"linux"`, `"macos"` or `"windows"` |
+| `den.executable()` | | yes | The path of the den that runs |
+| `den.cwd()` | | yes | The working directory of the session |
+| `den.now()` | | yes | Milliseconds since 1970 |
+| `den.date()` | | yes | The local date, such as `"2026-12-30"` |
+| `den.json.encode(value)` | | yes | Lua to JSON |
+| `den.json.decode(text)` | | yes | JSON to Lua. Raises when the text is no JSON. |
+| `den.sleep(ms)` | | no | Waits. Other tasks go on. |
+| `den.task(run)` | | no | Runs a function on its own and returns at once |
+| `den.cancelled()` | | no | Whether the user cancelled the running turn |
+| `den.record(data)` | | no | Writes a table into the session file. See [Records](#records). |
+| `den.name(text, opts)` | | no | Names the session, unless it has a name. Returns whether it did. `opts.session`: only while this session id is open. |
+| `den.ui.status(id, text, opts)` | | no | Shows a [status item](#status-items-widgets-and-style) |
+| `den.ui.widget(id, widget)` | | no | Shows a [widget](#status-items-widgets-and-style) |
+| `den.ui.style(style)` | | no | Changes [colors](#status-items-widgets-and-style) |
+| `den.ui.insert(text)` | | no | Puts text into the input, at the cursor |
+| `den.prompt(text, opts)` | `prompt` | no | Sends a prompt. See below. |
+| `den.env(name)` | `env` | yes | A variable or nil. Without a name: a table of all. |
+| `den.secrets()` | `secrets` | yes | The secrets of every extension, by `"<extension>.<key>"` |
+| `den.fs.read(path)` | `fs` | yes | The text of a [file](#files) |
+| `den.fs.write(path, content)` | `fs` | yes | Creates or replaces a file, with its directories |
+| `den.fs.list(path)` | `fs` | yes | The entries of a directory: `{name, type}`, `type` is `"dir"` or `"file"` |
+| `den.fs.image(path)` | `fs` | yes | Stores an image for the model, or gives nil. See [Tools](#tools). |
+| `den.fs.temp(name, content)` | `fs` | yes | Writes a temp file that only the user can read, and gives its path |
+| `den.proc.spawn(spec)` | `proc` | yes | Starts a [process](#processes) |
+| `den.proc.which(cmd)` | `proc` | yes | The full path of a program, or nil |
+| `den.http(request)` | `http` | yes | Sends a [request](#http) and gives the whole answer |
+| `den.http.open(request)` | `http` | yes | Sends a request and gives a stream |
+| `den.http.serve(spec)` | `http.serve` | yes | Starts a [web server](#http) |
+
+**`den.prompt`** starts a turn, or joins the running one. It returns at once. The options say what the user sees in place of a long text:
+
+- `label`: a short text for it.
+- `note`: a title for an addition, such as `"skill grilling"`. `request` is then the part that the user typed.
+
+**`den.task`** goes on after a tool or a turn ended, until `/reload` or the exit of den.
+
+### Records
+
+`den.record(data)` keeps a table with names in the session file. The model and the screen never get it. You get all your records back in `session_start` and `branch`. So your state survives a restart, `/reload`, `/resume`, `/fork` and `/tree`.
+
+Write a record only when something changed. Never write a secret.
+
+## Tools
+
+`den.tool` takes `name`, `description`, `parameters` (a JSON Schema) and `run`. The model reads the description, so say what the tool does and when to use it. Tool names are unique over all extensions.
+
+den does not check the input against the schema. Check what you need.
+
+`run(input, call)` returns the result for the model:
+
+- a text, or
+- `{content = text, is_error = true, images = {image}}`. `is_error` and `images` are optional.
+
+An error in `run` becomes a result with `is_error`, so the model can try again.
+
+- `call.output(text)` shows output while the tool runs. The model does not get it.
+- `call.id` is the id of the tool call.
+- To give the model an image, put what `den.fs.image(path)` returned into `images`. It takes PNG, JPEG, GIF and WebP. It gives nil when the file is missing or no image.
+- When the user cancels the turn, den kills the processes and requests of the turn. A tool that waits with `den.sleep` must ask `den.cancelled()` itself.
+
+[Processes](#processes) has a tool that streams its output.
+
+## Commands and keys
+
+The user runs a command as `/name args`. This is `greet/init.lua`:
+
+```lua
+local greeting, loud = den.setting("greeting"), den.setting("loud")
+
+den.command("greet", function(name)
+  if name == "" then error("give a name, as in /greet Ada", 0) end
+  local text = greeting .. ", " .. name .. "!"
+  return loud and text:upper() or text
+end, { description = "<name> — Greet somebody" })
+```
+
+The function gets the text after the name. The user sees the text that it returns. The model does not get it. Use `den.prompt` for that.
+
+**`inline`.** A command runs only when it starts the input. With `inline = true`, den also completes its name inside a text. den does not run the command there: the prompt goes to the model with the name in it. Handle it in a `prompt` handler. Add this to `greet/init.lua`:
+
+```lua
+den.command("today", function() return den.date() end, { description = "The date", inline = true })
+
+-- "What happened on /today?"
+den.on("prompt", function(event)
+  local text, count = event.text:gsub("/today", den.date())
+  if count > 0 then return { text = text, note = "date of today" } end
+end)
+```
+
+**Keys.** A key is `ctrl+`, `alt+` or `ctrl+alt+` with a small letter or a digit. It works during a turn too. Add this to `greet/init.lua`:
+
+```lua
+den.key("alt+d", function() den.ui.insert(den.date()) end, {
+  action = "greet.date",
+  description = "Put the date into the prompt",
+})
+```
+
+The user can choose another key in `/keys`. `action` is the name of the action in `keybindings.json`. A key that den itself uses never reaches the extension.
+
+## Events
+
+`den.on(event, handler)` runs the handler at each event. Handlers run one after another, in the order in which den loaded the extensions. When one fails, the user sees an error and the others still run.
+
+| Event | When | Data |
+|---|---|---|
+| `session_start` | A session opens: at the start, and after `/new`, `/resume`, `/fork` and `/reload` | `session_id`, `cwd`, `data_dir`, `interactive`, `resumed`, `provider`, `model`, `level`, `history`, `records` |
+| `prompt` | Before a prompt enters the conversation | `text` |
+| `before_turn` | At the start of a turn, after `prompt` | `prompt`, `name`, `first_prompt` |
+| `steer` | A prompt joined the running turn. `before_turn` does not run for it. | `prompt` |
+| `tool_call` | Before a tool runs | `id`, `name`, `input` |
+| `tool_output` | A tool of another extension called `call.output` | `id`, `text` |
+| `tool_result` | After a tool ran, or was blocked | `id`, `name`, `content`, `is_error`, `images` |
+| `compact` | The model wrote a summary, which will replace old messages | `summary`, `messages`, `from`, `to` |
+| `branch` | The user went to another point with `/tree` | `session_id`, `history`, `records` |
+| `stop` | A turn ended. The next prompt does not wait for the handler. | `text`, `error` |
+| `shutdown` | den ends or loads the extensions again. It waits at most 3 seconds. | `reason` |
+| `model` | The provider, the model or the level changed | `provider`, `model`, `level`, `context_window` |
+| `meter` | The use of the context can have changed, also right after `session_start` | `used`, `limit` |
+
+Some handlers can return an answer:
+
+| Event | Answer | What it does |
+|---|---|---|
+| `prompt` | A text, or `{text, note, received}` | Replaces the prompt for the model. The user still sees what was sent, with the `note`. `received = true` shows it as a message that the extension received. |
+| `before_turn` | A text | Joins the system prompt |
+| `tool_call` | `{block = "reason"}` | Stops the call. The model gets the reason. The first block counts. |
+| `tool_output` | A text | Replaces the output on the screen. `""` shows nothing. |
+| `tool_result` | `{content, is_error, images}` | Replaces the result. Without `images`, those of the tool stay. |
+| `compact` | A text | Replaces the summary |
+
+For `prompt`, `tool_output` and `tool_result`, the next handler gets the changed value. Return nil to change nothing.
+
+What the fields mean:
+
+- `interactive` is false in `den -p`. `resumed` is true when the session has a past. `history` is that past, and is empty for a new session.
+- `data_dir` is where den keeps its files. Put your own files there, not in the working directory.
+- `provider` and `model` can be nil: the user chose none yet, or the default of the provider.
+- `first_prompt` is the first prompt that the user typed in the session. `name` is the session name. Both can be nil.
+- `images` is there only when the result has some.
+- `from` and `to` are the ids of the first and last entry in the session file that the summary replaces.
+- `error` is there only after a failed turn. Then `text` is nil.
+- `reason` is `"quit"`, `"signal"` or `"reload"`.
+- `context_window` is there only when den knows it. `limit` is 0 when den does not know the size of the context.
+
+`den.on("before_turn", handler, { preview = true })` says that the handler only returns a text. Then `/context` can show the text before the first turn.
+
+This extension stops the model from a `git push`, and counts how often. It is `guard/extension.json`:
+
+```json
+{ "name": "guard", "description": "Leaves git push to the user" }
+```
+
+And `guard/init.lua`:
+
+```lua
+local blocked = 0
+
+local function restore(event)
+  local last = event.records[#event.records]
+  blocked = last and last.blocked or 0
+end
+den.on("session_start", restore)
+den.on("branch", restore)
+
+den.on("before_turn", function() return "Never push to a git remote." end, { preview = true })
+
+den.on("tool_call", function(event)
+  if event.name ~= "bash" or not tostring(event.input.command):find("git push", 1, true) then return end
+  blocked = blocked + 1
+  den.record({ blocked = blocked })
+  return { block = "only the user may push" }
+end)
+
+den.command("guard", function() return blocked .. " blocked" end)
+```
+
+⚠ Such a check stops mistakes. It is no protection against a model that looks for a way around it.
+
+## Messages and content blocks
+
+The conversation has the same form for every provider. You get it in `history`, in `messages` of `compact`, and in the request of a provider. It is a list of `{role, content}`, and `content` is a list of blocks.
+
+| Role | Blocks |
+|---|---|
+| `user` | `{type = "text", text}` |
+| `assistant` | `{type = "text", text}` and `{type = "tool_call", id, name, input}` |
+| `tool` | `{type = "tool_result", id, content, is_error, images}`. `id` is that of the call. |
+
+- `images` is there only when there are any: `{id, media_type, bytes}`. `bytes` is the size, not the image. See [HTTP](#http) to send one.
+- All results of one reply are in one `tool` message.
+- An `assistant` message can have no block, when the model said nothing.
+- A summary is a `user` message.
+- Thinking is not in the conversation.
+
+An example: `history/extension.json`
+
+```json
+{ "name": "history", "description": "Tool: a weather report, and /history shows the conversation" }
+```
+
+`history/init.lua`:
+
+```lua
+local history = {}
+den.on("session_start", function(event) history = event.history end)
+den.command("history", function() return den.json.encode(history) end)
+
+den.tool({
+  name = "weather",
+  description = "The weather in a city",
+  parameters = { type = "object", properties = { city = { type = "string" } }, required = { "city" } },
+  run = function(input) return "Snow in " .. input.city end,
+})
+```
+
+`history/test/history_test.lua`:
+
+```lua
+local test = require("den.test")
+
+test("a turn with a tool", function()
+  test.replies({
+    { text = "I look.", tool_calls = { { id = "1", name = "weather", input = { city = "Oslo" } } } },
+    { text = "It snows." },
+  })
+  test.prompt("How is Oslo?")
+  test.command("reload") -- runs session_start again
+  local history = assert(test.command("history"))
+  test.equal(den.json.decode(history), {
+    { role = "user", content = { { type = "text", text = "How is Oslo?" } } },
+    { role = "assistant", content = {
+      { type = "text", text = "I look." },
+      { type = "tool_call", id = "1", name = "weather", input = { city = "Oslo" } },
+    } },
+    { role = "tool", content = {
+      { type = "tool_result", id = "1", content = "Snow in Oslo", is_error = false },
+    } },
+    { role = "assistant", content = { { type = "text", text = "It snows." } } },
+  })
+end)
+```
+
+## Providers
+
+A provider sends the conversation to a model and gives the answer to den, piece by piece. For an endpoint with the API of OpenAI or Anthropic you need no extension: add it to `~/.den/providers.json`.
+
+`stream(request, emit)` runs for each call of the model and returns when the answer is complete. Raise an error when the call fails.
+
+| Field of `request` | Meaning |
+|---|---|
+| `system` | The system prompt |
+| `messages` | The [conversation](#messages-and-content-blocks) |
+| `tools` | A list of `{name, description, parameters}` |
+| `purpose` | `"turn"`, or `"compact"` for a summary. The last message then asks for the summary, and `tools` is empty. |
+| `model` | The id of the model that the user chose. Nil: use your default. |
+| `level` | The thinking level: `"off"`, `"minimal"`, `"low"`, `"medium"`, `"high"` or `"xhigh"`. den always sends one, `"medium"` unless the user chose another. Map it to what your API takes, and ignore it for a model that cannot reason. |
+
+`emit(event)` gives den one piece of the answer:
+
+| Event | Fields |
+|---|---|
+| `{type = "text"}` | `text`: the next piece |
+| `{type = "thinking"}` | `text`: the next piece |
+| `{type = "tool_call"}` | `id`, `name`, `input`: a complete call. den runs it after `stream` returned. |
+| `{type = "usage"}` | `input`, `output`, `cache_read`, `cache_write`: the tokens. Their sum is the size of the context, so `input` leaves out what the cache served. Optional: `context_window`, and `model` for the model that answered. |
+| `{type = "stop"}` | `reason`: such as `"end_turn"`, `"tool_use"` or `"max_tokens"`. den writes it into the session file. |
+
+The other fields of `den.provider`:
+
+- `context_window`: the size of the context, until den knows that of the model.
+- `models()`: returns a list of `{id, name, context_window}` for `/model`. Only `id` is required. Without this function, `/model` shows the provider once, with its default.
+
+This one says what it hears. It is `parrot/extension.json`:
+
+```json
+{ "name": "parrot", "description": "Provider: repeats the last message" }
+```
+
+And `parrot/init.lua`:
+
+```lua
+den.provider({
+  name = "parrot",
+  context_window = 8000,
+  models = function()
+    return { { id = "small", context_window = 8000 }, { id = "large", name = "Large parrot", context_window = 32000 } }
+  end,
+  stream = function(request, emit)
+    if request.purpose == "compact" then
+      emit({ type = "text", text = "The user talked to a parrot." })
+      return
+    end
+    if request.level ~= "off" then emit({ type = "thinking", text = "Level " .. request.level }) end
+    local last = request.messages[#request.messages]
+    for _, block in ipairs(last.content) do
+      if block.type == "text" then emit({ type = "text", text = block.text }) end
+    end
+    emit({ type = "usage", input = 100, output = 10, model = request.model or "small" })
+    emit({ type = "stop", reason = "end_turn" })
+  end,
+})
+```
+
+Try it with `den --extension ./parrot --provider parrot`.
+
+## Status items, widgets and style
+
+A color is a name or a fixed color such as `"#ff9f43"`. The names are `accent`, `good`, `warning`, `bad`, `info` and `dim`. A name follows the theme of the user, so prefer it.
+
+**`den.ui.status(id, text, opts)`** shows a short text at the bottom of the sidebar, or in the last line of a narrow screen. A call with the same `id` replaces it, and a nil text removes it. The ids are shared by all extensions, so put your name into yours. The options are `position` (`"left"` or `"right"` in the last line) and `color`.
+
+**`den.ui.widget(id, widget)`** shows a titled block of rows. den places it, and the user can order and hide it with `/widgets`. A nil widget removes it. A widget without rows does not show, but `/widgets` lists it. So register yours in `session_start`.
+
+| Field of the widget | Meaning |
+|---|---|
+| `title` | Required |
+| `count` | Stands beside the title |
+| `summary` | The short text for a narrow screen. Default: the title and the count. |
+| `color` | Of `count` and `summary` |
+| `replaces` | The id of a status item with the same data. It hides while the widget shows. |
+| `rows` | At most 50 |
+
+| Field of a row | Meaning |
+|---|---|
+| `mark` | One sign before the label |
+| `label` | The text |
+| `cut` | `"start"` keeps the end of a long label, such as a path |
+| `values` | A list for the right end: texts, or `{text, color}` |
+| `color` | Of the mark and the bar |
+| `bar` | A bar, from 0 to 1 |
+| `since` | A time of `den.now()`. The row shows the time that passed. |
+
+**`den.ui.style(style)`** changes parts of the look. It wins over the theme of the user, so use it only in an extension that is a look.
+
+| Section | Fields |
+|---|---|
+| `prompt` | `background`, `color`: the band of each sent prompt |
+| `code` | `color`: the text of code blocks |
+| `reply` | `time`, `color`: the line after each turn. `time = false` hides it. |
+| `tool` | `background`, `color`: the band of each group of tools |
+
+[Processes](#processes) has an example of a widget. An extension cannot draw on the screen in another way.
+
+## Files
+
+A relative path starts at the working directory. A failed read or write raises an error, so use `pcall` for a file that can be missing.
+
+This one gives the model your `TODO.md`. It is `todo/extension.json`:
+
+```json
+{ "name": "todo", "description": "Tells the model what is in TODO.md", "capabilities": ["fs:cwd"] }
+```
+
+`todo/init.lua`:
+
+```lua
+den.on("before_turn", function()
+  local found, text = pcall(den.fs.read, "TODO.md")
+  if found then return "The open tasks of the user:\n" .. text end
+end, { preview = true })
+```
+
+`todo/test/todo_test.lua`:
+
+```lua
+local test = require("den.test")
+
+test("adds the tasks", { files = { ["TODO.md"] = "- Buy milk" } }, function()
+  test.equal(test.event("before_turn", { prompt = "hi" }), "The open tasks of the user:\n- Buy milk")
+end)
+
+test("adds nothing without a file", function()
+  test.equal(test.event("before_turn", { prompt = "hi" }), nil)
+end)
+
+test("stays in the working directory", function()
+  test.fails(function() den.fs.read("../secret.txt") end, "is outside the working directory")
+end)
+```
+
+`den.fs.temp` is for text that a program must read from a file, such as a long prompt. den deletes the file at `/reload` and at its exit.
+
+## Processes
+
+`den.proc.spawn` starts a program without a shell and returns a process `p`.
+
+| Field | Meaning |
+|---|---|
+| `cmd` | Required: the program |
+| `args` | A list. den quotes nothing and expands nothing. |
+| `cwd` | Default: the working directory |
+| `env` | Variables to add or replace. `den.json.null` removes one. |
+| `timeout` | Milliseconds. den then kills the process. |
+| `lines` | `true`: each event is one line, without its line end |
+| `background` | `true`: a cancel of the turn does not kill it. `/reload` and the exit of den do. |
+
+| Method | What it does |
+|---|---|
+| `p:read()` | Waits for the next event: `{stream, data}`, and at the end `{exit, killed, timed_out}`. `stream` is `"stdout"` or `"stderr"`. |
+| `p:collect()` | Reads to the end and returns the text of stdout, the text of stderr and the last event |
+| `p:write(data)` | Writes to stdin |
+| `p:close_stdin()` | Ends stdin. Do it at once for a program that could wait for input. |
+| `p:kill()` | Kills the process and its children |
+| `p:wait()` | Waits for the exit and returns the last event, without the output |
+
+`p.id` and `p.pid` are numbers.
+
+⚠ den forgets a process when it ends, with all output that you did not read. Every later call on it raises an error. So start to read right after `spawn`, and do nothing slow between two reads. Use `p:wait()` only when you do not need the output.
+
+This extension has a tool that streams its output, and a widget that shows the branch. It is `repo/extension.json`:
+
+```json
+{ "name": "repo", "description": "Tool: the last commits; widget: the branch", "capabilities": ["proc"] }
+```
+
+And `repo/init.lua`:
+
+```lua
+den.tool({
+  name = "git_log",
+  description = "Show the last commits of the repository, one per line",
+  parameters = {
+    type = "object",
+    properties = { count = { type = "integer", description = "How many commits (default 10)" } },
+  },
+  run = function(input, call)
+    local p = den.proc.spawn({
+      cmd = "git",
+      args = { "log", "--oneline", "-n", input.count or 10 },
+      timeout = 10000,
+      lines = true,
+    })
+    p:close_stdin()
+    local lines = {}
+    while true do
+      local event = p:read()
+      if event.exit then return { content = table.concat(lines, "\n"), is_error = event.exit ~= 0 } end
+      lines[#lines + 1] = event.data
+      call.output(event.data .. "\n")
+    end
+  end,
+})
+
+local function show_branch()
+  local p = den.proc.spawn({ cmd = "git", args = { "branch", "--show-current" }, timeout = 10000, background = true })
+  p:close_stdin()
+  local out, _, last = p:collect()
+  local rows = {}
+  if last.exit == 0 then rows[1] = { mark = "*", color = "info", label = out:match("[^\r\n]*") } end
+  den.ui.widget("branch", { title = "Branch", rows = rows })
+end
+
+den.on("session_start", show_branch)
+den.on("stop", show_branch)
+```
+
+On Windows, programs such as `npm` are `.cmd` files. `den.proc.which("npm")` finds the full path.
+
+## HTTP
+
+`den.http(request)` sends a request and returns `{status, body}`. Every status is a result. A network error and the timeout raise an error.
+
+| Field of the request | Meaning |
+|---|---|
+| `url` | Required: `http` or `https` |
+| `method` | Default: `"GET"` |
+| `headers` | A table |
+| `body` | A text, or a table that goes as JSON |
+| `timeout` | Milliseconds for the whole request. Default: 30000. |
+
+`den.http.open(request)` takes the same fields. It returns when the headers are there: `{status, headers}`, with the names of the headers in lower case.
+
+| Method | What it does |
+|---|---|
+| `response:read()` | The next piece of the body, or nil at the end. It never cuts a character. |
+| `response:close()` | Ends the request |
+
+To send an image of the conversation, write `den-image:<id>` where the JSON body needs the base64 text. It must be a whole JSON string, or the end of a data URL after `;base64,`. `den.http.open` puts the bytes there.
+
+`den.http.serve({handler = fn})` starts a web server on `127.0.0.1` and returns `{url, close}`. The `url` has a secret part. den answers 404 to requests without it, and to those that a web page in a browser sends to another origin. The handler runs once for each request, with a `request` that has `method`, `path`, `query`, `headers` and `body`.
+
+| Method | What it does |
+|---|---|
+| `request:respond({status, headers})` | Sends the start of the answer. Call it once, first. |
+| `request:write(text)` | Sends a piece of the body. It raises an error when the client is gone. |
+| `request:finish()` | Ends the answer. den does it too when the handler returns. |
+| `server:close()` | Stops the server and its connections |
+
+This example has both sides. It is `numbers/extension.json`:
+
+```json
+{ "name": "numbers", "description": "Streams numbers to itself", "capabilities": ["http", "http.serve"] }
+```
+
+And `numbers/init.lua`:
+
+```lua
+local sse = require("den.sse")
+
+local function serve_numbers(request)
+  request:respond({ status = 200, headers = { ["content-type"] = "text/event-stream" } })
+  for i = 1, 3 do request:write("data: " .. i .. "\n\n") end
+  request:finish()
+end
+
+local function read_events(url)
+  local response = den.http.open({ url = url, timeout = 5000 })
+  if response.status ~= 200 then
+    response:close()
+    error("numbers: status " .. response.status, 0)
+  end
+  local events, reader = {}, sse.reader()
+  local chunk = response:read()
+  while chunk do
+    for _, data in ipairs(reader(chunk)) do events[#events + 1] = data end
+    chunk = response:read()
+  end
+  return events
+end
+
+den.command("numbers", function()
+  local server = den.http.serve({ handler = serve_numbers })
+  local ok, events = pcall(read_events, server.url .. "/stream")
+  server:close()
+  if not ok then error(events, 0) end
+  return table.concat(events, ", ")
+end)
+```
+
+## Modules
+
+`require("text.title")` runs `text/title.lua` beside `init.lua` and returns its value. A dot stands for a subdirectory.
+
+- A module runs once, with the capabilities of the extension.
+- den reads all Lua files when it loads the extension. A change counts after `/reload`.
+- `require` needs no capability.
+- den does not see files and directories with a further dot in the name, such as `.git` or `a.b.lua`. It does not follow links to directories or to files outside of the extension. It keeps `test/` for [tests](#tests).
+
+An example: `title/extension.json`
+
+```json
+{ "name": "title", "description": "Command: writes a text as a title" }
+```
+
+`title/text/title.lua`:
+
+```lua
+local title = {}
+
+function title.of(text)
+  return (text:gsub("(%a)(%w*)", function(first, rest) return first:upper() .. rest end))
+end
+
+return title
+```
+
+`title/init.lua`:
+
+```lua
+local cut = require("den.text")
+local title = require("text.title")
+
+den.command("title", function(text) return title.of(cut.chars(text, 60)) end)
+```
+
+### The modules of den
+
+den ships these modules for every extension. The prefix `den.` is theirs: a file of yours cannot replace one. When a module is missing, the error says to update den.
+
+| Module | Function | What it does |
+|---|---|---|
+| `den.paths` | `paths.join(first, ...)` | Joins the parts of a path. It also works in a callback of `gsub`. |
+| | `paths.home()` | The home directory, or nil. Needs `env`. |
+| | `paths.den()` | `~/.den`, or nil. Needs `env`. The running den can use another directory: see `data_dir` in `session_start`. |
+| | `paths.pi()` | The agent directory of pi, or nil. Needs `env`. |
+| | `paths.separator` | `"\\"` on Windows, else `"/"` |
+| `den.text` | `text.head(s, max)` | The start of a text, at most `max` bytes. It never cuts a character. |
+| | `text.tail(s, max)` | The end, at most `max` bytes |
+| | `text.chars(s, n)` | The first `n` characters |
+| `den.sse` | `sse.reader()` | Returns a function for one stream of server-sent events. Give it each chunk. It returns a list with the data of each complete event. |
+| `den.frontmatter` | `frontmatter.parse(text)` | Returns the fields between the `---` lines of a Markdown file as texts, and the text after them. Nil without such fields. |
+| `den.mask` | `mask.hide(text, secrets, mark)` | Replaces each text of the list `secrets` with `mark` (default `"[redacted]"`) |
+
+## Collections
+
+A collection is one directory or repository with several extensions. They can share modules. `collection.json` at its root names their directories. This is `tools/collection.json`:
+
+```json
+{ "extensions": ["loud", "quiet"] }
+```
+
+Shared modules are in `lib/`. This is `tools/lib/clean.lua`:
+
+```lua
+return function(text) return (text:gsub("%s+", " ")) end
+```
+
+Each extension has its own manifest and its own capabilities. `tools/loud/extension.json`:
+
+```json
+{ "name": "loud", "description": "Command: capital letters" }
+```
+
+`tools/loud/init.lua`:
+
+```lua
+local clean = require("clean")
+den.command("loud", function(text) return clean(text):upper() end)
+```
+
+`tools/quiet/extension.json`:
+
+```json
+{ "name": "quiet", "description": "Command: small letters" }
+```
+
+`tools/quiet/init.lua`:
+
+```lua
+local clean = require("clean")
+den.command("quiet", function(text) return clean(text):lower() end)
+```
+
+- `require` looks in the extension first, then in `lib/`.
+- Each extension gets its own copy of a shared module. They share code, not state.
+- A name in `collection.json` is a plain directory: letters, digits, `-` and `_`. It cannot be a path, a link or `lib`.
+- An extension cannot load a module of another extension.
+
+`den --extension ./tools/loud` loads one extension with the shared modules. `den test ./tools` runs the tests of all.
+
+## Tests
+
+`den test <directory>` runs each `test/**/*_test.lua` of an extension or of a collection. It ends with exit code 1 when a test fails or there is none, so your CI can use it.
+
+- Each test has a new den, home directory and working directory. It never touches your data.
+- Only your extension and the provider `echo` load. `bash`, `read` and the other tools are missing.
+- A test runs beside the extension, in a Lua state of its own, with the same capabilities. It cannot see the variables of the extension.
+- Other files in `test/` are helpers: `require("test.helper")`.
+- den runs the file once more to find the tests. So names are unique in a file, and the top of the file can use only what works [while loading](#functions-and-capabilities).
+
+`test(name, run)` or `test(name, options, run)` defines a test. All options are optional:
+
+| Option | Meaning |
+|---|---|
+| `files` | Files that exist before the extension loads: `{["a.txt"] = "text"}`. `~/` is the home directory, and `~/.den` the data directory. |
+| `env` | Variables. `den.json.null` removes one, such as `HOME`. |
+| `settings` | Values of your settings, also of secrets |
+| `interactive` | `true`: as in the TUI. Default: as in `den -p`. |
+| `provider` | Who answers. Default: `"echo"`. |
+| `timeout` | Milliseconds. Default: 30000. |
+
+| Function | What it does |
+|---|---|
+| `test.tool(name, input)` | Calls a tool and returns `{content, is_error, images}`. No event handler runs. |
+| `test.event(name, data)` | Sends an event to your handlers and returns what their answers combine to. den adds nothing to `data`. |
+| `test.command(name, args)` | Runs a command and returns its text. Those of den work too, such as `"reload"`. Raises when it fails. |
+| `test.replies(list)` | Adds replies of the model, one for each call: `{text, thinking, tool_calls, usage}` |
+| `test.prompt(text)` | Sends a prompt, waits for the end of the turn and returns the last text of the model |
+| `test.messages(type)` | What den sent to its client, such as `"status"`, `"widget"`, `"prompt"` or `"error"`. [protocol.dart](../lib/src/core/protocol.dart) lists all. |
+| `test.write(path, text)` | Writes a file |
+| `test.read(path)` | The text of a file, or nil |
+| `test.wait(check)` | Calls `check` until it returns a value, for at most 5 seconds |
+| `test.equal(actual, expected)` | Checks that two values are equal, tables by their content |
+| `test.contains(text, part)` | Checks that a text has a part |
+| `test.fails(run, part)` | Checks that a function raises an error with `part` in its message. Returns the message. |
+
+`test.event` returns:
+
+- for `prompt`: `{text, notes, received}`
+- for `before_turn`: the text for the system prompt, or nil
+- for `tool_call`: the reason of the block, or nil
+- for `tool_output` and `compact`: the text
+- for `tool_result`: the result
+- for all others: nil
+
+A test cannot press a key or see the screen. This is `guard/test/guard_test.lua`, for the extension of [Events](#events):
+
+```lua
+local test = require("den.test")
+
+local function push() return test.event("tool_call", { id = "1", name = "bash", input = { command = "git push" } }) end
+
+test("blocks a push and counts it, also after a reload", function()
+  test.equal(push(), "only the user may push")
+  test.command("reload")
+  push()
+  test.equal(test.command("guard"), "2 blocked")
+end)
+
+test("lets the rest through", function()
+  test.equal(test.event("tool_call", { id = "1", name = "bash", input = { command = "git status" } }), nil)
+end)
+```
+
+## Editor types
+
+With types, an editor completes `den.` and marks mistakes. They work in each editor that uses the [Lua language server](https://luals.github.io).
+
+1. Copy the types from the source of den into `.types/` of your extension, or of the root of your collection:
+
+   ```bash
+   git clone --depth 1 https://github.com/saifymatteo/den den-source
+   mkdir -p shout/.types/den
+   cp den-source/lib/src/lua/types/den.lua shout/.types/
+   cp den-source/lib/src/lua/types/den/*.lua den-source/lib/src/lua/den/*.lua shout/.types/den/
+   ```
+
+2. Turn off the libraries that den does not have, in `shout/.luarc.json`:
+
+   ```json
+   {
+     "runtime.version": "Lua 5.4",
+     "runtime.builtin": { "io": "disable", "os": "disable", "debug": "disable", "package": "disable" }
+   }
+   ```
+
+3. Open the directory `shout` in your editor.
+
+den never loads `.types/`, because of the dot in its name. Copy the types again after an update of den.
+
+## Publish
+
+1. Put the extension into a git repository, with `extension.json` or `collection.json` at its root.
+
+2. Set a `version` such as `"1.2.0"`, and write a `CHANGELOG.md` beside `extension.json`. Start the part of each version with a heading such as `## [1.2.0]`. den shows the new parts after an update.
+
+3. Tell your users the command:
+
+   ```bash
+   den install git:github.com/user/repo
+   ```
+
+   A tag, a branch or a commit can follow, as in `git:github.com/user/repo@v1`. For a collection, names can follow, to install only those.
+
+`den update <name>` gets the newest commit. When an update needs a new capability, den asks the user first. In a collection, all installed extensions update together, and a no keeps all of them as they are.
+
+## When den changes
+
+A function or a module that has to go is deprecated first:
+
+1. It still works, and gives a notice. The [changelog](../CHANGELOG.md) names it and what replaces it, in a line with the words "For extension authors".
+2. A later release removes it. There is no fixed time.
+
+So read these lines when you update den, and run `den test` on your extension. Nothing is deprecated today.
+
+An extension that needs a newer den fails to load there. The error names the module or the capability that is missing. A function that is missing is nil: `if den.new_function then` finds out.
