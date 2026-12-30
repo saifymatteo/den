@@ -21,6 +21,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - Skills work inside a prompt: type `/` in the text.
 - Copy buttons for each part of the transcript. The mouse also copies text outside the transcript.
 - The unsent prompt survives a quit and a crash.
+- For extension authors: an extension can have several Lua files. `require("text.cut")` loads `text/cut.lua`. `require("den.paths")` finds the home, den and pi directories and joins paths.
 - For client authors: the message `{type: session}` asks for the session, and `lib/src/core/protocol.dart` defines every message.
 
 ### Changed
@@ -47,6 +48,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - A broken extension of yours no longer stops the start of den.
 - `claude-code`: after overage billing, den sends nothing until the limit resets. A `claude` that gives no output is stopped.
 - `den -p` exits with 1 only for a failed turn or command.
+- `mcp`: an empty `PI_CODING_AGENT_DIR` counts as not set, so den finds the servers of pi.
 - Work that fails, such as a command on a full disk, no longer blocks the prompts after it or the exit of den.
 - For client authors: a message with a missing or wrong field gives an `error` that names the field, and den goes on.
 

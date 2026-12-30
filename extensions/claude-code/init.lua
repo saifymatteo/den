@@ -1115,7 +1115,7 @@ end
 -- A good check is kept for 60 s (claude-cli.ts:271-304).
 local ready_cache = {}
 local function ready_check(path, env)
-  local key = table.concat({ path, den.env("PATH") or "", den.env("HOME") or den.env("USERPROFILE") or "",
+  local key = table.concat({ path, den.env("PATH") or "", require("den.paths").home() or "",
     env.CLAUDE_CONFIG_DIR or "" }, "\0")
   local hit = ready_cache[key]
   if hit and hit > den.now() then return end

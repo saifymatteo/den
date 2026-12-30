@@ -13,7 +13,7 @@ Learned on milestone 1. Each rule has its reason after the dash.
 - Read `ARCHITECTURE.md` before you change a subsystem — it lists the invariants a change must keep.
 - A merge is done only when CI is green on the merge commit — Linux green alone hid a Windows-only regex bug for a day.
 - After any provider change, run one live call and record `cache_read` and `cache_write` — a cache bug once cost about 4x tokens, and fixture tests cannot see it (method: ADR 0003, "How cost is measured").
-- When you change a shared API (`extension.json`, host functions, `prelude.lua`), grep every `extensions/*/init.lua` for its uses — bundled extensions break silently.
+- When you change a shared API (`extension.json`, host functions, `prelude.lua`, den modules), grep every Lua file in `extensions/` for its uses — bundled extensions break silently.
 - A change that a user sees adds a line under `## [Unreleased]` in `CHANGELOG.md` — den shows that text after an update, and the release workflow fails without it (ADR 0020).
 - Keep tokens (Hindsight `apiToken`, Claude auth headers) out of output, logs, the event log and commits — the repo is public, and git history keeps a leak forever.
 - Tests reach only fakes in `test/support/` — real services make tests slow, flaky and costly.
@@ -23,7 +23,7 @@ Learned on milestone 1. Each rule has its reason after the dash.
 
 `ARCHITECTURE.md` maps every file and the life of a turn. Facts it does not repeat:
 
-- `lib/src/bundled.g.dart` is generated; it embeds `lib/src/lua/prelude.lua` and `extensions/`. After you change a `.lua` or `extension.json` file, run `dart run tool/bundle.dart` (it also formats the output).
+- `lib/src/bundled.g.dart` is generated; it embeds `lib/src/lua/prelude.lua`, the den modules in `lib/src/lua/den/` and `extensions/`. After you change a `.lua` or `extension.json` file, run `dart run tool/bundle.dart` (it also formats the output).
 - Tests drive den from outside through `test/support/harness.dart` (temp data and work dirs, the scripted `echo` provider via `DEN_ECHO_SCRIPT`). Assert on client protocol messages, CLI output and the event log.
 
 ## Commands

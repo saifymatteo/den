@@ -158,6 +158,15 @@ void main() {
     expect((await _call(h, core, 'mcp__shell__env', {}))['content'], startsWith('from-command '));
   });
 
+  test('an empty PI_CODING_AGENT_DIR counts as not set', () async {
+    final h = _setup({});
+    h.vars.addAll({'HOME': '${h.root.path}/home', 'PI_CODING_AGENT_DIR': ''});
+    File('${h.root.path}/home/.pi/agent/mcp.json')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('{"mcpServers": {"home": {"command": "x", "enabled": false}}}');
+    expect(await _mcp(await h.core()), startsWith('home: off (from pi)'));
+  });
+
   test('a cancel stops a tool that hangs, and tells the server', () async {
     final h = Harness.create();
     h.vars['PI_CODING_AGENT_DIR'] = h.root.path;

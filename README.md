@@ -70,7 +70,7 @@ A new den has only the basics on. These are off until you turn them on:
 - `hindsight`: memory over a [Hindsight](https://hindsight.vectorize.io) server, set up in `~/.hindsight/coding-agent.json`.
 - `herdr`: shows den in [herdr](https://herdr.dev), and reopens the session there and in the Herdr GUI.
 
-⚠ An extension can read and change the whole session. Read its `init.lua` before you install it.
+⚠ An extension can read and change the whole session. Read its Lua files before you install it.
 
 ```bash
 den list                                  # every extension and its state

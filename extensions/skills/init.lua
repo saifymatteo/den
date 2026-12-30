@@ -10,9 +10,9 @@
 -- relative path counts in each global place.
 -- The skills are read once per load; /reload reads them again.
 
+local paths = require("den.paths")
+local join, sep = paths.join, paths.separator
 local windows = den.platform() == "windows"
-local sep = windows and "\\" or "/"
-local function join(...) return table.concat({ ... }, sep) end
 
 local function unquote(value)
   local inner = value:match('^"(.*)"$')
@@ -59,10 +59,8 @@ local function places()
   -- Outside a repository only the working directory counts: a parent may belong to anyone.
   if not (dir and dir ~= "") then dirs = { dirs[1] } end
   local project = #dirs
-  local home = den.env("HOME") or den.env("USERPROFILE")
-  local pi = den.env("PI_CODING_AGENT_DIR")
-  if not pi or pi == "" then pi = home and join(home, ".pi", "agent") end
-  if home then dirs[#dirs + 1] = join(home, ".den", "skills") end
+  local home, own, pi = paths.home(), paths.den(), paths.pi()
+  if own then dirs[#dirs + 1] = join(own, "skills") end
   if pi then dirs[#dirs + 1] = join(pi, "skills") end
   if home then dirs[#dirs + 1] = join(home, ".agents", "skills") end
   return dirs, project, pi, home
