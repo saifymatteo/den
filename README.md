@@ -101,7 +101,7 @@ den shows what an extension can access and asks before it installs it. It asks a
 
 A collection is one repository or directory with several extensions. `den install <source>` shows what each of them can access, and installs all after one yes. `/extensions` turns each one on or off, and `den remove <name>` removes one.
 
-The installed extensions of a git collection always have the same commit. So `den update <name>` updates the others of its collection too, and a no to new access leaves all of them as they are. An update names new extensions of the collection, but does not install them.
+Extensions that you installed from the same source of a git collection have the same commit. So `den update <name>` updates the others from that source too, and a no to new access leaves all of them as they are. A source with a ref, such as `<source>@v1`, is a source of its own. An update names new extensions of the collection, but does not install them.
 
 After an update of den or of an extension, the next start shows what changed. `/changelog` shows all releases of den, `/changelog <name>` those of an installed extension. For your own extension, put a `version` such as `"1.2.0"` into `extension.json` and a `CHANGELOG.md` beside it, with a heading `## [1.2.0]` for each release. Raise the version with each release.
 

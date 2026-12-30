@@ -79,6 +79,28 @@ void main() {
     expect(session['warnings'], isEmpty);
   });
 
+  test('a client that joins a new session later gets its entries, without records', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Hi.'},
+      ]);
+    final ext = h.extension('noter', 'den.on("stop", function() den.record({ n = 1 }) end)');
+    final core = await h.core(extensions: [ext]);
+    await _ask(core, {'type': 'prompt', 'text': 'hello'}, 'turn_end');
+    while (!core.log.entries.any((e) => e['type'] == 'record')) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+
+    final joined = await _ask(core, {'type': 'session'}, 'session');
+    final types = [for (final entry in joined['transcript'] as List) (entry as Map)['type']];
+    expect(types, containsAllInOrder(['session_start', 'user', 'assistant']));
+    expect(types, isNot(contains('record')));
+
+    // Who gets the message of a new session sees that session from its start.
+    final fresh = await _ask(core, {'type': 'command', 'name': 'new'}, 'session');
+    expect(fresh, isNot(contains('transcript')));
+  });
+
   test('the core knows each client message of the protocol', () async {
     final core = await Harness.create().core();
     final unknown = <Object?>[];

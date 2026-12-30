@@ -10,6 +10,14 @@ local function ask(op, args, level)
   return reply.value
 end
 
+-- Calls a function of the test file. When it ends with `return den.fs.read(...)`, Lua has no line for an error there;
+-- without the pcall it would name the line of this file.
+local function call(fn)
+  local ok, value = pcall(fn)
+  if not ok then error(value, 0) end
+  return value
+end
+
 local job = ask("job") -- {file, name}: the module with the tests, and the test to run; no name: only list them
 local chosen -- the function of that test
 local defined = false -- whether the test file ran to its end
@@ -57,7 +65,8 @@ function test.command(name, args) return ask("command", { name = name, args = ar
 function test.replies(replies) return ask("replies", { replies = replies }) end
 
 --- Sends a prompt as the user does, waits for the end of the turn and returns the last text of the model.
---- Raises when the turn fails, also when no reply is left.
+--- Raises when the turn fails, also when no reply is left, and for each other error of den during the turn, such as
+--- a before_turn handler that fails. `stop` handlers run after the turn: send them their event with test.event.
 function test.prompt(text) return ask("prompt", { text = text }) end
 
 --- The messages of one type that den sent to its client since the start, oldest first: "widget", "status",
@@ -74,7 +83,7 @@ function test.read(path) return ask("read", { path = path }) end
 function test.wait(fn)
   local limit = den.now() + 5000
   while true do
-    local value = fn()
+    local value = call(fn)
     if value then return value end
     if den.now() > limit then error("test.wait: nothing came in 5 seconds", 2) end
     den.sleep(10)
@@ -166,4 +175,4 @@ end
 require(job.file)
 defined = true
 if job.name and not chosen then error("the file did not define this test again; use the same names in each run", 0) end
-if chosen then chosen() end
+if chosen then call(chosen) end

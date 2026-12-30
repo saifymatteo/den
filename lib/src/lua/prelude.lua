@@ -214,10 +214,22 @@ local function handler(fn)
   return handler_count
 end
 
+-- The "<file>:<line>: " of the extension code that called den: the first place outside of this file and the den
+-- modules. A fixed error level cannot find it, because `return host(...)` is a tail call and leaves no level.
+-- "" when that code is a tail call itself.
+local function caller_place()
+  local level = 2
+  while true do
+    local _, place = pcall(error, "", level)
+    if not (place:find("^prelude:") or place:find("^den/")) then return place end
+    level = level + 1
+  end
+end
+
 -- Sends one request to the core and returns its value; raises its error.
 local function host(op, args)
   local reply = json.decode(coroutine.yield(json.encode({ op = op, args = args or {} })))
-  if reply.error then error(reply.error, 3) end
+  if reply.error then error(caller_place() .. reply.error, 0) end
   if reply.value == json.null then return nil end
   return reply.value
 end

@@ -871,7 +871,7 @@ In the root of a collection, `den new <name>` makes one more extension. It does 
 | `test.event(name, data)` | Sends an event to your handlers and returns what their answers combine to. den adds nothing to `data`. |
 | `test.command(name, args)` | Runs a command and returns its text. Those of den work too, such as `"reload"`. Raises when it fails. |
 | `test.replies(list)` | Adds replies of the model, one for each call: `{text, thinking, tool_calls, usage}` |
-| `test.prompt(text)` | Sends a prompt, waits for the end of the turn and returns the last text of the model |
+| `test.prompt(text)` | Sends a prompt, waits for the end of the turn and returns the last text of the model. Raises when the turn fails, or a handler in it, such as `before_turn`. `stop` handlers run after the turn: use `test.event`. |
 | `test.messages(type)` | What den sent to its client, such as `"status"`, `"widget"`, `"prompt"` or `"error"`. [protocol.dart](../lib/src/core/protocol.dart) lists all. |
 | `test.write(path, text)` | Writes a file |
 | `test.read(path)` | The text of a file, or nil |
@@ -948,7 +948,7 @@ This also gives types to an extension that has none: leave out the second line, 
 
    A tag, a branch or a commit can follow, as in `git:github.com/user/repo@v1`. For a collection, names can follow, to install only those.
 
-`den update <name>` gets the newest commit. When an update needs a new capability, den asks the user first. In a collection, all installed extensions update together, and a no keeps all of them as they are.
+`den update <name>` gets the newest commit. When an update needs a new capability, den asks the user first. The extensions that the user installed from the same source of a collection update together, and a no keeps all of them as they are.
 
 ## When den changes
 
