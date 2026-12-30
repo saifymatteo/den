@@ -9,6 +9,8 @@
 -- - session_start in daemon mode: start the local daemon when /health fails.
 -- Memory never blocks a turn: a failure shows in the status item "hindsight".
 
+local paths = require("den.paths")
+
 local DAEMON_PORT = 9077
 local CLOUD_URL = "https://api.hindsight.vectorize.io"
 local DEFAULT_PROFILE = "coding-agent"
@@ -126,14 +128,12 @@ local function try_read(path)
   if ok then return text end
 end
 
-local function home() return den.env("HOME") or den.env("USERPROFILE") end
-
 local function read_config()
   local path = den.env("HINDSIGHT_CONFIG")
   if not path then
-    local dir = home()
-    if not dir then return nil end
-    path = dir .. "/.hindsight/coding-agent.json"
+    local home = paths.home()
+    if not home then return nil end
+    path = paths.join(home, ".hindsight", "coding-agent.json")
   end
   local text = try_read(path)
   if not text then return nil end

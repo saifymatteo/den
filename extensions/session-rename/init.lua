@@ -4,10 +4,10 @@
 -- A failure shows once per session; the next prompt tries again.
 -- $DEN_BIN replaces the den binary.
 
+local paths = require("den.paths")
 local max_prompt = 4000 -- bytes
 local max_name = 40 -- characters
 local timeout = 60000
-local sep = den.platform() == "windows" and "\\" or "/"
 
 local instructions = "Name the coding session that starts with the message below. Output only the name: plain text, "
   .. "3 to 7 words, at most " .. max_name .. " characters, without quotes, Markdown or secrets. "
@@ -28,7 +28,7 @@ den.on("session_start", function(event)
 end)
 
 local function argv(prompt)
-  local args = { "--data-dir", data_dir, "--session-dir", data_dir .. sep .. "session-rename", "--cwd", den.cwd(),
+  local args = { "--data-dir", data_dir, "--session-dir", paths.join(data_dir, "session-rename"), "--cwd", den.cwd(),
     "--tools", "", "--level", den.setting("level") }
   local function flag(name, value)
     if value then args[#args + 1], args[#args + 2] = name, value end

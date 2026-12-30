@@ -85,7 +85,7 @@ class ExtensionSet {
         final known = capabilityMeaning.keys.join(', ');
         throw LuaError('unknown capabilities ${jsonEncode(unknown)} in extension.json; known: $known');
       }
-      final ext = await LuaExtension.load(source.manifest.name, source.source, (e, op, args) {
+      final ext = await LuaExtension.load(source.manifest.name, source.source, source.modules, (e, op, args) {
         partial = e;
         return _serve(source.manifest, e, op, args);
       });

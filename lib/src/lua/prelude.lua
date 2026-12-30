@@ -511,12 +511,68 @@ function den.http.serve(spec)
   return server
 end
 
+---------------------------------------------------------------- modules
+-- The text of every module comes with the load, so `require` reads no file and needs no capability.
+local extension, sources = nil, {}
+local loaded = {} -- by module: {value}
+local loading = {} -- by module that runs now: its task
+local needs = {} -- by module that runs now: the module that it requires
+local running = setmetatable({}, { __mode = "k" }) -- by task: the module that it runs
+
+local function check_cycle(name)
+  local path, at = { name }, needs[name]
+  while at do
+    path[#path + 1] = at
+    if at == name then error("modules load each other: " .. table.concat(path, " -> "), 0) end
+    at = needs[at]
+  end
+end
+
+local function run_module(name)
+  check_cycle(name)
+  -- A host function in a module lets other tasks run, and one of them can need the same module.
+  -- A task that spent its budget is dead and never finishes its module.
+  while loading[name] and coroutine.status(loading[name]) ~= "dead" do den.sleep(1) end
+  if loaded[name] then return end
+  local file = name:gsub("%.", "/") .. ".lua"
+  if name:sub(1, 4) ~= "den." then file = extension .. "/" .. file end
+  local chunk, problem = raw_load(sources[name], "@" .. file, "t")
+  if not chunk then error(problem, 0) end
+  local task = coroutine.running()
+  local outer = running[task]
+  loading[name], running[task] = task, name
+  local ok, value = pcall(chunk, name)
+  loading[name], running[task] = nil, outer
+  if not ok then error(value, 0) end
+  loaded[name] = { value = value == nil or value }
+end
+
+--- Loads a module of this extension and returns its value: "text.cut" is text/cut.lua beside init.lua. It runs
+--- once, with the capabilities of the extension. den reads the files at the load and at /reload.
+--- "den.<name>" is a module that den ships for every extension, such as "den.paths"; an extension cannot
+--- replace one. Needs no capability.
+function require(name)
+  if loaded[name] then return loaded[name].value end
+  if not sources[name] then
+    name = tostring(name)
+    if name:sub(1, 4) == "den." then error('this den has no module "' .. name .. '"; update den', 2) end
+    error('no module "' .. name .. '" in this extension when it loaded ("a.b" is the file a/b.lua)', 2)
+  end
+  local from = running[coroutine.running()]
+  if from then needs[from] = name end
+  local ok, problem = pcall(run_module, name)
+  if from then needs[from] = nil end
+  if not ok then error(problem, 0) end
+  return loaded[name].value
+end
+
 -- Entry point of every task the core starts: load the extension, or call a handler. The shim keeps
 -- it out of the globals, where an extension could replace it.
 return function(input)
   local msg = json.decode(input)
   local ok, value = pcall(function()
     if msg.op == "load" then
+      extension, sources = msg.name, msg.modules
       local chunk, err = raw_load(msg.source, "@" .. msg.name, "t")
       if not chunk then error(err, 0) end
       return chunk()
