@@ -40,6 +40,7 @@ The binary embeds `lib/src/lua/prelude.lua` and `extensions/`. After you change 
 - **Test from outside.** Every change ships with a test that drives den through `test/support/harness.dart`. Assert on client protocol messages, CLI output or the event log.
 - **No real services in tests.** Use the fakes in `test/support/`.
 - **Docs follow behaviour.** When behaviour changes, update DESIGN.md, ARCHITECTURE.md, GLOSSARY.md or an ADR in the same change.
+- **Changelog.** A change that a user of den sees adds a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), in the group `Added`, `Changed`, `Removed` or `Fixed`. Start a line with ⚠ when the user must act. Changes of bundled extensions go there too. Leave out refactors, tests and CI.
 - **Three platforms.** Code that touches paths, processes or native libraries must work on Linux, macOS and Windows.
 
 ## Commits and branches
@@ -52,9 +53,11 @@ The binary embeds `lib/src/lua/prelude.lua` and `extensions/`. After you change 
 
 ## Release
 
-1. Tag the commit on `main` and push the tag: `git tag v0.1.0 && git push origin v0.1.0`.
-2. Wait for the `release` workflow. It builds the Linux, macOS and Windows archives and publishes the release when all three pass.
-3. If no macOS runner was free, the release stays a draft. Run the failed job again: `gh run rerun <run id> --failed`.
+1. In `CHANGELOG.md`, put a heading such as `## [0.4.0] - 2027-01-15` under `## [Unreleased]`, so the changes stand below it. Merge that to `main`.
+2. Check the notes: `bash tool/release-notes.sh v0.4.0`. Without that section the release fails.
+3. Tag the commit on `main` and push the tag: `git tag v0.4.0 && git push origin v0.4.0`.
+4. Wait for the `release` workflow. It builds the Linux, macOS and Windows archives and publishes the release, with the notes, when all three pass.
+5. If no macOS runner was free, the release stays a draft. Run the failed job again: `gh run rerun <run id> --failed`.
 
 `install.sh` and `install.ps1` install the latest published release. `bash tool/install.sh` installs your checkout.
 

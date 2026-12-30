@@ -15,7 +15,10 @@ jobs:
   draft:
     runs-on: ubuntu-latest
     steps:
-      - run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes
+      - uses: actions/checkout@v7
+      - run: bash tool/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+      # GitHub puts its list of pull requests after the notes.
+      - run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --notes-file "$RUNNER_TEMP/notes.md" --generate-notes
   build:
     needs: draft
     strategy:
