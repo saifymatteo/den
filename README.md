@@ -83,6 +83,8 @@ den remove <name>
 
 den shows what an extension can access and asks before it installs it. It asks again when an update wants more. Use `/reload` in a running den after a change.
 
+After an update of den or of an extension, the next start shows what changed. `/changelog` shows all releases of den, `/changelog <name>` those of an installed extension. For your own extension, put a `version` such as `"1.2.0"` into `extension.json` and a `CHANGELOG.md` beside it, with a heading `## [1.2.0]` for each release. Raise the version with each release.
+
 ## MCP servers
 
 Put them in `~/.den/mcp.json`, in the format other clients use:
@@ -104,6 +106,7 @@ Put `DOCS_TOKEN` in `~/.den/.env`, then use `/reload`. den also reads the server
 
 - [DESIGN.md](DESIGN.md): why den exists, the settled decisions, the milestones.
 - [ARCHITECTURE.md](ARCHITECTURE.md): a map of the code as it is today.
+- [CHANGELOG.md](CHANGELOG.md): what changed in each release.
 - [CONTRIBUTING.md](CONTRIBUTING.md): build, test, commit and review rules.
 - [GLOSSARY.md](GLOSSARY.md): the terms den uses.
 - [docs/adr/](docs/adr/): the architecture decision records.

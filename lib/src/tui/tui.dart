@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:nocterm/nocterm.dart';
 
+import '../release_notes.dart';
 import 'block_view.dart';
 import 'copy_area.dart';
 import 'keymap.dart';
@@ -46,6 +47,7 @@ class DenTui extends StatefulComponent {
     this.draft,
     this.keymap,
     this.themes,
+    this.releaseNotes,
     this.home,
   });
 
@@ -69,6 +71,9 @@ class DenTui extends StatefulComponent {
   /// The themes to choose from. Default: the built-in ones.
   final Themes? themes;
 
+  /// The changelogs, with what changed since the last start. Default: none.
+  final ReleaseNotes? releaseNotes;
+
   /// The home directory, which the sidebar shows as `~`; null shows full paths.
   final String? home;
 
@@ -83,6 +88,7 @@ class _DenTuiState extends State<DenTui> {
   final _status = StatusItems();
   late final _keymap = component.keymap ?? Keymap.memory();
   late final _themes = component.themes ?? Themes.builtIn();
+  late final _releaseNotes = component.releaseNotes ?? ReleaseNotes.none();
   late final _draft = component.draft ?? PromptDraft.memory();
   late final _editor = PromptEditor(
     history: component.history ?? PromptHistory.memory(),
@@ -150,6 +156,9 @@ class _DenTuiState extends State<DenTui> {
     });
     _showSession(component.info);
     _showProblems();
+    for (final (:title, :text) in _releaseNotes.news) {
+      text == null ? _transcript.note(title, 'dim') : _transcript.blocks.add(Changelog(title, text));
+    }
     _restoreDraft();
     _sub = component.messages.listen((m) => setState(() => _receive(m)));
   }
@@ -255,6 +264,19 @@ class _DenTuiState extends State<DenTui> {
     }
   }
 
+  /// `/changelog`: shows the releases of the extension [name], or of den when it is empty.
+  void _showChangelog(String name) {
+    final owner = name.isEmpty ? 'den' : name;
+    if (_releaseNotes.of(name) case final text?) {
+      return _transcript.blocks.add(Changelog('Changelog of $owner', text));
+    }
+    final others = _releaseNotes.extensions;
+    _transcript.note(
+      ['no changelog of $owner', if (others.isNotEmpty) 'extensions with a changelog: ${others.join(', ')}'].join('; '),
+      'dim',
+    );
+  }
+
   /// Sends the prompt or runs the `/command` in [text]; the input stays.
   void _run(String text) {
     // The reply shows also after a scroll up.
@@ -269,6 +291,7 @@ class _DenTuiState extends State<DenTui> {
       final space = text.indexOf(' ');
       final name = space < 0 ? text.substring(1) : text.substring(1, space);
       final args = space < 0 ? '' : text.substring(space + 1).trim();
+      if (name == 'changelog') return _showChangelog(args);
       _transcript.sentCommand(text, name);
       component.send({'type': 'command', 'name': name, 'args': args});
     });

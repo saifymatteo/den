@@ -56,6 +56,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
 | [lib/src/cli.dart](lib/src/cli.dart) | Parses flags. Starts the core, then the TUI or the headless client. |
 | [lib/src/extension_commands.dart](lib/src/extension_commands.dart) | `den list`, `install`, `remove` and `update` of extensions. A git source is fetched to `<data dir>/extensions/.new-*`, checked, then renamed to `<data dir>/extensions/<name>`. |
 | [lib/src/signals.dart](lib/src/signals.dart) | The signals that end den. |
+| [lib/src/release_notes.dart](lib/src/release_notes.dart) | The changelogs of den and of extensions that are not bundled: what is new since the versions in `<data dir>/changelog.json`, and `/changelog` ([ADR 0020](docs/adr/0020-changelogs.md)). Only the TUI uses it. |
 | [lib/src/update.dart](lib/src/update.dart) | `den update`: finds the latest release and runs its `install.sh` or `install.ps1` on the installed directory. `tool/package.sh` writes the version to `den-version` there; a build that is not a release does not update. |
 | [lib/src/tui/tui.dart](lib/src/tui/tui.dart) | Terminal client (Nocterm). Knows the core only through the client protocol. Holds the parts below, gives each its messages and keys, and lays out the screen. |
 | [lib/src/tui/transcript.dart](lib/src/tui/transcript.dart) | What the conversation shows: the blocks, the prompts that wait, and whether work runs. Follows the messages of the core and draws nothing. |

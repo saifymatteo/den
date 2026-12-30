@@ -12,6 +12,9 @@ class Manifest {
   /// What it does, in one line, for `/extensions`.
   final String? description;
 
+  /// Such as `1.2.0`. When it goes up, den shows the new part of the `CHANGELOG.md` beside it (ADR 0020).
+  final String? version;
+
   /// Host function groups the extension may use: `fs`, `fs:cwd` (fs limited
   /// to the working directory), `env`, `proc`, `http` (`den.http`,
   /// `den.http.open`), `http.serve` (`den.http.serve`), `prompt` (`den.prompt`) and `secrets` (`den.secrets`).
@@ -34,6 +37,7 @@ class Manifest {
     this.name,
     this.capabilities, {
     this.description,
+    this.version,
     this.confinable = false,
     this.onByDefault = true,
     this.hidden = false,
@@ -44,6 +48,7 @@ class Manifest {
     json['name'] as String,
     {...(json['capabilities'] as List? ?? []).cast<String>()},
     description: json['description'] as String?,
+    version: json['version'] as String?,
     confinable: json['confinable'] == true,
     onByDefault: json['default'] != false,
     hidden: json['hidden'] == true,
@@ -58,12 +63,15 @@ class Manifest {
 class ExtensionSource {
   final Manifest manifest;
   final String source;
-  ExtensionSource(this.manifest, this.source);
+
+  /// Where its files are; null for a bundled one.
+  final String? dir;
+  ExtensionSource(this.manifest, this.source, {this.dir});
 
   /// Reads `<dir>/extension.json` and `<dir>/init.lua`.
   factory ExtensionSource.fromDir(String dir) {
     final manifest = jsonDecode(File('$dir/extension.json').readAsStringSync()) as Map<String, Object?>;
-    return ExtensionSource(Manifest.fromJson(manifest), File('$dir/init.lua').readAsStringSync());
+    return ExtensionSource(Manifest.fromJson(manifest), File('$dir/init.lua').readAsStringSync(), dir: dir);
   }
 
   static List<ExtensionSource> bundled() => [
@@ -257,6 +265,7 @@ const coreCommands = {
 
 /// Commands the TUI runs itself. Extensions cannot register these names either.
 const clientCommands = {
+  'changelog': '[extension] — Show what changed in each release',
   'context': 'Show what the model gets',
   'keys': 'Change the key bindings',
   'extensions': 'Turn extensions on or off',

@@ -20,6 +20,13 @@ class Hint extends Block {
   final String text;
 }
 
+/// Release notes: a [title] and markdown.
+class Changelog extends Block {
+  Changelog(this.title, this.text);
+  final String title;
+  final String text;
+}
+
 /// A block that shows its text only while it is [open]. A click or Ctrl+O flips it.
 abstract interface class Foldable {
   abstract bool open;
