@@ -83,6 +83,12 @@ void main() {
       final told = core.messages.firstWhere((m) => m['type'] == 'theme');
       await run(tester, '/theme nord');
       expect((await told)['theme'], 'nord');
+      // A file that the user adds while den runs.
+      write(h, 'mine', {'base': 'nord'});
+      final own = core.messages.firstWhere((m) => m['type'] == 'theme');
+      await run(tester, '/theme mine');
+      expect(tester.terminalState, isNot(containsText('no theme is named mine')));
+      expect((await own)['theme'], 'mine');
     });
   });
 

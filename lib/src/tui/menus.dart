@@ -217,6 +217,8 @@ class Menus {
   }
 
   void _setTheme(String name) {
+    // The user can have added a file.
+    themes.load();
     if (themes[name] == null) return note('error: no theme is named $name; /theme shows the list', 'bad');
     send({
       'type': 'settings',
