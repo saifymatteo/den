@@ -37,6 +37,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - ⚠ den no longer reads the global instructions of pi. Copy `~/.pi/agent/AGENTS.md` to `~/.den/AGENTS.md`, or to `~/.agents/AGENTS.md`, which other tools can share.
 - ⚠ den no longer reads the skills of pi, or its list of skills that are off. Copy the skills in `~/.pi/agent/skills` to `~/.den/skills` or `~/.agents/skills`. In `/settings`, under `skills`, enter the names of those that are off, such as `tdd, pdf`.
 - ⚠ den no longer reads the MCP servers of pi. Copy `~/.pi/agent/mcp.json` to `~/.den/mcp.json`. If you have both, copy each server whole into `mcpServers` of den's file: an entry with only `enabled` is not enough.
+- ⚠ den no longer reads pi's `models.json` and `auth.json`. Copy the providers from `~/.pi/agent/models.json` to `~/.den/providers.json`. ⚠ A literal key is not accepted there. Put each key into `~/.den/.env` and write `"apiKey": "$NAME"`. The form `${NAME}` does not work, also not in `headers`.
 - ⚠ `web` has its own service and key, and reads nothing of 9router or pi. Choose the service in `/settings` and enter the key there, or set `WEB_API_KEY`.
 - ⚠ For extension authors: the status position `bar`, the style sections `bar` and `footer`, and the borders in styles are gone.
 - ⚠ For extension authors: an extension with an unknown capability in `extension.json` does not load, also with `--extension`. den names the capability.
