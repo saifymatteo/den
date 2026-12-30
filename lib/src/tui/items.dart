@@ -68,8 +68,11 @@ class ScreenItem {
       : ItemPart.info;
 
   /// [id] as a name, for an item that is not there now.
-  static String nameOf(String id) => id.startsWith(_status) ? id.substring(_status.length) : id;
+  static String nameOf(String id) => id.startsWith(_status) ? _capital(id.substring(_status.length)) : id;
 }
+
+/// [id] as a title, as those of the widgets: `hindsight` is `Hindsight`.
+String _capital(String id) => id.isEmpty ? id : id[0].toUpperCase() + id.substring(1);
 
 /// All items, in the order of a user who never changed it. [home] shows as `~`; null shows full paths.
 List<ScreenItem> screenItems({
@@ -141,7 +144,7 @@ List<ScreenItem> screenItems({
     for (final item in status.items)
       ScreenItem(
         '${ScreenItem._status}${item.id}',
-        item.id.replaceFirst('den/', ''),
+        _capital(item.id.replaceFirst('den/', '')),
         detail: item.text,
         short: short(item.text, item.color),
         urgent: item.color == 'bad',

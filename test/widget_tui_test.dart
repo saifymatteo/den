@@ -1,9 +1,10 @@
 import 'dart:async';
 
 import 'package:den/den.dart';
+import 'package:den/src/tui/scroll_thumb.dart';
 import 'package:den/src/tui/widgets.dart' show passedTime;
 import 'package:nocterm/nocterm.dart' show Size;
-import 'package:nocterm/nocterm_test.dart' hide isEmpty;
+import 'package:nocterm/nocterm_test.dart' hide isEmpty, isNotEmpty;
 import 'package:test/test.dart';
 
 const _files = {
@@ -223,6 +224,33 @@ void main() {
     });
   });
 
+  test('a thumb shows that the sidebar or the panel has more rows, and where', () async {
+    final many = {
+      for (var i = 0; i < 12; i++) 'x/w$i': {..._files, 'title': 'Files $i'},
+    };
+    for (final width in [130.0, 100.0]) {
+      await _tui(width, _info(widgets: many), (tester, receive, sent) async {
+        if (width < 120) await tester.sendKeyEvent(_ctrl(LogicalKey.keyP));
+        List<int> thumb() => [
+          for (final (y, line) in _lines(tester).indexed)
+            if (line.endsWith('▐')) y,
+        ];
+        final top = thumb();
+        expect(top, isNotEmpty);
+        // The tester sends no wheel event to a list, so this moves it directly. The first thumb is of the transcript.
+        final controller = tester.findAllComponents<ScrollThumb>().elementAt(1).controller;
+        controller.jumpTo(controller.maxScrollExtent);
+        await tester.pump();
+        expect(thumb().last, greaterThan(top.last));
+        expect(tester.terminalState, containsText('Files 11'));
+      });
+      await _tui(width, _info(), (tester, receive, sent) async {
+        if (width < 120) await tester.sendKeyEvent(_ctrl(LogicalKey.keyP));
+        expect(tester.terminalState, isNot(containsText('▐')), reason: 'all fits');
+      });
+    }
+  });
+
   test('/widgets hides and moves an item at once in its part, and Esc saves the choice', () async {
     KeyboardEvent alt(LogicalKey key) => KeyboardEvent(logicalKey: key, modifiers: const ModifierKeys(alt: true));
     await _tui(130, _info(), (tester, receive, sent) async {
@@ -234,7 +262,7 @@ void main() {
       expect(tester.terminalState, containsText('[x] Session         info   · folder, branch and name'));
       expect(tester.terminalState, containsText('  [x] Changed files   info   · x'));
       expect(tester.terminalState, containsText('  [x] Jobs            info   · bash · nothing to show now'));
-      expect(tester.terminalState, containsText('  [x] bash            status · job 1 runs'));
+      expect(tester.terminalState, containsText('  [x] Bash            status · job 1 runs'));
 
       Future<void> down(int times) async {
         for (var i = 0; i < times; i++) {

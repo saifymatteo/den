@@ -15,7 +15,7 @@ printf -- '---\nname: grill\ndescription: Ask hard questions about a plan.\n---\
 echo '{"name": "demo", "capabilities": ["prompt"]}' >"$tmp/demo/extension.json"
 cat >"$tmp/demo/init.lua" <<'EOF'
 den.on("session_start", function()
-  den.ui.status("memory", "● Memory · 10 recalled", { color = "good" })
+  den.ui.status("hindsight", "● Memory · 10 recalled", { color = "good" })
   den.ui.widget("usage", { title = "Usage", summary = "5h 45%", rows = {
     { label = "5 hours", values = { "45%", "2h18m" } }, { bar = 0.45, color = "accent" },
     { label = "7 days", values = { "61%", "3d4h" } }, { bar = 0.61, color = "accent" } } })

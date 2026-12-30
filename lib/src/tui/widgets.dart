@@ -7,6 +7,7 @@ import '../core/widgets.dart' show WidgetPlace, widgetPlaces;
 import 'items.dart';
 import 'line.dart';
 import 'motion.dart';
+import 'scroll_thumb.dart';
 import 'theme.dart';
 
 /// From this width on the sidebar shows; the transcript keeps 80 columns next to it.
@@ -88,7 +89,7 @@ class Sidebar extends StatelessComponent {
 
 /// The [items] in [columns] of a part of the screen that is [width] wide. A click on a title calls [onFold]
 /// with the id; only the title of a widget in [folded] shows.
-class ItemList extends StatelessComponent {
+class ItemList extends StatefulComponent {
   const ItemList({
     super.key,
     required this.items,
@@ -105,10 +106,28 @@ class ItemList extends StatelessComponent {
   final void Function(String id) onFold;
 
   @override
+  State<ItemList> createState() => _ItemListState();
+}
+
+class _ItemListState extends State<ItemList> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
   Component build(BuildContext context) {
     final palette = Palette.of(context);
-    final columnWidth = width ~/ columns;
-    return SingleChildScrollView(
+    final ItemList(:items, :columns) = component;
+    // The last column of the screen is for the thumb.
+    final columnWidth = (component.width - 1) ~/ columns;
+    // One blank column at the left, and one more between two columns.
+    final blockWidth = columnWidth - (columns > 1 ? 2 : 1);
+    final list = SingleChildScrollView(
+      controller: _scroll,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -122,10 +141,10 @@ class ItemList extends StatelessComponent {
                     width: columnWidth.toDouble(),
                     child: switch ((item.picture, item.widget)) {
                       (final picture?, _) => Padding(
-                        padding: const EdgeInsets.only(left: 1, right: 1, bottom: 1),
+                        padding: const EdgeInsets.only(left: 1, bottom: 1),
                         child: picture,
                       ),
-                      (_, final widget?) => _block(item.id, widget, columnWidth - 2, palette),
+                      (_, final widget?) => _block(item.id, widget, blockWidth, palette),
                       _ => _text(item),
                     },
                   ),
@@ -134,6 +153,7 @@ class ItemList extends StatelessComponent {
         ],
       ),
     );
+    return ScrollThumb(controller: _scroll, child: list);
   }
 
   /// The whole text of a status item.
@@ -146,21 +166,21 @@ class ItemList extends StatelessComponent {
 
   /// The title with the count, the rows, and a blank line.
   Component _block(String id, Map<String, Object?> widget, int width, Palette palette) {
-    final isFolded = folded.contains(id);
+    final isFolded = component.folded.contains(id);
     final title = [('${isFolded ? '▸ ' : ''}${widget['title']}', const TextStyle(fontWeight: FontWeight.bold))];
     final count = [
       if (widget['count'] case final String count)
         (count, TextStyle(color: palette.colorOf(widget['color']) ?? palette.dim)),
     ];
     return Padding(
-      padding: const EdgeInsets.only(left: 1, right: 1, bottom: 1),
+      padding: const EdgeInsets.only(left: 1, bottom: 1),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: () => onFold(id),
+            onTap: () => component.onFold(id),
             child: partLine(width, title, count),
           ),
           if (!isFolded)
