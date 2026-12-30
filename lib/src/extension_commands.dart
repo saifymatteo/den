@@ -148,8 +148,8 @@ class ExtensionCommands {
       throw StateError('no extension there (it needs extension.json and init.lua): $e');
     }
     if (!_name.hasMatch(manifest.name)) throw StateError('bad extension name ${jsonEncode(manifest.name)}');
-    final unknown = manifest.capabilities.difference(capabilityMeaning.keys.toSet());
-    if (unknown.isNotEmpty) throw StateError('unknown capabilities ${jsonEncode(unknown.toList())}; update den first');
+    final unknown = manifest.unknownCapabilities;
+    if (unknown.isNotEmpty) throw StateError('unknown capabilities ${jsonEncode(unknown)}; update den first');
     return manifest;
   }
 

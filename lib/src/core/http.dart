@@ -67,35 +67,26 @@ class HttpStreams {
   /// a cancel closes them.
   Set<int>? turn;
 
-  Future<Object?> serve(LuaExtension ext, String op, Map<String, Object?> args) async {
-    switch (op) {
-      case 'http.open':
-        return _open(ext, args);
-      case 'http.read':
-        return _find(_responses, ext, args).read();
-      case 'http.close':
-        _mine(_responses, ext, args)?.abort();
-        return null;
-      case 'http.serve':
-        return _serve(ext, args);
-      case 'http.server_close':
-        if (_mine(_servers, ext, args) != null) await _servers.remove(args['id'])?.close();
-        return null;
-      case 'http.respond':
-        await _find(_conns, ext, args).respond(args);
-        return null;
-      case 'http.write':
-        final text = args['text'];
-        if (text is! String) throw HostError('den.http: write needs a string');
-        await _find(_conns, ext, args).write(text);
-        return null;
-      case 'http.finish':
-        await _find(_conns, ext, args).finish();
-        return null;
-      default:
-        throw HostError('unknown host function $op');
-    }
+  /// The next chunk of the response `args.id`; null at its end.
+  Future<Object?> read(Object owner, Map<String, Object?> args) async => _find(_responses, owner, args).read();
+
+  /// Aborts the request `args.id`, if it is still open.
+  void close(Object owner, Map<String, Object?> args) => _mine(_responses, owner, args)?.abort();
+
+  Future<void> closeServer(Object owner, Map<String, Object?> args) async {
+    if (_mine(_servers, owner, args) != null) await _servers.remove(args['id'])?.close();
   }
+
+  /// [respond], [write] and [finish] answer the request `args.id` to a server of [owner].
+  Future<void> respond(Object owner, Map<String, Object?> args) async => _find(_conns, owner, args).respond(args);
+
+  Future<void> write(Object owner, Map<String, Object?> args) async {
+    final text = args['text'];
+    if (text is! String) throw HostError('den.http: write needs a string');
+    await _find(_conns, owner, args).write(text);
+  }
+
+  Future<void> finish(Object owner, Map<String, Object?> args) async => _find(_conns, owner, args).finish();
 
   /// Closes the client requests and server connections of the running turn.
   Future<void> cancel() async {
@@ -125,7 +116,8 @@ class HttpStreams {
   T _find<T extends _Owned>(Map<int, T> from, Object owner, Map<String, Object?> args) =>
       _mine(from, owner, args) ?? (throw HostError('den.http: no open ${args['id']}'));
 
-  Future<Map<String, Object?>> _open(Object owner, Map<String, Object?> args) async {
+  /// Serves `den.http.open`.
+  Future<Map<String, Object?>> open(Object owner, Map<String, Object?> args) async {
     final (url, method, headers, body, timeout) = (
       args['url'],
       args['method'] ?? 'GET',
@@ -171,7 +163,8 @@ class HttpStreams {
     }
   }
 
-  Future<Map<String, Object?>> _serve(LuaExtension ext, Map<String, Object?> args) async {
+  /// Serves `den.http.serve`.
+  Future<Map<String, Object?>> serve(LuaExtension ext, Map<String, Object?> args) async {
     final handler = args['handler'];
     if (handler is! int) throw HostError('den.http.serve: handler must be a function');
     final random = Random.secure();
