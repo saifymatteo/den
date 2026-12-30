@@ -10,6 +10,7 @@ import 'extension_ui.dart';
 import 'extensions.dart';
 import 'git.dart';
 import 'history.dart';
+import 'host_functions.dart';
 import 'http.dart';
 import 'images.dart';
 import 'meter.dart';
@@ -197,7 +198,7 @@ class Core {
         throw StateError('unknown provider "$name"$from; known: $known$skipped');
       }
       core = Core._(options, log, loaded, provider);
-      loaded.core = core._serveHost;
+      loaded.core = _CoreFunctions(core);
       core._model = options.model;
       core._restoreModel(last, log.warnings, keepModel: true);
       final level = loaded.option('level') as String;
@@ -329,7 +330,7 @@ class Core {
     await Future.wait(List.of(_stops));
     await _fireShutdown('reload');
     final old = _loaded;
-    _loaded = next..core = _serveHost;
+    _loaded = next..core = _CoreFunctions(this);
     _provider = nextProvider;
     await old.close();
     // What the old extensions showed goes; `session_start` shows the new.
@@ -1091,77 +1092,89 @@ class Core {
     log.append(EntryType.error, {'message': message});
     _out.add({'type': 'error', 'message': message});
   }
+}
 
-  Future<Object?> _serveHost(LuaExtension ext, String op, Map<String, Object?> args, Registry registry) async {
-    switch (op) {
-      case 'emit':
-        final emit = _emit;
-        if (emit == null) throw HostError('emit: no provider call is running');
-        emit(args);
-        return null;
-      case 'task':
-        unawaited(_task(Handler(ext, args['handler'] as int), registry));
-        return null;
-      case 'prompt':
-        final (text, label) = (args['text'], args['label']);
-        if (text is! String || text.trim().isEmpty) throw HostError('den.prompt: text must be a string with content');
-        if (label is! String?) throw HostError('den.prompt: label must be a string');
-        final (note, request) = (args['note'], args['request']);
-        if (note is! String? || request is! String?) throw HostError('den.prompt: note and request must be strings');
-        // An extension that /reload replaced has no say any more.
-        if (registry != this.registry) return null;
-        _prompted = true;
-        _prompt(_Prompt(text, label: label, from: ext.name, session: log.sessionId, notes: [?note], request: request));
-        return null;
-      case 'record':
-        final data = args['data'];
-        if (data is! Map) throw HostError('den.record: data must be a table with names');
-        // An extension that /reload replaced has no say any more.
-        if (registry == this.registry) log.append(EntryType.record, {'extension': ext.name, 'data': data});
-        return null;
-      case 'name':
-        final text = args['text'];
-        // The name goes to the terminal: no control or text direction characters.
-        final name = text is String
-            ? text.replaceAll(RegExp(r'[\s\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]+'), ' ').trim()
-            : '';
-        if (name.isEmpty) throw HostError('den.name: text must be a string with content');
-        // The text can be for a session that `/new` replaced meanwhile.
-        if (args['session'] case final id? when id != log.sessionId) return false;
-        // A name that is there can be the one of the user. A replaced extension has no say any more.
-        if (log.name != null || registry != this.registry) return false;
-        _setName(name);
-        return true;
-      case 'sleep':
-        final ms = args['ms'];
-        if (ms is! num) throw HostError('den.sleep: ms must be a number');
-        await Future<void>.delayed(Duration(milliseconds: ms.toInt()));
-        return null;
-      case 'cancelled':
-        return _cancelled;
-      case 'tool.output':
-        var text = '${args['text'] ?? ''}';
-        // A tool_output handler returning a string replaces the text. Handlers of the tool's own
-        // extension are skipped: its Lua state is busy running the tool.
-        for (final handler in registry.handlers['tool_output'] ?? const <Handler>[]) {
-          if (handler.extension == ext) continue;
-          try {
-            final answer = await handler.call([
-              {'id': args['id'], 'text': text},
-            ]);
-            if (answer is String) text = answer;
-          } on LuaError catch (e) {
-            _error('${handler.extension.name}: tool_output handler failed: $e');
-          }
-        }
-        if (text.isNotEmpty) _out.add({'type': 'tool_output', 'id': args['id'], 'text': text});
-        return null;
-      case _ when op.startsWith('ui.'):
-        _ui.serve(ext.name, op, args, replaced: registry != this.registry);
-        return null;
-      default:
-        throw HostError('unknown host function $op');
+/// Serves the host functions that need the running [Core].
+class _CoreFunctions implements CoreFunctions {
+  final Core _core;
+  _CoreFunctions(this._core);
+
+  @override
+  ExtensionUi get ui => _core._ui;
+
+  @override
+  bool isReplaced(HostCall call) => call.set != _core._loaded;
+
+  @override
+  void emit(HostCall call) {
+    final emit = _core._emit;
+    if (emit == null) throw HostError('emit: no provider call is running');
+    emit(call.args);
+  }
+
+  @override
+  void startTask(HostCall call) =>
+      unawaited(_core._task(Handler(call.ext, call.args['handler'] as int), call.set.registry));
+
+  @override
+  void prompt(HostCall call) {
+    final HostCall(:args, :ext) = call;
+    final (text, label) = (args['text'], args['label']);
+    if (text is! String || text.trim().isEmpty) throw HostError('den.prompt: text must be a string with content');
+    if (label is! String?) throw HostError('den.prompt: label must be a string');
+    final (note, request) = (args['note'], args['request']);
+    if (note is! String? || request is! String?) throw HostError('den.prompt: note and request must be strings');
+    if (isReplaced(call)) return;
+    _core._prompted = true;
+    _core._prompt(
+      _Prompt(text, label: label, from: ext.name, session: _core.log.sessionId, notes: [?note], request: request),
+    );
+  }
+
+  @override
+  void record(HostCall call) {
+    final data = call.args['data'];
+    if (data is! Map) throw HostError('den.record: data must be a table with names');
+    if (!isReplaced(call)) _core.log.append(EntryType.record, {'extension': call.ext.name, 'data': data});
+  }
+
+  @override
+  bool nameSession(HostCall call) {
+    final text = call.args['text'];
+    // The name goes to the terminal: no control or text direction characters.
+    final name = text is String
+        ? text.replaceAll(RegExp(r'[\s\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]+'), ' ').trim()
+        : '';
+    if (name.isEmpty) throw HostError('den.name: text must be a string with content');
+    // The text can be for a session that `/new` replaced meanwhile.
+    if (call.args['session'] case final id? when id != _core.log.sessionId) return false;
+    // A name that is there can be the one of the user.
+    if (_core.log.name != null || isReplaced(call)) return false;
+    _core._setName(name);
+    return true;
+  }
+
+  @override
+  bool get cancelled => _core._cancelled;
+
+  @override
+  Future<void> toolOutput(HostCall call) async {
+    final id = call.args['id'];
+    var text = '${call.args['text'] ?? ''}';
+    // A tool_output handler returning a string replaces the text. Handlers of the tool's own
+    // extension are skipped: its Lua state is busy running the tool.
+    for (final handler in call.set.registry.handlers['tool_output'] ?? const <Handler>[]) {
+      if (handler.extension == call.ext) continue;
+      try {
+        final answer = await handler.call([
+          {'id': id, 'text': text},
+        ]);
+        if (answer is String) text = answer;
+      } on LuaError catch (e) {
+        _core._error('${handler.extension.name}: tool_output handler failed: $e');
+      }
     }
+    if (text.isNotEmpty) _core._out.add({'type': 'tool_output', 'id': id, 'text': text});
   }
 }
 

@@ -41,36 +41,40 @@ class ExtensionUi {
     _send({'type': 'style', 'style': <String, Object?>{}});
   }
 
-  /// Serves the host function [op], such as `ui.status`, for the [Extension] of the name [extension].
-  /// [replaced]: `/reload` replaced it, so it can add no widget any more.
-  void serve(String extension, String op, Map<String, Object?> args, {required bool replaced}) {
-    switch (op) {
-      case 'ui.status':
-        final (id, text) = (args['id'], args['text']);
-        if (id is! String) throw HostError('den.ui.status: id must be a string');
-        if (text is! String?) throw HostError('den.ui.status: text must be a string or nil');
-        final position = args['position'] ?? 'left';
-        if (position is! String || !_statusPositions.contains(position)) {
-          throw HostError('den.ui.status: position must be left or right');
-        }
-        final color = args['color'];
-        if (color != null && !isColor(color)) throw HostError('den.ui.status: color $colorRule');
-        _setStatus(id, text, position: position, color: color as String?);
-      case 'ui.widget':
-        final (id, widget) = (args['id'], args['widget']);
-        if (id is! String || id.isEmpty) throw HostError('den.ui.widget: id must be a string');
-        final checked = widget == null ? null : checkWidget(widget);
-        if (!replaced) _setWidget('$extension/$id', checked);
-      case 'ui.insert':
-        final text = args['text'];
-        if (text is! String) throw HostError('den.ui.insert: text must be a string');
-        _send({'type': 'insert', 'text': text});
-      case 'ui.style':
-        _style.addAll(_checkStyle(args['style']));
-        _send({'type': 'style', 'style': Map.of(_style)});
-      default:
-        throw HostError('unknown host function $op');
+  /// Serves `den.ui.status`.
+  void status(Map<String, Object?> args) {
+    final (id, text) = (args['id'], args['text']);
+    if (id is! String) throw HostError('den.ui.status: id must be a string');
+    if (text is! String?) throw HostError('den.ui.status: text must be a string or nil');
+    final position = args['position'] ?? 'left';
+    if (position is! String || !_statusPositions.contains(position)) {
+      throw HostError('den.ui.status: position must be left or right');
     }
+    final color = args['color'];
+    if (color != null && !isColor(color)) throw HostError('den.ui.status: color $colorRule');
+    _setStatus(id, text, position: position, color: color as String?);
+  }
+
+  /// Serves `den.ui.widget` for the [Extension] of the name [extension].
+  /// [replaced]: `/reload` replaced it, so it can add no widget any more.
+  void widget(String extension, Map<String, Object?> args, {required bool replaced}) {
+    final (id, widget) = (args['id'], args['widget']);
+    if (id is! String || id.isEmpty) throw HostError('den.ui.widget: id must be a string');
+    final checked = widget == null ? null : checkWidget(widget);
+    if (!replaced) _setWidget('$extension/$id', checked);
+  }
+
+  /// Serves `den.ui.insert`.
+  void insert(Map<String, Object?> args) {
+    final text = args['text'];
+    if (text is! String) throw HostError('den.ui.insert: text must be a string');
+    _send({'type': 'insert', 'text': text});
+  }
+
+  /// Serves `den.ui.style`.
+  void style(Map<String, Object?> args) {
+    _style.addAll(_checkStyle(args['style']));
+    _send({'type': 'style', 'style': Map.of(_style)});
   }
 
   /// Sets the status item [id], or removes it when [text] is null.

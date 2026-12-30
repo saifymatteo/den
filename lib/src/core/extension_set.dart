@@ -8,13 +8,11 @@ import 'core_options.dart';
 import 'dotenv.dart';
 import 'extensions.dart';
 import 'files.dart';
+import 'host_functions.dart';
 import 'http.dart';
 import 'images.dart';
 import 'proc.dart';
 import 'settings.dart';
-
-/// Serves the host functions that need a running core.
-typedef CoreFunctions = Future<Object?> Function(LuaExtension ext, String op, Map<String, Object?> args, Registry from);
 
 /// One loaded set of extensions, with the processes, the HTTP streams and the
 /// temp files they made. `/reload` replaces the whole set.
@@ -25,7 +23,7 @@ class ExtensionSet {
   final ImageStore images;
   final HttpStreams http;
   final Processes procs;
-  final TempFiles _temps;
+  final TempFiles temps;
 
   /// The enabled extensions that did not load, and why.
   final warnings = <String>[];
@@ -43,7 +41,7 @@ class ExtensionSet {
     : _settingsAtLoad = settings,
       procs = Processes(_options.env, _dotenv),
       http = HttpStreams(images),
-      _temps = TempFiles(_options.env['TMPDIR'] ?? Directory.systemTemp.path);
+      temps = TempFiles(_options.env['TMPDIR'] ?? Directory.systemTemp.path);
 
   /// The value of the core option [key].
   Object? option(String key) => settings.valueOf('den', denOptions.firstWhere((o) => o.key == key));
@@ -100,40 +98,32 @@ class ExtensionSet {
 
   /// Serves the host function [op] for [ext], after the check of its capabilities.
   Future<Object?> _serve(Manifest manifest, LuaExtension ext, String op, Map<String, Object?> given) async {
-    final confineFiles = option('confine_files') == true;
-    final args = checkedArgs(manifest, op, given, cwd: _options.cwd, confineFiles: confineFiles);
-    if (op == 'register') {
-      registry.register(ext, args);
-      return null;
-    }
-    if (op == 'unregister') {
-      registry.unregister(ext, args);
-      return null;
-    }
-    return switch (op) {
-      'setting' => _setting(manifest, args['key']),
-      'secrets' => _settingsAtLoad.secrets,
-      'platform' => Platform.operatingSystem,
-      'executable' => Platform.resolvedExecutable,
-      'cwd' => _options.cwd,
-      'now' => DateTime.now().millisecondsSinceEpoch,
-      'date' => DateTime.now().toIso8601String().substring(0, 10),
-      _ when op.startsWith('proc.') => procs.serve(ext, op, args, _options.cwd),
-      _ when op.startsWith('http.') => http.serve(ext, op, args),
-      'http' => httpRequest(args),
-      'env' when args['name'] == null => {..._dotenv, ..._options.env},
-      'env' => _options.env[args['name']] ?? _dotenv[args['name']],
-      'fs.image' => switch (args['path']) {
-        final String path => images.add(resolvePath(path, _options.cwd)),
-        _ => throw HostError('den.fs.image: path must be a string'),
-      },
-      'fs.temp' => _temps.write(ext, args),
-      'fs.read' || 'fs.write' || 'fs.list' => serveFiles(_options.cwd, op, args),
-      _ => (core ?? (throw HostError('$op does not work while an extension loads')))(ext, op, args, registry),
-    };
+    final (function, args) = checkedCall(
+      manifest,
+      op,
+      given,
+      loading: core == null,
+      cwd: cwd,
+      confineFiles: option('confine_files') == true,
+    );
+    return function.serve(core, HostCall(this, manifest, ext, args));
   }
 
-  Object? _setting(Manifest manifest, Object? key) {
+  String get cwd => _options.cwd;
+
+  /// The secrets of every extension.
+  Map<String, Object?> get secrets => _settingsAtLoad.secrets;
+
+  /// The environment variable [name], or all of them when it is null.
+  Object? env(Object? name) => name == null ? {..._dotenv, ..._options.env} : _options.env[name] ?? _dotenv[name];
+
+  Future<Object?> addImage(Object? path) {
+    if (path is! String) throw HostError('den.fs.image: path must be a string');
+    return images.add(resolvePath(path, cwd));
+  }
+
+  /// The value of the option [key] that `extension.json` declares.
+  Object? setting(Manifest manifest, Object? key) {
     final option = manifest.options.where((o) => o.key == key).firstOrNull;
     if (option == null) throw HostError('den.setting: extension.json has no setting "$key"');
     return _settingsAtLoad.valueOf(manifest.name, option);
@@ -142,7 +132,7 @@ class ExtensionSet {
   /// Kills the processes, deletes the temp files they used, closes the streams and closes the Lua states.
   Future<void> close() async {
     await procs.kill();
-    await _temps.delete();
+    await temps.delete();
     await http.closeAll();
     registry.close();
   }
