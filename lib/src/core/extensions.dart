@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import '../bundled.g.dart' show bundledExtensions, bundledModules;
+import '../bundled.g.dart' show bundledExtensions, bundledModules, bundledShared;
 import '../lua/host.dart';
 import 'collection.dart';
 import 'modules.dart';
@@ -102,7 +102,7 @@ class ExtensionSource {
   static List<ExtensionSource> bundled() => [
     for (final MapEntry(:key, value: source) in bundledExtensions.entries)
       if (Manifest.fromJson(jsonDecode(key) as Map<String, Object?>) case final manifest)
-        ExtensionSource(manifest, source, bundledModules[manifest.name] ?? const {}),
+        ExtensionSource(manifest, source, bundledModules[manifest.name] ?? const {}, shared: bundledShared),
   ];
 }
 

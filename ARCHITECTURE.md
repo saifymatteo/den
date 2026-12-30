@@ -344,7 +344,7 @@ The TUI has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md))
 ## Build and bundling
 
 - [hook/build.dart](hook/build.dart) compiles `vendor/lua-5.4.9/src` and [native/den_shim.c](native/den_shim.c) into one library, `den_lua`. `dart test`, `dart run` and `dart build cli` run the hook. No system Lua is used.
-- [tool/bundle.dart](tool/bundle.dart) embeds `prelude.lua`, the den modules and every `extensions/<name>/` with its modules into [lib/src/bundled.g.dart](lib/src/bundled.g.dart). The binary is self-contained. The tool formats its output.
+- [tool/bundle.dart](tool/bundle.dart) embeds `prelude.lua`, the den modules and the collection of bundled extensions, `extensions/`, into [lib/src/bundled.g.dart](lib/src/bundled.g.dart). It takes the extensions that `extensions/collection.json` names, their modules, and the modules that they share in `extensions/lib/` (there are none yet). The binary is self-contained. The tool formats its output.
 - `test/bundle_test.dart` fails when `bundled.g.dart` is out of date.
 
 ## Invariants

@@ -29,7 +29,9 @@ On Windows, run the script in Git Bash. Without Bash, push the branch and read t
 
 ## Bundled extensions
 
-The binary embeds `lib/src/lua/prelude.lua`, the den modules in `lib/src/lua/den/` and `extensions/`. After you change a `.lua` file or an `extension.json` file, run `dart run tool/bundle.dart`. It writes and formats the file.
+The binary embeds `lib/src/lua/prelude.lua`, the den modules in `lib/src/lua/den/` and `extensions/`. After you change a `.lua` file, an `extension.json` file or `extensions/collection.json`, run `dart run tool/bundle.dart`. It writes and formats the file.
+
+The bundled extensions are a collection: a new one needs its directory in `extensions/collection.json`. A module that several of them share, and no other extension should use, goes into `extensions/lib/`.
 
 `test/bundle_test.dart` fails if you forget it.
 

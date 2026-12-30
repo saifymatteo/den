@@ -60,3 +60,6 @@ const bundledModules = <String, Map<String, String>>{
         "-- The replies of the script. A module of its own, so that every test with this provider also proves that a\n-- bundled extension finds its modules.\nreturn function(path) return den.json.decode(den.fs.read(path)) end\n",
   },
 };
+
+/// The modules in `lib/` that the bundled extensions share, by module name.
+const bundledShared = <String, String>{};
