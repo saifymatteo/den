@@ -62,13 +62,14 @@ From 120 columns, a sidebar shows the session, the model and the widgets of exte
 
 Type `/extensions` in den to turn extensions on or off. Enter changes one, Esc saves. The choice stays in `~/.den/settings.json`.
 
-A new den has only the basics on. These are off until you turn them on:
+den has the basics built in: the tools `bash`, `read`, `edit` and `write`, the providers, skills, MCP servers and images from the clipboard. More extensions are in the collection [den-extensions](https://github.com/saifymatteo/den-extensions), such as `web`, `agents` (subagents), `hindsight` (memory) and widgets for the sidebar:
 
-- `agents`: the model can delegate a task to a subagent with its own context. Agents are markdown files in `~/.den/agents` or `~/.pi/agent/agents`.
-- `web`: the `fetch` and `search` tools. For `search`, choose a service in `/settings` and enter its key there.
-- `session-rename`: names each session from its first prompt. Choose a small, fast model for it in `/settings`. That model gets the prompt. A name from `/name` always stays.
-- `hindsight`: memory over a [Hindsight](https://hindsight.vectorize.io) server, set up in `~/.hindsight/coding-agent.json`.
-- `herdr`: shows den in [herdr](https://herdr.dev), and reopens the session there and in the Herdr GUI.
+```bash
+den install git:github.com/saifymatteo/den-extensions              # all of them
+den install git:github.com/saifymatteo/den-extensions redact web   # only these
+```
+
+⚠ den does not mask secrets in tool output by itself. A command that prints a key sends it to the model and writes it into the session file. The extension `redact` masks keys and tokens that it knows. Install it with `den install git:github.com/saifymatteo/den-extensions redact`. It is a safety net, not a guarantee.
 
 ⚠ An extension can read and change the whole session. Read its Lua files before you install it.
 

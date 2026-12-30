@@ -1379,16 +1379,25 @@ void main() {
 
       test('a tool that an extension brings after a reload is a late one; the start of the request stays', () async {
         final (h, up, _) = await rig(['u', 'uau', 'uauau'], fresh: true);
+        final late = h.extension('late', 'den.tool({ name = "late", run = function() return "" end })');
+        File('${h.dataDir}/settings.json').writeAsStringSync(
+          jsonEncode({
+            'disabled': ['late'],
+            'extensions': {
+              'late': {'source': late, 'capabilities': <String>[]},
+            },
+          }),
+        );
         final core = await start(h, model: 'opus');
         await ask(core, 'one');
         await run(core, {
           'type': 'extensions',
-          'set': {'web': true},
+          'set': {'late': true},
         });
         await ask(core, 'two');
         await run(core, {
           'type': 'extensions',
-          'set': {'web': false},
+          'set': {'late': false},
         });
         await ask(core, 'three');
 
@@ -1404,9 +1413,9 @@ void main() {
 
         expect(prefix(1), prefix(0));
         expect(prefix(2), prefix(0));
-        expect(blocks(sent(up, 1), 3), ['tool_addition:mcp__den__fetch']);
-        expect(blocks(sent(up, 2), 3), ['tool_addition:mcp__den__fetch']);
-        expect(blocks(sent(up, 2), 6), ['tool_removal:mcp__den__fetch']);
+        expect(blocks(sent(up, 1), 3), ['tool_addition:mcp__den__late']);
+        expect(blocks(sent(up, 2), 3), ['tool_addition:mcp__den__late']);
+        expect(blocks(sent(up, 2), 6), ['tool_removal:mcp__den__late']);
       });
 
       test('the marks of Claude Code and den stay within the 4 cache breakpoints of the API', () async {

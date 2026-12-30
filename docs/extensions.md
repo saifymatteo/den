@@ -126,7 +126,7 @@ den runs every example on this page in its own tests.
 | `version` | Such as `"1.2.0"`. See [Publish](#publish). |
 | `confinable` | `true`: the option "Confine file tools" of the user limits `fs` to the working directory. Set it when the model chooses the paths. |
 
-The extensions in den also use `default` and `hidden`. They have no effect in yours.
+The extension `echo` in den also uses `hidden`. It has no effect in yours.
 
 An extension of the same name replaces the one that den bundles. So choose a new name, unless you want that.
 

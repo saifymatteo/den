@@ -268,11 +268,11 @@ void main() {
       expect(jsonDecode(auth(h).readAsStringSync()), isEmpty);
     });
 
-    test('redact masks it in tool output, and a command has it in no variable', () async {
+    test('a command has it in no variable', () async {
       final h = Harness.create();
       auth(h).writeAsStringSync(
         jsonEncode({
-          'web': {'key': secret},
+          'keyed': {'key': secret},
         }),
       );
       h.script([
@@ -281,15 +281,15 @@ void main() {
             {
               'id': 'b1',
               'name': 'bash',
-              'input': {'command': 'cat "${auth(h).path}"; echo; env | grep -c $secret'},
+              'input': {'command': 'env | grep -c $secret'},
             },
           ],
         },
         {'text': 'Done.'},
       ]);
-      await prompt(await h.core(), 'go');
+      await prompt(await h.core(extensions: [keyed(h)]), 'go');
       final result = h.entries.singleWhere((e) => e['type'] == 'tool_result')['data'] as Map;
-      expect(result['content'], allOf(contains('[redacted:web.key]'), contains('\n0\n'), isNot(contains(secret))));
+      expect(result['content'], startsWith('0\n'));
     });
 
     test('a broken auth.json stops the start without a word of its content', () async {

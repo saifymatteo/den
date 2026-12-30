@@ -138,16 +138,16 @@ void main() {
 
     test('warns about a name that a bundled or another installed extension has', () async {
       await h.cli(['install', commit(h, 'x', name: 'a'), '--yes']);
-      final source = publish(h, {'a': [], 'redact': [], 'c': []});
+      final source = publish(h, {'a': [], 'skills': [], 'c': []});
       final (_, out, _) = await h.cli(['install', source], answer: true);
-      expect(out, allOf(contains('replaces the bundled "redact"'), contains('/repo')));
+      expect(out, allOf(contains('replaces the bundled "skills"'), contains('/repo')));
       expect('⚠'.allMatches(out), hasLength(2));
       expect(checkouts(h), hasLength(1), reason: 'the old files of "a" go');
-      expect(await texts(['a', 'redact', 'c']), ['one', 'one', 'one']);
+      expect(await texts(['a', 'skills', 'c']), ['one', 'one', 'one']);
 
       // Back to the first one: the others of the collection stay.
       await h.cli(['install', commit(h, 'y', name: 'a'), '--yes']);
-      expect(await loadedCommands(h), containsAll(['y', 'redact', 'c']));
+      expect(await loadedCommands(h), containsAll(['y', 'skills', 'c']));
     });
 
     test('one broken extension stops the install of all, but not of the others', () async {
