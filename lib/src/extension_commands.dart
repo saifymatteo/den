@@ -17,7 +17,8 @@ bool? confirmOnTerminal(String question) {
   return answer == null ? null : const {'y', 'yes'}.contains(answer.trim().toLowerCase());
 }
 
-final _name = RegExp(r'^[a-z0-9][a-z0-9_-]*$');
+/// The names that an extension can have.
+final extensionName = RegExp(r'^[a-z0-9][a-z0-9_-]*$');
 
 /// `den list`, `install`, `remove` and the extension part of `update`. Each
 /// returns the exit code. A running den sees the result after `/reload`.
@@ -258,7 +259,7 @@ class ExtensionCommands {
     } catch (e) {
       throw StateError('no extension there (it needs extension.json and init.lua): $e');
     }
-    if (!_name.hasMatch(manifest.name)) throw StateError('bad extension name ${jsonEncode(manifest.name)}');
+    if (!extensionName.hasMatch(manifest.name)) throw StateError('bad extension name ${jsonEncode(manifest.name)}');
     final unknown = manifest.unknownCapabilities;
     if (unknown.isNotEmpty) throw StateError('unknown capabilities ${jsonEncode(unknown)}; update den first');
     return manifest;
@@ -345,7 +346,7 @@ class ExtensionCommands {
   Set<String> _checkouts(Settings settings) => {
     for (final MapEntry(key: name, value: entry) in settings.installed.entries)
       // den deletes these, so a name in a settings file that someone edited must not lead elsewhere.
-      if (_name.hasMatch(name)) ?checkoutOf(dataDir, name, entry),
+      if (extensionName.hasMatch(name)) ?checkoutOf(dataDir, name, entry),
   };
 
   /// The commit of the installed extension [name]; null when it has no checkout.
