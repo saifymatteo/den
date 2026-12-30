@@ -146,8 +146,8 @@ class Preferences {
       } else {
         loaded().settings = Settings.read(_options.dataDir);
         text = 'Saved the settings.';
-        if (next.keys.any((o) => o.$2.key == 'theme')) send({'type': 'theme', 'theme': theme});
       }
+      if (next.keys.any((o) => o.$1 == 'den' && o.$2.key == 'theme')) send({'type': 'theme', 'theme': theme});
     } catch (e) {
       onError('/settings: $e');
     }

@@ -87,6 +87,24 @@ void main() {
     }, reason: 'a default is not kept');
   });
 
+  test('a theme saved together with an option of an extension shows at once', () async {
+    final h = Harness.create();
+    final core = await h.core(extensions: [_tuned(h)]);
+    final themes = <Object?>[];
+    core.messages.where((m) => m['type'] == 'theme').listen((m) => themes.add(m['theme']));
+    Map<String, Object?> both(String theme, String mode) => {
+      'type': 'settings',
+      'set': [
+        {'extension': 'den', 'key': 'theme', 'value': theme},
+        {'extension': 'tuned', 'key': 'mode', 'value': mode},
+      ],
+    };
+    await _send(core, both('nord', 'two'));
+    expect(themes, ['nord']);
+    await _send(core, both('dracula', 'bad'));
+    expect(themes, ['nord'], reason: 'the reload failed, so the old theme stays');
+  });
+
   test('a value that does not fit, or that the extension cannot load with, is not saved', () async {
     final h = Harness.create();
     final core = await h.core(extensions: [_tuned(h)]);
