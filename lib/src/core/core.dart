@@ -514,10 +514,15 @@ class Core {
   /// Runs [work] after everything sent before it. A prompt sent later waits for it too.
   void _enqueue(Future<void> Function() work) {
     _pending++;
-    _queue = _queue.then((_) {
+    _queueLast(() {
       _pending--;
       return work();
     });
+  }
+
+  /// Puts [work] at the end of the queue. A failure is reported and never stops the queue.
+  void _queueLast(Future<void> Function() work) {
+    _queue = _queue.then((_) => work()).catchError((Object e) => _error('$e'));
   }
 
   /// Runs [prompt] as a turn, or lets the running turn take it (see [_steer]).
@@ -525,7 +530,7 @@ class Core {
   void _prompt(_Prompt prompt) {
     if (_pending > 0) return _enqueue(() => _start(prompt));
     _waiting.add(prompt);
-    _queue = _queue.then((_) async {
+    _queueLast(() async {
       if (prompt.taken) return;
       _waiting.remove(prompt);
       await _start(prompt);
@@ -1087,8 +1092,14 @@ class Core {
     _error(message);
   }
 
+  /// Tells the client, also when the log cannot be written, such as on a full disk.
   void _error(String message) {
-    log.append(EntryType.error, {'message': message});
+    if (_out.isClosed) return;
+    try {
+      log.append(EntryType.error, {'message': message});
+    } on FileSystemException {
+      // The write that matters failed too, and that is an error of its own.
+    }
     _out.add({'type': 'error', 'message': message});
   }
 
