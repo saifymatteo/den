@@ -4,6 +4,7 @@ import 'dart:io';
 import '../bundled.g.dart' show bundledExtensions, bundledModules, bundledShared;
 import '../lua/host.dart';
 import 'collection.dart';
+import 'hooks.dart';
 import 'modules.dart';
 import 'settings.dart';
 
@@ -259,23 +260,6 @@ class Provider {
   Provider(this.name, this.contextWindow, this.stream, [this.models]);
 }
 
-/// Events an extension can handle with `den.on`.
-const events = {
-  'session_start',
-  'prompt',
-  'before_turn',
-  'steer',
-  'tool_call',
-  'tool_output',
-  'tool_result',
-  'compact',
-  'branch',
-  'stop',
-  'shutdown',
-  'model',
-  'meter',
-};
-
 /// A key an extension can take: without a modifier it would take typed text.
 final _keyName = RegExp(r'^(ctrl\+alt\+|ctrl\+|alt\+)[a-z0-9]$');
 
@@ -307,7 +291,7 @@ const clientCommands = {
 class Registry {
   final tools = <String, Tool>{};
   final providers = <String, Provider>{};
-  final handlers = <String, List<Handler>>{};
+  final handlers = <Event<Object?>, List<Handler>>{};
   final commands = <String, Handler>{};
 
   /// The `before_turn` handlers that may run without a turn, to show their text in `/context`.
@@ -371,8 +355,9 @@ class Registry {
           'description': description ?? 'Key of ${ext.name}',
         });
       case 'event':
-        final event = args['event'] as String;
-        if (!events.contains(event)) throw HostError('den.on: unknown event "$event"');
+        final id = args['event'] as String;
+        final event = Event.values.where((e) => e.id == id).firstOrNull;
+        if (event == null) throw HostError('den.on: unknown event "$id"');
         handlers.putIfAbsent(event, () => []).add(handler);
         if (args['preview'] == true) previews.add(handler);
       default:
