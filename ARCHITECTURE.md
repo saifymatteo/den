@@ -91,6 +91,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
 | [lib/src/core/session_views.dart](lib/src/core/session_views.dart) | What `/tree` and `/context` show. Pure functions. |
 | [lib/src/core/git.dart](lib/src/core/git.dart) | The branch of the working directory, without a git binary. |
 | [lib/src/core/extensions.dart](lib/src/core/extensions.dart) | Manifests, extension sources, registry, event names. |
+| [lib/src/core/modules.dart](lib/src/core/modules.dart) | Reads the Lua modules of a directory, for den and for `tool/bundle.dart`. |
 | [lib/src/core/settings.dart](lib/src/core/settings.dart) | `<data dir>/settings.json`: the options of `/settings`, disabled and installed extensions. `<data dir>/auth.json` (mode 600): the options of type `secret`, `{extension: {key: value}}`. A write keeps unknown keys and a linked file. |
 | [lib/src/core/widgets.dart](lib/src/core/widgets.dart) | Checks the tables of `den.ui.widget`; the places of the widgets in `settings.json`. |
 | [lib/src/core/event_log.dart](lib/src/core/event_log.dart) | Append-only JSONL event log. |
@@ -102,7 +103,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
 | [lib/src/core/confine.dart](lib/src/core/confine.dart) | Path helpers, and the path check for the `fs:cwd` capability. |
 | [lib/src/lua/ffi.dart](lib/src/lua/ffi.dart) | FFI bindings to the shim and a few Lua stack calls. |
 | [lib/src/lua/host.dart](lib/src/lua/host.dart) | One Lua state per extension; runs tasks as coroutines. |
-| [lib/src/lua/prelude.lua](lib/src/lua/prelude.lua) | The `den` API and `den.json`. |
+| [lib/src/lua/prelude.lua](lib/src/lua/prelude.lua) | The `den` API, `den.json` and `require`. |
 | [native/den_shim.c](native/den_shim.c) | Sandbox in C: memory cap, instruction budget, safe libraries. |
 
 ## Life of one turn
@@ -173,6 +174,7 @@ A `cancel` message kills the processes and closes the HTTP streams that the runn
 - Lua never calls into Dart. Every shim call that can allocate runs inside `lua_pcall`, so a Lua error never unwinds through a Dart frame.
 - The shim gives each state a 64 MB allocator cap and an instruction budget of 200 million per resume. The budget hook re-arms itself, so `pcall` cannot swallow it. The main state has no hook, so no code of an extension runs there, and `setmetatable` refuses `__gc`, because Lua runs finalizers with the hooks off. The budget counts Lua instructions only: one long call of a C function, such as `string.find` with a pattern that backtracks much, can still hold den.
 - Safe libraries only: base, coroutine, table, string, math, utf8. `dofile` and `loadfile` are removed. `load` accepts text chunks only.
+- **Modules** ([ADR 0021](docs/adr/0021-extension-modules-and-collections.md)): `require("text.cut")` runs `text/cut.lua` of the extension, once per Lua state. [modules.dart](lib/src/core/modules.dart) reads all of its Lua files when den finds the extension, and their texts go into the state with the `load` message. So `require` never leaves Lua: it reads no file and needs no capability. A module runs in the task that requires it, under the same limits, and it can call host functions. When another task needs it meanwhile, that one waits. Names with a further dot (`.git`, `a.b.lua`) and links to directories hold no modules.
 - An extension error, a memory error or a budget error fails only that call. The other extensions keep working.
 
 ## Capabilities

@@ -1,8 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
-import '../bundled.g.dart' show bundledExtensions;
+import '../bundled.g.dart' show bundledExtensions, bundledModules;
 import '../lua/host.dart';
+import 'modules.dart';
 import 'settings.dart';
 
 /// What an extension declares in `extension.json`.
@@ -63,24 +64,29 @@ class Manifest {
   );
 }
 
-/// The source of one extension: manifest plus `init.lua`.
+/// The source of one extension: manifest, `init.lua` and modules.
 class ExtensionSource {
   final Manifest manifest;
   final String source;
 
+  /// The text of each module that `require` finds, by name.
+  final Map<String, String> modules;
+
   /// Where its files are; null for a bundled one.
   final String? dir;
-  ExtensionSource(this.manifest, this.source, {this.dir});
+  ExtensionSource(this.manifest, this.source, this.modules, {this.dir});
 
-  /// Reads `<dir>/extension.json` and `<dir>/init.lua`.
+  /// Reads `<dir>/extension.json`, `<dir>/init.lua` and the other Lua files of [dir].
   factory ExtensionSource.fromDir(String dir) {
     final manifest = jsonDecode(File('$dir/extension.json').readAsStringSync()) as Map<String, Object?>;
-    return ExtensionSource(Manifest.fromJson(manifest), File('$dir/init.lua').readAsStringSync(), dir: dir);
+    final source = File('$dir/init.lua').readAsStringSync();
+    return ExtensionSource(Manifest.fromJson(manifest), source, readModules(dir), dir: dir);
   }
 
   static List<ExtensionSource> bundled() => [
-    for (final MapEntry(key: manifest, value: source) in bundledExtensions.entries)
-      ExtensionSource(Manifest.fromJson(jsonDecode(manifest) as Map<String, Object?>), source),
+    for (final MapEntry(:key, value: source) in bundledExtensions.entries)
+      if (Manifest.fromJson(jsonDecode(key) as Map<String, Object?>) case final manifest)
+        ExtensionSource(manifest, source, bundledModules[manifest.name] ?? const {}),
   ];
 }
 

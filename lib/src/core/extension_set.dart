@@ -81,7 +81,7 @@ class ExtensionSet {
     final source = extension.source!;
     LuaExtension? partial;
     try {
-      final ext = await LuaExtension.load(source.manifest.name, source.source, (e, op, args) {
+      final ext = await LuaExtension.load(source.manifest.name, source.source, source.modules, (e, op, args) {
         partial = e;
         return _serve(source.manifest, e, op, args);
       });

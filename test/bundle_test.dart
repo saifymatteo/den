@@ -12,4 +12,19 @@ void main() {
     };
     expect(bundledExtensions, onDisk);
   });
+
+  test('the binary embeds every other Lua file of the bundled extensions (else run: dart run tool/bundle.dart)', () {
+    final onDisk = {
+      for (final file in Directory('extensions').listSync(recursive: true).whereType<File>())
+        if (file.uri.pathSegments.sublist(1) case [
+          final extension,
+          ...final path,
+        ] when path.last.endsWith('.lua') && path.join('/') != 'init.lua')
+          '$extension: ${path.join('.')}': file.readAsStringSync(),
+    };
+    expect({
+      for (final MapEntry(key: extension, value: modules) in bundledModules.entries)
+        for (final MapEntry(key: name, value: source) in modules.entries) '$extension: $name.lua': source,
+    }, onDisk);
+  });
 }

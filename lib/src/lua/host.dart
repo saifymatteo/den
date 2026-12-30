@@ -40,14 +40,15 @@ class LuaExtension {
 
   LuaExtension._(this.name, this._state, this._host);
 
-  /// Opens a state, runs the prelude, then runs the extension [source].
-  static Future<LuaExtension> load(String name, String source, HostHandler host) async {
+  /// Opens a state, runs the prelude, then runs the extension [source]. [modules] are the texts that its
+  /// `require` finds, by name.
+  static Future<LuaExtension> load(String name, String source, Map<String, String> modules, HostHandler host) async {
     final state = den_newstate(_memoryLimit);
     if (state == nullptr) throw LuaError('$name: cannot create a Lua state');
     final ext = LuaExtension._(name, state, host);
     try {
       ext._runPrelude();
-      await ext._task({'op': 'load', 'name': name, 'source': source});
+      await ext._task({'op': 'load', 'name': name, 'source': source, 'modules': modules});
     } catch (_) {
       ext.close();
       rethrow;

@@ -11,9 +11,7 @@
 local path = den.env("DEN_ECHO_SCRIPT")
 if not path or path == "" then return end
 
-local function script()
-  return den.json.decode(den.fs.read(path))
-end
+local read_script = require("script")
 
 den.provider({
   name = "echo",
@@ -31,7 +29,7 @@ den.provider({
       return
     end
     local n = replies + 1
-    local reply = script()[n]
+    local reply = read_script(path)[n]
     if not reply then error("echo: the script has no reply " .. n, 0) end
     if reply.thinking then emit({ type = "thinking", text = reply.thinking }) end
     -- Stream the text word by word so clients see deltas.
