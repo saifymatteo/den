@@ -1532,7 +1532,7 @@ void main() {
     });
   });
 
-  test('a reply renders as markdown; thinking and tool output stay plain', () async {
+  test('a reply renders as markdown; thinking stays plain and a file keeps its signs', () async {
     final h = Harness.create()
       ..file('notes.md', '# raw heading\n- raw item')
       ..script([
@@ -1562,9 +1562,8 @@ void main() {
       expect(state.getCellAt(heading.x, heading.y)!.style.fontWeight, FontWeight.bold);
       expect(state.getCellAt(heading.x, heading.y)!.style.color, palette.accent);
       expect(screen, isNot(contains('## Plan')));
-      // The read tool output keeps its `#`, unstyled.
-      final rawHeading = state.findText('# raw heading').single;
-      expect(state.getCellAt(rawHeading.x + 2, rawHeading.y)!.style.fontWeight, isNot(FontWeight.bold));
+      // The markdown file that `read` shows keeps its `#`.
+      expect(state.findText('# raw heading'), hasLength(1));
       // Bullets are `- ` in the bullet color; a line with the language stands above the code.
       final bullet = state.findText('- first').single;
       expect(state.getCellAt(bullet.x, bullet.y)!.style.color, palette.accent);

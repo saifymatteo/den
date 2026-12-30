@@ -9,6 +9,7 @@ import 'format.dart';
 import 'long_column.dart';
 import 'look.dart';
 import 'markdown.dart';
+import 'source_text.dart';
 import 'theme.dart';
 import 'transcript.dart';
 
@@ -238,10 +239,30 @@ class BlockView extends StatelessComponent {
 
   Color get _toolBackground => palette.colorOf(look.color('tool', 'background')) ?? palette.toolBackground;
 
-  /// The [lines] of the output that show: dim, and red for an error.
+  /// What `read` adds under a part of a file.
+  static final _readNote = RegExp(r'\n(\[lines \d+-\d+ of \d+; use offset \d+ to continue\])$');
+
+  /// The [lines] of the output that show. The file that `read` shows has the colors of its language; other output
+  /// is dim, and that of an error red.
   Component _output(ToolCall tool, List<String> lines) {
-    final style = TextStyle(color: tool.isError ? palette.bad : palette.dim);
-    return LongColumn(children: [for (final line in lines) Text(line, style: style)]);
+    final path = tool.name == 'read' && tool.result != null && !tool.isError ? tool.input : null;
+    final language = path is Map && path['path'] is String ? languageOf(path['path'] as String) : null;
+    if (language == null) {
+      final style = TextStyle(color: tool.isError ? palette.bad : palette.dim);
+      return LongColumn(children: [for (final line in lines) Text(line, style: style)]);
+    }
+    final text = lines.join('\n');
+    final note = _readNote.firstMatch(text);
+    return PaletteScope(
+      palette: palette.on(_toolBackground),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SourceText(text.substring(0, note?.start), language: language),
+          if (note != null) Text(note[1]!, style: _grey),
+        ],
+      ),
+    );
   }
 
   /// A call line, `▸ ✓ read a.txt`; under it the output: all of it when the
