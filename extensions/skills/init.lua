@@ -1,18 +1,17 @@
--- Bundled `skills` extension: Agent Skills (https://agentskills.io), as in pi.
+-- Bundled `skills` extension: Agent Skills (https://agentskills.io).
 -- A skill is a directory with a SKILL.md: frontmatter (name, description), then instructions.
 -- before_turn lists the skills in the system prompt; the model reads a SKILL.md when a task
 -- matches. /skill:<name> [request] sends the instructions at once; inside a prompt, it adds them. A skill with
 -- `disable-model-invocation: true` has only the command.
 --
 -- Places, the first skill of a name wins: .agents/skills of the working directory and its parents
--- up to the repository root, ~/.den/skills, skills in pi's agent directory, ~/.agents/skills.
--- A "-<path>" entry in the `skills` list of pi's settings.json turns off the global skill at that path; a
--- relative path counts in each global place.
+-- up to the repository root, ~/.den/skills, ~/.agents/skills.
+-- The option `off` names skills that do not load. It never turns off one of the project.
 -- The skills are read once per load; /reload reads them again.
 
 local paths = require("den.paths")
 local parse = require("den.frontmatter").parse
-local join, sep = paths.join, paths.separator
+local join = paths.join
 local windows = den.platform() == "windows"
 
 local function exists(path)
@@ -31,39 +30,16 @@ local function places()
   -- Outside a repository only the working directory counts: a parent may belong to anyone.
   if not (dir and dir ~= "") then dirs = { dirs[1] } end
   local project = #dirs
-  local home, own, pi = paths.home(), paths.den(), paths.pi()
-  if own then dirs[#dirs + 1] = join(own, "skills") end
-  if pi then dirs[#dirs + 1] = join(pi, "skills") end
-  if home then dirs[#dirs + 1] = join(home, ".agents", "skills") end
-  return dirs, project, pi, home
+  for _, dir in ipairs({ paths.den(), paths.agents() }) do dirs[#dirs + 1] = join(dir, "skills") end
+  return dirs, project
 end
 
--- Whether pi's settings turn off the global skill in a directory: a function of its path.
-local function turned_off(pi, home)
-  local full, ends = {}, {}
-  local ok, settings = pcall(function() return den.json.decode(den.fs.read(join(pi, "settings.json"))) end)
-  local list = ok and type(settings) == "table" and settings.skills
-  for _, entry in ipairs(type(list) == "table" and list or {}) do
-    local path = type(entry) == "string" and entry:match("^%-(.+)$")
-    if path then
-      path = path:gsub("[/\\]SKILL%.md$", ""):gsub("[/\\]+$", ""):gsub("[/\\]", sep)
-      if path:sub(1, 1) == "~" and home then path = home .. path:sub(2) end
-      local absolute = path:match("^[/\\]") or path:match("^%a:")
-      if absolute then full[path] = true else ends[#ends + 1] = sep .. path end
-    end
-  end
-  return function(dir)
-    if full[dir] then return true end
-    for _, tail in ipairs(ends) do
-      if dir:sub(-#tail) == tail then return true end
-    end
-    return false
-  end
-end
+local off = {}
+for name in den.setting("off"):gmatch("[%w_%-]+") do off[name] = true end
 
 local skills, by_name = {}, {}
 
-local function load_skill(dir, dir_name)
+local function load_skill(dir, dir_name, of_project)
   local path = join(dir, "SKILL.md")
   local ok, text = pcall(den.fs.read, path)
   if not ok then return end
@@ -71,20 +47,18 @@ local function load_skill(dir, dir_name)
   if not fields then return end
   local name, description = fields.name or dir_name, fields.description
   if not name:match("^[%w_%-]+$") or not description or description == "" then return end
-  if by_name[name] then return end
+  if by_name[name] or off[name] and not of_project then return end
   local skill = { name = name, description = description, path = path, dir = dir,
     hidden = fields["disable-model-invocation"] == "true" }
   by_name[name] = skill
   skills[#skills + 1] = skill
 end
 
-local dirs, project, pi, home = places()
-local off = pi and turned_off(pi, home)
+local dirs, project = places()
 for i, dir in ipairs(dirs) do
   local ok, entries = pcall(den.fs.list, dir)
   for _, entry in ipairs(ok and entries or {}) do
-    local path = join(dir, entry.name)
-    if entry.type == "dir" and not (i > project and off and off(path)) then load_skill(path, entry.name) end
+    if entry.type == "dir" then load_skill(join(dir, entry.name), entry.name, i <= project) end
   end
 end
 table.sort(skills, function(a, b) return a.name < b.name end)

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import 'commands_test.dart' show commands;
 import 'core_test.dart' show prompt;
 import 'support/harness.dart';
 
@@ -67,13 +68,33 @@ void main() {
     expect(system, isNot(contains('Global.')));
   });
 
-  test('a skill turned off in the pi settings does not load', () async {
+  test('the option `off` turns off global skills by name, not one of the project', () async {
     final h = _harness();
-    _skill(h, 'home/.agents/skills', 'off', '---\nname: off\ndescription: Turned off.\n---\n');
-    Directory('${h.root.path}/home/.pi/agent').createSync(recursive: true);
-    File('${h.root.path}/home/.pi/agent/settings.json').writeAsStringSync('{"skills": ["-~/.agents/skills/off"]}');
+    for (final name in ['tdd', 'grill', 'pdf']) {
+      _skill(h, 'home/.agents/skills', name, '---\nname: $name\ndescription: Global $name.\n---\n');
+    }
+    _skill(h, 'work/.agents/skills', 'tdd', '---\nname: tdd\ndescription: Project tdd.\n---\n');
+    File('${h.dataDir}/settings.json').writeAsStringSync('{"options": {"skills": {"off": "tdd, grill"}}}');
 
-    expect(await _system(h), isNot(contains('Turned off.')));
+    final system = await _system(h);
+    expect(system, allOf(contains('Project tdd.'), contains('Global pdf.')));
+    expect(system, isNot(contains('Global grill.')));
+    expect((await commands(await h.core())).keys, isNot(contains('skill:grill')));
+
+    Directory('${h.workDir}/.agents').deleteSync(recursive: true);
+    expect(await _system(h), isNot(contains('Global tdd.')));
+  });
+
+  test('the skills and the settings of pi do not count', () async {
+    final h = _harness();
+    _skill(h, 'home/.agents/skills', 'tdd', '---\nname: tdd\ndescription: Shared.\n---\n');
+    _skill(h, 'home/.pi/agent/skills', 'other', '---\nname: other\ndescription: From pi.\n---\n');
+    File('${h.root.path}/home/.pi/agent/settings.json').writeAsStringSync('{"skills": ["-skills/tdd"]}');
+    h.vars['PI_CODING_AGENT_DIR'] = '${h.root.path}/home/.pi/agent';
+
+    final system = await _system(h);
+    expect(system, contains('Shared.'));
+    expect(system, isNot(contains('From pi.')));
   });
 
   test('/skill:name sends the instructions and the request; a hidden skill has only the command', () async {
@@ -124,18 +145,6 @@ void main() {
 
     final both = (await sent('/skill:grill the plan with /skill:tdd'))['text'] as String;
     expect(both, allOf(startsWith('<skill name="grill"'), contains('Ask me.'), contains('Test me.')));
-  });
-
-  test('a path in the pi settings turns off the global skill only, not the one of the project', () async {
-    final h = _harness();
-    _skill(h, 'home/.agents/skills', 'tdd', '---\nname: tdd\ndescription: Global.\n---\n');
-    _skill(h, 'work/.agents/skills', 'tdd', '---\nname: tdd\ndescription: Project.\n---\n');
-    Directory('${h.root.path}/home/.pi/agent').createSync(recursive: true);
-    File('${h.root.path}/home/.pi/agent/settings.json').writeAsStringSync('{"skills": ["-skills/tdd/SKILL.md"]}');
-
-    expect(await _system(h), contains('Project.'));
-    Directory('${h.workDir}/.agents').deleteSync(recursive: true);
-    expect(await _system(h), isNot(contains('Global.')));
   });
 
   test('a comment in the frontmatter is no part of a value; without a name the directory names the skill', () async {

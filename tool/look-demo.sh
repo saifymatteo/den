@@ -2,7 +2,7 @@
 # Opens the TUI on a scripted session that shows each kind of block: prompts, a skill, tool calls, code, tables,
 # widgets and status items. The `echo` provider answers, in a temporary home, so no account or session is touched.
 set -euo pipefail
-unset HINDSIGHT_CONFIG HERDR_ENV HERDR_PANE_ID HC_SCOPE HC_TERMINAL_ID HC_TERMINAL_SOCKET OSC7577_TOKEN PI_CODING_AGENT_DIR
+unset HINDSIGHT_CONFIG HERDR_ENV HERDR_PANE_ID HC_SCOPE HC_TERMINAL_ID HC_TERMINAL_SOCKET OSC7577_TOKEN
 cd "$(dirname "$0")/.."
 dart build cli -t bin/den.dart >/dev/null
 den=$(ls -d "$PWD"/build/cli/*/bundle/bin/den | head -1)

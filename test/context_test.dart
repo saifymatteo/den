@@ -50,8 +50,8 @@ void main() {
 
   test('global and parent instructions come before those of the working directory', () async {
     final h = Harness.create()..file('AGENTS.md', 'Nearest rule.');
-    Directory('${h.root.path}/home/.pi/agent').createSync(recursive: true);
-    File('${h.root.path}/home/.pi/agent/AGENTS.md').writeAsStringSync('Global rule.');
+    Directory('${h.root.path}/home/.agents').createSync(recursive: true);
+    File('${h.root.path}/home/.agents/AGENTS.md').writeAsStringSync('Global rule.');
     File('${h.root.path}/AGENTS.md').writeAsStringSync('Parent rule.');
     h.vars['HOME'] = '${h.root.path}/home';
 
@@ -64,18 +64,23 @@ void main() {
     expect(found, orderedEquals([...found]..sort()));
   });
 
-  test("den's own global file replaces the one of pi", () async {
+  test("den's own global file replaces the shared one, and the files of pi do not count", () async {
     final h = Harness.create();
-    for (final (dir, text) in [('.pi/agent', 'From pi.'), ('.den', 'From den.')]) {
+    for (final (dir, text) in [('.pi/agent', 'From pi.'), ('.agents', 'Shared.'), ('.den', 'From den.')]) {
       Directory('${h.root.path}/home/$dir').createSync(recursive: true);
       File('${h.root.path}/home/$dir/AGENTS.md').writeAsStringSync(text);
     }
-    h.vars['HOME'] = '${h.root.path}/home';
+    h.vars.addAll({'HOME': '${h.root.path}/home', 'PI_CODING_AGENT_DIR': '${h.root.path}/home/.pi/agent'});
 
     final system = await _system(h);
-
     expect(system, contains('From den.'));
-    expect(system, isNot(contains('From pi.')));
+    expect(system, isNot(contains('Shared.')));
+
+    Directory('${h.root.path}/home/.den').deleteSync(recursive: true);
+    expect(await _system(h), contains('Shared.'));
+
+    Directory('${h.root.path}/home/.agents').deleteSync(recursive: true);
+    expect(await _system(h), isNot(contains('From pi.')));
   });
 
   test('a working directory with . and .. parts reads each file once, from the real parents', () async {

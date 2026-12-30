@@ -1,7 +1,7 @@
 -- Bundled `context` extension: tells the model where it works.
 -- before_turn adds the absolute working directory, the platform, today's date
 -- and the instructions to the system prompt. The instructions are the global
--- file (~/.den/AGENTS.md, else the one of pi) and the one of each directory from
+-- file (~/.den/AGENTS.md, else ~/.agents/AGENTS.md) and the one of each directory from
 -- the root down to the working directory, so the nearest comes last. In each
 -- directory AGENTS.md wins over CLAUDE.md. The files are read once per load.
 
@@ -16,12 +16,6 @@ local function read_instructions(dir)
   end
 end
 
-local function global_dirs()
-  local dirs = { paths.den() }
-  dirs[#dirs + 1] = paths.pi()
-  return dirs
-end
-
 -- The working directory and its parents, the root first.
 local function ancestors(cwd)
   local dirs = {}
@@ -32,7 +26,7 @@ end
 
 local function all_instructions(cwd)
   local found = {}
-  for _, dir in ipairs(global_dirs()) do
+  for _, dir in ipairs({ paths.den(), paths.agents() }) do
     local file = read_instructions(dir)
     if file then
       found[1] = file

@@ -34,13 +34,11 @@ function paths.den()
   return home and paths.join(home, ".den")
 end
 
---- The agent directory of pi, or nil: $PI_CODING_AGENT_DIR, else ~/.pi/agent. An empty variable counts as not set.
+--- The directory that agent tools share, ~/.agents, or nil without a home. It holds skills and AGENTS.md.
 ---@return string?
-function paths.pi()
-  local dir = den.env("PI_CODING_AGENT_DIR")
-  if dir and dir ~= "" then return dir end
+function paths.agents()
   local home = paths.home()
-  return home and paths.join(home, ".pi", "agent")
+  return home and paths.join(home, ".agents")
 end
 
 return paths
