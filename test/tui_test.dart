@@ -1620,6 +1620,28 @@ void main() {
     expect(narrow[4], startsWith(' │        │       │ and the name of'));
     expect(narrow.where((l) => l.startsWith(' ├')), hasLength(2), reason: 'a line between the rows');
   });
+  test('a table that fits no grid shows a line for each cell; a narrow one keeps its first buttons', () async {
+    final core = await Harness.create().core();
+    Future<String> render(double width, String table) async {
+      final messages = StreamController<Map<String, Object?>>.broadcast(sync: true);
+      late String text;
+      await testNocterm('narrow table', size: Size(width, 40), (tester) async {
+        await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info));
+        messages.add({'type': 'text_delta', 'text': table});
+        await tester.pump();
+        text = tester.terminalState.getText().replaceAll('\u00a0', ' ');
+      });
+      return text;
+    }
+
+    String row(String cell) => '|${[for (var i = 1; i < 9; i++) '$cell$i'].join('|')}|';
+    final many = await render(40, '${row('col')}\n${'|---' * 8}|\n${row('one')}\n${row('two')}');
+    expect(many, allOf(contains(' col1: one1'), contains(' col8: one8'), contains(' col8: two8')));
+    expect(many, contains('── copy table  TSV  CSV ──'));
+
+    final small = await render(24, '| a | b |\n|---|---|\n| 1 | 2 |');
+    expect(small, allOf(contains('copy table'), isNot(contains('CSV')), contains('│ 1 │ 2')));
+  });
   test('columnWidths cuts the widest columns first', () {
     expect(columnWidths([4, 10], 20), [4, 10]);
     expect(columnWidths([4, 30, 20], 34), [4, 15, 15]);

@@ -153,7 +153,7 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md)). `t
 - **Copy buttons** have one look, `── copy text ──`, at the top right of what they copy. The label names what it copies: `copy code`, `copy table`, `copy text`, `copy list`, `copy heading`, `copy quote`, `copy prompt`, or `copy reply` for the whole reply. Those of a code block and a table always show. Those of any other block of a reply, a prompt, a message of an extension, a tool group and a call show under the mouse, in the blank row above the text. A clicked button shows a `✓`.
 - A thin thumb at the right edge of the transcript shows how much there is and where the screen is. It shows only when not all fits. The last row above the input is blank.
 - A code block has a line above with its language and its button, and a line below. It has no sides, so a selection of the terminal gets only the code.
-- A table is a grid; long cells wrap. The buttons `copy table` (markdown), `TSV` and `CSV` stand in its top border, so a small table gets a wider last column.
+- A table is a grid; long cells wrap. The buttons `copy table` (markdown), `TSV` and `CSV` stand in its top border, so a small table gets a wider last column. A narrow screen keeps only the first of them. When the columns fit no grid, each cell gets a line of its own: `Header: cell`.
 - The last line of a turn is `14:32 · 3.1s`.
 - Replies render as markdown: headings without `#` up to h2, `- ` bullets, inline code and headings in color, one blank line between blocks, one column of left padding. den renders it itself (`lib/src/tui/markdown.dart`), because Nocterm's `MarkdownText` cannot change bullets or spacing. Thinking text and tool output stay plain text.
 - Thinking shows as one dim italic `Thinking...` line. A click on it, Ctrl+T or Ctrl+O shows the text.
@@ -204,7 +204,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 | Ctrl+P | Show or hide the sidebar; on a narrow screen, the widgets |
 
 - den keeps the prompt history per working directory in the data dir.
-- den saves the unsent prompt while you type, as Matteo's `pi-draft` does. After a quit or a crash, the next den in the same directory puts it back. `✎ draft saved` shows while it is on disk, and Alt+S saves it at once.
+- den saves the unsent prompt while you type, as Matteo's `pi-draft` does. After a quit or a crash, the next den in the same directory puts it back. `✎ draft saved` shows while it is on disk, and Alt+S saves it at once. Of two dens in one directory, the text typed last stays.
 - Out of milestone 2: external editor, draft save, session finder.
 
 #### Sessions

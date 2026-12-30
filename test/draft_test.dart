@@ -109,4 +109,59 @@ void main() {
     idle.save();
     expect(files(h).single.readAsStringSync(), 'of the other');
   });
+
+  group('two dens in one directory:', () {
+    (PromptDraft, PromptDraft) two(Harness h) =>
+        (PromptDraft.open(h.dataDir, h.workDir)..load(), PromptDraft.open(h.dataDir, h.workDir)..load());
+    String onDisk(Harness h) => files(h).single.readAsStringSync();
+
+    test('a save that waits does not replace a later text', () async {
+      final h = Harness.create();
+      final (a, b) = two(h);
+      a.typed('older');
+      b
+        ..typed('newer')
+        ..save();
+      // Some file systems keep only whole seconds.
+      files(h).single.setLastModifiedSync(DateTime.now().add(const Duration(seconds: 2)));
+      await Future<void>.delayed(PromptDraft.pause * 2);
+      expect(onDisk(h), 'newer');
+      expect(a.saved, isFalse);
+      a.save();
+      expect(onDisk(h), 'newer', reason: 'a quit does not bring the older one back');
+    });
+
+    test('a text typed back to what it was is saved again, and Alt+S always saves', () {
+      final h = Harness.create();
+      PromptDraft.open(h.dataDir, h.workDir)
+        ..typed('X')
+        ..save();
+      final (a, b) = two(h);
+      b
+        ..typed('Y')
+        ..save();
+      a
+        ..typed('X!')
+        ..typed('X')
+        ..save();
+      expect(onDisk(h), 'X');
+      b.save(force: true);
+      expect(onDisk(h), 'Y');
+    });
+
+    test('a sent prompt does not remove the unsent text of the other one', () {
+      final h = Harness.create();
+      final (a, b) = two(h);
+      b
+        ..typed('of b')
+        ..save();
+      a
+        ..typed('of a')
+        ..save();
+      b.typed('');
+      expect(onDisk(h), 'of a');
+      a.typed('');
+      expect(files(h), isEmpty);
+    });
+  });
 }

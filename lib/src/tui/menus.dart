@@ -45,7 +45,6 @@ class Menus {
     required this.board,
     required this.themes,
     required this.theme,
-    required this.onPreview,
     required this.note,
     required this.onSlow,
   });
@@ -64,9 +63,6 @@ class Menus {
   /// The name of the theme that the user chose.
   final String Function() theme;
 
-  /// Shows the screen in the theme of this name; null: in the chosen one.
-  final void Function(String? name) onPreview;
-
   /// Adds a line to the transcript.
   final void Function(String text, String color) note;
 
@@ -76,6 +72,11 @@ class Menus {
   /// The open [Picker], [LineInput] or [KeyInput]; null when none shows.
   Component? get current => _current;
   Component? _current;
+
+  /// The theme that `/theme` marks, only while its menu shows: the answer to an earlier command can replace it.
+  String? get previewedTheme => identical(_current, _themePicker) ? _markedTheme : null;
+  Component? _themePicker;
+  String? _markedTheme;
 
   /// A text that shows in place of the transcript, as lines; null shows the transcript.
   List<String>? get page => _page;
@@ -248,23 +249,19 @@ class Menus {
     for (final problem in themes.problems) {
       note('warning: $problem', 'warning');
     }
-    void close() {
-      onPreview(null);
-      _close();
-    }
-
-    _current = Picker(
+    _markedTheme = null;
+    _current = _themePicker = Picker(
       title: 'theme',
       keys: 'enter takes it · esc goes back',
       labelWidth: themes.names.fold<int>(0, (longest, name) => max(longest, name.length)),
       initial: theme(),
       items: _themeItems,
-      onMark: onPreview,
+      onMark: (name) => update(() => _markedTheme = name),
       onSelect: (name) {
-        close();
+        _close();
         _setTheme(name);
       },
-      onClose: close,
+      onClose: _close,
     );
   }
 
