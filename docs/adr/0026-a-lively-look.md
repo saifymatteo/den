@@ -15,7 +15,7 @@ A prototype compared five layouts in the real TUI (branch `prototype/lively`): o
 - **From 120 columns, the sidebar has the full height**, also next to the input. It has two parts:
   - **Info**, at the top: the room, the session, the model, the context and the widgets. It scrolls.
   - **Status**, at the bottom: the status items. It is always in view.
-- **On a narrower screen, or with the sidebar hidden, one line under the input** shows the same items in short. The first item is at the left, the others at the right end. Items that do not fit are left out from the end, but a status item in the color `bad` goes before the others, because it tells of a problem. Ctrl+P or a click opens a panel with all items.
+- **On a narrower screen, or with the sidebar hidden, one line under the input** shows the same items in short. The first item is at the left, the others at the right end. Items that do not fit are left out from the end, but a status item in the color `bad` goes before the others, because it tells of a problem. Ctrl+P or a click opens a panel with all items: the info in columns of about 40, each item in the column that is the shortest so far, and the statuses under a line.
 - Nothing stands at the top of the screen.
 
 ### One list of items

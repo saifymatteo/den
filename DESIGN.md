@@ -167,7 +167,7 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md), [AD
   - A failed call always shows its line, also in a closed group.
   - The sign `▸` shows only on a block that hides something.
 - The input sits between two rules, next to the sidebar: no sides, no prompt sign, no placeholder. Its text is in line with the replies. The rule above it tells what the agent does: `bash $ dart test · 12s`, then `✓ done · 14s` or `✗ stopped · 14s`. Esc cancels.
-- **Widgets** ([ADR 0017](docs/adr/0017-widgets.md)): the sidebar shows them. On a narrower screen, a click on the line under the input or Ctrl+P opens all items in a panel above the input, and Esc closes it. A click on a title folds a widget. A widget can replace its status item while it shows.
+- **Widgets** ([ADR 0017](docs/adr/0017-widgets.md)): the sidebar shows them. On a narrower screen, a click on the line under the input or Ctrl+P opens all items in a panel above the input, and Esc closes it. The panel has the info in columns, and the statuses under a line, as the sidebar. A click on a title folds a widget. A widget can replace its status item while it shows.
 - Nocterm bugs, such as #23, get a workaround in den code. An upstream report or a fork is the last resort.
 
 #### Input

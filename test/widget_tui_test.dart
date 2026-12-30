@@ -155,7 +155,43 @@ void main() {
       expect(_lines(tester).last, ' w · main         ▾ ');
       await tester.sendKeyEvent(_ctrl(LogicalKey.keyP));
       expect(tester.terminalState, containsText('new session'));
-      expect(_lines(tester).where((l) => l.startsWith(RegExp('━━|──'))), hasLength(2));
+      // The panel has a line above it and one above its statuses; the input has two.
+      expect(_lines(tester).where((l) => l.startsWith(RegExp('━━|──'))), hasLength(4));
+    });
+  });
+
+  test('the columns of the panel have no gap beside a high widget, and the statuses stand under a line', () async {
+    Map<String, Object?> rows(String title, int count) => {
+      'title': title,
+      'rows': [
+        for (var i = 0; i < count; i++) {'label': '$title $i'},
+      ],
+    };
+    final info = _info(widgets: {'x/high': rows('High', 5), 'x/one': rows('One', 1), 'x/two': rows('Two', 1)});
+    const places = [
+      {'id': 'den/session', 'visible': false},
+      {'id': 'den/model', 'visible': false},
+      {'id': 'den/context', 'visible': false},
+    ];
+    await _tui(80, {...info, 'widget_places': places}, height: 40, (tester, receive, sent) async {
+      await tester.sendKeyEvent(_ctrl(LogicalKey.keyP));
+      final lines = _lines(tester);
+      final top = lines.indexWhere((l) => l.startsWith(' High '));
+      expect(lines[top - 1], '─' * 80);
+      expect(
+        [for (final l in lines.skip(top).take(9)) l.trimRight()],
+        [
+          matches(RegExp(r'^ High +One$')),
+          matches(RegExp(r'^ High 0 +One 0$')),
+          ' High 1',
+          matches(RegExp(r'^ High 2 +Two$')),
+          matches(RegExp(r'^ High 3 +Two 0$')),
+          ' High 4',
+          '',
+          '─' * 80,
+          ' job 1 runs',
+        ],
+      );
     });
   });
 

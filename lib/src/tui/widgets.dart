@@ -59,25 +59,28 @@ class WidgetBoard {
   }
 }
 
-/// The column at the right of a wide screen, [sidebarWidth] - 1 wide and as high as the screen: the [info] at the
-/// top, and the [statuses] at the bottom, which always show. It has no background, because the terminal can have a
-/// color or a picture of its own.
-class Sidebar extends StatelessComponent {
-  const Sidebar({super.key, required this.info, required this.statuses, required this.height});
+/// The [info], and under a line the [statuses], which always show: the sidebar of a wide screen, or the panel of a
+/// narrow one. It has no background, because the terminal can have a color or a picture of its own.
+class ItemParts extends StatelessComponent {
+  const ItemParts({super.key, required this.info, required this.statuses, required this.height, required this.fill});
 
   final ItemList info;
   final ItemList statuses;
 
-  /// The rows of the screen: the statuses take at most a third of them.
+  /// The rows that it can take. The statuses take at most a third of them.
   final double height;
+
+  /// Whether it takes all of [height], as the sidebar does, or only what the items need.
+  final bool fill;
 
   @override
   Component build(BuildContext context) => Column(
+    mainAxisSize: fill ? MainAxisSize.max : MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Expanded(child: info),
+      fill ? Expanded(child: info) : Flexible(child: info),
       if (statuses.items.isNotEmpty) ...[
-        Divider(color: Palette.of(context).line),
+        if (fill || info.items.isNotEmpty) Divider(color: Palette.of(context).line),
         ConstrainedBox(
           constraints: BoxConstraints(maxHeight: max(1, height ~/ 3).toDouble()),
           child: statuses,
@@ -128,18 +131,18 @@ class _ItemListState extends State<ItemList> {
     final blockWidth = columnWidth - (columns > 1 ? 2 : 1);
     final list = SingleChildScrollView(
       controller: _scroll,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          for (var first = 0; first < items.length; first += columns)
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final item in items.skip(first).take(columns))
-                  SizedBox(
-                    width: columnWidth.toDouble(),
-                    child: switch ((item.picture, item.widget)) {
+          for (final column in _spread(items, columns, blockWidth))
+            SizedBox(
+              width: columnWidth.toDouble(),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final item in column)
+                    switch ((item.picture, item.widget)) {
                       (final picture?, _) => Padding(
                         padding: const EdgeInsets.only(left: 1, bottom: 1),
                         child: picture,
@@ -147,13 +150,31 @@ class _ItemListState extends State<ItemList> {
                       (_, final widget?) => _block(item.id, widget, blockWidth, palette),
                       _ => _text(item),
                     },
-                  ),
-              ],
+                ],
+              ),
             ),
         ],
       ),
     );
     return ScrollThumb(controller: _scroll, child: list);
+  }
+
+  /// The [items] in [columns]: each goes to the column that is the shortest so far, so a high one leaves no gap
+  /// beside it.
+  List<List<ScreenItem>> _spread(List<ScreenItem> items, int columns, int blockWidth) {
+    final spread = [for (var i = 0; i < columns; i++) <ScreenItem>[]];
+    final heights = List.filled(columns, 0);
+    for (final item in items) {
+      final shortest = heights.indexOf(heights.reduce(min));
+      spread[shortest].add(item);
+      heights[shortest] += switch (item.widget) {
+        null => (textWidth(item.detail) / blockWidth).ceil(),
+        // The title and the blank line.
+        _ when component.folded.contains(item.id) => 2,
+        final widget => 2 + (widget['rows'] as List).length,
+      };
+    }
+    return spread;
   }
 
   /// The whole text of a status item.

@@ -425,16 +425,7 @@ class _DenTuiState extends State<DenTui> {
         Expanded(child: _main(items, width, height, beside: beside)),
         if (beside) ...[
           VerticalDivider(color: _palette.line),
-          SizedBox(
-            width: sidebarWidth - 1,
-            child: _copyable(
-              Sidebar(
-                info: _itemList(items.where((i) => ScreenItem.partOf(i.id) == ItemPart.info), sidebarWidth - 1),
-                statuses: _itemList(items.where((i) => ScreenItem.partOf(i.id) == ItemPart.status), sidebarWidth - 1),
-                height: height,
-              ),
-            ),
-          ),
+          SizedBox(width: sidebarWidth - 1, child: _copyable(_itemParts(items, sidebarWidth - 1, height, fill: true))),
         ],
       ],
     );
@@ -448,17 +439,21 @@ class _DenTuiState extends State<DenTui> {
       children: [
         Expanded(child: _conversation()),
         // The picker needs the rows of the panel.
-        if (!_wide && _panel && menu == null)
+        if (!_wide && _panel && menu == null) ...[
+          Divider(color: _palette.line),
           ConstrainedBox(
             constraints: BoxConstraints(maxHeight: panelHeight(height).toDouble()),
             child: _copyable(
-              _itemList(
-                items.where((i) => ScreenItem.partOf(i.id) != ItemPart.rule),
+              _itemParts(
+                items,
                 width,
+                panelHeight(height).toDouble(),
                 columns: max(1, width ~/ sidebarWidth),
+                fill: false,
               ),
             ),
           ),
+        ],
         GlowRule(
           work: _work,
           width: beside ? width - sidebarWidth : width,
@@ -494,13 +489,16 @@ class _DenTuiState extends State<DenTui> {
     icons: _options['icons'] == true,
   );
 
-  ItemList _itemList(Iterable<ScreenItem> items, int width, {int columns = 1}) => ItemList(
-    items: items.toList(),
-    width: width,
-    columns: columns,
-    folded: _board.folded,
-    onFold: (id) => setState(() => _board.fold(id)),
-  );
+  ItemParts _itemParts(List<ScreenItem> items, int width, double height, {int columns = 1, required bool fill}) {
+    ItemList list(ItemPart part) => ItemList(
+      items: items.where((item) => ScreenItem.partOf(item.id) == part).toList(),
+      width: width,
+      columns: columns,
+      folded: _board.folded,
+      onFold: (id) => setState(() => _board.fold(id)),
+    );
+    return ItemParts(info: list(ItemPart.info), statuses: list(ItemPart.status), height: height, fill: fill);
+  }
 
   /// The transcript, or the page of a menu in its place; under it the prompts that wait.
   Component _conversation() {
