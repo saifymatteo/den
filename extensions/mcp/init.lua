@@ -12,6 +12,7 @@
 -- Not supported: OAuth, the old SSE transport, resources, prompts, and images in results.
 
 local json = den.json
+local paths = require("den.paths")
 local MODERN = "2026-07-28"
 local LEGACY = "2025-11-25"
 local legacy_versions = { ["2025-11-25"] = true, ["2025-06-18"] = true, ["2025-03-26"] = true, ["2024-11-05"] = true }
@@ -31,11 +32,9 @@ local config_problem, data_dir
 local function fail(message) error(message, 0) end
 
 ---------------------------------------------------------------- values
-local function home() return den.env("HOME") or den.env("USERPROFILE") end
-
 local function expand_home(text)
-  if text:match("^~[/\\]") and home() then return home() .. text:sub(2) end
-  return text
+  local home = text:match("^~[/\\]") and paths.home()
+  return home and home .. text:sub(2) or text
 end
 
 local function run_command(command)
@@ -533,7 +532,7 @@ function connect(s)
 end
 
 ---------------------------------------------------------------- config
-local function config_path() return data_dir .. (windows and "\\" or "/") .. "mcp.json" end
+local function config_path() return paths.join(data_dir, "mcp.json") end
 
 local function read_config(path)
   local ok, text = pcall(den.fs.read, path)
@@ -546,8 +545,8 @@ end
 local function load_config()
   local ok, err = pcall(function()
     local own = read_config(config_path()) or {}
-    local pi_dir = den.env("PI_CODING_AGENT_DIR") or home() and home() .. "/.pi/agent"
-    local pi = own.pi ~= false and pi_dir and read_config(pi_dir .. "/mcp.json") or {}
+    local pi_dir = own.pi ~= false and paths.pi()
+    local pi = pi_dir and read_config(paths.join(pi_dir, "mcp.json")) or {}
     for _, source in ipairs({ { "pi", pi.mcpServers }, { "den", own.mcpServers } }) do
       for name, entry in pairs(source[2] or {}) do
         if type(entry) ~= "table" or not name:match("^[%w_-]+$") then fail("bad server entry " .. name) end

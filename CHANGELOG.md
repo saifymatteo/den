@@ -46,6 +46,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - A broken extension of yours no longer stops the start of den.
 - `claude-code`: after overage billing, den sends nothing until the limit resets. A `claude` that gives no output is stopped.
 - `den -p` exits with 1 only for a failed turn or command.
+- `mcp`: an empty `PI_CODING_AGENT_DIR` counts as not set, so den finds the servers of pi.
 
 ## [0.3.0] - 2026-12-28
 
