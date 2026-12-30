@@ -6,8 +6,10 @@ import 'band.dart';
 import 'copy_button.dart';
 import 'copy_cell.dart';
 import 'format.dart';
+import 'long_column.dart';
 import 'look.dart';
 import 'markdown.dart';
+import 'source_text.dart';
 import 'theme.dart';
 import 'transcript.dart';
 
@@ -47,7 +49,7 @@ class BlockView extends StatelessComponent {
     final Extra extra => _cell(() => [(label: 'copy text', text: extra.text)], _extra(extra)),
     Prompt(:final text) => _cell(() => [(label: 'copy prompt', text: text)], _prompt(text)),
     final Stamp stamp => _stamp(stamp),
-    final Reply reply => reply.view(look, _reply),
+    final Reply reply => reply.view.of((reply.text.length, look), () => _reply('${reply.text}')),
     // In an open group each call has its own buttons, so two never show at once.
     final ToolGroup group when group.open && group.tools.length > 1 => _group(group),
     final ToolGroup group => _cell(() => _callActions(group.tools), _group(group)),
@@ -120,7 +122,7 @@ class BlockView extends StatelessComponent {
   );
 
   /// A message of an extension to the model: `▸ skill grilling` in colors of its own, so it is never taken for a
-  /// prompt of the user. Open, it shows the text too. A click opens or closes it.
+  /// prompt of the user. Open, it shows the text too, as [_extraText]. A click opens or closes it.
   Component _extra(Extra extra) => GestureDetector(
     onTap: extra.text.isEmpty ? null : () => _flip(extra),
     child: Band(
@@ -144,11 +146,20 @@ class BlockView extends StatelessComponent {
           if (extra.open && extra.text.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(left: 2, top: 1),
-              child: Text(extra.text, style: TextStyle(color: palette.bandText)),
+              child: extra.view.of(palette, () => _extraText(extra.text)),
             ),
         ],
       ),
     ),
+  );
+
+  /// Markdown such as a skill or a report is rendered. Other text, such as the end of a job, keeps each sign and
+  /// line.
+  Component _extraText(String text) => PaletteScope(
+    palette: palette.on(palette.extensionBackground),
+    child: hasMarkdownBlocks(text)
+        ? Markdown(separateTags(text), color: palette.bandText)
+        : SourceText(text, language: markdownFile),
   );
 
   /// `▸ Compacted the context: 249k → about 107k tokens`, then what the summary
@@ -232,10 +243,34 @@ class BlockView extends StatelessComponent {
               : _tool(tool, signs),
       ],
     );
-    return Band(
-      bar: state,
-      background: palette.colorOf(look.color('tool', 'background')) ?? palette.toolBackground,
-      child: rows,
+    return Band(bar: state, background: _toolBackground, child: rows);
+  }
+
+  Color get _toolBackground => palette.colorOf(look.color('tool', 'background')) ?? palette.toolBackground;
+
+  /// What `read` adds under a part of a file.
+  static final _readNote = RegExp(r'\n(\[lines \d+-\d+ of \d+; use offset \d+ to continue\])$');
+
+  /// The [lines] of the output that show. The file that `read` shows has the colors of its language; other output
+  /// is dim, and that of an error red.
+  Component _output(ToolCall tool, List<String> lines) {
+    final path = tool.name == 'read' && tool.result != null && !tool.isError ? tool.input : null;
+    final language = path is Map && path['path'] is String ? languageOf(path['path'] as String) : null;
+    if (language == null) {
+      final style = TextStyle(color: tool.isError ? palette.bad : palette.dim);
+      return LongColumn(children: [for (final line in lines) Text(line, style: style)]);
+    }
+    final text = lines.join('\n');
+    final note = _readNote.firstMatch(text);
+    return PaletteScope(
+      palette: palette.on(_toolBackground),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SourceText(text.substring(0, note?.start), language: language),
+          if (note != null) Text(note[1]!, style: _grey),
+        ],
+      ),
     );
   }
 
@@ -253,7 +288,6 @@ class BlockView extends StatelessComponent {
       (_, true) => ('✗', palette.bad),
       _ => ('✓', palette.good),
     };
-    final output = tool.isError ? palette.bad : palette.dim;
     return GestureDetector(
       onTap: folds || result == null ? () => _flip(tool) : null,
       child: Column(
@@ -289,7 +323,16 @@ class BlockView extends StatelessComponent {
             maxLines: tool.open || result != null && !folds ? null : 1,
           ),
           if (result == null) Text('    running…', style: _grey),
-          for (final line in lines.take(limit)) Text('    $line', style: TextStyle(color: output)),
+          if (limit > 0 && lines.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: tool.view.of((
+                tool.result ?? tool.output.length,
+                limit,
+                look,
+                palette,
+              ), () => _output(tool, lines.take(limit).toList())),
+            ),
           if (cut && limit > 0) Text('    … ${lines.length - limit} more lines (click to open)', style: _grey),
         ],
       ),

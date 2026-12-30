@@ -45,6 +45,8 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - The system prompt stays the same in a session, so the prompt cache holds and costs less. The date now stands in the conversation, and again when it changes. `/context` shows such text of extensions at its place, as `message · <extension>`.
 - ⚠ `hindsight` 1.0.0 still changes the system prompt. Run `den update hindsight` to get the version that does not.
 - For extension authors: a `before_turn` handler can return `{message = text}` for text that changes, and gets `sent`, its messages that the model still has. `test.event("before_turn")` returns `{system, messages}`.
+- An open skill, report or other message of an extension shows its Markdown rendered.
+- An open `read` shows the file in the colors of its language, for 55 languages.
 - `claude-code`: `/model` lists full model ids. Opus 5.6, Sonnet 5.6 and Fable 5.2 take a change of the tools without a new cache.
 - `den -c` and `/resume` go by the last use, and skip a session that was only opened.
 - Prompts that wait show above the input. Skills, reports and command results no longer look like your prompts.
@@ -57,6 +59,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 ### Fixed
 
 - A restart, `/reload` or a changed set of extensions keeps the prompt cache.
+- The open output of a tool with thousands of lines no longer slows down den, and its long lines wrap under their start.
 - A cancel keeps the partial reply, and never asks the provider again.
 - No child process stays behind after a signal, a cancel or a quit.
 - A command of a tool can no longer take the terminal from den.
