@@ -84,9 +84,9 @@ Both transports use the same extension API.
 den bundles what a new den needs to work without the network, and all of it is on. The hidden `echo` plays a script, for the tests of den and of extensions. The other extensions of den are in the collection [den-extensions](https://github.com/saifymatteo/den-extensions) ([ADR 0022](docs/adr/0022-den-extensions-repository.md)). After the update, den shows the install command for each of them that was on, and installs nothing itself.
 
 - `bash`, `read`, `edit`, `write`: Lua scripts on top of the host functions. If `edit` is hard to write in Lua, the API is wrong. `bash` also runs background jobs: the footer shows them, `/jobs` lists them, and a prompt tells the model when one ends. `read` also shows images.
-- `context`: tells the model the date, in a message when it is new, and adds the working directory, platform and the instructions to the system prompt: the global `AGENTS.md` (or `CLAUDE.md`) of `~/.den`, else of pi, then those of the parent directories and of the working directory.
-- `skills`: lists [Agent Skills](https://agentskills.io) in the system prompt and adds `/skill:<name>` for each, which also works inside a prompt. It reads the places pi reads.
-- `mcp`: the tools of MCP servers, from `mcp.json` of den and of pi ([ADR 0009](docs/adr/0009-mcp-servers.md)). `/mcp` turns a server on or off.
+- `context`: tells the model the date, in a message when it is new, and adds the working directory, platform and the instructions to the system prompt: the global `AGENTS.md` (or `CLAUDE.md`) of `~/.den`, else of `~/.agents`, then those of the parent directories and of the working directory.
+- `skills`: lists [Agent Skills](https://agentskills.io) in the system prompt and adds `/skill:<name>` for each, which also works inside a prompt. It reads `.agents/skills` of the project, `~/.den/skills` and `~/.agents/skills`. An option turns off global skills by name ([ADR 0023](docs/adr/0023-no-files-of-other-harnesses.md)).
+- `mcp`: the tools of MCP servers, from `~/.den/mcp.json` ([ADR 0009](docs/adr/0009-mcp-servers.md)). `/mcp` turns a server on or off.
 - `clipboard`: Alt+V puts the image on the clipboard into the prompt as `[Image #1]`, as often as needed.
 
 ## Sessions
@@ -227,10 +227,9 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 - den reads `~/.den/.env` at the start (`.env` in the data dir), in the format of pi's `.env`. The variables reach extensions and every child process, bash calls included; a variable already set in the environment wins. The file is for what those commands need. Keys and tokens of den go through `/settings` into `~/.den/auth.json` ([ADR 0012](docs/adr/0012-secrets-in-auth-json.md)): the token of `claude-code` there makes `claude auth login` unnecessary. `DEN_PROVIDER` and `DEN_MODEL` work only from the real environment.
 - `claude-code` stays its own extension. Its models show in `/model`.
 - A new bundled extension, `http-providers`, reads `~/.den/providers.json`:
-  - The format is a subset of pi's `models.json`: `providers.<name>` with `api`, `baseUrl`, `apiKey`, `headers` and `models`. An entry copied from pi works in den.
+  - Each `providers.<name>` has `api`, `baseUrl`, `apiKey`, `headers` and `models`. den reads no other file for providers ([ADR 0023](docs/adr/0023-no-files-of-other-harnesses.md)).
   - Two APIs in milestone 2: `openai-completions` and `anthropic-messages`. Any other `api` gives a clear error.
-  - `apiKey` takes `$NAME` (an environment variable) or `!command` (the output of a command). It never takes a literal key in den's file.
-  - It also reads pi's `models.json`, with keys from pi's `auth.json`, so a provider set up in pi works in den with no copy ([ADR 0006](docs/adr/0006-read-pi-provider-config.md)). den's file completes or overrides a pi entry field by field.
+  - `apiKey` takes `$NAME` (an environment variable) or `!command` (the output of a command). It never takes a literal key.
   - The model list comes from `GET <baseUrl>/models`. A `models` list in the entry replaces it.
   - A model with `"type": "classifier"` (a decision model) loads and is skipped. It runs in a later milestone.
   - The sample is `docs/examples/providers.json`, with one entry for each API.

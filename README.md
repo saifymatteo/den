@@ -54,7 +54,7 @@ Type `/theme` to choose the colors: `den`, `catppuccin-latte`, `catppuccin-mocha
 
 The colors are `accent`, `extension`, `good`, `warning`, `bad`, `info`, `link`, `code`, `dim`, `line`, `prompt_background`, `extension_background`, `tool_background` and `band_text`.
 
-Type `/keys` to change a key, or to give a command a key. The keys stay in `~/.den/keybindings.json`, in pi's format.
+Type `/keys` to change a key, or to give a command a key. The keys stay in `~/.den/keybindings.json`, such as `{"app.session.new": "alt+n"}`.
 
 From 120 columns, a sidebar shows the session, the model and the widgets of extensions. On a narrower terminal, the widgets are one row above the input. Ctrl+P shows or hides them. Type `/widgets` to order them and to turn one off. An extension adds its own with `den.ui.widget`.
 
@@ -118,7 +118,7 @@ Put them in `~/.den/mcp.json`, in the format other clients use:
 }
 ```
 
-Put `DOCS_TOKEN` in `~/.den/.env`, then use `/reload`. den also reads the servers of pi; `"pi": false` in the file turns that off.
+Put `DOCS_TOKEN` in `~/.den/.env`, then use `/reload`. den reads no other file for servers.
 
 `/mcp` shows the servers. `/mcp off time` turns one off and `/mcp on time` on again. The model gets every tool of each server that is on, so turn off what you do not use. den has no OAuth sign-in yet.
 

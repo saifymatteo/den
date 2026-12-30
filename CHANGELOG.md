@@ -12,7 +12,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - `/settings` changes the options of den and of its extensions. It keeps keys and tokens in `~/.den/auth.json`.
 - `/tree` goes to another point of the session, and `/fork` goes on in a copy of it.
 - `/context` shows all that the model gets, `/thinking` sets the thinking level, and `/jobs` lists the background jobs.
-- `/keys` and `~/.den/keybindings.json` change the keys, in pi's format.
+- `/keys` and `~/.den/keybindings.json` change the keys.
 - `agents`, in den-extensions: the model delegates a task to a subagent with its own context.
 - `session-rename`, in den-extensions: names a session from its first prompt.
 - `agent-messages`, in den-extensions: the tool `message_agent` messages other agents in the terminals of the Herdr GUI.
@@ -22,7 +22,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - Copy buttons for each part of the transcript. The mouse also copies text outside the transcript.
 - The unsent prompt survives a quit and a crash.
 - `den install <source>` installs all extensions of a collection after one question, and `den install <source> <name>...` only some. They update together. `/extensions` and `den remove` work on each one.
-- For extension authors: an extension can have several Lua files. `require("text.cut")` loads `text/cut.lua`. `require("den.paths")` finds the home, den and pi directories and joins paths.
+- For extension authors: an extension can have several Lua files. `require("text.cut")` loads `text/cut.lua`. `require("den.paths")` finds the home directory, `~/.den` and `~/.agents`, and joins paths.
 - For extension authors: `require("den.sse")` reads a stream of server-sent events, and `require("den.frontmatter")` the fields at the top of a Markdown file. `require("den.text")` cuts text at a whole character, and `require("den.mask")` hides secrets in a text.
 - For extension authors: `den new <name>` makes an extension that works, with a tool, a test and the types for your editor.
 - For extension authors: `den test <directory>` runs the tests of an extension, written in Lua, without a model and without your data. It loads each `test/<name>_test.lua`.
@@ -34,6 +34,10 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 - ⚠ den no longer has `redact`, `web`, `hindsight` and `herdr` built in. They are in the collection [den-extensions](https://github.com/saifymatteo/den-extensions), with the new ones named above: `den install git:github.com/saifymatteo/den-extensions redact web`. Your options and keys stay. den shows the command for those that you had on, until you install them or turn them off in `/extensions`. `den -p` prints it on stderr.
 - ⚠ Without `redact`, den masks no secrets in tool output.
+- ⚠ den no longer reads the global instructions of pi. Copy `~/.pi/agent/AGENTS.md` to `~/.den/AGENTS.md`, or to `~/.agents/AGENTS.md`, which other tools can share.
+- ⚠ den no longer reads the skills of pi, or its list of skills that are off. Copy the skills in `~/.pi/agent/skills` to `~/.den/skills` or `~/.agents/skills`. In `/settings`, under `skills`, enter the names of those that are off, such as `tdd, pdf`.
+- ⚠ den no longer reads the MCP servers of pi. Copy `~/.pi/agent/mcp.json` to `~/.den/mcp.json`. If you have both, copy each server whole into `mcpServers` of den's file: an entry with only `enabled` is not enough.
+- ⚠ den no longer reads pi's `models.json` and `auth.json`. Copy the providers from `~/.pi/agent/models.json` to `~/.den/providers.json`. ⚠ A literal key is not accepted there. Put each key into `~/.den/.env` and write `"apiKey": "$NAME"`. The form `${NAME}` does not work, also not in `headers`.
 - ⚠ `web` has its own service and key, and reads nothing of 9router or pi. Choose the service in `/settings` and enter the key there, or set `WEB_API_KEY`.
 - ⚠ For extension authors: the status position `bar`, the style sections `bar` and `footer`, and the borders in styles are gone.
 - ⚠ For extension authors: an extension with an unknown capability in `extension.json` does not load, also with `--extension`. den names the capability.
@@ -60,7 +64,6 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - An update of an extension that fails halfway keeps the old version.
 - `claude-code`: after overage billing, den sends nothing until the limit resets. A `claude` that gives no output is stopped.
 - `den -p` exits with 1 only for a failed turn or command.
-- `mcp`: an empty `PI_CODING_AGENT_DIR` counts as not set, so den finds the servers of pi.
 - `http-providers`: a long error of a server that echoes your key no longer shows the start of the key.
 - Work that fails, such as a command on a full disk, no longer blocks the prompts after it or the exit of den.
 - For extension authors: an error of a `den` function names the line of your code that called it.

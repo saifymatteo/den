@@ -1,8 +1,6 @@
 -- Bundled `mcp` extension: tools of Model Context Protocol servers, as `mcp__<server>__<tool>`.
 -- Servers stand in <data dir>/mcp.json, in the format of other clients: {"mcpServers": {name: entry}}.
 --   stdio: command, args, env, cwd.   HTTP: url, headers.   Both: enabled, timeout (seconds).
--- pi's mcp.json counts too, unless den's file has "pi": false. An entry in both is merged field by
--- field and den's file wins, so {"enabled": true} there turns on a server of pi. den never writes pi's file.
 -- `env` and `headers` values may hold ${NAME}, or be one "!command".
 -- /mcp lists the servers; /mcp on|off|restart <server>.
 --
@@ -531,17 +529,10 @@ end
 local function load_config()
   local ok, err = pcall(function()
     local own = read_config(config_path()) or {}
-    local pi_dir = own.pi ~= false and paths.pi()
-    local pi = pi_dir and read_config(paths.join(pi_dir, "mcp.json")) or {}
-    for _, source in ipairs({ { "pi", pi.mcpServers }, { "den", own.mcpServers } }) do
-      for name, entry in pairs(source[2] or {}) do
-        if type(entry) ~= "table" or not name:match("^[%w_-]+$") then fail("bad server entry " .. name) end
-        if not servers[name] then
-          order[#order + 1] = name
-          servers[name] = { name = name, config = {}, origin = source[1], tools = {}, skipped = {} }
-        end
-        for key, value in pairs(entry) do servers[name].config[key] = value end
-      end
+    for name, entry in pairs(own.mcpServers or {}) do
+      if type(entry) ~= "table" or not name:match("^[%w_-]+$") then fail("bad server entry " .. name) end
+      order[#order + 1] = name
+      servers[name] = { name = name, config = entry, tools = {}, skipped = {} }
     end
   end)
   if not ok then config_problem = tostring(err) end
@@ -652,7 +643,6 @@ end)
 local function describe(s)
   local line = s.name .. ": " .. s.state
   if s.state == "on" then line = line .. ", " .. #s.tools .. " tools" end
-  if s.origin == "pi" then line = line .. " (from pi)" end
   if s.problem then line = line .. "\n  " .. s.problem:gsub("\n", "\n  ") end
   if #s.skipped > 0 then line = line .. "\n  left out: " .. table.concat(s.skipped, ", ") end
   return line

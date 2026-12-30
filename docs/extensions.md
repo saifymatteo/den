@@ -819,7 +819,7 @@ den ships these modules for every extension. The prefix `den.` is theirs: a file
 | `den.paths` | `paths.join(first, ...)` | Joins the parts of a path. It also works in a callback of `gsub`. |
 | | `paths.home()` | The home directory, or nil. Needs `env`. |
 | | `paths.den()` | `~/.den`, or nil. Needs `env`. The running den can use another directory: see `data_dir` in `session_start`. |
-| | `paths.pi()` | The agent directory of pi, or nil. Needs `env`. |
+| | `paths.agents()` | `~/.agents`, or nil: the directory that agent tools share. Needs `env`. |
 | | `paths.separator` | `"\\"` on Windows, else `"/"` |
 | `den.text` | `text.head(s, max)` | The start of a text, at most `max` bytes. It never cuts a character. |
 | | `text.tail(s, max)` | The end, at most `max` bytes |

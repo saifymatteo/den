@@ -11,10 +11,9 @@ import 'support/harness.dart';
 
 late String _exe;
 
-/// Writes den's mcp.json with [servers]. No pi config: PI_CODING_AGENT_DIR is an empty directory.
+/// Writes mcp.json with [servers].
 Harness _setup(Map<String, Object?> servers, {Map<String, Object?> extra = const {}}) {
   final h = Harness.create();
-  h.vars['PI_CODING_AGENT_DIR'] = (Directory('${h.root.path}/pi')..createSync()).path;
   _config(h).writeAsStringSync(jsonEncode({'mcpServers': servers, ...extra}));
   return h;
 }
@@ -158,18 +157,18 @@ void main() {
     expect((await _call(h, core, 'mcp__shell__env', {}))['content'], startsWith('from-command '));
   });
 
-  test('an empty PI_CODING_AGENT_DIR counts as not set', () async {
+  test('the servers of pi do not count', () async {
     final h = _setup({});
-    h.vars.addAll({'HOME': '${h.root.path}/home', 'PI_CODING_AGENT_DIR': ''});
-    File('${h.root.path}/home/.pi/agent/mcp.json')
+    final pi = '${h.root.path}/home/.pi/agent';
+    h.vars.addAll({'HOME': '${h.root.path}/home', 'PI_CODING_AGENT_DIR': pi});
+    File('$pi/mcp.json')
       ..createSync(recursive: true)
-      ..writeAsStringSync('{"mcpServers": {"home": {"command": "x", "enabled": false}}}');
-    expect(await _mcp(await h.core()), startsWith('home: off (from pi)'));
+      ..writeAsStringSync('{"mcpServers": {"other": {"command": "x", "enabled": false}}}');
+    expect(await _mcp(await h.core()), startsWith('No MCP servers'));
   });
 
   test('a cancel stops a tool that hangs, and tells the server', () async {
     final h = Harness.create();
-    h.vars['PI_CODING_AGENT_DIR'] = h.root.path;
     _config(h).writeAsStringSync(
       jsonEncode({
         'mcpServers': {'fake': _stdio(h, 'modern')},
@@ -218,41 +217,31 @@ void main() {
     expect(core.registry.tools, contains('mcp__fake__extra'));
   });
 
-  test('a server of pi counts; /mcp turns it on in the file of den, not of pi', () async {
-    final h = _setup({}, extra: {'later': 1});
-    final pi = File('${h.root.path}/pi/mcp.json')
-      ..writeAsStringSync(
-        jsonEncode({
-          'mcpServers': {
-            'fake': {..._stdio(null, 'modern'), 'enabled': false},
-          },
-        }),
-      );
-    final before = pi.readAsStringSync();
+  test('/mcp turns a server on and off, and keeps the rest of the file', () async {
+    final h = _setup(
+      {
+        'fake': {..._stdio(null, 'modern'), 'enabled': false},
+      },
+      extra: {'later': 1},
+    );
+    final before = jsonDecode(_config(h).readAsStringSync()) as Map;
     final core = await h.core();
-    expect(await _mcp(core), startsWith('fake: off (from pi)'));
+    expect(await _mcp(core), startsWith('fake: off'));
     expect((await commands(core)).keys, contains('mcp'));
 
-    expect(await _mcp(core, 'on fake'), 'fake: on, 5 tools (from pi)');
+    expect(await _mcp(core, 'on fake'), 'fake: on, 5 tools');
     expect(core.registry.tools, contains('mcp__fake__echo'));
-    expect(pi.readAsStringSync(), before);
-    expect(_config(h).readAsStringSync(), '''
-{
-  "mcpServers": {
-    "fake": {
-      "enabled": true
-    }
-  },
-  "later": 1
-}
-''');
+    final written = _config(h).readAsStringSync();
+    ((before['mcpServers'] as Map)['fake'] as Map)['enabled'] = true;
+    expect(jsonDecode(written), before);
+    expect(written, contains('\n      "enabled": true'), reason: 'one member per line');
     expect(await _mcp(await h.core()), startsWith('fake: on'));
 
     expect(await _mcp(core, 'off fake'), startsWith('fake: off'));
     expect(core.registry.tools.keys, isNot(contains(startsWith('mcp__'))));
     expect(await _mcp(core, 'on nope'), contains('use /mcp'));
 
-    _config(h).writeAsStringSync('{"pi": false}');
+    _config(h).writeAsStringSync('{}');
     expect(await _mcp(await h.core()), contains('No MCP servers'));
   });
 

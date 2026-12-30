@@ -1,6 +1,6 @@
 # 0011: Subagents are den processes
 
-Status: accepted (2026-12-28)
+Status: accepted (2026-12-28). [ADR 0023](0023-no-files-of-other-harnesses.md) replaces two points: agent files stand only in `~/.den/agents`, and the names of pi's tools are not translated.
 
 ## Context
 

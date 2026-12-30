@@ -1,6 +1,6 @@
 # 0006: http-providers also reads pi's models.json and auth.json
 
-Status: accepted (2026-12-26)
+Status: replaced by [ADR 0023](0023-no-files-of-other-harnesses.md) (2026-12-30). Was accepted (2026-12-26)
 
 ## Context
 

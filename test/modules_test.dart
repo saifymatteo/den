@@ -110,7 +110,7 @@ void main() {
       '''
       local paths = require("den.paths")
       den.command("dirs", function()
-        return table.concat({ tostring(paths.home()), tostring(paths.den()), tostring(paths.pi()) }, "\\n")
+        return table.concat({ tostring(paths.home()), tostring(paths.den()), tostring(paths.agents()) }, "\\n")
       end)
       den.command("join", function()
         return paths.join("a") .. "\\n" .. paths.join("a/", "b", "c.md") .. "\\n" .. paths.join("/", "b")
@@ -122,9 +122,8 @@ void main() {
     final sep = Platform.pathSeparator;
     Future<Object?> dirs(Map<String, String> env) async => run(await h.core(extensions: [dir], env: env), 'dirs');
 
-    expect(await dirs({'HOME': 'h'}), 'h\nh$sep.den\nh$sep.pi${sep}agent');
-    expect(await dirs({'USERPROFILE': 'u', 'PI_CODING_AGENT_DIR': ''}), 'u\nu$sep.den\nu$sep.pi${sep}agent');
-    expect(await dirs({'HOME': 'h', 'PI_CODING_AGENT_DIR': 'p'}), 'h\nh$sep.den\np');
+    expect(await dirs({'HOME': 'h'}), 'h\nh$sep.den\nh$sep.agents');
+    expect(await dirs({'USERPROFILE': 'u'}), 'u\nu$sep.den\nu$sep.agents');
     expect(await dirs({}), 'nil\nnil\nnil');
     expect(await run(await h.core(extensions: [dir]), 'join'), 'a\na${sep}b${sep}c.md\n${sep}b\nx${sep}x');
   });
