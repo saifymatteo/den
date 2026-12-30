@@ -34,33 +34,33 @@ class Processes {
   /// The [turn] of the last [cancel].
   Set<int>? _cancelled;
 
-  /// Serves a `proc.*` host op for [owner]. [cwd] resolves relative paths.
-  Future<Object?> serve(Object owner, String op, Map<String, Object?> args, String cwd) async {
-    if (op == 'proc.spawn') return _spawn(owner, args, cwd);
-    if (op == 'proc.which') return which('${args['cmd']}', _env, windows: Platform.isWindows);
-    final id = args['id'];
-    final proc = _procs[id];
-    if (proc == null || proc.owner != owner) throw HostError('den.proc: no process $id');
-    switch (op) {
-      case 'proc.read':
-        return proc.read();
-      case 'proc.write':
-        final data = args['data'];
-        if (data is! String) throw HostError('den.proc: write needs a string');
-        await proc.write(data);
-        return null;
-      case 'proc.close_stdin':
-        await proc.process.stdin.close().catchError((_) {});
-        return null;
-      case 'proc.kill':
-        await proc.kill();
-        return null;
-      case 'proc.wait':
-        return proc.done.future;
-      default:
-        throw HostError('unknown host function $op');
-    }
+  /// The process `args.id` when [owner] started it; that of another extension counts as missing.
+  _Proc _find(Object owner, Map<String, Object?> args) {
+    final proc = _procs[args['id']];
+    if (proc == null || proc.owner != owner) throw HostError('den.proc: no process ${args['id']}');
+    return proc;
   }
+
+  /// The full path of [cmd] on the PATH that processes get, or null.
+  String? pathOf(String cmd) => which(cmd, _env, windows: Platform.isWindows);
+
+  Future<Map<String, Object?>> read(Object owner, Map<String, Object?> args) => _find(owner, args).read();
+
+  Future<void> write(Object owner, Map<String, Object?> args) {
+    final proc = _find(owner, args);
+    final data = args['data'];
+    if (data is! String) throw HostError('den.proc: write needs a string');
+    return proc.write(data);
+  }
+
+  Future<void> closeStdin(Object owner, Map<String, Object?> args) async {
+    await _find(owner, args).process.stdin.close().catchError((_) {});
+  }
+
+  /// Kills the process `args.id` of [owner].
+  Future<void> killOne(Object owner, Map<String, Object?> args) => _find(owner, args).kill();
+
+  Future<Map<String, Object?>> wait(Object owner, Map<String, Object?> args) => _find(owner, args).done.future;
 
   /// Kills the processes of the running turn; one that is still starting dies as soon as it runs.
   Future<void> cancel() => kill(_cancelled = turn ?? {});
@@ -75,7 +75,8 @@ class Processes {
   Future<void> kill([Iterable<int>? ids]) =>
       Future.wait([for (final id in (ids ?? _procs.keys).toList()) ?_procs[id]?.kill()]);
 
-  Future<Map<String, Object?>> _spawn(Object owner, Map<String, Object?> args, String cwd) async {
+  /// Starts a process for [owner]. A relative directory starts at [cwd].
+  Future<Map<String, Object?>> spawn(Object owner, Map<String, Object?> args, String cwd) async {
     final cmd = args['cmd'];
     if (cmd is! String || cmd.isEmpty) throw HostError('den.proc.spawn: cmd is required');
     final argv = [for (final a in args['args'] as List? ?? const []) '$a'];

@@ -3,37 +3,42 @@ import 'dart:io';
 import '../lua/host.dart';
 import 'confine.dart';
 
-/// `den.fs.read`, `den.fs.list` and `den.fs.write`. A relative path starts at [cwd].
-Future<Object?> serveFiles(String cwd, String op, Map<String, Object?> args) async {
+/// Serves `den.fs.read`. A relative path starts at [cwd], here and below.
+Future<String> readFile(String cwd, Map<String, Object?> args) =>
+    _atPath('den.fs.read', cwd, args, (path) => File(path).readAsString());
+
+/// Serves `den.fs.list`.
+Future<List<Object?>> listDirectory(String cwd, Map<String, Object?> args) =>
+    _atPath('den.fs.list', cwd, args, (path) async {
+      final names = {
+        await for (final e in Directory(path).list())
+          e.path.substring(e.parent.path.length).replaceFirst(RegExp(r'^[/\\]'), ''):
+              // A link counts as what it points to.
+              await FileSystemEntity.isDirectory(e.path) ? 'dir' : 'file',
+      };
+      return [
+        for (final name in names.keys.toList()..sort()) {'name': name, 'type': names[name]},
+      ];
+    });
+
+/// Serves `den.fs.write`.
+Future<void> writeFile(String cwd, Map<String, Object?> args) => _atPath('den.fs.write', cwd, args, (path) async {
+  final content = args['content'];
+  if (content is! String) throw HostError('den.fs.write: content must be a string');
+  final file = File(path);
+  await file.parent.create(recursive: true);
+  await file.writeAsString(content, flush: true);
+});
+
+/// Runs [work] of the host function [name] with the absolute form of `args.path`. A failure names the path as given.
+Future<T> _atPath<T>(String name, String cwd, Map<String, Object?> args, Future<T> Function(String path) work) async {
   final path = args['path'];
-  if (path is! String) throw HostError('den.$op: path must be a string');
-  final resolved = resolvePath(path, cwd);
+  if (path is! String) throw HostError('$name: path must be a string');
   try {
-    switch (op) {
-      case 'fs.read':
-        return await File(resolved).readAsString();
-      case 'fs.list':
-        final names = {
-          await for (final e in Directory(resolved).list())
-            e.path.substring(e.parent.path.length).replaceFirst(RegExp(r'^[/\\]'), ''):
-                // A link counts as what it points to.
-                await FileSystemEntity.isDirectory(e.path) ? 'dir' : 'file',
-        };
-        return [
-          for (final name in names.keys.toList()..sort()) {'name': name, 'type': names[name]},
-        ];
-      case 'fs.write':
-        final content = args['content'];
-        if (content is! String) throw HostError('den.fs.write: content must be a string');
-        final file = File(resolved);
-        await file.parent.create(recursive: true);
-        await file.writeAsString(content, flush: true);
-        return null;
-    }
+    return await work(resolvePath(path, cwd));
   } on FileSystemException catch (e) {
-    throw HostError('den.$op: ${e.message}: $path${_reason(e)}');
+    throw HostError('$name: ${e.message}: $path${_reason(e)}');
   }
-  throw HostError('unknown host function $op');
 }
 
 String _reason(FileSystemException e) => e.osError == null ? '' : ' (${e.osError!.message})';
