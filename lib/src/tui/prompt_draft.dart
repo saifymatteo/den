@@ -38,6 +38,9 @@ class PromptDraft {
   String _text = '';
   Timer? _timer;
 
+  /// Whether this den made the directory private.
+  bool _private = false;
+
   /// The draft that an earlier den left, or an empty text.
   String load() {
     try {
@@ -78,10 +81,10 @@ class PromptDraft {
   }
 
   /// Writes in one step: a kill in between leaves the draft before.
-  static void _write(File file, String text) {
-    final dir = file.parent;
-    if (!dir.existsSync()) {
-      dir.createSync(recursive: true);
+  void _write(File file, String text) {
+    final dir = file.parent..createSync(recursive: true);
+    if (!_private) {
+      _private = true;
       // Only the user can read a draft. Windows protects the home directory itself.
       try {
         if (!Platform.isWindows) Process.runSync('chmod', ['700', dir.path]);

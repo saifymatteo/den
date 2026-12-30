@@ -58,6 +58,17 @@ void main() {
     });
   });
 
+  test('a drafts directory that others can read becomes private', () async {
+    final h = Harness.create();
+    final dir = Directory('${h.dataDir}/drafts')..createSync(recursive: true);
+    Process.runSync('chmod', ['755', dir.path]);
+    await den(h, (tester, _) async {
+      await tester.enterText('secret plan');
+      await pause(tester);
+      expect(dir.statSync().modeString(), 'rwx------');
+    });
+  }, skip: Platform.isWindows ? 'no chmod' : null);
+
   test('a sent prompt and an empty input leave no draft', () async {
     final h = Harness.create()
       ..script([
