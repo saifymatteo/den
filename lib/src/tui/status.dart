@@ -73,42 +73,48 @@ class Footer extends StatelessComponent {
     final folder = '${session['cwd']}'.split(RegExp(r'[/\\]')).last;
     final place = [folder, ?session['branch'], ?session['name']].join(' · ');
     final (provider, model, level) = (session['provider'], session['model'], session['level']);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: RichText(
-            text: TextSpan(
-              children: [
-                const TextSpan(text: ' '),
-                ...join([
-                  TextSpan(text: place, style: grey),
-                  ...status.chips('left', replaced, palette),
-                  if (!replaced.contains('meter')) ?meterChip(meter, palette),
-                ]),
-              ],
+    // The right end takes at most two thirds, so the place always shows.
+    return LayoutBuilder(
+      builder: (context, constraints) => Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: RichText(
+              text: TextSpan(
+                children: [
+                  const TextSpan(text: ' '),
+                  ...join([
+                    TextSpan(text: place, style: grey),
+                    ...status.chips('left', replaced, palette),
+                    if (!replaced.contains('meter')) ?meterChip(meter, palette),
+                  ]),
+                ],
+              ),
             ),
           ),
-        ),
-        RichText(
-          text: TextSpan(
-            children: [
-              const TextSpan(text: ' '),
-              ...join([
-                ...status.chips('right', replaced, palette),
-                TextSpan(
-                  text: provider == null
-                      ? 'no model'
-                      : ['($provider)${model == null ? '' : ' $model'}', ?level].join(' • '),
-                  style: grey,
-                ),
-              ]),
-              // A drag cannot select the last column of the screen.
-              const TextSpan(text: ' '),
-            ],
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: (constraints.maxWidth * 2 / 3).floorToDouble()),
+            child: RichText(
+              text: TextSpan(
+                children: [
+                  const TextSpan(text: ' '),
+                  ...join([
+                    ...status.chips('right', replaced, palette),
+                    TextSpan(
+                      text: provider == null
+                          ? 'no model'
+                          : ['($provider)${model == null ? '' : ' $model'}', ?level].join(' • '),
+                      style: grey,
+                    ),
+                  ]),
+                  // A drag cannot select the last column of the screen.
+                  const TextSpan(text: ' '),
+                ],
+              ),
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

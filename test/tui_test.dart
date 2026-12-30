@@ -431,6 +431,20 @@ void main() {
       expect(footer, contains('3 memories'));
     });
   });
+  test('a long status at the right leaves room for the place', () async {
+    final h = Harness.create();
+    final ext = h.extension('look', '''
+      den.on("session_start", function()
+        den.ui.status("usage", string.rep("long ", 30), { position = "right" })
+      end)
+    ''');
+    final core = await h.core(extensions: [ext]);
+    await testNocterm('long status', (tester) async {
+      await pumpTui(tester, core);
+      expect(tester.terminalState, containsText(' work'));
+      expect(tester.terminalState, containsText('(echo)'));
+    });
+  });
   test('each status position renders in its place; an item without a position stays left', () async {
     final h = Harness.create();
     final ext = h.extension('look', '''
