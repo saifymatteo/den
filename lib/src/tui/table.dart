@@ -22,6 +22,7 @@ class TableView extends StatelessComponent {
     required this.aligns,
     this.actions = const [],
     this.onCopy,
+    this.color,
   });
 
   final TableCells header;
@@ -31,6 +32,9 @@ class TableView extends StatelessComponent {
 
   /// Null: no buttons.
   final void Function(String text)? onCopy;
+
+  /// The color of the text; null: that of the terminal.
+  final Color? color;
 
   @override
   Component build(BuildContext context) => LayoutBuilder(
@@ -74,9 +78,12 @@ class TableView extends StatelessComponent {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _row(header, widths, const TextStyle(fontWeight: FontWeight.bold)),
+                    _row(header, widths, TextStyle(color: this.color, fontWeight: FontWeight.bold)),
                     line,
-                    for (final (i, row) in rows.indexed) ...[if (wraps && i > 0) line, _row(row, widths, null)],
+                    for (final (i, row) in rows.indexed) ...[
+                      if (wraps && i > 0) line,
+                      _row(row, widths, TextStyle(color: this.color)),
+                    ],
                   ],
                 ),
               ),
@@ -110,6 +117,7 @@ class TableView extends StatelessComponent {
         for (final (column, cell) in row.indexed)
           RichText(
             text: TextSpan(
+              style: TextStyle(color: color),
               children: [
                 TextSpan(
                   style: const TextStyle(fontWeight: FontWeight.bold),

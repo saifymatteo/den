@@ -122,7 +122,7 @@ class BlockView extends StatelessComponent {
   );
 
   /// A message of an extension to the model: `▸ skill grilling` in colors of its own, so it is never taken for a
-  /// prompt of the user. Open, it shows the text too. A click opens or closes it.
+  /// prompt of the user. Open, it shows the text too, as [_extraText]. A click opens or closes it.
   Component _extra(Extra extra) => GestureDetector(
     onTap: extra.text.isEmpty ? null : () => _flip(extra),
     child: Band(
@@ -146,11 +146,20 @@ class BlockView extends StatelessComponent {
           if (extra.open && extra.text.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(left: 2, top: 1),
-              child: Text(extra.text, style: TextStyle(color: palette.bandText)),
+              child: extra.view.of(palette, () => _extraText(extra.text)),
             ),
         ],
       ),
     ),
+  );
+
+  /// Markdown such as a skill or a report is rendered. Other text, such as the end of a job, keeps each sign and
+  /// line.
+  Component _extraText(String text) => PaletteScope(
+    palette: palette.on(palette.extensionBackground),
+    child: hasMarkdownBlocks(text)
+        ? Markdown(separateTags(text), color: palette.bandText)
+        : SourceText(text, language: markdownFile),
   );
 
   /// `▸ Compacted the context: 249k → about 107k tokens`, then what the summary

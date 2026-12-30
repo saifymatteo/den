@@ -52,6 +52,7 @@ class Extra extends Block implements Foldable {
   Extra(this.title, this.text, {required this.open});
   final String title;
   final String text;
+  final view = KeptView();
 
   @override
   bool open;

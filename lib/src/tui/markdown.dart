@@ -3,6 +3,7 @@ import 'package:nocterm/nocterm.dart';
 
 import 'copy_button.dart';
 import 'copy_cell.dart';
+import 'long_column.dart';
 import 'table.dart';
 import 'theme.dart';
 
@@ -15,9 +16,12 @@ import 'theme.dart';
 /// Nocterm 0.9.0 has `MarkdownText`, but it keeps `## `, puts no blank line
 /// after a list and has no way to change bullets; den renders on its own.
 class Markdown extends StatelessComponent {
-  const Markdown(this.data, {super.key, this.codeColor, this.onCopy});
+  const Markdown(this.data, {super.key, this.color, this.codeColor, this.onCopy});
 
   final String data;
+
+  /// The color of plain text; null: that of the terminal.
+  final Color? color;
 
   /// The color of code blocks as an extension gave it; null: the `good` one of the theme.
   final Object? codeColor;
@@ -33,18 +37,18 @@ class Markdown extends StatelessComponent {
   Component build(BuildContext context) {
     final palette = Palette.of(context);
     final code = palette.colorOf(codeColor) ?? palette.good;
-    final sources = _sources(_parse(data));
+    final nodes = _parse(data);
     final onCopy = this.onCopy;
     List<Component> blocksOf(String source, List<md.Node> nodes) =>
-        _Blocks(palette, code, source, onCopy).blocks(nodes, 0);
+        _Blocks(palette, color, code, source, onCopy).blocks(nodes, 0);
     if (onCopy == null) {
-      return _column([
-        for (final (i, block) in [for (final (source, nodes) in sources) ...blocksOf(source, nodes)].indexed) ...[
-          if (i > 0) _blank,
-          block,
+      return LongColumn(
+        children: [
+          for (final (i, block) in blocksOf(data, nodes).indexed) ...[if (i > 0) _blank, block],
         ],
-      ]);
+      );
     }
+    final sources = _sources(nodes);
     bool hasButtons(List<md.Node> nodes) => switch (nodes) {
       [md.Element(tag: 'pre' || 'table')] => true,
       _ => false,
@@ -52,24 +56,28 @@ class Markdown extends StatelessComponent {
     final reply = (label: 'copy reply', text: data);
     // Without any text, code blocks and tables offer the whole reply.
     final onlyButtons = sources.length > 1 && sources.every((s) => hasButtons(s.$2));
-    return _column([
-      for (final (source, nodes) in sources)
-        if (_column([
-              for (final block in blocksOf(source, nodes)) ...[_blank, block],
-            ])
-            case final part)
-          if (hasButtons(nodes) && !onlyButtons)
-            part
-          else
-            CopyCell(
-              actions: () => [
-                if (!hasButtons(nodes)) (label: 'copy ${_kindOf(nodes)}', text: source),
-                if (sources.length > 1) reply,
-              ],
-              onCopy: onCopy,
-              child: part,
-            ),
-    ]);
+    return LongColumn(
+      children: [
+        for (final (source, nodes) in sources)
+          if (LongColumn(
+                children: [
+                  for (final block in blocksOf(source, nodes)) ...[_blank, block],
+                ],
+              )
+              case final part)
+            if (hasButtons(nodes) && !onlyButtons)
+              part
+            else
+              CopyCell(
+                actions: () => [
+                  if (!hasButtons(nodes)) (label: 'copy ${_kindOf(nodes)}', text: source),
+                  if (sources.length > 1) reply,
+                ],
+                onCopy: onCopy,
+                child: part,
+              ),
+      ],
+    );
   }
 
   static const _blank = Text('');
@@ -81,9 +89,6 @@ class Markdown extends StatelessComponent {
     [md.Element(tag: 'blockquote')] => 'quote',
     _ => 'text',
   };
-
-  static Component _column(List<Component> children) =>
-      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
 
   /// [nodes] by the part of [data] they come from. The parser gives no places,
   /// so each part of [splitBlocks] is parsed alone. When that does not give the
@@ -106,6 +111,34 @@ class Markdown extends StatelessComponent {
     return at == nodes.length ? parts : [(data, nodes)];
   }
 }
+
+/// Whether [text] has a heading, a list, a quote, a code block or a table. Other text may be the output of a program,
+/// where a `*` or a space at the start of a line is no markdown.
+bool hasMarkdownBlocks(String text) => _blockStart.hasMatch(text);
+final _blockStart = RegExp(
+  r'^ {0,3}(#{1,6} +\S|[-*+] +\S|\d{1,9}[.)] +\S|> ?\S|`{3}|~{3}|\|?[ :]*-{3,}[ :]*\|)',
+  multiLine: true,
+);
+
+/// [text] with a blank line around each line that is only a tag, such as `<skill name="grill">`. Else the markdown
+/// after the tag, up to the next blank line, is a part of an HTML block.
+String separateTags(String text) {
+  final fence = RegExp(r'^\s*(`{3,}|~{3,})');
+  String? open;
+  final lines = <String>[];
+  for (final line in text.split('\n')) {
+    final mark = fence.firstMatch(line)?[1];
+    if (open == null) {
+      open = mark;
+    } else if (mark != null && mark.startsWith(open) && line.trim() == mark) {
+      open = null;
+    }
+    lines.addAll(open == null && _tag.hasMatch(line) ? ['', line, ''] : [line]);
+  }
+  return lines.join('\n');
+}
+
+final _tag = RegExp(r'^</?[A-Za-z][\w-]*(\s[^<>]*)?>\s*$');
 
 /// The source of each top-level block of the markdown [text]: a paragraph, a
 /// heading, a whole list, a quote, a code block or a table.
@@ -154,8 +187,11 @@ List<String> splitBlocks(String text) {
 
 /// Turns markdown nodes into one component per block.
 class _Blocks {
-  _Blocks(this.palette, this.codeColor, this.source, this.onCopy);
+  _Blocks(this.palette, this.color, this.codeColor, this.source, this.onCopy);
   final Palette palette;
+
+  /// The color of plain text; null: that of the terminal.
+  final Color? color;
 
   /// The color of code blocks.
   final Color codeColor;
@@ -166,8 +202,19 @@ class _Blocks {
 
   List<Component> blocks(List<md.Node> nodes, int depth) => [for (final node in nodes) ?block(node, depth)];
 
+  Component text(List<InlineSpan> spans) => RichText(
+    text: TextSpan(
+      style: TextStyle(color: color),
+      children: spans,
+    ),
+  );
+
   Component? block(md.Node node, int depth) {
-    if (node is md.Text) return node.text.trim().isEmpty ? null : RichText(text: TextSpan(text: node.text));
+    if (node is md.Text) {
+      final html = node.text.trim();
+      if (html.isEmpty) return null;
+      return _tag.hasMatch(html) ? Text(html, style: TextStyle(color: palette.dim)) : text([TextSpan(text: html)]);
+    }
     if (node is! md.Element) return null;
     switch (node.tag) {
       case 'h1' || 'h2' || 'h3' || 'h4' || 'h5' || 'h6':
@@ -187,12 +234,11 @@ class _Blocks {
           ),
         );
       case 'p':
-        return RichText(text: TextSpan(children: inline(node.children)));
+        return text(inline(node.children));
       case 'pre':
         final code = node.textContent.replaceFirst(RegExp(r'\n$'), '');
         final lang = (node.children?.firstOrNull as md.Element?)?.attributes['class']?.replaceFirst('language-', '');
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        return LongColumn(
           children: [
             CodeHeader(label: lang ?? 'code', code: code, onCopy: onCopy),
             for (final line in code.split('\n')) Text(line, style: TextStyle(color: codeColor)),
@@ -219,7 +265,7 @@ class _Blocks {
       case 'table':
         return table(node);
       default:
-        return RichText(text: TextSpan(children: inline([node])));
+        return text(inline([node]));
     }
   }
 
@@ -253,16 +299,17 @@ class _Blocks {
         (label: 'CSV', text: texts.map((row) => row.map(csv).join(',')).join('\n')),
       ],
       onCopy: onCopy,
+      color: color,
     );
   }
 
   /// The parts of a list item under each other: its text, and blocks such as a code block.
   List<Component> itemParts(List<md.Node> nodes) {
     final parts = <Component>[];
-    var text = <md.Node>[];
+    var own = <md.Node>[];
     void endText() {
-      if (text.isNotEmpty) parts.add(RichText(text: TextSpan(children: inline(text))));
-      text = [];
+      if (own.isNotEmpty) parts.add(text(inline(own)));
+      own = [];
     }
 
     for (final node in nodes) {
@@ -270,7 +317,7 @@ class _Blocks {
         endText();
         if (block(node, 0) case final part?) parts.add(part);
       } else {
-        text.add(node);
+        own.add(node);
       }
     }
     endText();
@@ -303,7 +350,7 @@ class _Blocks {
         rows.add(list(sub, depth + 1));
       }
     }
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
+    return LongColumn(children: rows);
   }
 
   List<InlineSpan> inline(List<md.Node>? nodes) => [

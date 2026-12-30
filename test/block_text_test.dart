@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:den/den.dart';
 import 'package:den/src/tui/long_column.dart';
+import 'package:den/src/tui/markdown.dart';
 import 'package:den/src/tui/source_text.dart';
 import 'package:den/src/tui/theme.dart';
 import 'package:nocterm/nocterm.dart'
@@ -22,7 +23,16 @@ import 'package:test/test.dart';
 import 'support/harness.dart';
 
 final palette = builtInThemes[defaultTheme]!;
+final onExtension = palette.on(palette.extensionBackground);
 final onTool = palette.on(palette.toolBackground);
+
+/// What an extension puts into a prompt, as the core sends it.
+Map<String, Object?> extra(String text) => {
+  'type': 'prompt',
+  'from': 'some',
+  'text': text,
+  'notes': ['a note'],
+};
 
 /// The messages of a call to [tool] with its result.
 List<Map<String, Object?>> call(String path, String content, {String tool = 'read', bool isError = false}) => [
@@ -75,6 +85,66 @@ List<String> rows(NoctermTester tester, String first, String last, {required int
 }
 
 void main() {
+  group('a message of an extension', () {
+    test('a skill renders as markdown between its tags', () async {
+      const text =
+          '<skill name="grill" location="/s/grill/SKILL.md">\nRelative paths start at /s/grill.\n\n'
+          '# Grill\n\nAsk **one** question, see `plan.md` and [docs](https://example.com).\n\n- first\n- second\n\n'
+          '```sh\ndart test\n```\n\n| A | B |\n|---|---|\n| cell | two |\n</skill>\n\nthe request';
+      await show([extra(text)], (tester, _) async {
+        TextStyle style(String text) => styleOf(tester, text);
+        expect(style('<skill name="grill" location="/s/grill/SKILL.md">').color, onExtension.dim);
+        expect(style('</skill>').color, onExtension.dim);
+        expect(style('Relative paths').color, palette.bandText);
+        expect(style('Grill').color, onExtension.accent);
+        expect(style('Grill').fontWeight, FontWeight.bold);
+        expect(style('Ask').color, palette.bandText);
+        expect(style('one').fontWeight, FontWeight.bold);
+        expect(style('plan.md').color, onExtension.code);
+        expect(style('docs').color, onExtension.link);
+        expect(style('- first').color, onExtension.accent);
+        expect(style('first').color, palette.bandText);
+        expect(style('dart test').color, onExtension.good);
+        expect(style('cell').color, palette.bandText);
+        expect(style('the request').color, palette.bandText);
+        expect(style('cell').backgroundColor, palette.extensionBackground);
+        final screen = tester.terminalState.getText();
+        expect(screen, isNot(contains('# Grill')));
+        expect(screen, isNot(contains('**')));
+        expect(screen, isNot(contains('|---|')));
+        expect(screen, isNot(contains('copy code')), reason: 'the block has one button for all of it');
+
+        final title = tester.terminalState.findText('a note').single;
+        await tester.hover(title.x, title.y);
+        final button = tester.terminalState.findText('copy text').single;
+        await tester.tap(button.x, button.y);
+        expect(ClipboardManager.paste(), text);
+      });
+    });
+
+    test('text that is no markdown keeps each line, space and sign', () async {
+      const text =
+          'Background job 1 ended after 3 s: [exit code 1]\nCommand: rm **/a_*.txt `date` \\*\nExpected: 3 rows\n'
+          '  Actual: 2 rows\n\n\n    at main (a.dart:1)';
+      await show([extra(text)], (tester, _) {
+        expect(rows(tester, 'Background job', 'at main', indent: 4), text.split('\n'));
+        expect(styleOf(tester, 'Expected').color, palette.bandText);
+      });
+    });
+
+    test('a report keeps the line breaks inside a paragraph', () async {
+      await show([extra('worker 1 reported.\n\n## Done\nline one\nline two\n')], (tester, _) {
+        expect(rows(tester, 'line one', 'line two', indent: 4), ['line one', 'line two']);
+      });
+    });
+
+    test('separateTags leaves a code block and tags inside a line alone', () {
+      expect(separateTags('<a>\n# T\n</a>'), '\n<a>\n\n# T\n\n</a>\n');
+      expect(separateTags('```html\n<a>\n```'), '```html\n<a>\n```');
+      expect(separateTags('an <a> b\n<a>x</a>'), 'an <a> b\n<a>x</a>');
+    });
+  });
+
   group('the output of a tool', () {
     test('a markdown file has colors and keeps its text', () async {
       const text = '# Title\n\nSome **bold** and `code`.\n\n\n-   item\n  1. deep\n\n```dart\nfinal x = 1;\n```';
@@ -152,11 +222,13 @@ void main() {
     });
   });
 
-  test('new output does not color the open blocks before it again', () async {
-    await show(call('a.dart', 'final a = 1;'), (tester, send) async {
-      final source = tester.findComponent<SourceText>();
+  test('new output does not parse or color the open blocks before it again', () async {
+    await show([extra('# Skill'), ...call('a.dart', 'final a = 1;')], (tester, send) async {
+      final (markdown, source) = (tester.findComponent<Markdown>(), tester.findComponent<SourceText>());
+      expect(markdown, isNotNull);
       expect(source, isNotNull);
       await send({'type': 'thinking_delta', 'text': 'more'});
+      expect(tester.findComponent<Markdown>(), same(markdown));
       expect(tester.findComponent<SourceText>(), same(source));
     });
   });
