@@ -1409,6 +1409,52 @@ void main() {
         expect(blocks(sent(up, 2), 6), ['tool_removal:mcp__den__fetch']);
       });
 
+      test('a cancel in the middle of a reply ends the warm claude; the next prompt replays on a fresh one', () async {
+        final (h, up, calls) = await rig(['u', 'uau', 'uauau'], fresh: true);
+        up.replies[1] = UpstreamReply(fixture: '$_fixtures/plain.jsonl', stall: true);
+        final core = await start(h, model: 'opus');
+        await ask(core, 'one');
+        final first = pids(calls).single;
+
+        final errors = <Object?>[];
+        final end = core.messages.firstWhere((m) {
+          if (m['type'] == 'error') errors.add(m['message']);
+          if (m['type'] == 'text_delta') core.send({'type': 'cancel'});
+          return m['type'] == 'turn_end';
+        });
+        core.send({'type': 'prompt', 'text': 'two'});
+        await end;
+        expect(errors, ['cancelled']);
+        expect(up.received, hasLength(2));
+        await gone(first);
+
+        await ask(core, 'three');
+        expect(pids(calls), hasLength(2));
+        expect(roles(sent(up, 2)), ['user', 'assistant', 'user', 'assistant', 'user']);
+        expect(lines(calls, pids(calls).last, 'assistant'), hasLength(2));
+      });
+
+      test('a resumed session keeps the system messages that its first request had', () async {
+        final (h, up, _) = await rig(['u', 'uau'], marked: true, fresh: true);
+        final later = File('${h.root.path}/body1.json');
+        later.writeAsStringSync(later.readAsStringSync().replaceFirst('environment', 'another day'));
+        final first = await start(h, model: 'opus');
+        await ask(first, 'one');
+        closed.add(first);
+        await first.close();
+
+        final resumed = await Core.start(
+          CoreOptions(dataDir: h.dataDir, cwd: h.workDir, resume: first.log.sessionId, env: h.env),
+        );
+        addTearDown(resumed.close);
+        await ask(resumed, 'two');
+
+        expect(roles(sent(up, 1)), ['user', 'system', 'assistant', 'user']);
+        expect(blocks(sent(up, 1), 1), ['text']);
+        expect(utf8.decode(up.received[1].body), contains('"environment"'));
+        expect(utf8.decode(up.received[1].body), isNot(contains('another day')));
+      });
+
       test('the marks of Claude Code and den stay within the 4 cache breakpoints of the API', () async {
         final (h, up, _) = await rig(['u', 'uau', 'uauau'], marked: true);
         final ext = h.extension('ctx', '''
