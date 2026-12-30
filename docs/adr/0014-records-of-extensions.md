@@ -10,7 +10,7 @@ A provider finds a prompt in its cache only when the request starts with the sam
 
 - `den.record(data)` appends an entry `record` `{extension, data}` to the event log. An extension gets its own records of the active branch back as `records` in `session_start` and in the new event `branch`.
 - The derived history stays neutral. A record reaches neither the model, nor a client, nor another extension.
-- `claude-code` records the native content of each reply, and its track of tools and prompts when that changes. `http-providers` records the native content of replies with signed thinking. `hindsight` records what it put into the system prompt.
+- `claude-code` records the native content of each reply, and its track of tools and prompts when that changes. `http-providers` records the native content of replies with signed thinking. `hindsight` records what it put into the system prompt. (Not since [ADR 0024](0024-stable-system-prompt.md): it sends messages, which are in the log.)
 - A switch to another provider still drops the native content (ADR 0005). It adds a record that says so.
 
 ## Why

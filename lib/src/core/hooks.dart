@@ -8,7 +8,7 @@ import 'session_views.dart';
 enum Event<T> {
   sessionStart<void>('session_start', _ignore),
   prompt<PromptAnswer>('prompt', _replacePrompt, _promptSoFar),
-  beforeTurn<List<Contribution>>('before_turn', _collect),
+  beforeTurn<TurnContext>('before_turn', _collect),
   steer<void>('steer', _ignore),
   toolCall<String?>('tool_call', _firstBlock),
   toolOutput<String>('tool_output', _lastText, _textSoFar),
@@ -39,11 +39,15 @@ typedef PromptAnswer = ({String text, List<String> notes, String? receiver});
 
 void _ignore(void soFar, Object? answer, String extension) {}
 
-/// Collect: each text joins the list.
-List<Contribution> _collect(List<Contribution> soFar, Object? answer, String extension) => [
-  ...soFar,
-  if (answer is String) (extension: extension, text: answer),
-];
+/// Collect: each text joins the system prompt, and each `{message = text}` the messages.
+TurnContext _collect(TurnContext soFar, Object? answer, String extension) {
+  final (:system, :messages) = soFar;
+  if (answer is String) return (system: [...system, (extension: extension, text: answer)], messages: messages);
+  final message = answer is Map ? answer['message'] : null;
+  // A provider refuses a text block without text.
+  if (message is! String || message.trim().isEmpty) return soFar;
+  return (system: system, messages: [...messages, (extension: extension, text: message)]);
+}
 
 /// First block wins: the reason of the first `{block = reason}`. Null: none.
 String? _firstBlock(String? soFar, Object? answer, String extension) {

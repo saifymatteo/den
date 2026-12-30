@@ -189,6 +189,10 @@ function den.provider(spec) end
 ---@field prompt string
 ---@field name? string The session name
 ---@field first_prompt? string The first prompt that the user typed in this session
+---@field sent string[] The messages of this extension that the model still has, oldest first
+
+---@class den.TurnMessage
+---@field message string Text for the model after this prompt. It stays there in later turns.
 
 ---@class den.event.steer
 ---@field prompt string
@@ -246,7 +250,7 @@ function den.provider(spec) end
 ---Registers a handler of an event.
 ---@overload fun(event: "session_start", handler: fun(event: den.event.session_start))
 ---@overload fun(event: "prompt", handler: fun(event: den.event.prompt): string|den.PromptAnswer|nil)
----@overload fun(event: "before_turn", handler: (fun(event: den.event.before_turn): string?), opts?: den.OnOptions)
+---@overload fun(event: "before_turn", handler: (fun(event: den.event.before_turn): string|den.TurnMessage|nil), opts?: den.OnOptions)
 ---@overload fun(event: "steer", handler: fun(event: den.event.steer))
 ---@overload fun(event: "tool_call", handler: fun(event: den.event.tool_call): den.Block?)
 ---@overload fun(event: "tool_output", handler: fun(event: den.event.tool_output): string?)

@@ -3,7 +3,7 @@ import 'event_log.dart';
 /// A provider-neutral message: `{role, content: [block, ...]}`.
 ///
 /// Roles and blocks:
-/// - `user`: `{type: text, text}`
+/// - `user`: `{type: text, text}`; `extension` names the extension that added the block to the prompt, if any
 /// - `assistant`: `{type: text, text}`, `{type: tool_call, id, name, input}`
 /// - `tool`: `{type: tool_result, id, content, is_error, images}`; `images` only when
 ///   there are any: `[{id, media_type, bytes}]`
@@ -37,7 +37,7 @@ List<Message> messagesOf(List<Entry> path) {
       case EntryType.compact:
         messages.add({
           'role': 'user',
-          'content': [
+          'content': <Object?>[
             {'type': 'text', 'text': '$summaryPrefix${data['summary']}'},
           ],
         });
@@ -47,7 +47,7 @@ List<Message> messagesOf(List<Entry> path) {
         if (data['summary'] == null) continue;
         messages.add({
           'role': 'user',
-          'content': [
+          'content': <Object?>[
             {'type': 'text', 'text': '$branchPrefix${data['summary']}'},
           ],
         });
@@ -55,11 +55,22 @@ List<Message> messagesOf(List<Entry> path) {
       case EntryType.user:
         messages.add({
           'role': 'user',
-          'content': [
+          'content': <Object?>[
             {'type': 'text', 'text': data['text']},
           ],
         });
         replyBlocks = resultBlocks = null;
+      case EntryType.message:
+        final block = {'type': 'text', 'text': data['text'], 'extension': data['extension']};
+        // It belongs to the prompt before it: roles must alternate.
+        if (messages.lastOrNull case {'role': 'user', 'content': final List<Object?> prompt}) {
+          prompt.add(block);
+        } else {
+          messages.add({
+            'role': 'user',
+            'content': <Object?>[block],
+          });
+        }
       case EntryType.assistant:
         final text = data['text'] as String? ?? '';
         replyBlocks = [

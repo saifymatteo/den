@@ -80,8 +80,9 @@ final coreMessages = <String, Fields>{
     'theme': _string,
     'keys': _keys,
     'meter': _closed(_meter),
-    // The entries of the active branch, as in the event log, without records. The answer to `session` always has
-    // them. A message that the core sends by itself has them only when the session goes on from an older log or branch.
+    // The entries of the active branch, as in the event log, without records and the messages of `before_turn`.
+    // The answer to `session` always has them. A message that the core sends by itself has them only when the session
+    // goes on from an older log or branch.
     'transcript': _optional(_listOf(_object({'id': _string, 'type': _string, 'ts': _optional(_string)}))),
     'warnings': _listOf(_string),
     // The text of the prompt that `tree` went to, to edit it.
@@ -152,7 +153,8 @@ final coreMessages = <String, Fields>{
     ),
     'leaf': _optional(_string),
   },
-  // What the model gets. tokens: an estimate. sent false: no turn ran yet, so what some extensions add is not known.
+  // What the model gets, in order. A part `message · <extension>` is what `before_turn` put at that place of the
+  // conversation. tokens: an estimate. sent false: no turn ran yet, so what some extensions add is not known.
   'context': {
     'parts': _listOf(_closed({'title': _string, 'text': _string, 'tokens': _int})),
     'sent': _bool,

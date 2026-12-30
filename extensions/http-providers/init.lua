@@ -224,7 +224,7 @@ local function chat_messages(request, vision)
       table.insert(images, 1, { type = "text", text = "The images of the tool results above:" })
       out[#out + 1] = { role = "user", content = images }
     end
-    local text = table.concat(texts)
+    local text = table.concat(texts, "\n\n") -- a prompt, and what extensions added to it
     if message.role == "user" then
       out[#out + 1] = { role = "user", content = text }
     elseif message.role == "assistant" then

@@ -26,6 +26,10 @@ abstract final class EntryType {
   /// model nor a client gets it.
   static const record = 'record';
 
+  /// Text of an extension for the model at this point of the conversation: `{extension, text}`. It follows the
+  /// prompt of its turn. Clients do not get it.
+  static const message = 'message';
+
   /// A change of provider, model or thinking level: `{provider, model, level}`.
   static const model = 'model';
 }

@@ -52,7 +52,7 @@ setmetatable(test, {
 function test.tool(name, input) return ask("tool", { name = name, input = input or {} }) end
 
 --- Sends an event to the handlers of the extension. `data` is what they get; den adds nothing to it. Returns what
---- their answers combine to: prompt: {text, notes, received}; before_turn: the text for the system prompt, or nil;
+--- their answers combine to: prompt: {text, notes, received}; before_turn: {system, messages}, the text for the system prompt or nil, and the list of messages;
 --- tool_call: the reason of the block, or nil; tool_output and compact: the text; tool_result: the result; else
 --- nil. Raises when a handler fails.
 function test.event(name, data) return ask("event", { name = name, data = data or {} }) end

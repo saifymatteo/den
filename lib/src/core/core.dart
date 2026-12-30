@@ -232,7 +232,7 @@ class Core {
   }
 
   Future<void> _fireSessionStart({required bool resumed}) async {
-    _contributions = null;
+    _systemParts = null;
     final payload = _sessionStart(resumed: resumed);
     await _handle(Event.sessionStart, null, (extension) => {...payload, 'records': _recordsOf(extension)});
     await _tell(Event.meter, _meter);
@@ -251,6 +251,13 @@ class Core {
     for (final entry in log.path)
       if (entry['type'] == EntryType.record && (entry['data'] as Map)['extension'] == extension)
         (entry['data'] as Map)['data'],
+  ];
+
+  /// The messages of [extension] that the model still has, oldest first: a compaction takes them away.
+  List<Object?> _sentBy(String extension) => [
+    for (final entry in compactedPath(log.path))
+      if (entry['type'] == EntryType.message && (entry['data'] as Map)['extension'] == extension)
+        (entry['data'] as Map)['text'],
   ];
 
   Map<String, Object?> _sessionStart({required bool resumed}) => {
@@ -615,7 +622,8 @@ class Core {
   }
 
   /// The entries of the active branch that clients can show.
-  List<Map<String, Object?>> get _transcript => log.path.where((e) => e['type'] != EntryType.record).toList();
+  List<Map<String, Object?>> get _transcript =>
+      log.path.where((e) => e['type'] != EntryType.record && e['type'] != EntryType.message).toList();
 
   /// The `session` message that follows a change of the session or the branch. It has the transcript only when the
   /// session is resumed: the clients see a new one from its start. The answer to a client that asks always has it.
@@ -685,12 +693,17 @@ class Core {
     try {
       final prompt = await _rewritten(sent);
       _logPrompt(prompt, steered: false);
-      final context = _contributions = await _contribute(prompt.text);
+      final context = await _contribute(prompt.text);
+      _systemParts = context.system;
+      for (final message in context.messages) {
+        log.append(EntryType.message, {'extension': message.extension, 'text': message.text});
+      }
+      final system = [systemPrompt, for (final part in context.system) part.text].join('\n\n');
       var text = '';
       while (true) {
         if (!_cancelled) await _autoCompact();
         if (_cancelled) break;
-        final reply = await _ask([systemPrompt, for (final c in context) c.text].join('\n\n'), deriveHistory(log.path));
+        final reply = await _ask(system, deriveHistory(log.path));
         text = reply.text;
         if (_cancelled) {
           // The user saw this text, so the model gets it too. A provider refuses a message without text.
@@ -729,27 +742,35 @@ class Core {
     }
   }
 
-  /// What the `before_turn` handlers add to the system prompt, in load order.
+  /// What the `before_turn` handlers add for the model, in load order.
   /// With [preview], only those run that change nothing. A cancel of the turn stops the others.
-  Future<List<Contribution>> _contribute(String prompt, {bool preview = false}) => _handle(
+  Future<TurnContext> _contribute(String prompt, {bool preview = false}) => _handle(
     Event.beforeTurn,
-    const [],
-    (_) => {'prompt': prompt, 'name': log.name, 'first_prompt': firstTyped(log.entries)},
+    noContext,
+    (extension) => {
+      'prompt': prompt,
+      'name': log.name,
+      'first_prompt': firstTyped(log.entries),
+      'sent': _sentBy(extension),
+    },
     when: (handler) => preview ? registry.previews.contains(handler) : !_cancelled,
   );
 
   /// What the running or the last turn added to the system prompt. Null before the first turn of a
   /// session, and after a change of the extensions.
-  List<Contribution>? _contributions;
+  List<Contribution>? _systemParts;
 
   /// Sends the `context` message: all that the model gets, in parts.
   Future<void> _sendContext() async {
-    final sent = _contributions;
-    final system = sent ?? await _contribute('', preview: true);
+    final sent = _systemParts;
+    final (:system, :messages) = sent == null
+        ? await _contribute('', preview: true)
+        : (system: sent, messages: const <Contribution>[]);
     final parts = contextParts(
       system: [(extension: 'den', text: systemPrompt), ...system],
       tools: registry.tools.values.where((t) => _offers(t.name)),
       path: log.path,
+      next: messages,
     );
     _out.add({'type': 'context', 'parts': parts, 'sent': sent != null, 'meter': _meter});
   }

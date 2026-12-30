@@ -319,7 +319,7 @@ The user can choose another key in `/keys`. `action` is the name of the action i
 |---|---|---|
 | `session_start` | A session opens: at the start, and after `/new`, `/resume`, `/fork` and `/reload` | `session_id`, `cwd`, `data_dir`, `interactive`, `resumed`, `provider`, `model`, `level`, `history`, `records` |
 | `prompt` | Before a prompt enters the conversation | `text` |
-| `before_turn` | At the start of a turn, after `prompt` | `prompt`, `name`, `first_prompt` |
+| `before_turn` | At the start of a turn, after `prompt` | `prompt`, `name`, `first_prompt`, `sent` |
 | `steer` | A prompt joined the running turn. `before_turn` does not run for it. | `prompt` |
 | `tool_call` | Before a tool runs | `id`, `name`, `input` |
 | `tool_output` | A tool of another extension called `call.output` | `id`, `text` |
@@ -336,7 +336,8 @@ Some handlers can return an answer:
 | Event | Answer | What it does |
 |---|---|---|
 | `prompt` | A text, or `{text, note, received}` | Replaces the prompt for the model. The user still sees what was sent, with the `note`. `received = true` shows it as a message that the extension received. |
-| `before_turn` | A text | Joins the system prompt |
+| `before_turn` | A text | Joins the system prompt. Only for text that stays the same in a session. |
+| `before_turn` | `{message = "text"}` | The model gets the text after this prompt, and still has it in later turns. The user sees it only in `/context`. |
 | `tool_call` | `{block = "reason"}` | Stops the call. The model gets the reason. The first block counts. |
 | `tool_output` | A text | Replaces the output on the screen. `""` shows nothing. |
 | `tool_result` | `{content, is_error, images}` | Replaces the result. Without `images`, those of the tool stay. |
@@ -350,6 +351,7 @@ What the fields mean:
 - `data_dir` is where den keeps its files. Put your own files there, not in the working directory.
 - `provider` and `model` can be nil: the user chose none yet, or the default of the provider.
 - `first_prompt` is the first prompt that the user typed in the session. `name` is the session name. Both can be nil.
+- `sent` lists the messages that your `before_turn` handlers gave and that the model still has, the oldest first. A compaction takes messages away, and `/tree` can go to a point before them.
 - `images` is there only when the result has some.
 - `from` and `to` are the ids of the first and last entry in the session file that the summary replaces.
 - `error` is there only after a failed turn. Then `text` is nil.
@@ -357,6 +359,36 @@ What the fields mean:
 - `context_window` is there only when den knows it. `limit` is 0 when den does not know the size of the context.
 
 `den.on("before_turn", handler, { preview = true })` says that the handler only returns a text. Then `/context` can show the text before the first turn.
+
+⚠ Do not put text that changes, such as a time, into the system prompt. A provider keeps the start of a request in a cache. When the system prompt changes, the user pays for the whole conversation again. Return `{message = text}` for such text, and only when it is new. `branch/extension.json` tells the model the git branch:
+
+```json
+{ "name": "branch", "description": "Tells the model the git branch", "capabilities": ["fs:cwd"] }
+```
+
+`branch/init.lua`:
+
+```lua
+den.on("before_turn", function(event)
+  local found, head = pcall(den.fs.read, ".git/HEAD")
+  local branch = found and head:match("^ref: refs/heads/(%S+)")
+  if not branch then return end
+  local text = "The git branch is now " .. branch .. "."
+  if event.sent[#event.sent] ~= text then return { message = text } end
+end, { preview = true })
+```
+
+`branch/test/branch_test.lua`:
+
+```lua
+local test = require("den.test")
+
+test("tells the branch once", { files = { [".git/HEAD"] = "ref: refs/heads/main\n" } }, function()
+  local text = "The git branch is now main."
+  test.equal(test.event("before_turn", { prompt = "hi", sent = {} }), { messages = { text } })
+  test.equal(test.event("before_turn", { prompt = "hi", sent = { text } }), { messages = {} })
+end)
+```
 
 This extension stops the model from a `git push`, and counts how often. It is `guard/extension.json`:
 
@@ -396,7 +428,7 @@ The conversation has the same form for every provider. You get it in `history`, 
 
 | Role | Blocks |
 |---|---|
-| `user` | `{type = "text", text}` |
+| `user` | `{type = "text", text, extension}`. `extension` is there only when an extension added the block with `{message = text}`; its value is the name. |
 | `assistant` | `{type = "text", text}` and `{type = "tool_call", id, name, input}` |
 | `tool` | `{type = "tool_result", id, content, is_error, images}`. `id` is that of the call. |
 
@@ -568,9 +600,10 @@ This one gives the model your `TODO.md`. It is `todo/extension.json`:
 `todo/init.lua`:
 
 ```lua
-den.on("before_turn", function()
+den.on("before_turn", function(event)
   local found, text = pcall(den.fs.read, "TODO.md")
-  if found then return "The open tasks of the user:\n" .. text end
+  local tasks = found and "The open tasks of the user:\n" .. text or "The user has no TODO.md."
+  if tasks ~= event.sent[#event.sent] then return { message = tasks } end
 end, { preview = true })
 ```
 
@@ -580,11 +613,11 @@ end, { preview = true })
 local test = require("den.test")
 
 test("adds the tasks", { files = { ["TODO.md"] = "- Buy milk" } }, function()
-  test.equal(test.event("before_turn", { prompt = "hi" }), "The open tasks of the user:\n- Buy milk")
+  test.equal(test.event("before_turn", { prompt = "hi", sent = {} }).messages, { "The open tasks of the user:\n- Buy milk" })
 end)
 
-test("adds nothing without a file", function()
-  test.equal(test.event("before_turn", { prompt = "hi" }), nil)
+test("says that there is no file", function()
+  test.equal(test.event("before_turn", { prompt = "hi", sent = {} }).messages, { "The user has no TODO.md." })
 end)
 
 test("stays in the working directory", function()
@@ -883,7 +916,7 @@ In the root of a collection, `den new <name>` makes one more extension. It does 
 `test.event` returns:
 
 - for `prompt`: `{text, notes, received}`
-- for `before_turn`: the text for the system prompt, or nil
+- for `before_turn`: `{system, messages}`. `system` is the text for the system prompt, or nil. `messages` is the list of the messages.
 - for `tool_call`: the reason of the block, or nil
 - for `tool_output` and `compact`: the text
 - for `tool_result`: the result

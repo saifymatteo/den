@@ -54,7 +54,7 @@ Map<String, int> meter(List<Entry> entries, int contextWindow) {
 int estimateTokens(Entry entry) {
   final data = entry['data'] as Map;
   final text = switch (entry['type']) {
-    EntryType.user || EntryType.assistant => data['text'] as String? ?? '',
+    EntryType.user || EntryType.assistant || EntryType.message => data['text'] as String? ?? '',
     EntryType.toolCall => '${data['name']}${jsonEncode(data['input'])}',
     EntryType.toolResult => data['content'] as String? ?? '',
     EntryType.compact => '$summaryPrefix${data['summary']}',

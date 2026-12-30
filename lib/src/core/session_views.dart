@@ -52,15 +52,23 @@ Map<String, Object?> treeOf(Iterable<Entry> entries, String? leaf) {
   return {'nodes': nodes, 'leaf': standIn[leaf]};
 }
 
-/// Text that [extension] adds to the system prompt.
+/// Text that [extension] gives to the model.
 typedef Contribution = ({String extension, String text});
 
+/// What the `before_turn` handlers add: to the [system] prompt, and as [messages] at this point of the conversation.
+typedef TurnContext = ({List<Contribution> system, List<Contribution> messages});
+
+/// Before any handler answered.
+const TurnContext noContext = (system: [], messages: []);
+
 /// All that the model gets, as the `parts` of the `context` message: the [system] prompt and the [tools] by
-/// extension, then the conversation of [path], the active branch, by kind.
+/// extension, then the conversation of [path], the active branch, by kind. A message of an extension is a part of its
+/// own, in its place: the kinds start again after it. [next] are the messages that the next turn will add.
 List<Map<String, Object?>> contextParts({
   required List<Contribution> system,
   required Iterable<Tool> tools,
   required List<Entry> path,
+  List<Contribution> next = const [],
 }) {
   final parts = <Map<String, Object?>>[];
   void add(String title, String text, {int? tokens}) {
@@ -83,10 +91,10 @@ List<Map<String, Object?>> contextParts({
     );
   }
 
-  // The conversation by kind, each in order, as derived for the next call.
-  final compacted = compactedPath(path);
+  // The conversation as derived for the next call: the entries between two messages of extensions, by kind.
+  var between = <Entry>[];
   void addEntries(String title, String type, String Function(Map<Object?, Object?> data) text) {
-    final entries = compacted.where((e) => e['type'] == type).toList();
+    final entries = between.where((e) => e['type'] == type).toList();
     add(
       '$title (${entries.length})',
       [for (final e in entries) text(e['data'] as Map)].where((t) => t.isNotEmpty).join('\n\n───\n\n'),
@@ -94,14 +102,31 @@ List<Map<String, Object?>> contextParts({
     );
   }
 
-  addEntries('summary of what came before', EntryType.compact, (d) => '${d['summary']}');
-  addEntries('summary of other branches', EntryType.branch, (d) => '${d['summary'] ?? ''}');
-  addEntries('prompts', EntryType.user, (d) => '${d['text']}');
-  addEntries('replies', EntryType.assistant, (d) => '${d['text']}');
-  addEntries('tool calls', EntryType.toolCall, (d) => '${d['name']} ${json.convert(d['input'])}');
-  addEntries('tool results', EntryType.toolResult, (d) {
-    final images = d['images'];
-    return '${d['content']}${images is List ? '\n[${images.length} images]' : ''}';
-  });
+  void addBetween() {
+    addEntries('summary of what came before', EntryType.compact, (d) => '${d['summary']}');
+    addEntries('summary of other branches', EntryType.branch, (d) => '${d['summary'] ?? ''}');
+    addEntries('prompts', EntryType.user, (d) => '${d['text']}');
+    addEntries('replies', EntryType.assistant, (d) => '${d['text']}');
+    addEntries('tool calls', EntryType.toolCall, (d) => '${d['name']} ${json.convert(d['input'])}');
+    addEntries('tool results', EntryType.toolResult, (d) {
+      final images = d['images'];
+      return '${d['content']}${images is List ? '\n[${images.length} images]' : ''}';
+    });
+    between = [];
+  }
+
+  for (final entry in compactedPath(path)) {
+    if (entry['type'] != EntryType.message) {
+      between.add(entry);
+      continue;
+    }
+    addBetween();
+    final data = entry['data'] as Map;
+    add('message · ${data['extension']}', '${data['text']}');
+  }
+  addBetween();
+  for (final message in next) {
+    add('message · ${message.extension}', message.text);
+  }
   return parts;
 }
