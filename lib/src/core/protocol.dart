@@ -80,8 +80,8 @@ final coreMessages = <String, Fields>{
     'theme': _string,
     'keys': _keys,
     'meter': _closed(_meter),
-    // The entries of the active branch, as in the event log, without records. Only when the session goes on from
-    // an older log or branch.
+    // The entries of the active branch, as in the event log, without records. The answer to `session` always has
+    // them. A message that the core sends by itself has them only when the session goes on from an older log or branch.
     'transcript': _optional(_listOf(_object({'id': _string, 'type': _string, 'ts': _optional(_string)}))),
     'warnings': _listOf(_string),
     // The text of the prompt that `tree` went to, to edit it.

@@ -178,6 +178,7 @@ Future<int> runCli(
         Themes.open(dataDir),
         notes,
         _home(vars),
+        resumed: resume != null,
         resumeToken: vars[resumeTokenVariable],
         resumeCommand: (id) =>
             resumeCommand(id, dataDir: otherDataDir, extensions: extraDirs, disabled: opts.multiOption('disable')),
@@ -269,10 +270,13 @@ Future<int> _tui(
   Themes themes,
   ReleaseNotes releaseNotes,
   String? home, {
+  required bool resumed,
   required String? resumeToken,
   required List<String> Function(String id) resumeCommand,
 }) async {
   final session = await _ask(core, 'session');
+  // A new session starts with an empty screen: its first entries are only those of the start.
+  if (!resumed) session.remove('transcript');
   final backend = DenBackend();
   final status = ProgramStatus(
     write: backend.writeRaw,

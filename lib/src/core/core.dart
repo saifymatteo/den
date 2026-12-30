@@ -416,7 +416,8 @@ class Core {
       case 'model':
         _enqueue(() => _switch(message['provider'] as String, message['model'] as String?));
       case 'session':
-        _out.add(info);
+        // Who asks may have missed the start of the session.
+        _out.add({...info, 'transcript': _transcript});
       case 'sessions':
         _out.add({'type': 'sessions', 'sessions': sessions});
       case 'models':
@@ -613,7 +614,11 @@ class Core {
     return data;
   }
 
-  /// The `session` message: what a client shows at start. A client asks for it with a message.
+  /// The entries of the active branch that clients can show.
+  List<Map<String, Object?>> get _transcript => log.path.where((e) => e['type'] != EntryType.record).toList();
+
+  /// The `session` message that follows a change of the session or the branch. It has the transcript only when the
+  /// session is resumed: the clients see a new one from its start. The answer to a client that asks always has it.
   Map<String, Object?> get info => {
     'type': 'session',
     'id': log.sessionId,
@@ -630,7 +635,7 @@ class Core {
     'theme': _preferences.theme,
     'keys': registry.keyInfo,
     'meter': _meter,
-    if (_resumed) 'transcript': log.path.where((e) => e['type'] != EntryType.record).toList(),
+    if (_resumed) 'transcript': _transcript,
     'warnings': log.warnings,
   };
 
