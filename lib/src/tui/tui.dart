@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:math' show max;
 
 import 'package:nocterm/nocterm.dart';
 
 import '../release_notes.dart';
 import 'block_view.dart';
 import 'copy_area.dart';
+import 'items.dart';
 import 'keymap.dart';
 import 'look.dart';
 import 'menus.dart';
@@ -30,7 +32,7 @@ import 'widgets.dart';
 /// second Ctrl+C in a row quits,
 /// Ctrl+D on an empty input quits, Ctrl+O opens or closes thinking text and
 /// all tool groups and calls, Ctrl+T only thinking text, Shift+Tab sets the next thinking level,
-/// Ctrl+P shows or hides the sidebar ([Sidebar]), or the widgets on a narrow screen ([SummaryRow]), PageUp/PageDown scroll, Ctrl+End jumps to the newest text, Up on the top line of the input shows the
+/// Ctrl+P shows or hides the sidebar ([Sidebar]), or the panel of a narrow screen, PageUp/PageDown scroll, Ctrl+End jumps to the newest text, Up on the top line of the input shows the
 /// previous prompt of [history] and Down on the bottom line the next one,
 /// then the draft. A click on a group line or a call line opens or
 /// closes it; a drag or a double click on any text copies it ([CopyArea]).
@@ -103,6 +105,7 @@ class _DenTuiState extends State<DenTui> {
     session: () => _session,
     keymap: _keymap,
     board: _board,
+    items: _items,
     themes: _themes,
     theme: () => _theme,
     note: _transcript.note,
@@ -395,71 +398,75 @@ class _DenTuiState extends State<DenTui> {
     // Nocterm unmounts what a LayoutBuilder dropped only in the next frame. Until then the timer of a dropped
     // spinner still ticks, on an element that must not rebuild. So this unmounts it at the end of this frame.
     SchedulerBinding.instance.addPostFrameCallback((_) => NoctermBinding.instance.buildOwner.finalizeTree());
-    final widgets = _board.shown;
     final width = constraints.maxWidth.toInt();
+    final height = constraints.maxHeight;
+    final items = shownItems(_items(), _board.places);
     _wide = width >= wideScreen;
-    final beside = _wide && _sidebar;
-    final narrow = !_wide && widgets.isNotEmpty;
-    // A widget that shows takes the place of the status item with the same data.
-    final replaced = {
-      if (beside || narrow)
-        for (final item in widgets) ?item.widget['replaces'],
-    };
+    final beside = _wide && _sidebar && items.isNotEmpty;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: _main(items, width, height, beside: beside)),
+        if (beside) ...[
+          VerticalDivider(color: _palette.line),
+          SizedBox(
+            width: sidebarWidth - 1,
+            child: _copyable(
+              Sidebar(
+                info: _itemList(items.where((i) => ScreenItem.partOf(i.id) == ItemPart.info), sidebarWidth - 1),
+                statuses: _itemList(items.where((i) => ScreenItem.partOf(i.id) == ItemPart.status), sidebarWidth - 1),
+                height: height,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// All but the sidebar: the conversation, the input, and with no sidebar [beside] it the items in one line.
+  Component _main(List<ScreenItem> items, int width, double height, {required bool beside}) {
     final menu = _menus.current;
-    // The input and what belongs to it go over the whole width: a selection of the terminal there gets no sidebar.
+    final short = items.where((i) => i.short.isNotEmpty).toList();
     return Column(
       children: [
-        Expanded(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(child: _conversation()),
-              if (beside) ...[
-                VerticalDivider(color: _palette.line),
-                SizedBox(
-                  width: sidebarWidth - 1,
-                  child: _copyable(
-                    Sidebar(
-                      session: _session,
-                      home: component.home,
-                      widgets: _widgetList(widgets, sidebarWidth - 1),
-                      status: _status,
-                      meter: _meter,
-                      replaced: replaced,
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
+        Expanded(child: _conversation()),
         // The picker needs the rows of the panel.
-        if (narrow && _panel && menu == null)
+        if (!_wide && _panel && menu == null)
           ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: panelHeight(constraints.maxHeight).toDouble()),
-            child: _copyable(_widgetList(widgets, width, columns: width >= 100 ? 3 : 1)),
+            constraints: BoxConstraints(maxHeight: panelHeight(height).toDouble()),
+            child: _copyable(_itemList(items, width, columns: max(1, width ~/ sidebarWidth))),
           ),
-        if (narrow)
-          SummaryRow(widgets: widgets, width: width, open: _panel, onTap: () => setState(() => _panel = !_panel)),
         Divider(color: _palette.dim),
         // In line with the replies.
         Padding(padding: const EdgeInsets.only(left: 1), child: menu ?? _editor.field(_onKey)),
         Divider(color: _palette.dim),
         if (menu == null)
           if (_editor.popup(_palette) case final rows when rows.isNotEmpty) _copyable(Column(children: rows)),
-        if (!beside) _copyable(Footer(session: _session, status: _status, meter: _meter, replaced: replaced)),
+        if (!beside && short.isNotEmpty)
+          _copyable(
+            ItemLine(items: short, width: width, open: !_wide && _panel, onTap: () => _act('app.widgets.toggle')),
+          ),
       ],
     );
   }
 
-  WidgetList _widgetList(List<({String id, Map<String, Object?> widget})> widgets, int width, {int columns = 1}) =>
-      WidgetList(
-        widgets: widgets,
-        width: width,
-        columns: columns,
-        folded: _board.folded,
-        onFold: (id) => setState(() => _board.fold(id)),
-      );
+  List<ScreenItem> _items() => screenItems(
+    session: _session,
+    meter: _meter,
+    widgets: _board.widgets,
+    status: _status,
+    home: component.home,
+    palette: _palette,
+  );
+
+  ItemList _itemList(Iterable<ScreenItem> items, int width, {int columns = 1}) => ItemList(
+    items: items.toList(),
+    width: width,
+    columns: columns,
+    folded: _board.folded,
+    onFold: (id) => setState(() => _board.fold(id)),
+  );
 
   /// The transcript, or the page of a menu in its place; under it the work that runs and the prompts that wait.
   Component _conversation() {

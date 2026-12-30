@@ -56,7 +56,7 @@ The colors are `accent`, `extension`, `good`, `warning`, `bad`, `info`, `link`, 
 
 Type `/keys` to change a key, or to give a command a key. The keys stay in `~/.den/keybindings.json`, such as `{"app.session.new": "alt+n"}`.
 
-From 120 columns, a sidebar shows the session, the model and the widgets of extensions. On a narrower terminal, the widgets are one row above the input. Ctrl+P shows or hides them. Type `/widgets` to order them and to turn one off. An extension adds its own with `den.ui.widget`.
+From 120 columns, a sidebar shows the session, the model, the context, the widgets of extensions and, at its bottom, their statuses. On a narrower terminal, they are one line under the input. Ctrl+P shows or hides them. Type `/widgets` to order them and to turn one off. An extension adds its own with `den.ui.widget`.
 
 ## Extensions
 

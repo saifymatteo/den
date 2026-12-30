@@ -304,7 +304,7 @@ function den.secrets() end
 den.ui = {}
 
 ---@class den.StatusOptions
----@field position? "left"|"right" The end of the last line on a narrow screen
+---@field position? "left"|"right" Items with `left`, the default, come before those with `right`
 ---@field color? den.Color
 
 ---Shows a short text at the bottom of the sidebar, or in the last line. Nil removes it.

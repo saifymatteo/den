@@ -244,7 +244,7 @@ void main() {
       });
     });
   });
-  test('the input sits between two rules, above a 1-line footer, which names the place', () async {
+  test('the input sits between two rules, above one line of items, which starts with the place', () async {
     final h = Harness.create();
     Directory('${h.workDir}/.git').createSync();
     h.file('.git/HEAD', 'ref: refs/heads/main\n');
@@ -258,10 +258,8 @@ void main() {
       expect(lines[input].trim(), '', reason: 'no prompt sign, no placeholder (#68)');
       expect(lines[input - 1].trim(), matches(RegExp(r'^─+$')));
       expect(lines[input + 1].trim(), matches(RegExp(r'^─+$')));
-      expect(lines[input + 2], contains(' 0.0% of 200k'));
-      expect(lines[input + 2].trimRight(), endsWith('(echo) • medium'));
+      expect(lines[input + 2], matches(RegExp(r'^ work · main  +echo • medium   ctx +0%   ▾ $')));
       expect(lines, hasLength(input + 3));
-      expect(lines[input + 2], startsWith(' work · main · '));
       expect(lines.join(), isNot(contains(core.log.sessionId)));
     });
   });
@@ -276,8 +274,7 @@ void main() {
       await pumpTui(tester, core);
 
       final screen = tester.terminalState.getText();
-      expect(screen.split('\n').last, matches(RegExp(r'^ work ·  +0\.0% of 200k ')));
-      expect(screen, contains('(echo) echo-1'));
+      expect(screen.split('\n').last, matches(RegExp(r'^ work  +echo-1 • medium   ctx +0%   ▾ $')));
     });
   });
   test('the sidebar shortens a Windows home, and only a whole directory name', () async {
@@ -307,11 +304,11 @@ void main() {
       expect(tester.terminalState, containsText('other-model'));
     });
   });
-  test('/name shows the session name in the footer', () async {
+  test('/name shows the session name in the sidebar', () async {
     final h = Harness.create();
     final core = await h.core();
 
-    await testNocterm('name', (tester) async {
+    await testNocterm('name', size: const Size(130, 24), (tester) async {
       await pumpTui(tester, core, home: h.root.path);
       final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
       await tester.enterText('/name fix the footer');
@@ -319,7 +316,7 @@ void main() {
       await done;
       await tester.pump();
 
-      expect(tester.terminalState.getText().split('\n').last, startsWith(' work · fix the footer · '));
+      expect(tester.terminalState.getText().split('\n').first, contains('│ fix the footer '));
     });
   });
   test('a start on an old session shows its history, also when its only turn failed', () async {
@@ -362,7 +359,7 @@ void main() {
       expect(tester.terminalState, isNot(containsText('running…')));
     });
   });
-  test('a resumed named session shows its name in the footer', () async {
+  test('a resumed named session shows its name in the sidebar', () async {
     final h = Harness.create();
     final first = await h.core();
     final done = first.messages.firstWhere((m) => m['type'] == 'command_end');
@@ -370,10 +367,10 @@ void main() {
     await done;
     final core = await h.core(resume: first.log.sessionId);
 
-    await testNocterm('resume name', (tester) async {
+    await testNocterm('resume name', size: const Size(130, 24), (tester) async {
       await pumpTui(tester, core, home: h.root.path);
 
-      expect(tester.terminalState, containsText('· old work'));
+      expect(tester.terminalState, containsText('│ old work'));
     });
   });
   test('Shift+Tab cycles the thinking level and the footer shows it', () async {
@@ -392,12 +389,12 @@ void main() {
         await tester.pump();
       }
 
-      expect(footer(), endsWith('(echo) • medium'));
+      expect(footer(), contains(' echo • medium '));
       await shiftTab();
-      expect(footer(), endsWith('(echo) • high'));
+      expect(footer(), contains(' echo • high '));
       await shiftTab();
       await shiftTab();
-      expect(footer(), endsWith('(echo) • off'));
+      expect(footer(), contains(' echo • off '));
       expect(core.info['level'], 'off');
     });
   });
@@ -431,7 +428,7 @@ void main() {
       expect(footer, contains('3 memories'));
     });
   });
-  test('a long status at the right leaves room for the place', () async {
+  test('a long status leaves room for the place and the model', () async {
     final h = Harness.create();
     final ext = h.extension('look', '''
       den.on("session_start", function()
@@ -442,15 +439,15 @@ void main() {
     await testNocterm('long status', (tester) async {
       await pumpTui(tester, core);
       expect(tester.terminalState, containsText(' work'));
-      expect(tester.terminalState, containsText('(echo)'));
+      expect(tester.terminalState, containsText('echo • medium'));
     });
   });
-  test('each status position renders in its place; an item without a position stays left', () async {
+  test('the status items at the left come before those at the right; one without a position is left', () async {
     final h = Harness.create();
     final ext = h.extension('look', '''
       den.on("session_start", function()
-        den.ui.status("memo", "3 memories")
         den.ui.status("usage", "5h 45%", { position = "right" })
+        den.ui.status("memo", "3 memories")
       end)
     ''');
     final core = await h.core(extensions: [ext]);
@@ -459,9 +456,7 @@ void main() {
       await pumpTui(tester, core);
 
       final lines = tester.terminalState.getText().split('\n');
-      expect(lines.last, startsWith(' work · 3 memories · '));
-      expect(lines.last, contains(' 0.0% of 200k'));
-      expect(lines.last.trimRight(), endsWith('5h 45% · (echo) • medium'));
+      expect(lines.last, matches(RegExp(r'^ work  +echo • medium   ctx +0%   3 memories   5h 45%   ▾ $')));
     });
   });
   test('a scroll up shows a jump label; Ctrl+End, a click or a prompt goes back to the end (#70)', () async {
@@ -553,9 +548,9 @@ void main() {
     await testNocterm('meter', (tester) async {
       await tester.pumpComponent(DenTui(messages: messages.stream, send: core.send, info: core.info));
       for (final (used, bar, color) in [
-        (25, '██       25.0% of 100', palette.info),
-        (50, '████     50.0% of 100', palette.warning),
-        (75, '██████   75.0% of 100', palette.bad),
+        (25, '██       25%', palette.info),
+        (50, '████     50%', palette.warning),
+        (75, '██████   75%', palette.bad),
       ]) {
         messages.add({'type': 'meter', 'used': used, 'limit': 100});
         await Future<void>.delayed(Duration.zero);
@@ -585,7 +580,7 @@ void main() {
       expect(tester.terminalState.getCellAt(ready.x, ready.y)!.style.color, const Color(0x5489a4));
     });
   });
-  test('a status item moves when its position changes and leaves when removed', () async {
+  test('a status item changes its text and leaves when removed', () async {
     final h = Harness.create()
       ..script([
         {'text': 'Hi.'},
@@ -607,7 +602,7 @@ void main() {
       final lines = tester.terminalState.getText().split('\n');
       final input = lines.lastIndexWhere((l) => l.startsWith('─')) - 1;
       expect(lines[input - 1].trim(), matches(RegExp(r'^─+$')));
-      expect(lines.last.trimRight(), endsWith('5h 46% · (echo) • medium'));
+      expect(lines.last, endsWith('   5h 46%   ▾ '));
       expect(tester.terminalState.getText(), isNot(contains('gone')));
     });
   });
@@ -868,7 +863,7 @@ void main() {
       expect(screen, isNot(contains('▸')));
       final at = tester.terminalState.findText('Read 1 file').single;
       await tester.tap(at.x, at.y);
-      expect(tester.terminalState, isNot(containsText('▾')));
+      expect(tester.terminalState, isNot(containsText('┃ ▾')));
 
       // A longer error hides lines, and a call that is done hides itself.
       screen = await screenAfter([
@@ -1739,18 +1734,18 @@ void main() {
       expect(screen, isNot(contains('old prompt')));
     });
   });
-  test('/new clears the session name in the header', () async {
+  test('/new clears the session name in the sidebar', () async {
     final h = Harness.create();
     final core = await h.core();
 
-    await testNocterm('new name', (tester) async {
+    await testNocterm('new name', size: const Size(130, 24), (tester) async {
       await pumpTui(tester, core, home: h.root.path);
       final named = core.messages.firstWhere((m) => m['type'] == 'command_end');
       await tester.enterText('/name old work');
       await tester.sendEnter();
       await named;
       await tester.pump();
-      expect(tester.terminalState, containsText('· old work'));
+      expect(tester.terminalState, containsText('│ old work'));
 
       final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
       await tester.enterText('/new');
@@ -1845,7 +1840,7 @@ void main() {
 
         await tester.sendEscape();
         expect(tester.terminalState, isNot(containsText('fix the footer')));
-        expect(tester.terminalState, containsText('% of 200k'), reason: 'the picker closed');
+        expect(tester.terminalState, containsText('ctx '), reason: 'the picker closed');
       });
     });
 
@@ -1915,8 +1910,7 @@ void main() {
       await tester.pump();
 
       final lines = tester.terminalState.getText().split('\n');
-      expect(lines.last.trimRight(), endsWith('(beta) b-small • medium'));
-      expect(lines.last, contains(' 0.0% of 500'));
+      expect(lines.last, matches(RegExp(r' b-small • medium   ctx +0%   ▾ $')));
       expect(core.info['provider'], 'beta');
     });
   });
@@ -1937,7 +1931,7 @@ void main() {
       await tester.sendEnter();
       expect((await picked)['level'], 'high');
       await tester.pump();
-      expect(tester.terminalState.getText().trimRight(), endsWith('• high'));
+      expect(tester.terminalState.getText().split('\n').last, contains('• high '));
 
       final typed = core.messages.firstWhere((m) => m['type'] == 'model');
       await tester.enterText('/thinking low');

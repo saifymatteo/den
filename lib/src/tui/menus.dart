@@ -7,6 +7,7 @@ import '../core/extensions.dart' show clientCommands;
 import '../core/settings.dart' show Option, lastUsed;
 import '../core/widgets.dart' show WidgetPlace, widgetPlacesJson;
 import 'format.dart';
+import 'items.dart';
 import 'keymap.dart';
 import 'picker.dart';
 import 'theme.dart';
@@ -43,6 +44,7 @@ class Menus {
     required this.session,
     required this.keymap,
     required this.board,
+    required this.items,
     required this.themes,
     required this.theme,
     required this.note,
@@ -58,6 +60,9 @@ class Menus {
   final Map<String, Object?> Function() session;
   final Keymap keymap;
   final WidgetBoard board;
+
+  /// All items of the screen.
+  final List<ScreenItem> Function() items;
   final Themes themes;
 
   /// The name of the theme that the user chose.
@@ -120,7 +125,7 @@ class Menus {
       case '/settings':
         send({'type': 'settings'});
       case '/widgets':
-        _pickWidget(board.allPlaces);
+        _pickItem(placesOf(items(), board.places));
       default:
         return false;
     }
@@ -304,22 +309,28 @@ class Menus {
     );
   }
 
-  /// Opens the picker of the widgets. Enter shows or hides the marked one, Alt+Up and Alt+Down move it; the
-  /// screen follows at once, and Esc saves.
-  void _pickWidget(List<WidgetPlace> places) {
-    if (places.isEmpty) return note('no extension has a widget', 'dim');
+  /// Opens the picker of the items of the screen. Enter shows or hides the marked one, Alt+Up and Alt+Down move it in
+  /// its part; the screen follows at once, and Esc saves.
+  void _pickItem(List<WidgetPlace> places) {
+    final byId = {for (final item in items()) item.id: item};
     void change(List<WidgetPlace> next) => update(() {
       board.places = next;
-      _pickWidget(next);
+      _pickItem(next);
     });
-    String title(String id) => '${board.widgets[id]?['title'] ?? id}';
-    String detail(String id) => [
-      id.split('/').first,
-      if (board.widgets[id] == null)
-        'its extension is off'
-      else if ((board.widgets[id]!['rows'] as List).isEmpty)
-        'nothing to show now',
-    ].join(' · ');
+    String title(String id) => byId[id]?.title ?? ScreenItem.nameOf(id);
+    String detail(String id) {
+      final part = ScreenItem.partOf(id);
+      final item = byId[id];
+      return [
+        part.name.padRight('status'.length),
+        ?item?.detail,
+        if (item == null && part == ItemPart.info)
+          '${id.split('/').first} · its extension is off'
+        else if (item == null || item.empty)
+          'nothing to show now',
+      ].join(' · ');
+    }
+
     final longest = places.fold(0, (longest, place) => max(longest, title(place.id).length));
     _current = Picker(
       title: 'widgets',
@@ -333,11 +344,13 @@ class Menus {
           change([for (final place in places) place.id == id ? (id: id, visible: !place.visible) : place]),
       onMove: (id, step) {
         final at = places.indexWhere((place) => place.id == id);
+        if (ScreenItem.partOf(places[at + step].id) != ScreenItem.partOf(id)) return false;
         change(
           [...places]
             ..removeAt(at)
             ..insert(at + step, places[at]),
         );
+        return true;
       },
       onClose: () {
         _close();

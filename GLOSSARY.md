@@ -40,9 +40,10 @@
 - **Style**: the look sections an extension sets with `den.ui.style`: `prompt` bands, `code` color, `tool` bands and the `reply` line. The core forwards them to the client.
 - **Extension message**: text that an extension gives to the model, such as a skill, the end of a background job or the report of a subagent. The TUI shows it apart from the prompts of the user.
 - **Turn message**: text that an extension gives to the model with `{message = text}` in `before_turn`, such as the date or a memory. It stays at its place in the conversation, and only `/context` shows it. Not an **extension message**, which the transcript shows.
-- **Widget**: a titled block of live content that an extension supplies, with rows and a one-line summary. Not a **status item**, which is one short text at the bottom of the sidebar or in the last line.
-- **Sidebar**: the column at the right of a wide screen that shows the session, its model, the widgets and the status items.
-- **Summary row**: the row above the input of a narrow screen with the summary of each widget. It opens a panel with the widgets.
+- **Widget**: a titled block of live content that an extension supplies, with rows and a one-line summary. Not a **status item**, which is one short text at the bottom of the sidebar.
+- **Item**: one fact around the conversation that the user can hide and order with `/widgets`: a widget, a status item, or one of den itself, such as the model.
+- **Sidebar**: the column at the right of a wide screen. Its **info** part has the items of den and the widgets, its **status** part the status items.
+- **Item line**: the line under the input of a narrow screen with the items in short. It opens a panel with all of them.
 - **Subagent**: a den process that works on one task for the main session and sends back a report. Its **agent file** gives its name, tools, model and instructions.
 - **Option**: a value that `/settings` changes, of den or of an extension.
 - **herdr**: a terminal workspace manager for coding agents. The extension `herdr` of den-extensions reports den's state to the pane den runs in.

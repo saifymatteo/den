@@ -81,52 +81,56 @@ KeyboardEvent _ctrl(LogicalKey key) => KeyboardEvent(logicalKey: key, modifiers:
 List<String> _lines(NoctermTester tester) => tester.terminalState.getText().split('\n');
 
 void main() {
-  test('from 120 columns a sidebar shows the session, the widgets and the status items; Ctrl+P hides it', () async {
-    await _tui(120, _info(), (tester, receive, sent) async {
-      await receive({'type': 'name', 'name': 'fix the footer'});
-      final lines = _lines(tester);
-      final at = lines[0].indexOf('fix the footer');
-      expect(at, 82);
-      expect(
-        [for (final l in lines.skip(1).take(6)) l.substring(at).trimRight()],
-        ['/w', 'on main', '', matches(RegExp(r'^big +▰▱ low$')), 'echo', ''],
-      );
-      final widgets = lines.skip(7).toList();
-      expect(widgets[0], matches(RegExp(r'[│ ] Changed files +2 *$')));
-      // The path keeps its file name.
-      expect(widgets[1], matches(RegExp(r'M …\S*tree/widgets\.dart \+42 -7 *$')));
-      expect(widgets[2], matches(RegExp(r'A new\.dart *$')));
-      expect(widgets[4], matches(RegExp(r'Context +50% *$')));
-      expect(widgets[5], matches(RegExp(r'━+ 100k of 200k *$')));
-      expect(tester.terminalState, isNot(containsText('Jobs')));
-      // A widget that shows takes the place of its status item; an empty one does not.
-      expect(tester.terminalState, isNot(containsText('50.0%')));
-      expect(tester.terminalState.findText('job 1 runs').single.x, 82);
-      // No background: the terminal can have one of its own.
-      expect(tester.terminalState.getCellAt(100, 3)?.style.backgroundColor, isNull);
-      // The input goes over the whole width and ends the screen.
-      expect(lines.last, '─' * 120);
-      expect(lines[lines.length - 3], '─' * 120);
+  test(
+    'from 120 columns a sidebar of full height shows the info, and the statuses at its bottom; Ctrl+P hides it',
+    () async {
+      await _tui(120, _info(), (tester, receive, sent) async {
+        await receive({'type': 'name', 'name': 'fix the footer'});
+        final lines = _lines(tester);
+        final at = lines[0].indexOf('fix the footer');
+        expect(at, 82);
+        expect(
+          [for (final l in lines.skip(1).take(6)) l.substring(at).trimRight()],
+          ['/w', 'on main', '', matches(RegExp(r'^big +▰▱ low$')), 'echo', ''],
+        );
+        final widgets = lines.skip(7).toList();
+        expect(widgets[0], matches(RegExp(r'[│ ] Changed files +2 *$')));
+        // The path keeps its file name.
+        expect(widgets[1], matches(RegExp(r'M …\S*tree/widgets\.dart \+42 -7 *$')));
+        expect(widgets[2], matches(RegExp(r'A new\.dart *$')));
+        expect(widgets[4], matches(RegExp(r'Context +50% *$')));
+        expect(widgets[5], matches(RegExp(r'━+ 100k of 200k *$')));
+        expect(tester.terminalState, isNot(containsText('Jobs')));
+        // A widget that shows takes the place of the item with the same data; an empty one does not.
+        expect(tester.terminalState.findText('Context'), hasLength(1));
+        // The statuses end the screen, under a line of their own.
+        expect(lines.last, endsWith('│ job 1 runs${' ' * 28}'));
+        expect(lines[lines.length - 2], endsWith('│${'─' * 39}'));
+        // No background: the terminal can have one of its own.
+        expect(tester.terminalState.getCellAt(100, 3)?.style.backgroundColor, isNull);
+        // The input stands next to the sidebar.
+        expect(lines.last, startsWith('${'─' * 80}│'));
+        expect(lines[lines.length - 3], startsWith('${'─' * 80}│'));
 
-      await tester.sendKeyEvent(_ctrl(LogicalKey.keyP));
-      expect(tester.terminalState, isNot(containsText('Changed files')));
-      expect(
-        _lines(tester).last,
-        matches(RegExp(r'^ w · main · fix the footer · job 1 runs · .* 50\.0% .*\(echo\) big • low ')),
-      );
-      await tester.sendKeyEvent(_ctrl(LogicalKey.keyP));
-      expect(tester.terminalState, containsText('Changed files'));
-    });
-  });
+        await tester.sendKeyEvent(_ctrl(LogicalKey.keyP));
+        expect(tester.terminalState, isNot(containsText('Changed files')));
+        expect(
+          _lines(tester).last,
+          matches(RegExp(r'^ w · main  +big • low   2 files \+130   50% context   job 1 runs   ▾ $')),
+        );
+        await tester.sendKeyEvent(_ctrl(LogicalKey.keyP));
+        expect(tester.terminalState, containsText('Changed files'));
+      });
+    },
+  );
 
-  test('below 120 columns a row above the input opens a panel; a click, Ctrl+P and Esc work', () async {
+  test('below 120 columns a line under the input opens a panel; a click, Ctrl+P and Esc work', () async {
     await _tui(119, _info(), (tester, receive, sent) async {
       final lines = _lines(tester);
-      final row = lines.indexWhere((l) => l.startsWith(' 2 files +130 · 50% context '));
-      expect(lines[row], endsWith('▾ '));
-      expect(lines[row + 1], startsWith('──'));
+      final row = lines.length - 1;
+      expect(lines[row], matches(RegExp(r'^ w · main  +big • low   2 files \+130   50% context   job 1 runs   ▾ $')));
+      expect(lines[row - 1], startsWith('──'));
       expect(tester.terminalState, isNot(containsText('Changed files')));
-      expect(tester.terminalState, isNot(containsText('50.0%')));
 
       await tester.tap(5, row);
       expect(tester.terminalState, containsText('Changed files'));
@@ -144,11 +148,11 @@ void main() {
     });
   });
 
-  test('a small screen cuts the summary and keeps room for the transcript', () async {
+  test('a small screen shows the first item and keeps room for the transcript', () async {
     await _tui(20, _info(), height: 14, (tester, receive, sent) async {
-      expect(tester.terminalState, containsText(' 2 files +130 …'));
+      expect(_lines(tester).last, ' w · main         ▾ ');
       await tester.sendKeyEvent(_ctrl(LogicalKey.keyP));
-      expect(tester.terminalState, containsText('Changed files'));
+      expect(tester.terminalState, containsText('new session'));
       expect(_lines(tester).where((l) => l.startsWith('──')), hasLength(2));
     });
   });
@@ -167,7 +171,7 @@ void main() {
   test('the widgets follow the messages of the core; with none the sidebar still names the session', () async {
     await _tui(130, _info(widgets: const {}), (tester, receive, sent) async {
       expect(tester.terminalState, containsText('new session'));
-      expect(tester.terminalState, containsText('50.0%'));
+      expect(tester.terminalState.getText(), matches(RegExp(r'│ Context +50% ')));
       final started = DateTime.now().millisecondsSinceEpoch - 124000;
       await receive({
         'type': 'widget',
@@ -188,14 +192,14 @@ void main() {
     });
   });
 
-  test('the user decides on the order; a hidden widget gives its data back to the status items', () async {
+  test('the user decides on the order; a hidden widget gives its data back to the item of den', () async {
     const places = [
       {'id': 'x/context', 'visible': false},
       {'id': 'gone/one', 'visible': true},
     ];
     await _tui(130, _info(places: places), (tester, receive, sent) async {
-      expect(tester.terminalState, isNot(containsText('Context')));
-      expect(tester.terminalState, containsText('50.0%'));
+      expect(_lines(tester)[7], contains('│ Context'), reason: 'the context of den itself');
+      expect(_lines(tester)[8], contains('━ 100k of 200k'));
       await receive({
         'type': 'widget_places',
         'places': [
@@ -207,16 +211,39 @@ void main() {
     });
   });
 
-  test('/widgets hides and moves a widget at once, and Esc saves the choice', () async {
+  test('a status that tells of a problem goes before the others on a narrow screen', () async {
+    final info = {
+      ..._info(widgets: const {}),
+      'status': {'memo': '3 memories', 'mcp': 'MCP · failed'},
+      'status_colors': {'mcp': 'bad'},
+    };
+    await _tui(36, info, (tester, receive, sent) async {
+      expect(_lines(tester).last, matches(RegExp(r'^ w · main +MCP · failed   ▾ $')));
+    });
+  });
+
+  test('/widgets hides and moves an item at once in its part, and Esc saves the choice', () async {
     KeyboardEvent alt(LogicalKey key) => KeyboardEvent(logicalKey: key, modifiers: const ModifierKeys(alt: true));
     await _tui(130, _info(), (tester, receive, sent) async {
+      await receive({'type': 'status', 'id': 'memo', 'text': '3 memories'});
       await tester.enterText('/widgets');
       // The popup of the commands takes the first Enter when it is open.
       await tester.sendKeyEvent(const KeyboardEvent(logicalKey: LogicalKey.escape));
       await tester.sendEnter();
-      expect(tester.terminalState, containsText('› [x] Changed files  x'));
-      expect(tester.terminalState, containsText('  [x] Jobs           bash · nothing to show now'));
+      expect(tester.terminalState, containsText('› [x] Session        info   · folder, branch and name'));
+      expect(tester.terminalState, containsText('  [x] Changed files  info   · x'));
+      expect(tester.terminalState, containsText('  [x] Jobs           info   · bash · nothing to show now'));
+      expect(tester.terminalState, containsText('  [x] bash           status · job 1 runs'));
 
+      Future<void> down(int times) async {
+        for (var i = 0; i < times; i++) {
+          await tester.sendArrowDown();
+        }
+      }
+
+      // Session, Model and Context of den stand before it.
+      await down(3);
+      expect(tester.terminalState, containsText('› [x] Changed files'));
       await tester.sendKeyEvent(alt(LogicalKey.arrowDown));
       expect(tester.terminalState, containsText('› [x] Changed files'));
       expect(_lines(tester)[7], contains('│ Context'));
@@ -227,15 +254,28 @@ void main() {
       expect(tester.terminalState, containsText('› [ ] Changed files'));
       expect(tester.terminalState, isNot(containsText('│ Changed files')));
 
+      // The last info does not go down to the statuses.
+      await down(1);
+      await tester.sendKeyEvent(alt(LogicalKey.arrowDown));
+      expect(tester.terminalState, containsText('› [x] Jobs'));
+      await down(1);
+      await tester.sendEnter();
+      expect(tester.terminalState, isNot(containsText('│ job 1 runs')));
+
       sent.clear();
       await tester.sendKeyEvent(const KeyboardEvent(logicalKey: LogicalKey.escape));
       expect(sent, [
         {
           'type': 'widgets',
           'set': [
+            {'id': 'den/session', 'visible': true},
+            {'id': 'den/model', 'visible': true},
+            {'id': 'den/context', 'visible': true},
             {'id': 'x/context', 'visible': true},
             {'id': 'x/files', 'visible': false},
             {'id': 'bash/jobs', 'visible': true},
+            {'id': 'status:bash', 'visible': false},
+            {'id': 'status:memo', 'visible': true},
           ],
         },
       ]);
