@@ -12,7 +12,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - `/settings` changes the options of den and of its extensions. It keeps keys and tokens in `~/.den/auth.json`.
 - `/tree` goes to another point of the session, and `/fork` goes on in a copy of it.
 - `/context` shows all that the model gets, `/thinking` sets the thinking level, and `/jobs` lists the background jobs.
-- `/keys` and `~/.den/keybindings.json` change the keys, in pi's format.
+- `/keys` and `~/.den/keybindings.json` change the keys.
 - `agents`, in den-extensions: the model delegates a task to a subagent with its own context.
 - `session-rename`, in den-extensions: names a session from its first prompt.
 - `agent-messages`, in den-extensions: the tool `message_agent` messages other agents in the terminals of the Herdr GUI.
