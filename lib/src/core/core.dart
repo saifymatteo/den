@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import '../lua/host.dart';
+import 'client_messages.dart';
 import 'confine.dart';
 import 'core_options.dart';
 import 'event_log.dart';
@@ -438,7 +439,9 @@ class Core {
   Stream<Map<String, Object?>> get messages => _out.stream;
 
   /// Sends a client message to the core. Commands run one after another; a prompt joins the running turn.
+  /// A message with a missing or wrong field gives an `error` and does nothing else.
   void send(Map<String, Object?> message) {
+    if (clientMessageProblem(message) case final problem?) return _error(problem);
     switch (message['type']) {
       case 'prompt':
         _prompt(_Prompt(message['text'] as String));
@@ -457,7 +460,7 @@ class Core {
           await _fire('model', _modelChanged());
         });
       case 'model':
-        _enqueue(() => _switch(message['provider'], message['model']));
+        _enqueue(() => _switch(message['provider'] as String, message['model'] as String?));
       case 'sessions':
         _out.add({'type': 'sessions', 'sessions': sessions});
       case 'models':
@@ -645,10 +648,9 @@ class Core {
   /// Switches to [name] and [model] (null: its default) from the next turn.
   /// The meter takes the window of the new model, from the model list if it
   /// has one; the next turn compacts first when the history no longer fits.
-  Future<void> _switch(Object? name, Object? model) async {
+  Future<void> _switch(String name, String? model) async {
     final next = registry.providers[name];
     if (next == null) return _error('unknown provider "$name"; known: ${registry.providers.keys.join(', ')}');
-    if (model is! String?) return _error('model must be a string');
     _provider = next;
     _model = model;
     _window = null;
