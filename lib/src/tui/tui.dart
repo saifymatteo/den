@@ -99,7 +99,6 @@ class _DenTuiState extends State<DenTui> {
     board: _board,
     themes: _themes,
     theme: () => _theme,
-    onPreview: (name) => setState(() => _preview = name),
     note: _transcript.note,
     onSlow: (label) => _transcript.progress = label,
   );
@@ -111,12 +110,11 @@ class _DenTuiState extends State<DenTui> {
   /// From each `session` and `style` message.
   Look _look = Look(null);
 
-  /// The name of the theme, from each `session` and `theme` message; and the one that `/theme` marks while it is open.
+  /// The name of the theme, from each `session` and `theme` message.
   String _theme = defaultTheme;
-  String? _preview;
 
   /// A theme that is gone gives the default one.
-  Palette get _palette => _themes[_preview ?? _theme] ?? builtInThemes[defaultTheme]!;
+  Palette get _palette => _themes[_menus.previewedTheme ?? _theme] ?? builtInThemes[defaultTheme]!;
 
   /// The key that each action of an extension has in the core, such as `alt+v`.
   Map<String, String> _extensionKeys = const {};

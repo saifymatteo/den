@@ -73,6 +73,28 @@ void main() {
     expect((await h.core()).info['theme'], 'dracula');
   });
 
+  test('a menu that opens over /theme ends its preview', () async {
+    final core = await Harness.create().core();
+    final messages = StreamController<Map<String, Object?>>.broadcast(sync: true);
+    await testNocterm('late models', (tester) async {
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info));
+      messages.add({'type': 'text_delta', 'text': '# Plan'});
+      await run(tester, '/model');
+      await run(tester, '/theme');
+      await tester.sendKeyEvent(down);
+      expect(colorOf(tester, 'Plan'), builtInThemes['catppuccin-latte']!.accent);
+      messages.add({
+        'type': 'models',
+        'models': [
+          {'provider': 'echo', 'model': 'echo-1'},
+        ],
+      });
+      await tester.pump();
+      expect(tester.terminalState, containsText('switch the model'));
+      expect(colorOf(tester, 'Plan'), builtInThemes['den']!.accent);
+    });
+  });
+
   test('/theme <name> sets a theme; an unknown name is an error', () async {
     final h = Harness.create();
     final core = await h.core();
