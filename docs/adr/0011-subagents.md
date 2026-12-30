@@ -13,7 +13,7 @@ A long lookup or a self-contained change fills the context of the main session. 
 - An agent is a markdown file with frontmatter (`name`, `description`, `tools`, `model`, `thinking`) and instructions. The places: `~/.den/agents`, then `agents` in pi's agent directory. The first agent of a name wins. A `worker` without instructions is always there.
 - An agent file of a project does not count: a cloned repository could then instruct a process that runs any command.
 - An agent without a model takes the model and the level of the session.
-- den gets three flags, useful alone too: `--tools <names>` (the only tools the model gets), `--level` and `--session-dir`. The sessions of agents go to `<data dir>/agents`, so `--continue`, `/resume` and the last model never pick one.
+- den gets three flags, useful alone too: `--tools <names>` (the only tools the model gets), `--level` and `--session-dir`. The sessions of agents go to `<data dir>/sessions/agents` (changed on 2026-12-30: first they were in `<data dir>/agents`, beside the agent files of the user), so `--continue`, `/resume` and the last model never pick one.
 - An agent cannot delegate: it runs with `--disable agents`.
 - pi's `grep`, `find` and `ls` become `bash`, because den has no such tools.
 
