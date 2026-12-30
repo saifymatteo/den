@@ -39,7 +39,7 @@ String provider(String where) =>
   end })
 ''';
 
-Harness _harness() => Harness.create()
+Harness _harness() => Harness.create(context: false)
   ..file('hang.dart', r'''
       import 'dart:io';
       void main() {

@@ -44,12 +44,16 @@ void main() {
     expect(before['tools · read (1)'], startsWith('read\n'));
     expect(before.keys, isNot(contains('system · memory')));
     expect(before.keys.where((k) => k.startsWith('prompts')), isEmpty);
+    expect(before['message · context'], startsWith("Today's date: "));
 
     await prompt(core, 'read it');
     final (sentAfter, after) = await _context(core);
     expect(sentAfter, isTrue);
     expect(after['system · memory'], 'Memory of run 1', reason: 'neither look ran the handler');
     expect(after['prompts (1)'], 'read it');
+    // The message stands where the model gets it: after the prompt, before the replies.
+    final titles = [...after.keys];
+    expect(titles.sublist(titles.indexOf('prompts (1)')).take(3), ['prompts (1)', 'message · context', 'replies (2)']);
     expect(after['replies (2)'], 'Looking.\n\n───\n\nDone.');
     expect(after['tool results (1)'], contains('alpha'));
 

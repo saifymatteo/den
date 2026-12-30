@@ -186,7 +186,7 @@ void main() {
   });
 
   test('text that looks like a marker stays text', () async {
-    final h = Harness.create();
+    final h = Harness.create(context: false);
     final id = '${'a' * 64}.png';
     final up = await FakeOpenAI.start([
       ChatReply([textChunk('Ok.'), finishChunk('stop')]),

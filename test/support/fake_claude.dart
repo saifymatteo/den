@@ -16,6 +16,9 @@
 // false` user line before each zero-turn result, for the last user line before
 // the model reply, and for the end of stdin before it exits.
 //
+// Config `ownBody`: it makes the request body from the system prompt and the stdin lines that it got, as the real CLI
+// does, in place of a recorded one.
+//
 // Config `overage` bills the reply as overage; `resetsAt` (epoch seconds, null for none) is then the reset time.
 //
 // Config `dieWith`: at the last user line the process prints this text to stdout and to stderr, and exits with
@@ -115,12 +118,40 @@ Future<void> main(List<String> args) async {
     }
   }
 
+  /// The request for the lines so far. The relay puts the native content of den over the text of the replies.
+  Map<String, Object?> ownBody() {
+    final messages = <Object?>[];
+    for (final line in received.where((l) => l['type'] == 'user' || l['type'] == 'assistant')) {
+      final message = line['message'] as Map;
+      // A warm process has its own replies in no stdin line.
+      if (message['role'] == 'user' && messages.isNotEmpty && (messages.last as Map)['role'] == 'user') {
+        messages.add({
+          'role': 'assistant',
+          'content': [
+            {'type': 'text', 'text': 'reply'},
+          ],
+        });
+      }
+      messages.add({'role': message['role'], 'content': message['content']});
+    }
+    return {
+      'model': 'claude-opus-5-5',
+      'max_tokens': 64,
+      'system': [
+        {'type': 'text', 'text': File(args[args.indexOf('--system-prompt-file') + 1]).readAsStringSync()},
+      ],
+      'messages': messages,
+    };
+  }
+
   Future<void> relay() async {
     final base = Platform.environment['ANTHROPIC_BASE_URL'];
     final body = config['body'];
     if (base == null || body is! String) return;
     final bodies = config['bodies'];
-    final bytes = File(bodies is List ? bodies[n] as String : body).readAsBytesSync();
+    final bytes = config['ownBody'] == true
+        ? utf8.encode(jsonEncode(ownBody()))
+        : File(bodies is List ? bodies[n] as String : body).readAsBytesSync();
     final client = HttpClient();
     for (var i = 0; i < ((config['requests'] as int?) ?? 0); i++) {
       try {

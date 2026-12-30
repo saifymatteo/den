@@ -8,6 +8,7 @@ import 'package:den/den.dart';
 import 'support/fake_openai.dart';
 import 'support/fake_upstream.dart';
 import 'support/harness.dart';
+import 'support/long_session.dart';
 
 const _fixtures = 'test/fixtures/claude-code';
 
@@ -117,7 +118,7 @@ void main() {
   });
 
   test('a plain reply streams through den with the model flag and the window of the model', () async {
-    final h = Harness.create();
+    final h = Harness.create(context: false);
     final calls = _fakeClaude(h, ['plain.jsonl']);
 
     final (code, out, err) = await h.cli([
@@ -148,7 +149,7 @@ void main() {
   });
 
   test('the Claude usage shows while claude-code is the provider', () async {
-    final h = Harness.create();
+    final h = Harness.create(context: false);
     _fakeClaude(h, ['plain.jsonl']);
     final core = await h.core(provider: 'claude-code');
     final usage = core.messages.where((m) => m['type'] == 'status' && m['id'] == 'claude-usage');
@@ -194,7 +195,7 @@ void main() {
     // 30 s of slack, so a slow run still rounds up to the same minute.
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 30;
     for (final (used, color) in [('0.8', '#ff9f43'), ('0.9', '#ff5d73')]) {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       final reply = File('${h.root.path}/usage.jsonl')
         ..writeAsStringSync(
           File('$_fixtures/plain.jsonl')
@@ -218,7 +219,7 @@ void main() {
   });
 
   test('a session switches from claude-code to an endpoint and continues there', () async {
-    final h = Harness.create()..file('notes.txt', 'The secret word is PAPAYA.');
+    final h = Harness.create(context: false)..file('notes.txt', 'The secret word is PAPAYA.');
     _fakeClaude(h, ['tool_call.jsonl', 'tool_result.jsonl']);
     final up = await FakeOpenAI.start([
       ChatReply([textChunk('Still PAPAYA.'), finishChunk('stop')]),
@@ -251,7 +252,7 @@ void main() {
   });
 
   test('a .cmd shim of claude launches through cmd.exe with its arguments intact', () async {
-    final h = Harness.create();
+    final h = Harness.create(context: false);
     final calls = _fakeClaude(h, ['plain.jsonl']);
     // Dart quotes an argument with a space, so the shim and the files of den may be in such a directory.
     final dir = Directory('${h.root.path}/with space')..createSync();
@@ -273,7 +274,7 @@ void main() {
   }, skip: Platform.isWindows ? null : 'Windows only (cmd.exe)');
 
   test('a .cmd shim in a path that cmd.exe would run as a command is refused (#24)', () async {
-    final h = Harness.create();
+    final h = Harness.create(context: false);
     final calls = _fakeClaude(h, ['plain.jsonl']);
     final dir = Directory('${h.root.path}/a&b')..createSync();
     final shim = '${dir.path}/claude-shim.cmd';
@@ -288,7 +289,7 @@ void main() {
   }, skip: Platform.isWindows ? null : 'Windows only (cmd.exe)');
 
   test('a tool round trip: den runs the refused tool call and replays the history with zero turns', () async {
-    final h = Harness.create()..file('notes.txt', 'The secret word is PAPAYA.');
+    final h = Harness.create(context: false)..file('notes.txt', 'The secret word is PAPAYA.');
     final calls = _fakeClaude(h, ['tool_call.jsonl', 'tool_result.jsonl']);
 
     final (code, out, err) = await h.cli([
@@ -316,7 +317,7 @@ void main() {
   });
 
   test('a logged-out claude stops with the login hint', () async {
-    final h = Harness.create();
+    final h = Harness.create(context: false);
     _fakeClaude(h, ['logged_out.jsonl']);
 
     final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
@@ -332,7 +333,7 @@ void main() {
       '{"Organization_id": "org-id-1"',
       'socket hang up',
     ].join('\n');
-    final h = Harness.create();
+    final h = Harness.create(context: false);
     _fakeClaude(h, ['plain.jsonl'], extra: {'dieWith': noise});
 
     final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
@@ -346,7 +347,7 @@ void main() {
     }
 
     // The login check quotes the output too.
-    final check = Harness.create();
+    final check = Harness.create(context: false);
     _fakeClaude(check, ['plain.jsonl'], extra: {'auth': noise, 'authExit': 1});
     final (_, _, failed) = await check.cli(['--provider', 'claude-code', '-p', 'hi']);
     expect(failed, contains('socket hang up'));
@@ -354,7 +355,7 @@ void main() {
   });
 
   test('overage billing in a rate limit event is an error', () async {
-    final h = Harness.create();
+    final h = Harness.create(context: false);
     _fakeClaude(h, ['plain.jsonl'], overage: true);
 
     final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'Say hi in two words.']);
@@ -379,7 +380,7 @@ void main() {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
     test('den sends nothing until the limit resets (#24)', () async {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       // 30 s of slack, so a slow run still rounds up to the same minute.
       final calls = _fakeClaude(
         h,
@@ -399,7 +400,7 @@ void main() {
     });
 
     test('without a reset time den sends nothing until /reload (#24)', () async {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       final calls = _fakeClaude(h, ['plain.jsonl', 'plain.jsonl'], overage: true, extra: {'resetsAt': null});
       final core = await h.core(provider: 'claude-code');
 
@@ -415,7 +416,7 @@ void main() {
     });
 
     test('a reset time that passed stops nothing (#24)', () async {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       final calls = _fakeClaude(h, ['plain.jsonl', 'plain.jsonl'], overage: true, extra: {'resetsAt': now - 60});
       final core = await h.core(provider: 'claude-code');
 
@@ -427,7 +428,7 @@ void main() {
   });
 
   test('a missing claude executable says to install Claude Code', () async {
-    final h = Harness.create();
+    final h = Harness.create(context: false);
     h.vars['DEN_CLAUDE_BIN'] = '${h.root.path}/no-claude';
 
     final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
@@ -437,7 +438,7 @@ void main() {
   });
 
   test('a billing switch in the environment stops the provider before it starts claude', () async {
-    final h = Harness.create();
+    final h = Harness.create(context: false);
     final calls = _fakeClaude(h, ['plain.jsonl']);
     h.vars['ANTHROPIC_BASE_URL'] = 'http://localhost:1';
 
@@ -487,7 +488,7 @@ void main() {
       String body = 'request.json',
       List<String>? bodies,
     }) async {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       final up = await FakeUpstream.start(replies);
       final calls = _fakeClaude(h, fixtures, requests: requests, overage: overage, body: body, bodies: bodies);
       h.vars['DEN_CLAUDE_UPSTREAM'] = up.url;
@@ -808,7 +809,7 @@ void main() {
     });
 
     test('an error event inside a 200 stream is an error', () async {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       final up = await FakeUpstream.start([
         const UpstreamReply(
           body:
@@ -914,7 +915,7 @@ void main() {
 
     test('DEN_CLAUDE_UPSTREAM must be https or loopback http without user or query', () async {
       for (final bad in ['http://example.com', 'https://u:p@example.com', 'https://example.com/?a=1', 'ftp://x']) {
-        final h = Harness.create();
+        final h = Harness.create(context: false);
         final calls = _fakeClaude(h, ['plain.jsonl']);
         h.vars['DEN_CLAUDE_UPSTREAM'] = bad;
         final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
@@ -998,7 +999,7 @@ void main() {
     List<String> plain(int n) => List.filled(n, 'plain.jsonl');
 
     test('3 linear prompts spawn one claude, and prompts 2 and 3 write only their user line', () async {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       final calls = _fakeClaude(h, plain(3));
       final core = await start(h);
 
@@ -1021,7 +1022,7 @@ void main() {
     });
 
     test('a tool call closes the worker; the next call replays on a fresh process', () async {
-      final h = Harness.create()..file('notes.txt', 'The secret word is PAPAYA.');
+      final h = Harness.create(context: false)..file('notes.txt', 'The secret word is PAPAYA.');
       final calls = _fakeClaude(h, ['tool_call.jsonl', 'tool_result.jsonl', 'plain.jsonl']);
       final core = await start(h);
 
@@ -1034,7 +1035,7 @@ void main() {
     });
 
     test('a changed system prompt starts a fresh process with a full replay', () async {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       final ext = h.extension('ctx', '''
         local n = 0
         den.on("before_turn", function() n = n + 1; return "context " .. n end)
@@ -1053,7 +1054,7 @@ void main() {
     });
 
     test('a changed model starts a fresh process', () async {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       final calls = _fakeClaude(h, ['plain.jsonl', _plainAfterZeroTurns(h, 1)]);
       final a = await start(h);
       await ask(a, 'one');
@@ -1074,7 +1075,7 @@ void main() {
     });
 
     test('a changed thinking level starts a fresh process', () async {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       final calls = _fakeClaude(h, ['plain.jsonl', _plainAfterZeroTurns(h, 1)]);
       final core = await start(h);
       await ask(core, 'one');
@@ -1109,7 +1110,7 @@ void main() {
       };
       for (final MapEntry(key: model, value: levels) in expected.entries) {
         for (final MapEntry(key: level, value: want) in levels.entries) {
-          final h = Harness.create();
+          final h = Harness.create(context: false);
           final calls = _fakeClaude(h, ['plain.jsonl']);
           final core = await start(h, model: model);
           if (level != 'medium') core.send({'type': 'level', 'level': level});
@@ -1125,7 +1126,7 @@ void main() {
     });
 
     test('/compact sends an empty tool list, not an object', () async {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       final id = _session(h, [
         ('user', {'text': 'one'}),
         ('assistant', {'text': 'First.', 'stop_reason': 'end_turn', 'usage': <String, Object?>{}}),
@@ -1146,7 +1147,7 @@ void main() {
     });
 
     test('a worker older than the limit is replaced', () async {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       final calls = _fakeClaude(h, ['plain.jsonl', _plainAfterZeroTurns(h, 1)]);
       final core = await start(h, env: {'DEN_CLAUDE_CODE_MAX_AGE_MS': '50'});
 
@@ -1160,7 +1161,7 @@ void main() {
     });
 
     test('a claude that hangs is stopped after the idle limit, and the turn fails (#24)', () async {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       _fakeClaude(h, plain(1), extra: {'hang': 1});
       final core = await start(h, env: {'DEN_CLAUDE_CODE_IDLE_TIMEOUT_MS': '300'});
       final error = core.messages.firstWhere((m) => m['type'] == 'error');
@@ -1173,7 +1174,7 @@ void main() {
     });
 
     test('a warm claude that hangs is replaced, and the prompt runs again (#24)', () async {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       final calls = _fakeClaude(h, ['plain.jsonl', _plainAfterZeroTurns(h, 1)], extra: {'hang': 2});
       final core = await start(h, env: {'DEN_CLAUDE_CODE_IDLE_TIMEOUT_MS': '2000'});
 
@@ -1188,7 +1189,7 @@ void main() {
     test('the idle limit stops no claude that streams, and none that waits for a prompt (#24)', () async {
       const limit = 2000;
       Future<void> session({required int beats, required Duration pause}) async {
-        final h = Harness.create();
+        final h = Harness.create(context: false);
         final calls = _fakeClaude(h, plain(2), extra: {'beats': beats});
         final core = await start(h, env: {'DEN_CLAUDE_CODE_IDLE_TIMEOUT_MS': '$limit'});
         await ask(core, 'one');
@@ -1205,7 +1206,7 @@ void main() {
     });
 
     test('a continuation that fails before output retries once on a fresh process', () async {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       final calls = _fakeClaude(h, ['plain.jsonl', _plainAfterZeroTurns(h, 1)], extra: {'dieOnContinue': true});
       final core = await start(h);
 
@@ -1216,6 +1217,28 @@ void main() {
       expect(all, hasLength(2));
       expect(lines(calls, all.last), hasLength(2));
     });
+
+    for (final model in ['opus', 'claude-haiku-4-5']) {
+      test('a new day, a memory, a reminder and a reload keep the start of each request: $model', () async {
+        final h = Harness.create();
+        final up = await FakeUpstream.start([
+          for (var i = 0; i < 4; i++) UpstreamReply(fixture: '$_fixtures/plain.jsonl'),
+        ]);
+        h.vars['DEN_CLAUDE_UPSTREAM'] = up.url;
+        final calls = _fakeClaude(
+          h,
+          ['plain.jsonl', _plainAfterZeroTurns(h, 1), 'plain.jsonl', _plainAfterZeroTurns(h, 3)],
+          requests: 1,
+          extra: {'ownBody': true},
+        );
+
+        await longSession(h, provider: 'claude-code', model: model);
+
+        expectStable([for (final r in up.received) jsonDecode(utf8.decode(r.body)) as Map<String, Object?>]);
+        // The reminder went to the warm process of the turn before it. Only the restart and the reload need a new one.
+        expect(pids(calls), hasLength(3));
+      });
+    }
 
     group('native tool and system prompt changes', () {
       const beta = 'mid-conversation-tool-changes-2026-07-01';
@@ -1273,7 +1296,7 @@ void main() {
       /// Starts the fake upstream and claude for [shapes], one request body each.
       /// With [fresh], each call comes on a new process, which first replays the turns before it.
       Future<(Harness, FakeUpstream, File)> rig(List<String> shapes, {bool marked = false, bool fresh = false}) async {
-        final h = Harness.create();
+        final h = Harness.create(context: false);
         final up = await FakeUpstream.start([for (final _ in shapes) UpstreamReply(fixture: '$_fixtures/plain.jsonl')]);
         h.vars['DEN_CLAUDE_UPSTREAM'] = up.url;
         final calls = _fakeClaude(
@@ -1382,7 +1405,7 @@ void main() {
         final late = h.extension('late', 'den.tool({ name = "late", run = function() return "" end })');
         File('${h.dataDir}/settings.json').writeAsStringSync(
           jsonEncode({
-            'disabled': ['late'],
+            'disabled': ['context', 'late'],
             'extensions': {
               'late': {'source': late, 'capabilities': <String>[]},
             },
@@ -1549,7 +1572,7 @@ void main() {
       List<String> fixtures, {
       List<String>? bodies,
     }) async {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       final up = await FakeUpstream.start(replies);
       final calls = _fakeClaude(h, fixtures, requests: 1, bodies: bodies);
       h.vars['DEN_CLAUDE_UPSTREAM'] = up.url;
@@ -1608,7 +1631,7 @@ void main() {
     });
 
     test('a tool input that is not JSON fails the turn', () async {
-      final h0 = Harness.create();
+      final h0 = Harness.create(context: false);
       final odd = '${h0.root.path}/odd.jsonl';
       final whole = File('$_fixtures/tool_call.jsonl').readAsStringSync();
       final broken = whole.replaceFirst(r's.txt\"}"}', r's.txt\""}');
@@ -1623,7 +1646,7 @@ void main() {
 
     test('a final message that differs from the stream fails the turn', () async {
       // The text deltas arrive in a block that the final message holds as thinking.
-      final h0 = Harness.create();
+      final h0 = Harness.create(context: false);
       final odd = '${h0.root.path}/odd.jsonl';
       File(odd).writeAsStringSync(
         File(
@@ -1649,7 +1672,7 @@ void main() {
 
       /// Two prompts on one core; [edit] may change the log between them. Returns the 2nd upstream body.
       Future<String> twoTurns({void Function(Core core)? edit, String? second, String? command}) async {
-        final h = Harness.create();
+        final h = Harness.create(context: false);
         final up = await FakeUpstream.start([
           UpstreamReply(fixture: fx('thinking.jsonl')),
           UpstreamReply(fixture: fx('plain.jsonl')),
@@ -1754,7 +1777,7 @@ void main() {
     File authLog(File calls) => File('${calls.path.replaceFirst('.calls.jsonl', '')}.auth');
 
     test('a logged-in `auth status` lets the turn run, with leading noise tolerated', () async {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       final calls = _fakeClaude(
         h,
         ['plain.jsonl'],
@@ -1766,7 +1789,7 @@ void main() {
     });
 
     test('a logged-out account stops the turn before any process starts', () async {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       final calls = _fakeClaude(h, ['plain.jsonl'], extra: {'auth': loggedOut, 'authExit': 1});
       final (code, err) = await run(h);
       expect(code, isNot(0));
@@ -1775,7 +1798,7 @@ void main() {
     });
 
     test('garbage from `auth status` is reported as a failed check, not as a logout', () async {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       _fakeClaude(h, ['plain.jsonl'], extra: {'auth': 'segfault, core dumped', 'authExit': 139});
       final (code, err) = await run(h);
       expect(code, isNot(0));
@@ -1784,7 +1807,7 @@ void main() {
     });
 
     test('a missing executable says Claude Code is not installed', () async {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       h.vars['DEN_CLAUDE_BIN'] = '${h.root.path}/no-such-claude';
       final (code, err) = await run(h);
       expect(code, isNot(0));
@@ -1792,7 +1815,7 @@ void main() {
     });
 
     test('two turns within 60 s run `auth status` once', () async {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       // The warm worker dies on the second turn; the retry spawns a second process.
       final calls = _fakeClaude(h, ['plain.jsonl', _plainAfterZeroTurns(h, 1)], extra: {'dieOnContinue': true});
       final core = await h.core(provider: 'claude-code');
@@ -1806,22 +1829,22 @@ void main() {
     });
 
     test('/claude-code-status reports the login and the plan', () async {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       _fakeClaude(h, ['plain.jsonl']);
       expect(await command(h, 'claude-code-status'), 'Claude Code is installed and logged in (max)');
     });
 
     test('/claude-code-status reports a logout and a missing install', () async {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       _fakeClaude(h, ['plain.jsonl'], extra: {'auth': loggedOut});
       expect(await command(h, 'claude-code-status'), contains('not logged in'));
-      final g = Harness.create();
+      final g = Harness.create(context: false);
       g.vars['DEN_CLAUDE_BIN'] = '${g.root.path}/no-such-claude';
       expect(await command(g, 'claude-code-status'), contains('not installed'));
     });
 
     test('the provider lists the models of the initialize response by full id, without default', () async {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       _fakeClaude(
         h,
         ['plain.jsonl'],
@@ -1870,7 +1893,7 @@ void main() {
     });
 
     test('DEN_CLAUDE_CONFIG_DIR becomes CLAUDE_CONFIG_DIR for the child', () async {
-      final h = Harness.create();
+      final h = Harness.create(context: false);
       final calls = _fakeClaude(
         h,
         ['plain.jsonl'],

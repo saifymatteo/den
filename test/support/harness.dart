@@ -47,11 +47,13 @@ class Harness {
   final Directory root;
   Harness._(this.root);
 
-  static Harness create() {
+  /// Without [context], the extension `context` is off, so the conversation has only the prompts of the test.
+  static Harness create({bool context = true}) {
     final root = Directory.systemTemp.createTempSync('den_test_');
     addTearDown(() => deleteTemp(root));
     Directory('${root.path}/data').createSync();
     Directory('${root.path}/work').createSync();
+    if (!context) File('${root.path}/data/settings.json').writeAsStringSync('{"disabled": ["context"]}');
     return Harness._(root);
   }
 
