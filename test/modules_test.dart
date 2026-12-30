@@ -210,4 +210,26 @@ void main() {
     Link('$dir/up').createSync(dir);
     expect(await run(await h.core(extensions: [dir]), 'find'), 'false false');
   }, testOn: '!windows');
+
+  test('a link to a Lua file holds a module only when its target is in the directory', () async {
+    final h = Harness.create();
+    final dir = h.extension('mine', '''
+      den.command("find", function()
+        local found = {}
+        for _, name in ipairs({ "near", "text.near", "far", "sibling", "gone" }) do
+          if pcall(require, name) then found[#found + 1] = name end
+        end
+        return table.concat(found, " ")
+      end)
+    ''');
+    modules(dir, {'cut.lua': 'return 1', 'text/own.lua': 'return 1'});
+    // The second name starts with the name of the directory.
+    modules(h.root.path, {'far.lua': 'return 1', 'ext/mine-2/far.lua': 'return 1'});
+    Link('$dir/near.lua').createSync('cut.lua');
+    Link('$dir/text/near.lua').createSync('../cut.lua');
+    Link('$dir/far.lua').createSync('${h.root.path}/far.lua');
+    Link('$dir/sibling.lua').createSync('../mine-2/far.lua');
+    Link('$dir/gone.lua').createSync('nowhere.lua');
+    expect(await run(await h.core(extensions: [dir]), 'find'), 'near text.near');
+  }, testOn: '!windows');
 }
