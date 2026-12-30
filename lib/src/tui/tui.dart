@@ -339,7 +339,7 @@ class _DenTuiState extends State<DenTui> {
       case 'app.thinking.toggle':
         setState(_transcript.toggleThinking);
       case 'app.draft.save':
-        _draft.save();
+        _draft.save(force: true);
         if (_draft.problem != null) return;
         setState(
           () => _transcript.hint('draft', _draft.saved ? 'Saved the draft.' : 'The input is empty: no draft to save.'),

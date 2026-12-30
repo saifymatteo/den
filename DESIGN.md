@@ -204,7 +204,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 | Ctrl+P | Show or hide the sidebar; on a narrow screen, the widgets |
 
 - den keeps the prompt history per working directory in the data dir.
-- den saves the unsent prompt while you type, as Matteo's `pi-draft` does. After a quit or a crash, the next den in the same directory puts it back. `✎ draft saved` shows while it is on disk, and Alt+S saves it at once.
+- den saves the unsent prompt while you type, as Matteo's `pi-draft` does. After a quit or a crash, the next den in the same directory puts it back. `✎ draft saved` shows while it is on disk, and Alt+S saves it at once. Of two dens in one directory, the text typed last stays.
 - Out of milestone 2: external editor, draft save, session finder.
 
 #### Sessions

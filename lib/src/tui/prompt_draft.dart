@@ -36,6 +36,9 @@ class PromptDraft {
   /// What this den last read or wrote; empty when there is no draft.
   String _onDisk = '';
   String _text = '';
+
+  /// When the text of this den changed; null when that is saved, or when nobody typed.
+  DateTime? _edited;
   Timer? _timer;
 
   /// Whether this den made the directory private.
@@ -56,28 +59,42 @@ class PromptDraft {
   void typed(String text) {
     if (_file == null || text == _text) return;
     _text = text;
+    _edited = DateTime.now();
     _timer?.cancel();
-    text.trim().isEmpty ? save() : _timer = Timer(pause, save);
+    text.trim().isEmpty ? save() : _timer = Timer(pause, _saveUnlessOlder);
   }
 
-  /// Saves the text now. Without text it removes the file.
-  void save() {
+  /// Another den can have saved a later text during the [pause]; that one stays.
+  void _saveUnlessOlder() {
+    final onDisk = _file!.statSync();
+    if (onDisk.type != FileSystemEntityType.notFound && onDisk.modified.isAfter(_edited!)) {
+      _edited = null;
+      _onDisk = '';
+      return onSaved?.call();
+    }
+    save();
+  }
+
+  /// Saves the text now, if it changed or with [force]. Without text it removes the file, but not the draft of
+  /// another den.
+  void save({bool force = false}) {
     _timer?.cancel();
     final file = _file;
     final text = _text.trim().isEmpty ? '' : _text;
-    if (file == null || text == _onDisk && _problem == null) return;
+    if (file == null || _edited == null && !force) return;
     try {
       text.isEmpty ? _remove(file) : _write(file, text);
       _onDisk = text;
       _problem = null;
+      _edited = null;
     } on FileSystemException catch (e) {
       _problem = e.osError?.message ?? e.message;
     }
     onSaved?.call();
   }
 
-  static void _remove(File file) {
-    if (file.existsSync()) file.deleteSync();
+  void _remove(File file) {
+    if (_onDisk.isNotEmpty && file.existsSync() && file.readAsStringSync() == _onDisk) file.deleteSync();
   }
 
   /// Writes in one step: a kill in between leaves the draft before.
@@ -94,6 +111,8 @@ class PromptDraft {
     }
     File('${file.path}.new-$pid')
       ..writeAsStringSync(text, flush: true)
+      // The order of the edits counts, not that of the saves.
+      ..setLastModifiedSync(_edited ?? DateTime.now())
       ..renameSync(file.path);
   }
 }
