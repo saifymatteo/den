@@ -29,6 +29,7 @@
 local json = den.json
 local sse = require("den.sse")
 local cut = require("den.text")
+local claude = require("claude_messages")
 local prefix = "mcp__den__"
 
 -- Variables that switch Claude Code away from the subscription billing.
@@ -396,60 +397,12 @@ local function billing_rejection(message)
     .. "Original error: " .. message
 end
 
--- Collects the message of an Anthropic SSE stream (turn-relay.ts AnthropicCapture).
-local function new_capture(on_event)
-  local c = { complete = false, blocks = {}, args = {} }
-  local read = sse.reader()
-  local function apply(e)
-    if e.type == "message_start" then
-      c.message = { usage = e.message and e.message.usage or {}, stop_reason = e.message and e.message.stop_reason }
-    elseif e.type == "content_block_start" then
-      local b = {}
-      for k, v in pairs(e.content_block) do b[k] = v end
-      c.blocks[e.index + 1] = b
-    elseif e.type == "content_block_delta" then
-      local b, d = c.blocks[e.index + 1], e.delta
-      if not b then return end
-      if d.type == "text_delta" and b.type == "text" then b.text = (b.text or "") .. d.text
-      elseif d.type == "thinking_delta" and b.type == "thinking" then b.thinking = (b.thinking or "") .. d.thinking
-      elseif d.type == "signature_delta" and b.type == "thinking" then b.signature = (b.signature or "") .. d.signature
-      elseif d.type == "input_json_delta" and b.type == "tool_use" then
-        c.args[e.index + 1] = (c.args[e.index + 1] or "") .. d.partial_json
-      end
-    elseif e.type == "content_block_stop" then
-      local b, raw = c.blocks[e.index + 1], c.args[e.index + 1]
-      if b and b.type == "tool_use" and raw then
-        b.input = raw:find("%S") and json.decode(raw) or {}
-        c.args[e.index + 1] = nil
-      end
-    elseif e.type == "message_delta" and c.message then
-      if e.delta and e.delta.stop_reason then c.message.stop_reason = e.delta.stop_reason end
-      for k, v in pairs(e.usage or {}) do c.message.usage[k] = v end
-    elseif e.type == "message_stop" then
-      c.complete = c.message ~= nil and c.message.stop_reason ~= nil and next(c.args) == nil
-    elseif e.type == "error" then
-      local err = e.error or {}
-      local parts = {}
-      if err.type then parts[#parts + 1] = err.type end
-      if err.message then parts[#parts + 1] = err.message end
-      c.error = #parts > 0 and table.concat(parts, ": ") or "unknown stream error"
-    end
-  end
-  function c:feed(chunk)
-    for _, data in ipairs(read(chunk)) do
-      if data ~= "[DONE]" then
-        local event = json.decode(data)
-        apply(event)
-        if on_event then on_event(event) end
-      end
-    end
-  end
-  function c:content()
-    local list = {}
-    for i = 1, #self.blocks do list[#list + 1] = self.blocks[i] end
-    return list
-  end
-  return c
+-- The text of the `error` of an upstream error event.
+local function stream_error(err)
+  local parts = {}
+  if err.type then parts[#parts + 1] = err.type end
+  if err.message then parts[#parts + 1] = err.message end
+  return #parts > 0 and table.concat(parts, ": ") or "unknown stream error"
 end
 
 local stripped_request = { host = true, connection = true, ["content-length"] = true, ["transfer-encoding"] = true,
@@ -877,7 +830,9 @@ local function start_relay(upstream)
         if chunk == nil then break end
         relay.pulse.count = relay.pulse.count + 1
         if res.status == 200 then
-          relay.capture:feed(chunk)
+          for _, data in ipairs(relay.read_events(chunk)) do
+            if data ~= "[DONE]" then relay.take(json.decode(data)) end
+          end
         elseif #relay.error_body < 65536 then
           relay.error_body = (relay.error_body .. chunk):sub(1, 65536)
         end
@@ -892,9 +847,15 @@ local function start_relay(upstream)
     end
     relay.active = relay.active - 1
   end
+  -- One event of the reply. A tool input that is not JSON ends the turn.
+  function relay.take(event)
+    relay.capture.apply(event)
+    if relay.capture.bad_input then error(relay.capture.bad_input, 0) end
+    relay.on_event(event)
+  end
   relay.server = den.http.serve({ handler = handle })
   function relay:error_text()
-    if self.capture.error then return self.capture.error end
+    if self.capture.error then return stream_error(self.capture.error) end
     local ok, payload = pcall(json.decode, self.error_body)
     local message = ok and type(payload) == "table" and type(payload.error) == "table" and payload.error.message
     return type(message) == "string" and message or ""
@@ -904,7 +865,8 @@ local function start_relay(upstream)
     self.pulse = pulse
     self.used, self.denied, self.error_body = false, 0, ""
     self.status, self.failure, self.rewrite_error, self.upstream_failed = nil, nil, nil, nil
-    self.capture = new_capture(on_event)
+    self.read_events, self.capture = sse.reader(), claude.capture()
+    self.on_event = on_event
     self.lines, self.natives, self.plan = lines, natives, plan
   end
   function relay:close()
@@ -1427,13 +1389,11 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
     if e.type == "thinking" then streamed_thinking = streamed_thinking .. e.text end
     emit(e)
   end
-  relay:begin_turn(function(e)
-    if e.type == "content_block_delta" and e.delta.type == "text_delta" then
-      out({ type = "text", text = e.delta.text })
-    elseif e.type == "content_block_delta" and e.delta.type == "thinking_delta" then
-      out({ type = "thinking", text = e.delta.thinking })
-    end
-  end, lines, natives, plan, w.pulse)
+  local function on_stream(event)
+    local delta = claude.delta(event)
+    if delta then out(delta) end
+  end
+  relay:begin_turn(on_stream, lines, natives, plan, w.pulse)
   local proc, stderr = w.proc, w.stderr
   local function send(value) proc:write(json.encode(value) .. "\n") end
   local function fail(message)
@@ -1515,13 +1475,8 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
       if line.type == "rate_limit_event" then rate_limit = line.rate_limit_info end
     elseif line.type == "stream_event" then
       local e = line.event
-      if e.type == "content_block_delta" and e.delta.type == "text_delta" then
-        out({ type = "text", text = e.delta.text })
-      elseif e.type == "content_block_delta" and e.delta.type == "thinking_delta" then
-        out({ type = "thinking", text = e.delta.thinking })
-      elseif e.type == "message_delta" then
-        stop = e.delta.stop_reason or stop
-      end
+      on_stream(e)
+      if e.type == "message_delta" then stop = e.delta.stop_reason or stop end
     elseif line.type == "assistant" then
       if line.error == "authentication_failed" then
         fail("Claude Code is not logged in. Run `claude auth login`.")
@@ -1549,7 +1504,7 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
   if relay.rewrite_error then error("claude-code: " .. relay.rewrite_error, 0) end
   if relay.used then
     local cap = relay.capture
-    if relay.status ~= 200 or not cap.complete or not cap.message then
+    if relay.status ~= 200 or not cap.complete then
       local detail = "status " .. tostring(relay.status or "unknown") .. ", capture "
         .. (cap.complete and "complete" or "incomplete")
       if relay.failure then detail = detail .. ", relay failure " .. relay.failure end
@@ -1570,24 +1525,25 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
       error("claude-code: incomplete upstream response (" .. detail .. ")", 0)
     end
     -- The final message must hold what was streamed (stream.ts finish).
+    local content = cap.content()
     local final_text, final_thinking = "", ""
-    for _, block in ipairs(cap:content()) do
-      if block.type == "text" then final_text = final_text .. (block.text or "") end
-      if block.type == "thinking" then final_thinking = final_thinking .. (block.thinking or "") end
+    for _, block in ipairs(content) do
+      if block.type == "text" then final_text = final_text .. block.text end
+      if block.type == "thinking" then final_thinking = final_thinking .. block.thinking end
     end
     if final_text ~= reply_text or final_thinking ~= streamed_thinking then
       error("claude-code: Claude Code final response differs from its incremental stream", 0)
     end
-    for _, block in ipairs(cap:content()) do
+    for _, block in ipairs(content) do
       if block.type == "tool_use" then
         tool_calls = tool_calls + 1
         local name = block.name:sub(1, #prefix) == prefix and block.name:sub(#prefix + 1) or block.name
         out({ type = "tool_call", id = block.id, name = name, input = block.input })
       end
     end
-    stop = cap.message.stop_reason
-    relay_usage = cap.message.usage
-    native = native_content(cap:content())
+    stop = cap.stop_reason
+    relay_usage = cap.usage
+    native = native_content(content)
     record_carrier(session_id, request.model, native)
   end
 
@@ -1606,7 +1562,7 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
   if result.is_error and relay.denied == 0 and not (result.subtype == "error_max_turns" and tool_calls > 0) then
     error("claude-code: " .. tostring(result.result or result.subtype), 0)
   end
-  local usage = relay_usage or result.usage or {}
+  local usage = claude.usage_event(relay_usage or result.usage or {})
   -- modelUsage is keyed by model id; the model that wrote the most is the one that answered.
   local window, answered, most = nil, nil, -1
   for id, model_usage in pairs(result.modelUsage or {}) do
@@ -1615,9 +1571,8 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
       answered, most, window = id, out, model_usage.contextWindow or window
     end
   end
-  emit({ type = "usage", input = usage.input_tokens or 0, output = usage.output_tokens or 0,
-    cache_read = usage.cache_read_input_tokens or 0, cache_write = usage.cache_creation_input_tokens or 0,
-    context_window = window, model = answered })
+  usage.context_window, usage.model = window, answered
+  emit(usage)
   if not request.model and answered then default_model = answered end
   if native then record_call(request.purpose, request.model, native) end
   stop = stop or (tool_calls > 0 and "tool_use" or "end_turn")

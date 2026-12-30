@@ -54,6 +54,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - `claude-code`: after overage billing, den sends nothing until the limit resets. A `claude` that gives no output is stopped.
 - `den -p` exits with 1 only for a failed turn or command.
 - `mcp`: an empty `PI_CODING_AGENT_DIR` counts as not set, so den finds the servers of pi.
+- `http-providers`: a long error of a server that echoes your key no longer shows the start of the key.
 - Work that fails, such as a command on a full disk, no longer blocks the prompts after it or the exit of den.
 - For client authors: a message with a missing or wrong field gives an `error` that names the field, and den goes on.
 
