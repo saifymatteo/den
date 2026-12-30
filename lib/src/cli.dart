@@ -9,6 +9,7 @@ import 'core/core_options.dart';
 import 'core/event_log.dart';
 import 'core/proc.dart' show resumeTokenVariable;
 import 'extension_commands.dart';
+import 'release_notes.dart';
 import 'signals.dart';
 import 'tui/backend.dart';
 import 'tui/keymap.dart';
@@ -157,6 +158,12 @@ Future<int> runCli(
         PromptDraft.open(dataDir, cwd),
         Keymap.open(dataDir),
         Themes.open(dataDir),
+        ReleaseNotes.open(
+          dataDir,
+          installedRoot(),
+          disabled: {...opts.multiOption('disable')},
+          extraDirs: opts.multiOption('extension'),
+        ),
         _home(vars),
         resumeToken: vars[resumeTokenVariable],
         resumeCommand: (id) => resumeCommand(
@@ -246,6 +253,7 @@ Future<int> _tui(
   PromptDraft draft,
   Keymap keymap,
   Themes themes,
+  ReleaseNotes releaseNotes,
   String? home, {
   required String? resumeToken,
   required List<String> Function(String id) resumeCommand,
@@ -286,6 +294,7 @@ Future<int> _tui(
       draft: draft,
       keymap: keymap,
       themes: themes,
+      releaseNotes: releaseNotes,
       home: home,
     ),
     enableHotReload: false,

@@ -106,6 +106,13 @@ const denOptions = [
     description: 'Context use at which den summarizes the session',
   ),
   Option(
+    'collapse_changelog',
+    'bool',
+    'Short release notes',
+    byDefault: false,
+    description: 'After an update, one line for den and each extension in place of what changed',
+  ),
+  Option(
     'confine_files',
     'bool',
     'Confine file tools',

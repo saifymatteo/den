@@ -43,6 +43,7 @@ class BlockView extends StatelessComponent {
   Component build(BuildContext context) => switch (block) {
     Note(:final text, :final color) => Text(text, style: TextStyle(color: palette.colorOf(color))),
     Hint(:final text) => Text('· ${text.replaceAll('\n', '\n  ')}', style: _grey),
+    final Changelog changelog => _changelog(changelog),
     final Extra extra => _cell(() => [(label: 'copy text', text: extra.text)], _extra(extra)),
     Prompt(:final text) => _cell(() => [(label: 'copy prompt', text: text)], _prompt(text)),
     final Stamp stamp => _stamp(stamp),
@@ -87,6 +88,18 @@ class BlockView extends StatelessComponent {
   );
 
   Component _reply(String text) => Markdown(text.trimRight(), codeColor: look.color('code', 'color'), onCopy: onCopy);
+
+  Component _changelog(Changelog changelog) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Text(
+        changelog.title,
+        style: TextStyle(color: palette.accent, fontWeight: FontWeight.bold),
+      ),
+      const Text(''),
+      Markdown(changelog.text),
+    ],
+  );
 
   /// The end of a turn: `14:32 · 3.1s`.
   Component _stamp(Stamp stamp) {

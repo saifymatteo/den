@@ -1,0 +1,87 @@
+# Changelog
+
+What changes for a user of den. The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). [CONTRIBUTING.md](CONTRIBUTING.md) says how to add to it.
+
+## [Unreleased]
+
+### Added
+
+- Release notes: after an update, den shows what changed. `/changelog` shows all releases, `/changelog <extension>` those of an installed extension.
+- A sidebar with the session, the model and the widgets of extensions: changed files, context, Claude usage, subagents and jobs. `/widgets` orders and hides them. Extensions add their own with `den.ui.widget`.
+- `/theme` chooses the colors: seven built-in themes, or your own in `~/.den/themes`.
+- `/settings` changes the options of den and of its extensions. It keeps keys and tokens in `~/.den/auth.json`.
+- `/tree` goes to another point of the session, and `/fork` goes on in a copy of it.
+- `/context` shows all that the model gets, `/thinking` sets the thinking level, and `/jobs` lists the background jobs.
+- `/keys` and `~/.den/keybindings.json` change the keys, in pi's format.
+- `agents` (off by default): the model delegates a task to a subagent with its own context.
+- `session-rename` (off by default): names a session from its first prompt.
+- `agent-messages`: the tool `message_agent` messages other agents in the terminals of the Herdr GUI.
+- `hindsight`: `/hindsight` shows the state of the memory and refreshes pages, the status item counts paused pages, and `requireGitRepo` keeps memory off outside a git repository.
+- An option keeps `read`, `write` and `edit` in the working directory. It does not confine `bash`.
+- Skills work inside a prompt: type `/` in the text.
+- Copy buttons for each part of the transcript. The mouse also copies text outside the transcript.
+- The unsent prompt survives a quit and a crash.
+
+### Changed
+
+- ⚠ `web` has its own service and key, and reads nothing of 9router or pi. Choose the service in `/settings` and enter the key there, or set `WEB_API_KEY`.
+- ⚠ For extension authors: the status position `bar`, the style sections `bar` and `footer`, and the borders in styles are gone.
+- den has one look of its own, around the sidebar.
+- `claude-code`: `/model` lists full model ids. Opus 5.6, Sonnet 5.6 and Fable 5.2 take a change of the tools without a new cache.
+- `den -c` and `/resume` go by the last use, and skip a session that was only opened.
+- Prompts that wait show above the input. Skills, reports and command results no longer look like your prompts.
+
+### Removed
+
+- `den-look`: its look is replaced by the new one.
+- `herdr-gui`: `herdr` now serves both herdr and the Herdr GUI. Turn on `herdr` if you used `herdr-gui`.
+
+### Fixed
+
+- A restart, `/reload` or a changed set of extensions keeps the prompt cache.
+- A cancel keeps the partial reply, and never asks the provider again.
+- No child process stays behind after a signal, a cancel or a quit.
+- A command of a tool can no longer take the terminal from den.
+- A broken extension of yours no longer stops the start of den.
+- `claude-code`: after overage billing, den sends nothing until the limit resets. A `claude` that gives no output is stopped.
+- `den -p` exits with 1 only for a failed turn or command.
+
+## [0.3.0] - 2026-12-28
+
+⚠ After an update from 0.2.1 or older, `web`, `den-look`, `hindsight`, `herdr` and `herdr-gui` are off by default. Turn on the ones you use with `/extensions`.
+
+0.2.1 and older have no `den update`: run the install command once more.
+
+### Added
+
+- `den update` installs the latest release, and `den --version` prints yours.
+- `/extensions` turns extensions on or off. `den install`, `den remove`, `den list` and `den update --extensions` manage third-party ones.
+- MCP servers, from `~/.den/mcp.json` and from pi.
+- den opens without a provider and says how to choose one.
+- The mouse copies text from the transcript.
+
+### Changed
+
+- A new den has a minimal set of extensions on.
+- The TUI draws less while the model replies.
+
+## [0.2.1] - 2026-12-27
+
+### Added
+
+- `install.sh` and `install.ps1` download the public release, also for macOS.
+
+## [0.2.0] - 2026-12-27
+
+### Added
+
+- Skills: den lists them for the model, and `/skill:<name>` runs one.
+- Background jobs in `bash`.
+- `read` shows images to the model, and Alt+V puts the image on the clipboard into the prompt.
+- The `fetch` and `search` tools of `web`.
+- A prompt sent during a turn joins it after the running tool calls.
+- den reads the global `AGENTS.md` and those of the parent directories.
+
+## [0.1.0] - 2026-12-27
+
+The first release: the core, the TUI, `den -p`, Lua extensions, and the providers `claude-code` and `http-providers`.
