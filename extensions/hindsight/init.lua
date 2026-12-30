@@ -10,6 +10,7 @@
 -- Memory never blocks a turn: a failure shows in the status item "hindsight".
 
 local paths = require("den.paths")
+local cut = require("den.text")
 
 local DAEMON_PORT = 9077
 local CLOUD_URL = "https://api.hindsight.vectorize.io"
@@ -481,13 +482,6 @@ end, { description = "[refresh [all]] — what the memory does; refresh the paus
 
 local function trim(s) return (s:match("^%s*(.-)%s*$")) end
 
---- The first `n` characters of `s` (UTF-8 code points).
-local function cut(s, n)
-  local ok, off = pcall(utf8.offset, s, n + 1)
-  if ok and off then return s:sub(1, off - 1) end
-  return s
-end
-
 local function tag_filter()
   local tags = config.recallTags
   if type(tags) ~= "table" or #tags == 0 then return {} end
@@ -577,7 +571,7 @@ end
 
 --- Page hits as injection text. Returns text, nil for no hit, false on error.
 local function inject_pages(query, lead)
-  local q = encode(cut(query, 500))
+  local q = encode(cut.chars(query, 500))
   local reply, err = get("/pages/search?q=" .. q .. "&limit=" .. (config.pageSearchLimit or PAGE_SEARCH_LIMIT),
     config.injectTimeoutMs or INJECT_TIMEOUT)
   if not reply then
@@ -704,7 +698,7 @@ den.on("before_turn", function(event)
   local cadence = config.pageRefreshEveryTurns or REFRESH_EVERY_TURNS
   local mode = auto_inject_mode()
   local max = config.injectQueryMaxChars
-  local query = type(max) == "number" and cut(prompt, max) or prompt
+  local query = type(max) == "number" and cut.chars(prompt, max) or prompt
 
   local stale = session.pages == nil or (cadence > 0 and turns - session.pages_at >= cadence)
 

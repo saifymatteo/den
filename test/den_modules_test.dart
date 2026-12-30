@@ -105,4 +105,46 @@ End.
       );
     });
   });
+
+  group('den.text', () {
+    test('cuts at a whole character and keeps a complete one at the cut', () async {
+      // The characters of "aé€😀b" have 1, 2, 3, 4 and 1 bytes.
+      expect(
+        await lua(r'''
+          local text = require("den.text")
+          local out = {}
+          for _, cut in ipairs({ text.head, text.tail }) do
+            local row = {}
+            for max = 0, 12 do row[#row + 1] = cut("aé€😀b", max) end
+            out[#out + 1] = table.concat(row, ",")
+          end
+          return table.concat(out, "\n")
+        '''),
+        ',a,a,aé,aé,aé,aé€,aé€,aé€,aé€,aé€😀,aé€😀b,aé€😀b\n'
+        ',b,b,b,b,😀b,😀b,😀b,€😀b,€😀b,é€😀b,aé€😀b,aé€😀b',
+      );
+    });
+
+    test('counts characters', () async {
+      expect(
+        await lua(r'''
+          local chars, row = require("den.text").chars, {}
+          for n = 0, 6 do row[#row + 1] = chars("aé€😀b", n) end
+          return table.concat(row, ",") .. "," .. chars("", 3)
+        '''),
+        ',a,aé,aé€,aé€😀,aé€😀b,aé€😀b,',
+      );
+    });
+
+    test('bytes that are no UTF-8 give no error', () async {
+      expect(
+        await lua(r'''
+          local text = require("den.text")
+          local bad = ("\x80"):rep(9)
+          return #text.head(bad, 1) .. " " .. #text.head(bad, 5) .. " " .. #text.tail(bad, 5) .. " " .. #text.chars(bad, 2)
+        '''),
+        '0 0 0 9',
+      );
+    });
+  });
 }

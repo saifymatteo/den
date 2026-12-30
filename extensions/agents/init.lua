@@ -8,6 +8,7 @@
 
 local paths = require("den.paths")
 local parse = require("den.frontmatter").parse
+local cut = require("den.text")
 local join = paths.join
 local max_report = 50 * 1024
 
@@ -125,7 +126,7 @@ local function finish(run)
   if run.state == "runs" then run.state = exit.exit == 0 and "done" or "failed" end
   local report = out:gsub("%s+$", "")
   if #report > max_report then
-    report = report:sub(1, max_report):gsub("[\192-\255][\128-\191]*$", "") .. "\n[the rest is cut]"
+    report = cut.head(report, max_report) .. "\n[the rest is cut]"
   end
   -- stderr also has status lines, so it counts only for a failure.
   if run.state == "failed" then

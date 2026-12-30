@@ -28,6 +28,7 @@
 
 local json = den.json
 local sse = require("den.sse")
+local cut = require("den.text")
 local prefix = "mcp__den__"
 
 -- Variables that switch Claude Code away from the subscription billing.
@@ -1067,8 +1068,7 @@ local function tail(output)
   end
   local text = table.concat(lines, "\n"):gsub("^%s+", ""):gsub("%s+$", "")
   if #text <= 500 then return text end
-  -- Starts on a whole UTF-8 character.
-  return "..." .. text:sub(-500):gsub("^[\128-\191]+", "")
+  return "..." .. cut.tail(text, 500)
 end
 
 -- Parses the `claude auth status` payload, tolerating leading noise (claude-cli.ts:201-218).

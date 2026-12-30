@@ -6,6 +6,7 @@
 -- The key comes from /settings, else from $WEB_API_KEY. When the service fails, `fetch` reads the page directly.
 
 local json = den.json
+local cut = require("den.text")
 local TIMEOUT = 30000
 -- The most a page may send, and the most a result holds.
 local MAX_BODY, MAX_RESULT = 5 * 1024 * 1024, 50 * 1024
@@ -68,10 +69,10 @@ local function ask(path, body)
   return value
 end
 
--- At most `limit` bytes, cut at a whole UTF-8 character.
+-- At most `limit` bytes of `text`, with a note when it is longer.
 local function clip(text, limit)
   if #text <= limit then return text end
-  return text:sub(1, limit):gsub("[\192-\255][\128-\191]*$", "") .. "\n\n[cut: " .. #text .. " bytes in all]"
+  return cut.head(text, limit) .. "\n\n[cut: " .. #text .. " bytes in all]"
 end
 
 local ENTITIES = { amp = "&", lt = "<", gt = ">", quot = '"', apos = "'", nbsp = " " }

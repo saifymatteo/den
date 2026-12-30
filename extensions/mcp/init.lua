@@ -14,6 +14,7 @@
 local json = den.json
 local paths = require("den.paths")
 local sse = require("den.sse")
+local cut = require("den.text")
 local MODERN = "2026-07-28"
 local LEGACY = "2025-11-25"
 local legacy_versions = { ["2025-11-25"] = true, ["2025-06-18"] = true, ["2025-03-26"] = true, ["2024-11-05"] = true }
@@ -396,9 +397,8 @@ local function result_text(result)
   if #parts == 0 and result.structuredContent ~= nil then parts[1] = json.encode(result.structuredContent) end
   local text = table.concat(parts, "\n")
   if #text <= MAX_RESULT then return text end
-  -- utf8.offset finds the start of the character at the cut.
-  local cut = utf8.offset(text, 0, MAX_RESULT) - 1
-  return text:sub(1, cut) .. "\n[cut: the first " .. cut .. " of " .. #text .. " bytes]"
+  local start = cut.head(text, MAX_RESULT)
+  return start .. "\n[cut: the first " .. #start .. " of " .. #text .. " bytes]"
 end
 
 local connect
