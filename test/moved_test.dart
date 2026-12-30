@@ -146,10 +146,18 @@ void main() {
     expect(settings.existsSync(), isFalse);
   });
 
-  test('den -p says nothing, and the next TUI still has the notice', () async {
+  test('den -p says it in one line on stderr, until the user installs it', () async {
     usedBefore(release: true);
+    final line = await headless();
+    expect(line.trimRight().split('\n'), hasLength(1));
+    expect(line, startsWith('den: den no longer has redact built in.'));
+    expect(line, contains('install git:github.com/saifymatteo/den-extensions redact'));
+    expect(line, contains('masks no secrets'));
+    expect(await headless(), line);
+    expect(await headless(['--disable', 'redact']), isEmpty);
+
+    await h.cli(['install', h.extension('redact', ''), '--yes']);
     expect(await headless(), isEmpty);
-    expect(moved(), ['redact']);
   });
 
   test('the command names a data dir that is not the default', () {

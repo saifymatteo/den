@@ -29,7 +29,7 @@ The binary holds 20 extensions, about 6,250 lines of Lua. Several serve one serv
 ## The notice (added with the move)
 
 - It shows at each start until the user installs the extension or turns it off in `/extensions`. A notice that shows only once is easy to miss, and without `redact` secrets are not masked.
-- Only the TUI shows it. `den -p` stays quiet, as for release notes (ADR 0020). So who uses only `den -p` learns from the changelog that `redact` is gone.
+- `den -p` prints it as one line on stderr. It stays quiet about release notes (ADR 0020), but this is a loss of protection: who uses only `den -p` must learn that `redact` is gone. The answer on stdout stays the same.
 - "On by default" is not in the settings, so den takes the sessions of an older den as the sign. v0.3.0 had only `redact` on by default. `changes`, `meter` and `agent-messages` were in no release, so den names them only when `changelog.json` shows a later build.
 - den saves the names in `enabled` of `settings.json`. The core knows the list of names, the source of the collection, and the short problem text that it lists with each name in `/extensions` (`lib/src/core/extensions.dart`). The notice at the start belongs to the clients (`lib/src/moved.dart`).
 - `--disable` still takes the moved names, installed or not.

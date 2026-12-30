@@ -14,7 +14,7 @@ const _onSinceRelease = {'agent-messages', 'changes', 'meter'};
 /// [extraDirs] are as in [findExtensions]. See ADR 0022.
 ///
 /// The first call saves which ones were on by default. Call it before the core starts: from the first session on, a
-/// new data dir looks like that of an older den. `den -p` calls it for that reason too, but shows nothing.
+/// new data dir looks like that of an older den.
 List<String> findMoved(String dataDir, {Set<String> disabled = const {}, List<String> extraDirs = const []}) {
   final settings = Settings.read(dataDir);
   if (!settings.movedNoted) {
@@ -51,9 +51,18 @@ String _install(List<String> names, String? dataDir) => [
   'install $movedTo ${names.join(' ')}',
 ].join(' ');
 
+String _title(List<String> names) => 'den no longer has ${names.join(', ')} built in';
+
+/// What `den -p` prints about [names], those of [findMoved]: one line, because a script can show or log it.
+String movedLine(List<String> names, {String? dataDir}) => [
+  '${_title(names)}.',
+  if (names.contains('redact')) 'Without redact, den masks no secrets in tool output.',
+  'To install: ${_install(names, dataDir)}. To go without, turn off in /extensions what you do not want.',
+].join(' ');
+
 /// What the TUI shows about [names], those of [findMoved].
 News movedNews(List<String> names, {String? dataDir}) => (
-  title: 'den no longer has ${names.join(', ')} built in',
+  title: _title(names),
   text: [
     'You had ${names.length == 1 ? 'it' : 'them'} on. To install:',
     '```\n${_install(names, dataDir)}\n```',

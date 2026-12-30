@@ -139,6 +139,8 @@ void main() {
             '${jsonEncode({'id': 'e$i', 'parent': i == 0 ? null : 'e0', 'type': type, 'ts': '2026-01-01T00:00:0${i}Z', 'data': data})}\n',
         ].join(),
       );
+    // This den saw the data dir before, so it says nothing about moved extensions (ADR 0022).
+    File('${h.dataDir}/settings.json').writeAsStringSync('{"moved": true}');
     final other = '${h.workDir}/../work/.';
 
     final (code, _, err) = await h.cli(['--provider', 'echo', '--cwd', other, '--continue', '-p', 'next']);

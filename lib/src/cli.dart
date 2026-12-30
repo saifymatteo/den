@@ -164,9 +164,9 @@ Future<int> runCli(
     err.writeln('den: $e');
     return 1;
   }
+  final vars = env ?? Platform.environment;
+  final otherDataDir = dataDir == _defaultDataDir(vars) ? null : dataDir;
   if (prompt == null) {
-    final vars = env ?? Platform.environment;
-    final otherDataDir = dataDir == _defaultDataDir(vars) ? null : dataDir;
     return _survivingHangup(core, () {
       final notes = ReleaseNotes.open(dataDir, installedRoot(), disabled: disabled, extraDirs: extraDirs);
       if (moved.isNotEmpty) notes.news.add(movedNews(moved, dataDir: otherDataDir));
@@ -185,6 +185,7 @@ Future<int> runCli(
       );
     });
   }
+  if (moved.isNotEmpty) err.writeln('den: ${movedLine(moved, dataDir: otherDataDir)}');
   return _headless(core, prompt, out, err, showMeter: opts.flag('meter'), watchSignal: watchSignal);
 }
 

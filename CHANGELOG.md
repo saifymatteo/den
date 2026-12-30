@@ -32,7 +32,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ### Changed
 
-- ⚠ den no longer has `redact`, `web`, `hindsight` and `herdr` built in. They are in the collection [den-extensions](https://github.com/saifymatteo/den-extensions), with the new ones named above: `den install git:github.com/saifymatteo/den-extensions redact web`. Your options and keys stay. den shows the command for those that you had on, until you install them or turn them off in `/extensions`.
+- ⚠ den no longer has `redact`, `web`, `hindsight` and `herdr` built in. They are in the collection [den-extensions](https://github.com/saifymatteo/den-extensions), with the new ones named above: `den install git:github.com/saifymatteo/den-extensions redact web`. Your options and keys stay. den shows the command for those that you had on, until you install them or turn them off in `/extensions`. `den -p` prints it on stderr.
 - ⚠ Without `redact`, den masks no secrets in tool output.
 - ⚠ `web` has its own service and key, and reads nothing of 9router or pi. Choose the service in `/settings` and enter the key there, or set `WEB_API_KEY`.
 - ⚠ For extension authors: the status position `bar`, the style sections `bar` and `footer`, and the borders in styles are gone.
