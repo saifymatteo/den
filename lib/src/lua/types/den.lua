@@ -1,0 +1,589 @@
+---@meta
+-- The types of `den` for the Lua language server. den never runs this file: prelude.lua has the code.
+-- docs/extensions.md explains it all, and test/guide_test.lua compares the three.
+
+-- den.http is a function with fields: den.http(), den.http.open() and den.http.serve().
+---@diagnostic disable: inject-field
+
+---What den gives to an extension.
+---@class den
+den = {}
+
+---------------------------------------------------------------- common types
+
+---A name follows the theme of the user. A text such as "#ff9f43" is a fixed color.
+---@alias den.Color "accent"|"good"|"warning"|"bad"|"info"|"dim"|string
+
+---@alias den.Level "off"|"minimal"|"low"|"medium"|"high"|"xhigh"
+
+---Stands for JSON null.
+---@class den.Null
+
+---An image that den stored: den.fs.image makes it. It never holds the bytes.
+---@class den.Image
+---@field id string
+---@field media_type string
+---@field bytes? integer The size of the file
+---@field width? integer
+---@field height? integer
+
+---@class den.TextBlock
+---@field type "text"
+---@field text string
+
+---@class den.ToolCallBlock
+---@field type "tool_call"
+---@field id string
+---@field name string
+---@field input table
+
+---@class den.ToolResultBlock
+---@field type "tool_result"
+---@field id string The id of the tool call
+---@field content string
+---@field is_error boolean
+---@field images? den.Image[]
+
+---@class den.UserMessage
+---@field role "user"
+---@field content den.TextBlock[]
+
+---@class den.AssistantMessage
+---@field role "assistant"
+---@field content (den.TextBlock|den.ToolCallBlock)[]
+
+---@class den.ToolMessage
+---@field role "tool"
+---@field content den.ToolResultBlock[]
+
+---@alias den.Message den.UserMessage|den.AssistantMessage|den.ToolMessage
+
+---------------------------------------------------------------- tools, commands and keys
+
+---@class den.ToolCall
+---@field id string
+---@field output fun(text: string) Shows a part of the output while the tool runs. The model does not get it.
+
+---@class den.ToolResult
+---@field content? string What the model gets
+---@field is_error? boolean
+---@field images? den.Image[]
+
+---@class den.ToolSpec
+---@field name string
+---@field description? string Tells the model what the tool does and when to use it
+---@field parameters? table The JSON Schema of the input
+---@field run fun(input: table, call: den.ToolCall): string|den.ToolResult|nil
+
+---Registers a tool for the model. An error in `run` becomes a result with is_error.
+---@param spec den.ToolSpec
+function den.tool(spec) end
+
+---Takes away a tool that this extension registered. No error when there is none.
+---@param name string
+function den.remove_tool(name) end
+
+---Whether the user cancelled the running turn. Does not work while the extension loads.
+---@return boolean
+function den.cancelled() end
+
+---@class den.CommandOptions
+---@field description? string One line for the completion popup
+---@field inline? boolean Completes the command inside a prompt too. den does not run it there: read the text in a "prompt" handler.
+
+---Registers the command /name. `run` gets the text after the name. A text that it returns shows to the user.
+---@param name string
+---@param run fun(args: string): string?
+---@param opts? den.CommandOptions
+function den.command(name, run, opts) end
+
+---@class den.KeyOptions
+---@field action? string The name in keybindings.json. Default: "<extension>.<key>".
+---@field description? string One line for /keys
+
+---Runs `run` when the user presses the key, also during a turn.
+---@param key string "ctrl+", "alt+" or "ctrl+alt+", then a small letter or a digit
+---@param run fun()
+---@param opts? den.KeyOptions
+function den.key(key, run, opts) end
+
+---------------------------------------------------------------- providers
+
+---@class den.ToolSchema
+---@field name string
+---@field description string
+---@field parameters? table
+
+---@class den.Request
+---@field system string The system prompt
+---@field messages den.Message[]
+---@field tools den.ToolSchema[] Empty for a summary
+---@field purpose "turn"|"compact" "compact" asks for a summary of the conversation
+---@field model? string Nil: use the default of the provider
+---@field level den.Level How much the model reasons. Map it to what your API takes.
+
+---@class den.emit.Text
+---@field type "text"|"thinking"
+---@field text string The next piece
+
+---@class den.emit.ToolCall
+---@field type "tool_call"
+---@field id? string
+---@field name string
+---@field input? table
+
+---The size of the context is the sum of the four counts.
+---@class den.emit.Usage
+---@field type "usage"
+---@field input? integer Tokens that the cache did not serve
+---@field output? integer
+---@field cache_read? integer
+---@field cache_write? integer
+---@field context_window? integer The window of the model in use
+---@field model? string The model that answered
+
+---@class den.emit.Stop
+---@field type "stop"
+---@field reason? string Such as "end_turn", "tool_use" or "max_tokens"
+
+---@alias den.Emit den.emit.Text|den.emit.ToolCall|den.emit.Usage|den.emit.Stop
+
+---@class den.Model
+---@field id string
+---@field name? string
+---@field context_window? integer
+
+---@class den.ProviderSpec
+---@field name string
+---@field context_window? integer Used until den knows the window of the model
+---@field stream fun(request: den.Request, emit: fun(event: den.Emit))
+---@field models? fun(): den.Model[] The models that the user can choose
+
+---Registers a provider: what sends the conversation to a model.
+---@param spec den.ProviderSpec
+function den.provider(spec) end
+
+---------------------------------------------------------------- events
+
+---@class den.event.session_start
+---@field session_id string
+---@field cwd string
+---@field data_dir string Where den keeps its files
+---@field interactive boolean False in `den -p`
+---@field resumed boolean Whether the session goes on: /resume, /fork, /reload, --continue
+---@field provider? string
+---@field model? string
+---@field level den.Level
+---@field history den.Message[] Empty for a new session
+---@field records table[] What this extension wrote with den.record, oldest first
+
+---@class den.event.prompt
+---@field text string
+
+---@class den.PromptAnswer
+---@field text string Replaces the prompt
+---@field note? string What clients show of the change, such as "skill grilling"
+---@field received? boolean Clients show the text as a message that the extension received
+
+---@class den.event.before_turn
+---@field prompt string
+---@field name? string The session name
+---@field first_prompt? string The first prompt that the user typed in this session
+
+---@class den.event.steer
+---@field prompt string
+
+---@class den.event.tool_call
+---@field id string
+---@field name string
+---@field input table
+
+---@class den.Block
+---@field block string The reason, which the model gets
+
+---@class den.event.tool_output
+---@field id string The id of the tool call
+---@field text string
+
+---@class den.event.tool_result
+---@field id string
+---@field name string
+---@field content string
+---@field is_error boolean
+---@field images? den.Image[]
+
+---@class den.event.compact
+---@field summary string
+---@field messages den.Message[] What the summary replaces
+---@field from string The id of the first entry in the session file that it replaces
+---@field to string The id of the last one
+
+---@class den.event.branch
+---@field session_id string
+---@field history den.Message[]
+---@field records table[]
+
+---@class den.event.stop
+---@field text? string The last reply, nil after a failed turn
+---@field error? string Why the turn failed
+
+---@class den.event.shutdown
+---@field reason "quit"|"signal"|"reload"
+
+---@class den.event.model
+---@field provider? string
+---@field model? string Nil: the default of the provider
+---@field level den.Level
+---@field context_window? integer
+
+---@class den.event.meter
+---@field used integer Tokens in the context
+---@field limit integer The size of the context, 0 when den does not know it
+
+---@class den.OnOptions
+---@field preview? boolean Only for "before_turn": the handler changes nothing, so /context may run it before the first turn
+
+---Registers a handler of an event.
+---@overload fun(event: "session_start", handler: fun(event: den.event.session_start))
+---@overload fun(event: "prompt", handler: fun(event: den.event.prompt): string|den.PromptAnswer|nil)
+---@overload fun(event: "before_turn", handler: (fun(event: den.event.before_turn): string?), opts?: den.OnOptions)
+---@overload fun(event: "steer", handler: fun(event: den.event.steer))
+---@overload fun(event: "tool_call", handler: fun(event: den.event.tool_call): den.Block?)
+---@overload fun(event: "tool_output", handler: fun(event: den.event.tool_output): string?)
+---@overload fun(event: "tool_result", handler: fun(event: den.event.tool_result): den.ToolResult?)
+---@overload fun(event: "compact", handler: fun(event: den.event.compact): string?)
+---@overload fun(event: "branch", handler: fun(event: den.event.branch))
+---@overload fun(event: "stop", handler: fun(event: den.event.stop))
+---@overload fun(event: "shutdown", handler: fun(event: den.event.shutdown))
+---@overload fun(event: "model", handler: fun(event: den.event.model))
+---@overload fun(event: "meter", handler: fun(event: den.event.meter))
+function den.on(event, handler, opts) end
+
+---------------------------------------------------------------- the session
+
+---@class den.PromptOptions
+---@field label? string What clients show in place of a long text
+---@field note? string The title to show when the text is an addition, such as "skill grilling"
+---@field request? string With `note`: the part of the text that the user typed
+
+---Sends a prompt, as the user does. Returns at once. Needs `prompt`.
+---@param text string
+---@param opts? den.PromptOptions
+function den.prompt(text, opts) end
+
+---Writes a table with names into the session file, for this extension only. It comes back in `records` of
+---"session_start" and "branch". Never write a secret.
+---@param data table
+function den.record(data) end
+
+---@class den.NameOptions
+---@field session? string The id of the session that the name is for
+
+---Names the session, unless it has a name. Returns whether it did.
+---@param text string
+---@param opts? den.NameOptions
+---@return boolean
+function den.name(text, opts) end
+
+---The value of an option that `settings` in extension.json declares.
+---@param key string
+---@return any
+function den.setting(key) end
+
+---The secrets of every extension, by "<extension>.<key>". Needs `secrets`.
+---@return table<string, string>
+function den.secrets() end
+
+---------------------------------------------------------------- the screen
+
+---@class den.ui
+den.ui = {}
+
+---@class den.StatusOptions
+---@field position? "left"|"right" The end of the last line on a narrow screen
+---@field color? den.Color
+
+---Shows a short text at the bottom of the sidebar, or in the last line. Nil removes it.
+---@param id string
+---@param text? string
+---@param opts? den.StatusOptions
+function den.ui.status(id, text, opts) end
+
+---@class den.WidgetValue
+---@field text string|number
+---@field color? den.Color
+
+---@class den.WidgetRow
+---@field mark? string One sign before the label, in `color`
+---@field label? string|number
+---@field cut? "start"|"end" Which end of a long label goes
+---@field values? (string|number|den.WidgetValue)[] What stands at the right end
+---@field color? den.Color
+---@field bar? number A bar, 0 to 1
+---@field since? number A time of den.now(): shows the time that passed
+
+---@class den.Widget
+---@field title string
+---@field count? string|number Stands beside the title
+---@field summary? string The short text for a narrow screen
+---@field color? den.Color
+---@field replaces? string The id of the status item that hides while the widget shows
+---@field rows? den.WidgetRow[] At most 50. Without rows the widget does not show.
+
+---Shows a titled block of rows in the sidebar. Nil removes it.
+---@param id string
+---@param widget? den.Widget
+function den.ui.widget(id, widget) end
+
+---Puts text into the input, at the cursor.
+---@param text string
+function den.ui.insert(text) end
+
+---@class den.BandStyle
+---@field background? den.Color
+---@field color? den.Color
+
+---@class den.CodeStyle
+---@field color? den.Color
+
+---@class den.ReplyStyle
+---@field time? boolean False hides the line with the time
+---@field color? den.Color
+
+---@class den.Style
+---@field prompt? den.BandStyle The band of each sent prompt
+---@field code? den.CodeStyle
+---@field reply? den.ReplyStyle The line after each turn
+---@field tool? den.BandStyle The band of each group of tools
+
+---Changes parts of the look. A section replaces the same section of earlier calls.
+---@param style den.Style
+function den.ui.style(style) end
+
+---------------------------------------------------------------- files
+
+---@class den.fs
+den.fs = {}
+
+---Reads a whole file as text. Raises when it cannot. Needs `fs` or `fs:cwd`.
+---@param path string
+---@return string
+function den.fs.read(path) end
+
+---Creates or replaces a file, with its directories. Needs `fs` or `fs:cwd`.
+---@param path string
+---@param content string
+function den.fs.write(path, content) end
+
+---@class den.DirectoryEntry
+---@field name string
+---@field type "dir"|"file"
+
+---The entries of a directory, sorted by name. Needs `fs` or `fs:cwd`.
+---@param path string
+---@return den.DirectoryEntry[]
+function den.fs.list(path) end
+
+---Stores a copy of a PNG, JPEG, GIF or WebP image for the model. Nil when the file is missing or no image.
+---Needs `fs` or `fs:cwd`.
+---@param path string
+---@return den.Image?
+function den.fs.image(path) end
+
+---Writes a temp file that only the user can read, and returns its path. den deletes it. Needs `fs` or `fs:cwd`.
+---@param name string Letters, digits, ".", "_" and "-"
+---@param content string
+---@return string path
+function den.fs.temp(name, content) end
+
+---------------------------------------------------------------- processes
+
+---@class den.proc
+den.proc = {}
+
+---@class den.SpawnSpec
+---@field cmd string
+---@field args? (string|number)[]
+---@field cwd? string
+---@field env? table<string, string|number|den.Null> den.json.null removes a variable
+---@field timeout? number Milliseconds
+---@field lines? boolean Each event is one line, without its line end
+---@field background? boolean A cancel of the turn does not kill it
+
+---A piece of output, or the end: then `exit` is set and `stream` and `data` are nil.
+---@class den.ProcessEvent
+---@field stream? "stdout"|"stderr"
+---@field data? string
+---@field exit? integer
+---@field killed? boolean
+---@field timed_out? boolean
+
+---@class den.ProcessExit
+---@field exit integer
+---@field killed boolean
+---@field timed_out boolean
+
+---@class den.Process
+---@field id integer
+---@field pid integer
+local Proc = {}
+
+---Waits for the next event. Start to read at once: den drops unread output when the process ends.
+---@return den.ProcessEvent
+function Proc:read() end
+
+---Writes text to stdin.
+---@param data string
+function Proc:write(data) end
+
+function Proc:close_stdin() end
+
+---Kills the process and its children, and waits for the exit.
+function Proc:kill() end
+
+---Waits for the exit. The output that nobody read is lost.
+---@return den.ProcessExit
+function Proc:wait() end
+
+---Reads to the end.
+---@return string stdout
+---@return string stderr
+---@return den.ProcessExit exit
+function Proc:collect() end
+
+---Starts a process without a shell. Needs `proc`.
+---@param spec den.SpawnSpec
+---@return den.Process
+function den.proc.spawn(spec) end
+
+---The full path of a program on PATH, or nil. Needs `proc`.
+---@param cmd string
+---@return string?
+function den.proc.which(cmd) end
+
+---------------------------------------------------------------- http
+
+---@class den.HttpRequest
+---@field url string
+---@field method? string Default: "GET"
+---@field headers? table<string, string|number>
+---@field body? string|table A table goes as JSON
+---@field timeout? number Milliseconds for the whole request. Default: 30000.
+
+---@class den.HttpResult
+---@field status integer
+---@field body string
+
+---Sends a request and returns the whole answer. Raises on a network error or the timeout. Needs `http`.
+---@param request den.HttpRequest
+---@return den.HttpResult
+function den.http(request) end
+
+---@class den.HttpStream
+---@field status integer
+---@field headers table<string, string> The names are in lower case
+local Response = {}
+
+---The next piece of the body, or nil at its end.
+---@return string?
+function Response:read() end
+
+---Ends the request. You can call it twice.
+function Response:close() end
+
+---Sends a request and returns when the headers are there. Needs `http`.
+---@param request den.HttpRequest
+---@return den.HttpStream
+function den.http.open(request) end
+
+---@class den.ServerRequest
+---@field method string
+---@field path string Starts with "/", without the prefix of the server
+---@field query string Without "?"
+---@field headers table<string, string> The names are in lower case
+---@field body string
+local Request = {}
+
+---@class den.ResponseHead
+---@field status? integer Default: 200
+---@field headers? table<string, string|number>
+
+---Sends the status and the headers. Call it once, before write.
+---@param head? den.ResponseHead
+function Request:respond(head) end
+
+---Sends a piece of the body. Raises when the client is gone.
+---@param text string
+function Request:write(text) end
+
+---Ends the answer.
+function Request:finish() end
+
+---@class den.ServerSpec
+---@field handler fun(request: den.ServerRequest)
+
+---@class den.Server
+---@field url string "http://127.0.0.1:<port>/<secret prefix>"
+---@field close fun(self: den.Server)
+
+---Starts a web server that only this computer can reach. Needs `http.serve`.
+---@param spec den.ServerSpec
+---@return den.Server
+function den.http.serve(spec) end
+
+---------------------------------------------------------------- JSON
+
+---@class den.json
+---@field null den.Null
+den.json = {}
+
+---An empty table becomes {}. den.json.decode("[]") gives a table that stays a list.
+---@param value any
+---@return string
+function den.json.encode(value) end
+
+---A null in an object reads as nil, a null in a list as den.json.null. Raises when the text is no JSON.
+---@param text string
+---@return any
+function den.json.decode(text) end
+
+---------------------------------------------------------------- the rest
+
+---The operating system: "linux", "macos" or "windows".
+---@return string
+function den.platform() end
+
+---The path of the den that runs.
+---@return string
+function den.executable() end
+
+---The working directory of the session.
+---@return string
+function den.cwd() end
+
+---The local date, such as "2026-12-30".
+---@return string
+function den.date() end
+
+---Milliseconds since 1970.
+---@return integer
+function den.now() end
+
+---Waits. Other work of the extension goes on meanwhile.
+---@param ms number
+function den.sleep(ms) end
+
+---Runs `run` on its own and returns at once. It can go on after the turn, until /reload or the exit of den.
+---@param run fun()
+function den.task(run) end
+
+---Reads an environment variable, or all of them without a name. Needs `env`.
+---@overload fun(): table<string, string>
+---@param name string
+---@return string?
+function den.env(name) end
+
+---Loads a module: of this extension, of lib/ of its collection, or "den.<name>". Needs no capability.
+---@param name string "text.cut" is the file text/cut.lua
+---@return any
+function require(name) end

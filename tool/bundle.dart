@@ -1,4 +1,4 @@
-// Embeds the Lua prelude, the den modules and the bundled extensions in lib/src/bundled.g.dart,
+// Embeds the Lua prelude, the den modules, the types for editors and the bundled extensions in lib/src/bundled.g.dart,
 // so the den binary is self-contained. Run after changing any .lua or
 // extension.json file, or collection.json: `dart run tool/bundle.dart`. test/bundle_test.dart checks it is current.
 import 'dart:convert';
@@ -10,6 +10,9 @@ import 'package:den/src/core/modules.dart';
 
 /// A Dart string literal, or a map of them.
 String literal(Object value) => jsonEncode(value).replaceAll(r'$', r'\$');
+
+/// The types that no Lua file of den has itself, by path in `lib/src/lua/types/`.
+const _types = ['den.lua', 'den/test.lua'];
 
 /// The text of bundled.g.dart, with the extensions of the collection in [root].
 String generate([String root = 'extensions']) {
@@ -34,6 +37,10 @@ const testRunner = ${literal(File('lib/src/lua/test.lua').readAsStringSync())};
 
 /// The modules that den ships for every extension, by the name that `require` takes.
 const denModules = <String, String>${literal(denModules)};
+
+/// The types of `den` and `den.test` for the Lua language server, by path. The den modules are their own types:
+/// `den/<name>.lua` beside these files.
+const editorTypes = <String, String>${literal({for (final path in _types) path: File('lib/src/lua/types/$path').readAsStringSync()})};
 
 /// Manifest JSON to init.lua source, in load order (by name).
 const bundledExtensions = <String, String>{

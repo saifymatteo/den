@@ -1,4 +1,5 @@
 -- den.frontmatter: reads the fields at the top of a Markdown file, between two lines "---".
+---@class den.frontmatter
 local frontmatter = {}
 
 local function unquote(value)
@@ -12,6 +13,9 @@ end
 --- Returns the fields as {name = text} and the text after them, with LF line ends; nil without frontmatter.
 --- It reads a small part of YAML: top-level fields with a plain, quoted or block (> and |) value. An indented line
 --- continues the value, and one space joins the lines, also in a | block. Each value is a text: "true", "3".
+---@param text string
+---@return table<string, string>? fields
+---@return string? body
 function frontmatter.parse(text)
   text = text:gsub("\r\n", "\n")
   local head, body = text:match("^%-%-%-\n(.-)\n%-%-%-[ \t]*\n?(.*)$")
