@@ -15,10 +15,11 @@
 --   stream(entry, model, request, emit)  sends one request and emits den events
 -- and two optional fields: `auth(key) -> headers` (default `authorization: Bearer <key>`) and
 -- `headers`, sent unless the entry sets the same header.
--- `entry` holds name, base and headers (auth included); `fail` redacts every secret.
+-- `entry` holds name, base and headers (auth included); `fail` hides every secret.
 -- A new API adds one table; loading, keys, model lists, SSE and errors are shared.
 
 local json = den.json
+local mask = require("den.mask")
 local paths = require("den.paths")
 local sse = require("den.sse")
 local STREAM_TIMEOUT = 10 * 60 * 1000
@@ -41,24 +42,8 @@ end
 -- Every resolved key and header value of every entry: an upstream may echo any of them.
 local secrets = {}
 
--- Replaces each secret value in `text` with [redacted].
-local function redact(text)
-  text = tostring(text)
-  for _, secret in ipairs(secrets) do
-    local at = 1
-    -- An empty secret matches everywhere and would loop forever.
-    while secret ~= "" do
-      local i, j = text:find(secret, at, true)
-      if not i then break end
-      text = text:sub(1, i - 1) .. "[redacted]" .. text:sub(j + 1)
-      at = i + 10
-    end
-  end
-  return text
-end
-
 -- Fails the call with a message that never holds a secret. The core adds "provider <name>: ".
-local function fail(message) error(redact(message), 0) end
+local function fail(message) error(mask.hide(tostring(message), secrets), 0) end
 
 local function run_command(command)
   local cmd, args
@@ -95,7 +80,7 @@ local function resolve(value, pi)
   return nil
 end
 
--- Resolves the key and the headers once per entry; records each secret for redact.
+-- Resolves the key and the headers once per entry; records each secret for `fail`.
 local function prepare(entry)
   if entry.headers then return entry end
   local raw = entry.raw

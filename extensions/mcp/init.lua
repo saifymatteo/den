@@ -12,6 +12,7 @@
 -- Not supported: OAuth, the old SSE transport, resources, prompts, and images in results.
 
 local json = den.json
+local mask = require("den.mask")
 local paths = require("den.paths")
 local sse = require("den.sse")
 local cut = require("den.text")
@@ -62,21 +63,17 @@ local function resolve(value)
   end
 end
 
--- An error text for the user: without the place in this file, and without a header value.
+-- An error text for the user: without the place in this file, and without a header value or its part after a
+-- word such as "Bearer". A value under 6 bytes is hardly a secret, and would hide parts of other words.
 local function clean(s, err)
   local text = tostring(err):gsub("^mcp:%d+: ", "")
+  local secrets = {}
   for _, value in pairs(s.headers or {}) do
     for _, secret in ipairs({ value, value:match("^%S+%s+(.+)$") }) do
-      local at = 1
-      while #secret >= 6 do
-        local i, j = text:find(secret, at, true)
-        if not i then break end
-        text = text:sub(1, i - 1) .. "[redacted]" .. text:sub(j + 1)
-        at = i + 10
-      end
+      if #secret >= 6 then secrets[#secrets + 1] = secret end
     end
   end
-  return text
+  return mask.hide(text, secrets)
 end
 
 ---------------------------------------------------------------- messages

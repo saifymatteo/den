@@ -147,4 +147,31 @@ End.
       );
     });
   });
+
+  group('den.mask', () {
+    test('hides each secret everywhere, as plain text; an empty one hides nothing', () async {
+      expect(
+        await lua(r'''
+          local hide = require("den.mask").hide
+          return hide("a.b, a.b and axb; k%1", { "", "a.b", "k%1" }) .. "\n" .. hide("plain", {})
+            .. "\n" .. hide("key=k1", { "k1" }, "[%1]")
+        '''),
+        '[redacted], [redacted] and axb; [redacted]\nplain\nkey=[%1]',
+      );
+    });
+
+    test('a secret inside a longer one leaves no part of it, and the list stays as it is', () async {
+      expect(
+        await lua(r'''
+          local secrets = { "abc", "abc-def" }
+          return require("den.mask").hide("abc-def abc", secrets) .. " " .. secrets[1]
+        '''),
+        '[redacted] [redacted] abc',
+      );
+    });
+
+    test('a secret that is part of the mark ends', () async {
+      expect(await lua('return require("den.mask").hide("red", { "red" })'), '[redacted]');
+    });
+  });
 }
