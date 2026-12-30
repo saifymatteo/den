@@ -41,19 +41,36 @@ class LuaExtension {
   LuaExtension._(this.name, this._state, this._host);
 
   /// Opens a state, runs the prelude, then runs the extension [source]. [modules] are the texts that its
-  /// `require` finds, by name; those of den come on top, and the prefix `den.` is theirs alone.
-  static Future<LuaExtension> load(String name, String source, Map<String, String> modules, HostHandler host) async {
+  /// `require` finds, by name, before those of its collection in [shared]; those of den come on top, and the prefix
+  /// `den.` is theirs alone.
+  static Future<LuaExtension> load(
+    String name,
+    String source,
+    Map<String, String> modules,
+    HostHandler host, {
+    Map<String, String> shared = const {},
+  }) async {
     final state = den_newstate(_memoryLimit);
     if (state == nullptr) throw LuaError('$name: cannot create a Lua state');
     final ext = LuaExtension._(name, state, host);
     final all = {
-      for (final MapEntry(:key, :value) in modules.entries)
+      for (final MapEntry(:key, :value) in {...shared, ...modules}.entries)
         if (!key.startsWith('den.')) key: value,
       ...denModules,
     };
     try {
       ext._runPrelude();
-      await ext._task({'op': 'load', 'name': name, 'source': source, 'modules': all});
+      await ext._task({
+        'op': 'load',
+        'name': name,
+        'source': source,
+        'modules': all,
+        // For the file names in errors.
+        'shared': {
+          for (final key in shared.keys)
+            if (!modules.containsKey(key)) key: true,
+        },
+      });
     } catch (_) {
       ext.close();
       rethrow;
