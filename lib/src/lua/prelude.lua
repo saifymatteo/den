@@ -1,4 +1,5 @@
--- den prelude: runs first in every extension state, before the extension.
+-- den prelude: runs first in every extension state, before the extension. docs/extensions.md is the guide for
+-- authors, and types/den.lua has the types for their editors.
 -- Host functions yield a JSON request from the task coroutine; the core
 -- serves it and resumes the coroutine with a JSON reply.
 
@@ -247,8 +248,9 @@ function den.cancelled() return host("cancelled") end
 --- Registers a provider: {name, context_window, stream = function(request, emit), models = function()}.
 --- `models` (optional) returns the models a user can pick: {{id, name, context_window}, ...}; name and
 --- context_window are optional. A provider without it shows once, with its default model.
---- request = {system, messages, tools, purpose, model}; purpose is "turn", or "compact" for a summary
---- request; model is the `--model` choice or nil.
+--- request = {system, messages, tools, purpose, model, level}; purpose is "turn", or "compact" for a summary
+--- request; model is the choice of the user or nil; level is the thinking level: "off", "minimal", "low",
+--- "medium", "high" or "xhigh".
 --- `emit` sends one event: {type = "text"|"thinking"|"tool_call"|"usage"|"stop", ...}. A usage event
 --- may carry `context_window`, the window of the model in use; it replaces the registered one.
 function den.provider(spec)
@@ -290,7 +292,8 @@ end
 
 --- Registers a command the user runs as `/name args`. `fn(args)` gets the
 --- text after the name; a string it returns goes to the client.
---- `opts.description`: one line for the completion popup.
+--- `opts.description`: one line for the completion popup. `opts.inline = true`: the popup also completes the name
+--- inside a prompt; the command does not run there, so a prompt handler must read the text.
 function den.command(name, fn, opts)
   host("register", { kind = "command", name = name, handler = handler(fn), description = opts and opts.description,
     inline = opts and opts.inline })

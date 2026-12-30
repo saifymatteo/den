@@ -56,7 +56,7 @@ The colors are `accent`, `extension`, `good`, `warning`, `bad`, `info`, `link`, 
 
 Type `/keys` to change a key, or to give a command a key. The keys stay in `~/.den/keybindings.json`, in pi's format.
 
-From 120 columns, a sidebar shows the session, the model and the widgets of extensions. On a narrower terminal, the widgets are one row above the input. Ctrl+P shows or hides them. Type `/widgets` to order them and to turn one off. An extension adds its own with `den.ui.widget`; see [prelude.lua](lib/src/lua/prelude.lua).
+From 120 columns, a sidebar shows the session, the model and the widgets of extensions. On a narrower terminal, the widgets are one row above the input. Ctrl+P shows or hides them. Type `/widgets` to order them and to turn one off. An extension adds its own with `den.ui.widget`.
 
 ## Extensions
 
@@ -82,6 +82,8 @@ den update --all                          # update den and the extensions
 den remove <name>
 ```
 
+[Write an extension](docs/extensions.md) leads from an empty directory to a working tool, and describes all that an extension can do.
+
 To test your own extension, put Lua files such as `test/shout_test.lua` into it and run `den test ./my-extension`:
 
 ```lua
@@ -92,7 +94,7 @@ test("shouts the text", function()
 end)
 ```
 
-[test.lua](lib/src/lua/test.lua) describes every function of `den.test`.
+The [guide](docs/extensions.md#tests) describes every function of `den.test`.
 
 den shows what an extension can access and asks before it installs it. It asks again when an update wants more. Use `/reload` in a running den after a change.
 
@@ -121,6 +123,7 @@ Put `DOCS_TOKEN` in `~/.den/.env`, then use `/reload`. den also reads the server
 
 ## Docs
 
+- [docs/extensions.md](docs/extensions.md): how to write an extension.
 - [DESIGN.md](DESIGN.md): why den exists, the settled decisions, the milestones.
 - [ARCHITECTURE.md](ARCHITECTURE.md): a map of the code as it is today.
 - [CHANGELOG.md](CHANGELOG.md): what changed in each release.

@@ -1,9 +1,11 @@
 -- den.sse: reads a stream of server-sent events (text/event-stream), such as the answer of a model API.
+---@class den.sse
 local sse = {}
 
 --- Returns a function for one stream. Give it each chunk of the body, split anywhere. It returns a list with the
 --- data of each event that the chunk completes: the text of its `data:` lines, joined with "\n". Lines end in LF
 --- or CRLF. Other fields and events without data are left out; "[DONE]" of the OpenAI format is data too.
+---@return fun(chunk: string): string[]
 function sse.reader()
   local rest, data = "", {}
   return function(chunk)

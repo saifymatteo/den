@@ -26,6 +26,14 @@ void main() {
     });
   });
 
+  test('the binary embeds the current types for editors (else run: dart run tool/bundle.dart)', () {
+    final root = Directory('lib/src/lua/types');
+    expect(editorTypes, {
+      for (final file in root.listSync(recursive: true).whereType<File>())
+        file.uri.path.split('types/').last: file.readAsStringSync(),
+    });
+  });
+
   test('the binary embeds every other Lua file of the bundled extensions (else run: dart run tool/bundle.dart)', () {
     final onDisk = {
       for (final file in Directory('extensions').listSync(recursive: true).whereType<File>())

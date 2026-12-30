@@ -73,6 +73,7 @@ Both transports use the same extension API.
 - Each extension declares the capabilities it needs. The core grants nothing else. For a third-party extension, the user approves them first ([ADR 0008](docs/adr/0008-extension-settings-and-installs.md)).
 - An extension can have several Lua files and loads them with `require`. den ships a few modules for every extension: `den.paths`, `den.sse`, `den.frontmatter`, `den.text` and `den.mask`. A collection is a directory with several extensions and the modules they share ([ADR 0021](docs/adr/0021-extension-modules-and-collections.md)).
 - `den test <directory>` runs the Lua tests of an extension with the den binary alone: no Dart, no model, no data of the user. A test calls a tool, sends an event or runs a command. den does not test the screen for extensions.
+- [docs/extensions.md](docs/extensions.md) is the guide for authors. It and the types for the Lua language server name every `den.*` function; a test compares them with the code.
 - An extension that is not bundled can have a `version` in `extension.json` and a `CHANGELOG.md`. After an update, the TUI shows what changed, as for den itself. `/changelog` shows all releases of den, `/changelog <name>` those of an extension ([ADR 0020](docs/adr/0020-changelogs.md)).
 - Custom TUI overlays are out of version 1.
 

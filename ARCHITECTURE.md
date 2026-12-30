@@ -112,6 +112,8 @@ This file is a map of the code as it is today. It does not describe plans. For t
 | [lib/src/lua/prelude.lua](lib/src/lua/prelude.lua) | The `den` API, `den.json` and `require`. |
 | [lib/src/lua/den/](lib/src/lua/den/) | The den modules, one file each: `den.paths` (the home, den and pi directories, and joining paths), `den.sse` (reads server-sent events), `den.frontmatter` (the fields at the top of a Markdown file), `den.text` (cuts text at a whole character), `den.mask` (hides given secrets in a text). |
 | [lib/src/lua/test.lua](lib/src/lua/test.lua) | `den.test`: the functions of a test file. Only `den test` loads it. |
+| [lib/src/lua/types/](lib/src/lua/types/) | The types of `den` and `den.test` for the Lua language server; den never runs them. The den modules are their own types. `editorTypes` in the bundle holds them. |
+| [docs/extensions.md](docs/extensions.md) | The guide for extension authors. `test/guide_test.dart` runs its examples and compares it and the types with the code. |
 | [native/den_shim.c](native/den_shim.c) | Sandbox in C: memory cap, instruction budget, safe libraries. |
 
 ## Life of one turn

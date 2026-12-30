@@ -26,6 +26,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - For extension authors: `require("den.sse")` reads a stream of server-sent events, and `require("den.frontmatter")` the fields at the top of a Markdown file. `require("den.text")` cuts text at a whole character, and `require("den.mask")` hides secrets in a text.
 - For extension authors: `den test <directory>` runs the tests of an extension, written in Lua, without a model and without your data. It loads each `test/<name>_test.lua`.
 - For extension authors: a directory can hold several extensions that share modules. `collection.json` names their directories, `{"extensions": ["one", "two"]}`, and the shared modules are in `lib/` beside it. `--extension <collection>/one` finds them too.
+- For extension authors: [a guide](https://github.com/saifymatteo/den/blob/main/docs/extensions.md) leads from an empty directory to a working tool, and describes every function and event. Types for the Lua language server let an editor complete `den.` and mark mistakes.
 - For client authors: the message `{type: session}` asks for the session, and `lib/src/core/protocol.dart` defines every message.
 
 ### Changed
