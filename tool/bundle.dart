@@ -1,26 +1,27 @@
 // Embeds the Lua prelude, the den modules and the bundled extensions in lib/src/bundled.g.dart,
 // so the den binary is self-contained. Run after changing any .lua or
-// extension.json file: `dart run tool/bundle.dart`. test/bundle_test.dart checks it is current.
+// extension.json file, or collection.json: `dart run tool/bundle.dart`. test/bundle_test.dart checks it is current.
 import 'dart:convert';
 import 'dart:io';
 
-// Only this file of den: another one could import the file that this tool writes.
+// Only these files of den: another one could import the file that this tool writes.
+import 'package:den/src/core/collection.dart';
 import 'package:den/src/core/modules.dart';
 
 /// A Dart string literal, or a map of them.
 String literal(Object value) => jsonEncode(value).replaceAll(r'$', r'\$');
 
-String generate() {
-  final dirs = Directory('extensions').listSync().whereType<Directory>().toList()
-    ..sort((a, b) => a.path.compareTo(b.path));
+/// The text of bundled.g.dart, with the extensions of the collection in [root].
+String generate([String root = 'extensions']) {
+  final collection = Collection.at(root)!;
   final denModules = {for (final MapEntry(:key, :value) in readModules('lib/src/lua/den').entries) 'den.$key': value};
   final extensions = StringBuffer();
   final modules = StringBuffer();
-  for (final dir in dirs) {
-    final manifest = File('${dir.path}/extension.json').readAsStringSync();
+  for (final dir in collection.paths..sort()) {
+    final manifest = File('$dir/extension.json').readAsStringSync();
     final name = (jsonDecode(manifest) as Map)['name'] as String;
-    extensions.writeln('  ${literal(manifest)}: ${literal(File('${dir.path}/init.lua').readAsStringSync())},');
-    final own = readModules(dir.path);
+    extensions.writeln('  ${literal(manifest)}: ${literal(File('$dir/init.lua').readAsStringSync())},');
+    final own = readModules(dir);
     if (own.isNotEmpty) modules.writeln('  ${literal(name)}: ${literal(own)},');
   }
   return '''
@@ -38,6 +39,9 @@ $extensions};
 /// The modules of the bundled extensions, by extension and by module name.
 const bundledModules = <String, Map<String, String>>{
 $modules};
+
+/// The modules in `lib/` that the bundled extensions share, by module name.
+const bundledShared = <String, String>${literal(collection.readShared())};
 ''';
 }
 

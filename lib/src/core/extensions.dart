@@ -1,8 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
-import '../bundled.g.dart' show bundledExtensions, bundledModules;
+import '../bundled.g.dart' show bundledExtensions, bundledModules, bundledShared;
 import '../lua/host.dart';
+import 'collection.dart';
 import 'hooks.dart';
 import 'modules.dart';
 import 'settings.dart';
@@ -76,24 +77,33 @@ class ExtensionSource {
   final Manifest manifest;
   final String source;
 
-  /// The text of each module that `require` finds, by name.
+  /// The text of each module of the extension, by the name that `require` takes.
   final Map<String, String> modules;
+
+  /// The same for the modules in `lib/` of its collection. `require` looks in [modules] first.
+  final Map<String, String> shared;
 
   /// Where its files are; null for a bundled one.
   final String? dir;
-  ExtensionSource(this.manifest, this.source, this.modules, {this.dir});
+  ExtensionSource(this.manifest, this.source, this.modules, {this.shared = const {}, this.dir});
 
-  /// Reads `<dir>/extension.json`, `<dir>/init.lua` and the other Lua files of [dir].
+  /// Reads `<dir>/extension.json`, `<dir>/init.lua`, the other Lua files of [dir] and the shared modules of its
+  /// collection.
   factory ExtensionSource.fromDir(String dir) {
+    // An extension there would have the files of all the others as modules.
+    if (Collection.at(dir) case final collection?) {
+      throw CollectionError('"$dir" is a collection; name the directory of one: ${collection.directories.join(', ')}');
+    }
     final manifest = jsonDecode(File('$dir/extension.json').readAsStringSync()) as Map<String, Object?>;
     final source = File('$dir/init.lua').readAsStringSync();
-    return ExtensionSource(Manifest.fromJson(manifest), source, readModules(dir), dir: dir);
+    final shared = Collection.of(dir)?.readShared() ?? const <String, String>{};
+    return ExtensionSource(Manifest.fromJson(manifest), source, readModules(dir), shared: shared, dir: dir);
   }
 
   static List<ExtensionSource> bundled() => [
     for (final MapEntry(:key, value: source) in bundledExtensions.entries)
       if (Manifest.fromJson(jsonDecode(key) as Map<String, Object?>) case final manifest)
-        ExtensionSource(manifest, source, bundledModules[manifest.name] ?? const {}),
+        ExtensionSource(manifest, source, bundledModules[manifest.name] ?? const {}, shared: bundledShared),
   ];
 }
 

@@ -514,6 +514,7 @@ end
 ---------------------------------------------------------------- modules
 -- The text of every module comes with the load, so `require` reads no file and needs no capability.
 local extension, sources = nil, {}
+local shared = {} -- by module that comes from lib/ of the collection: true
 local loaded = {} -- by module: {value}
 local loading = {} -- by module that runs now: its task
 local needs = {} -- by module that runs now: the module that it requires
@@ -535,7 +536,7 @@ local function run_module(name)
   while loading[name] and coroutine.status(loading[name]) ~= "dead" do den.sleep(1) end
   if loaded[name] then return end
   local file = name:gsub("%.", "/") .. ".lua"
-  if name:sub(1, 4) ~= "den." then file = extension .. "/" .. file end
+  if name:sub(1, 4) ~= "den." then file = (shared[name] and "lib" or extension) .. "/" .. file end
   local chunk, problem = raw_load(sources[name], "@" .. file, "t")
   if not chunk then error(problem, 0) end
   local task = coroutine.running()
@@ -547,8 +548,9 @@ local function run_module(name)
   loaded[name] = { value = value == nil or value }
 end
 
---- Loads a module of this extension and returns its value: "text.cut" is text/cut.lua beside init.lua. It runs
---- once, with the capabilities of the extension. den reads the files at the load and at /reload.
+--- Loads a module of this extension and returns its value: "text.cut" is text/cut.lua beside init.lua, else
+--- text/cut.lua in lib/ of the collection. It runs once per extension, with the capabilities of the extension.
+--- den reads the files at the load and at /reload.
 --- "den.<name>" is a module that den ships for every extension, such as "den.paths"; an extension cannot
 --- replace one. Needs no capability.
 function require(name)
@@ -556,7 +558,8 @@ function require(name)
   if not sources[name] then
     name = tostring(name)
     if name:sub(1, 4) == "den." then error('this den has no module "' .. name .. '"; update den', 2) end
-    error('no module "' .. name .. '" in this extension when it loaded ("a.b" is the file a/b.lua)', 2)
+    error('no module "' .. name .. '" in this extension when it loaded, or in lib/ of a collection whose '
+      .. 'collection.json names it ("a.b" is the file a/b.lua)', 2)
   end
   local from = running[coroutine.running()]
   if from then needs[from] = name end
@@ -572,7 +575,7 @@ return function(input)
   local msg = json.decode(input)
   local ok, value = pcall(function()
     if msg.op == "load" then
-      extension, sources = msg.name, msg.modules
+      extension, sources, shared = msg.name, msg.modules, msg.shared
       local chunk, err = raw_load(msg.source, "@" .. msg.name, "t")
       if not chunk then error(err, 0) end
       return chunk()
