@@ -1,9 +1,21 @@
 import 'dart:io';
 
 /// The text of each Lua module under [dir], by the name that `require` takes: `text/cut.lua` is `text.cut`.
-/// Leaves out the `init.lua` of [dir], names with a further dot (such as `.git`), and links to directories,
-/// which could lead anywhere. tool/bundle.dart uses it too, so this file must not import bundled.g.dart.
-Map<String, String> readModules(String dir) {
+/// Leaves out the `init.lua` of [dir], names with a further dot (such as `.git`), links to directories, which could
+/// lead anywhere, and `test/`, which is for [readTests]. tool/bundle.dart uses it too, so this file must not import
+/// bundled.g.dart.
+Map<String, String> readModules(String dir) => _read(dir)..removeWhere((name, _) => name.startsWith('$_tests.'));
+
+/// The text of each Lua file under `test/` in [dir], by its module name such as `test.cut_test`. Only `den test`
+/// loads them.
+Map<String, String> readTests(String dir) {
+  final tests = Directory('$dir/$_tests');
+  return tests.existsSync() ? _read(tests.path, prefix: '$_tests.') : {};
+}
+
+const _tests = 'test';
+
+Map<String, String> _read(String dir, {String prefix = ''}) {
   final modules = <String, String>{};
   void add(Directory at, String prefix) {
     for (final entry in at.listSync(followLinks: false)) {
@@ -17,7 +29,7 @@ Map<String, String> readModules(String dir) {
     }
   }
 
-  add(Directory(dir), '');
+  add(Directory(dir), prefix);
   modules.remove('init');
   // The order of a directory listing differs between systems.
   return {for (final name in modules.keys.toList()..sort()) name: modules[name]!};

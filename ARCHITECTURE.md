@@ -56,6 +56,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
 | [bin/den.dart](bin/den.dart) | Entry point. Calls `runCli`. |
 | [lib/src/cli.dart](lib/src/cli.dart) | Parses flags. Starts the core, then the TUI or the headless client. |
 | [lib/src/extension_commands.dart](lib/src/extension_commands.dart) | `den list`, `install`, `remove` and `update` of extensions. A git source is fetched to `<data dir>/extensions/.new-*`, checked, then renamed to `<data dir>/extensions/<name>`. |
+| [lib/src/extension_tests.dart](lib/src/extension_tests.dart) | `den test`: runs the Lua tests of an extension, each beside a core of its own. See "Tests of extensions". |
 | [lib/src/signals.dart](lib/src/signals.dart) | The signals that end den. |
 | [lib/src/release_notes.dart](lib/src/release_notes.dart) | The changelogs of den and of extensions that are not bundled: what is new since the versions in `<data dir>/changelog.json`, and `/changelog` ([ADR 0020](docs/adr/0020-changelogs.md)). Only the TUI uses it. |
 | [lib/src/update.dart](lib/src/update.dart) | `den update`: finds the latest release and runs its `install.sh` or `install.ps1` on the installed directory. `tool/package.sh` writes the version to `den-version` there; a build that is not a release does not update. |
@@ -95,7 +96,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
 | [lib/src/core/session_views.dart](lib/src/core/session_views.dart) | What `/tree` and `/context` show. Pure functions. |
 | [lib/src/core/git.dart](lib/src/core/git.dart) | The branch of the working directory, without a git binary. |
 | [lib/src/core/extensions.dart](lib/src/core/extensions.dart) | Manifests, extension sources, registry. |
-| [lib/src/core/modules.dart](lib/src/core/modules.dart) | Reads the Lua modules of a directory, for den and for `tool/bundle.dart`. |
+| [lib/src/core/modules.dart](lib/src/core/modules.dart) | Reads the Lua modules of a directory, for den and for `tool/bundle.dart`, and the test files for `den test`. |
 | [lib/src/core/collection.dart](lib/src/core/collection.dart) | Reads and checks `collection.json`, and finds the collection of an extension. |
 | [lib/src/core/settings.dart](lib/src/core/settings.dart) | `<data dir>/settings.json`: the options of `/settings`, disabled and installed extensions. `<data dir>/auth.json` (mode 600): the options of type `secret`, `{extension: {key: value}}`. A write keeps unknown keys and a linked file. |
 | [lib/src/core/widgets.dart](lib/src/core/widgets.dart) | Checks the tables of `den.ui.widget`; the places of the widgets in `settings.json`. |
@@ -110,6 +111,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
 | [lib/src/lua/host.dart](lib/src/lua/host.dart) | One Lua state per extension; runs tasks as coroutines. |
 | [lib/src/lua/prelude.lua](lib/src/lua/prelude.lua) | The `den` API, `den.json` and `require`. |
 | [lib/src/lua/den/](lib/src/lua/den/) | The den modules, one file each: `den.paths` (the home, den and pi directories, and joining paths), `den.sse` (reads server-sent events), `den.frontmatter` (the fields at the top of a Markdown file), `den.text` (cuts text at a whole character), `den.mask` (hides given secrets in a text). |
+| [lib/src/lua/test.lua](lib/src/lua/test.lua) | `den.test`: the functions of a test file. Only `den test` loads it. |
 | [native/den_shim.c](native/den_shim.c) | Sandbox in C: memory cap, instruction budget, safe libraries. |
 
 ## Life of one turn
@@ -182,7 +184,7 @@ A `cancel` message kills the processes and closes the HTTP streams that the runn
 - Lua never calls into Dart. Every shim call that can allocate runs inside `lua_pcall`, so a Lua error never unwinds through a Dart frame.
 - The shim gives each state a 64 MB allocator cap and an instruction budget of 200 million per resume. The budget hook re-arms itself, so `pcall` cannot swallow it. The main state has no hook, so no code of an extension runs there, and `setmetatable` refuses `__gc`, because Lua runs finalizers with the hooks off. The budget counts Lua instructions only: one long call of a C function, such as `string.find` with a pattern that backtracks much, can still hold den.
 - Safe libraries only: base, coroutine, table, string, math, utf8. `dofile` and `loadfile` are removed. `load` accepts text chunks only.
-- **Modules** ([ADR 0021](docs/adr/0021-extension-modules-and-collections.md)): `require("text.cut")` runs `text/cut.lua` of the extension, once per Lua state. [modules.dart](lib/src/core/modules.dart) reads all of its Lua files when den finds the extension, and their texts go into the state with the `load` message. So `require` never leaves Lua: it reads no file and needs no capability. A module runs in the task that requires it, under the same limits, and it can call host functions. When another task needs it meanwhile, that one waits. Names with a further dot (`.git`, `a.b.lua`) and links to directories hold no modules. The den modules (`den.<name>`, embedded in the binary) go into each state too; a file of an extension under `den/` never loads. A den module calls no host function that needs a capability while it loads.
+- **Modules** ([ADR 0021](docs/adr/0021-extension-modules-and-collections.md)): `require("text.cut")` runs `text/cut.lua` of the extension, once per Lua state. [modules.dart](lib/src/core/modules.dart) reads all of its Lua files when den finds the extension, and their texts go into the state with the `load` message. So `require` never leaves Lua: it reads no file and needs no capability. A module runs in the task that requires it, under the same limits, and it can call host functions. When another task needs it meanwhile, that one waits. Names with a further dot (`.git`, `a.b.lua`), links to directories and `test/` hold no modules. The den modules (`den.<name>`, embedded in the binary) go into each state too; a file of an extension under `den/` never loads. A den module calls no host function that needs a capability while it loads.
 - **Collections**: `collection.json` is `{"extensions": ["<directory>", …]}`. Each name is a plain directory beside the file: no path, no link and not `lib`, because a collection comes from someone else. [collection.dart](lib/src/core/collection.dart) refuses all else with an error that names the file. When den reads an extension, it looks for `collection.json` in the parent of its real directory. If that file names the extension, the modules in `lib/` go into its Lua state too; a module of the extension with the same name wins. Each extension gets its own copy, so no state is shared. The root of a collection is never an extension itself.
 - An extension error, a memory error or a budget error fails only that call. The other extensions keep working.
 
@@ -344,10 +346,24 @@ The TUI has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md))
 - While an extension loads, only `den.env`, `den.fs`, `den.http`, `den.proc`, `den.http.open`, `den.http.serve`, `den.setting`, `den.platform`, `den.executable`, `den.cwd`, `den.date`, `den.now` and the registrations (`den.tool`, `den.on` and so on) serve it (capabilities still apply); the others wait for the core, so a look extension calls `den.ui.style` in `session_start`. The `session_start` payload has `provider`, `model` and `level`.
 - `den -p` prints the status items to stderr.
 
+## Tests of extensions
+
+`den test <directory>` runs each `*_test.lua` under `test/` of an extension, or of every extension of a collection. The other Lua files in `test/` are helpers, which a test loads as `require("test.<name>")`. A normal den loads nothing from `test/`.
+
+1. den runs the file once to find its tests. No session runs then, so the top of the file can use only what works while an extension loads.
+2. For each test, den makes a temp directory with a home, a working directory and a data directory (`~/.den`), and writes the files and settings that the test names.
+3. It starts a core there with the extension and `echo`, and without the other bundled extensions. The environment has only `HOME`, `USERPROFILE`, `TMPDIR`, `DEN_ECHO_SCRIPT` and what the test sets. Child processes also get `PATH` and the few others that every process needs.
+4. It runs the file again in a Lua state of its own, with [test.lua](lib/src/lua/test.lua) as the main chunk, and then the test with that name. This state has the modules, the capabilities and the limits of the extension, but shares no data with it.
+5. `den.test` sends `test.*` requests. [extension_tests.dart](lib/src/extension_tests.dart) serves them with the registry and the client protocol of the core. Any other request goes through the usual gate. An extension in a normal den has no `test.*` functions.
+
+What a test file registers itself, such as a tool with `den.tool`, stands beside the extension until `/reload`. So a test can bring the tool whose output a `tool_output` handler changes.
+
+A test fails with an error, or after 30 s (its option `timeout`). den exits with 1 when a test fails or when there is none. The tests of the den modules are in [test/den_modules/](test/den_modules/); `dart test` runs them.
+
 ## Build and bundling
 
 - [hook/build.dart](hook/build.dart) compiles `vendor/lua-5.4.9/src` and [native/den_shim.c](native/den_shim.c) into one library, `den_lua`. `dart test`, `dart run` and `dart build cli` run the hook. No system Lua is used.
-- [tool/bundle.dart](tool/bundle.dart) embeds `prelude.lua`, the den modules and the collection of bundled extensions, `extensions/`, into [lib/src/bundled.g.dart](lib/src/bundled.g.dart). It takes the extensions that `extensions/collection.json` names, their modules, and the modules that they share in `extensions/lib/` (there are none yet). The binary is self-contained. The tool formats its output.
+- [tool/bundle.dart](tool/bundle.dart) embeds `prelude.lua`, `test.lua`, the den modules and the collection of bundled extensions, `extensions/`, into [lib/src/bundled.g.dart](lib/src/bundled.g.dart). It takes the extensions that `extensions/collection.json` names, their modules, and the modules that they share in `extensions/lib/` (there are none yet). The binary is self-contained. The tool formats its output.
 - `test/bundle_test.dart` fails when `bundled.g.dart` is out of date.
 
 ## Invariants
