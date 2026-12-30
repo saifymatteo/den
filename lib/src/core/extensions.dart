@@ -117,6 +117,9 @@ const movedExtensions = {
   'web',
 };
 
+/// The source of the [movedExtensions].
+const movedTo = 'git:github.com/saifymatteo/den-extensions';
+
 /// What each capability lets an extension do, as `den install` says it.
 const capabilityMeaning = {
   'env': 'read environment variables, secrets included',
@@ -146,7 +149,11 @@ class Extension {
   /// Why an enabled extension does not load.
   final String? problem;
 
-  Extension(this.name, this.origin, {this.source, this.enabled = true, this.flag, this.problem});
+  /// Whether den bundled it before, and the user had it on and has not installed it. The client tells the user at its
+  /// start, so the load gives no warning.
+  final bool moved;
+
+  Extension(this.name, this.origin, {this.source, this.enabled = true, this.flag, this.problem, this.moved = false});
 
   bool get loads => enabled && problem == null;
 
@@ -173,7 +180,8 @@ bool isGitSource(String source) => RegExp(r'^(git:|https://|ssh://|file://|[\w.-
 /// Every extension den knows, in load order: bundled, installed, then
 /// [extraDirs]. An installed one replaces a bundled one of the same name; if
 /// it cannot load, the bundled one stays. One of [extraDirs] replaces both.
-/// [disabled] adds to the names that [settings] turns off.
+/// [disabled] adds to the names that [settings] turns off. One of the
+/// [movedExtensions] that was on is there too, until the user installs it or turns it off.
 List<Extension> findExtensions(
   String dataDir,
   Settings settings, {
@@ -226,6 +234,16 @@ List<Extension> findExtensions(
         Extension(name, 'bundled', source: source, enabled: enabled(name), flag: flag(name)),
     for (final e in installed)
       if (!extraNames.contains(e.name)) e,
+    for (final name in movedExtensions.where(settings.enabled.contains))
+      if (!settings.disabled.contains(name) && !settings.installed.containsKey(name) && !extraNames.contains(name))
+        Extension(
+          name,
+          movedTo,
+          enabled: enabled(name),
+          flag: flag(name),
+          problem: 'not built in any more; run den install $movedTo $name',
+          moved: true,
+        ),
     ...extra,
   ];
 }

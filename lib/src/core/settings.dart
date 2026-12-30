@@ -125,13 +125,16 @@ const denOptions = [
 ];
 
 /// The settings in the data dir. `auth.json` holds the values of `secret`
-/// options, `{extension: {key: value}}`. `settings.json`: `options`, the values of `/settings` by extension and key; `disabled` and `enabled`, the names of the
-/// extensions the user turned off or on against their default, `extensions`, the installed ones by name, and `widgets`, the choice of `/widgets`. Keys that den does
+/// options, `{extension: {key: value}}`. `settings.json`: `options`, the values of `/settings` by extension and key; `disabled`, the names of the
+/// extensions the user turned off, `enabled` and `moved`, see [enabled] and [movedNoted], `extensions`, the installed ones by name, and `widgets`, the choice of `/widgets`. Keys that den does
 /// not know stay in the file.
 class Settings {
   final File _file;
   final Map<String, Object?> _json;
   final Set<String> disabled;
+
+  /// The extensions that were on when den still bundled them (ADR 0022). Older dens kept here those that were off by
+  /// default, and that the user turned on.
   final Set<String> enabled;
   final Map<String, Installed> installed;
   final Map<String, Map<String, Object?>> _options;
@@ -153,6 +156,10 @@ class Settings {
     this._secrets,
     this.widgets,
   );
+
+  /// Whether [enabled] has the moved extensions that were on by default. False in the settings of an older den.
+  bool get movedNoted => _json['moved'] == true;
+  set movedNoted(bool noted) => _json['moved'] = noted;
 
   /// The values of all `secret` options, by `<extension>.<key>`.
   Map<String, Object?> get secrets => {

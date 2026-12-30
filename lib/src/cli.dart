@@ -10,6 +10,7 @@ import 'core/event_log.dart';
 import 'core/proc.dart' show resumeTokenVariable;
 import 'extension_commands.dart';
 import 'extension_tests.dart';
+import 'moved.dart';
 import 'new_extension.dart';
 import 'release_notes.dart';
 import 'signals.dart';
@@ -134,8 +135,12 @@ Future<int> runCli(
     }
   }
 
+  final disabled = {...opts.multiOption('disable')};
+  final extraDirs = opts.multiOption('extension');
+  final List<String> moved;
   final Core core;
   try {
+    moved = findMoved(dataDir, disabled: disabled, extraDirs: extraDirs);
     core = await Core.start(
       CoreOptions(
         dataDir: dataDir,
@@ -146,8 +151,8 @@ Future<int> runCli(
         level: opts.option('level'),
         tools: opts.option('tools')?.split(',').map((t) => t.trim()).toSet(),
         sessionDir: opts.option('session-dir'),
-        extensionDirs: opts.multiOption('extension'),
-        disabled: {...opts.multiOption('disable')},
+        extensionDirs: extraDirs,
+        disabled: disabled,
         interactive: prompt == null,
         env: env,
       ),
@@ -161,30 +166,23 @@ Future<int> runCli(
   }
   if (prompt == null) {
     final vars = env ?? Platform.environment;
-    return _survivingHangup(
-      core,
-      () => _tui(
+    final otherDataDir = dataDir == _defaultDataDir(vars) ? null : dataDir;
+    return _survivingHangup(core, () {
+      final notes = ReleaseNotes.open(dataDir, installedRoot(), disabled: disabled, extraDirs: extraDirs);
+      if (moved.isNotEmpty) notes.news.add(movedNews(moved, dataDir: otherDataDir));
+      return _tui(
         core,
         PromptHistory.open(dataDir, cwd),
         PromptDraft.open(dataDir, cwd),
         Keymap.open(dataDir),
         Themes.open(dataDir),
-        ReleaseNotes.open(
-          dataDir,
-          installedRoot(),
-          disabled: {...opts.multiOption('disable')},
-          extraDirs: opts.multiOption('extension'),
-        ),
+        notes,
         _home(vars),
         resumeToken: vars[resumeTokenVariable],
-        resumeCommand: (id) => resumeCommand(
-          id,
-          dataDir: dataDir == _defaultDataDir(vars) ? null : dataDir,
-          extensions: opts.multiOption('extension'),
-          disabled: opts.multiOption('disable'),
-        ),
-      ),
-    );
+        resumeCommand: (id) =>
+            resumeCommand(id, dataDir: otherDataDir, extensions: extraDirs, disabled: opts.multiOption('disable')),
+      );
+    });
   }
   return _headless(core, prompt, out, err, showMeter: opts.flag('meter'), watchSignal: watchSignal);
 }

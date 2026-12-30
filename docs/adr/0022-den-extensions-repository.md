@@ -25,3 +25,12 @@ The binary holds 20 extensions, about 6,250 lines of Lua. Several serve one serv
 - A new den has no widgets. The context use still shows as a status item.
 - An extension of the collection can need a newer den than the user has. It then fails to load with an error that names what is missing.
 - Tests that need a fake server or a fake program move along in Dart, and use den as a dependency. The others use `den test`.
+
+## The notice (added with the move)
+
+- It shows at each start until the user installs the extension or turns it off in `/extensions`. A notice that shows only once is easy to miss, and without `redact` secrets are not masked.
+- Only the TUI shows it. `den -p` stays quiet, as for release notes (ADR 0020). So who uses only `den -p` learns from the changelog that `redact` is gone.
+- "On by default" is not in the settings, so den takes the sessions of an older den as the sign. v0.3.0 had only `redact` on by default. `changes`, `meter` and `agent-messages` were in no release, so den names them only when `changelog.json` shows a later build.
+- den saves the names in `enabled` of `settings.json`. The core knows only the list of names and lists them in `/extensions`; the text belongs to the clients.
+- `--disable` still takes the moved names, installed or not.
+- `"default": false` in `extension.json` is gone: every bundled extension is on until the user turns it off.

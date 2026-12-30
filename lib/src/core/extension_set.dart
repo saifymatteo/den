@@ -69,7 +69,7 @@ class ExtensionSet {
     );
     try {
       for (final extension in extensions) {
-        if (extension.enabled && extension.problem != null) {
+        if (extension.enabled && extension.problem != null && !extension.moved) {
           loaded.warnings.add('extension "${extension.name}" is not loaded: ${extension.problem}');
         }
         if (extension.loads) await loaded._add(extension, skipBroken: skipBroken);

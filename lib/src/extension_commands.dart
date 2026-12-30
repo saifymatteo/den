@@ -90,6 +90,7 @@ class ExtensionCommands {
       final before = _checkouts(settings);
       settings.installed.remove(name);
       settings.disabled.remove(name);
+      settings.enabled.remove(name); // Else a moved extension would ask for its install again.
       unused = before.difference(_checkouts(settings));
     });
     for (final path in unused) {
