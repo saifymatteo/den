@@ -553,7 +553,7 @@ Try it with `den --extension ./parrot --provider parrot`.
 
 A color is a name or a fixed color such as `"#ff9f43"`. The names are `accent`, `good`, `warning`, `bad`, `info` and `dim`. A name follows the theme of the user, so prefer it.
 
-**`den.ui.status(id, text, opts)`** shows a short text at the bottom of the sidebar, or in the last line of a narrow screen. A call with the same `id` replaces it, and a nil text removes it. The ids are shared by all extensions, so put your name into yours. The options are `position` (`"left"` or `"right"` in the last line) and `color`.
+**`den.ui.status(id, text, opts)`** shows a short text at the bottom of the sidebar, or in the line under the input of a narrow screen. The user can order and hide it with `/widgets`. A call with the same `id` replaces it, and a nil text removes it. The ids are shared by all extensions, so put your name into yours. The options are `color`, and `position`: until the user orders them, the items with `"left"` (the default) come before those with `"right"`. Use the color `bad` only for a problem: on a narrow screen such an item goes before the others.
 
 **`den.ui.widget(id, widget)`** shows a titled block of rows. den places it, and the user can order and hide it with `/widgets`. A nil widget removes it. A widget without rows does not show, but `/widgets` lists it. So register yours in `session_start`.
 

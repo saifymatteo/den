@@ -1,6 +1,6 @@
-// Embeds the Lua prelude, the den modules, the types for editors and the bundled extensions in lib/src/bundled.g.dart,
+// Embeds the Lua prelude, the den modules, the types for editors, the bundled extensions and CHANGELOG.md in lib/src/bundled.g.dart,
 // so the den binary is self-contained. Run after changing any .lua or
-// extension.json file, or collection.json: `dart run tool/bundle.dart`. test/bundle_test.dart checks it is current.
+// extension.json file, collection.json or CHANGELOG.md: `dart run tool/bundle.dart`. test/bundle_test.dart checks it is current.
 import 'dart:convert';
 import 'dart:io';
 
@@ -52,6 +52,9 @@ $modules};
 
 /// The modules in `lib/` that the bundled extensions share, by module name.
 const bundledShared = <String, String>${literal(collection.readShared())};
+
+/// `CHANGELOG.md` of den.
+const denChangelog = ${literal(File('CHANGELOG.md').readAsStringSync())};
 ''';
 }
 

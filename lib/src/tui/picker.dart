@@ -47,8 +47,9 @@ class Picker extends StatefulComponent {
   /// Gets the keys that the picker does not use; true when it took one.
   final bool Function(KeyboardEvent event)? onKey;
 
-  /// Alt+Up and Alt+Down move the marked item by [step] in the whole list; null: the order is fixed.
-  final void Function(String id, int step)? onMove;
+  /// Alt+Up and Alt+Down move the marked item by [step] in the whole list; false when it cannot go there. Null: the
+  /// order is fixed.
+  final bool Function(String id, int step)? onMove;
 
   /// Gets the id of the marked item after each key that can move the mark.
   final void Function(String id)? onMark;
@@ -95,8 +96,7 @@ class _PickerState extends State<Picker> {
       final next = _marked + step;
       // In a filtered list the neighbours are not those of the whole list.
       if (step != 0 && _filter.text.isEmpty && next >= 0 && next < shown.length) {
-        move(shown[_marked].id, step);
-        setState(() => _marked = next);
+        if (move(shown[_marked].id, step)) setState(() => _marked = next);
       }
       if (step != 0) return true;
     }

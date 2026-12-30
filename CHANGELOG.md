@@ -6,8 +6,12 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ### Added
 
-- Release notes: after an update, den shows what changed. `/changelog` shows all releases, `/changelog <extension>` those of an installed extension.
-- A sidebar with the session, the model and the widgets of extensions, such as Claude usage and jobs. `changes` and `meter` of den-extensions add the changed files and the context. `/widgets` orders and hides them. Extensions add their own with `den.ui.widget`.
+- Release notes: after an update, den shows what changed. `/changelog` shows all releases, `/changelog <extension>` those of an installed extension. The changelog of den is in the binary, so it needs no file.
+- A sidebar of full height. The session, the model, the context and the widgets of extensions, such as Claude usage and jobs, are at its top, and the status items at its bottom. On a narrow terminal, one line under the input has them in short, and Ctrl+P opens a panel with all. A thumb at the right shows when there is more to scroll to. `changes` of den-extensions adds the changed files. Extensions add their own with `den.ui.widget`.
+- `/widgets` shows, hides and orders everything in the sidebar, also the parts of den itself.
+- The line above the input tells what the agent does and for how long, then `✓ done` or `✗ stopped`. A light runs along it while the agent works. `/widgets` and `/settings` change the motion: `full`, `calm` or `off`.
+- A room at the top of the sidebar, whose lamp goes on while the agent works. `/widgets` hides it.
+- `/widgets` and `/settings` turn on icons in the line of a narrow terminal, for a nerd font.
 - `/theme` chooses the colors: seven built-in themes, or your own in `~/.den/themes`.
 - `/settings` changes the options of den and of its extensions. It keeps keys and tokens in `~/.den/auth.json`.
 - `/tree` goes to another point of the session, and `/fork` goes on in a copy of it.
@@ -61,6 +65,9 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 - A restart, `/reload` or a changed set of extensions keeps the prompt cache.
 - The open output of a tool with thousands of lines no longer slows down den, and its long lines wrap under their start.
+- The popup of the commands keeps the descriptions in one column, also beside a long name such as `skill:improve-codebase-architecture`.
+- The cursor no longer jumps around while den draws, which showed with a cursor shader of Ghostty.
+- F1 to F4 work as keys in Ghostty, kitty and other terminals with the kitty keyboard protocol.
 - A cancel keeps the partial reply, and never asks the provider again.
 - No child process stays behind after a signal, a cancel or a quit.
 - A command of a tool can no longer take the terminal from den.

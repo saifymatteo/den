@@ -298,7 +298,7 @@ class Core {
     _lists.clear();
     _ui.clear();
     _out.add({'type': 'keys', 'keys': registry.keyInfo});
-    _out.add({'type': 'theme', 'theme': _preferences.theme});
+    _out.add({'type': 'theme', ..._preferences.look});
     await _fireSessionStart(resumed: true);
     return ['Reloaded ${next.registry.count} extensions.', ...next.warnings].join('\n');
   }
@@ -640,7 +640,7 @@ class Core {
     'branch': gitBranch(options.cwd),
     ..._ui.info,
     'widget_places': _preferences.places,
-    'theme': _preferences.theme,
+    ..._preferences.look,
     'keys': registry.keyInfo,
     'meter': _meter,
     if (_resumed) 'transcript': _transcript,

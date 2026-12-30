@@ -7,7 +7,9 @@ import '../core/extensions.dart' show clientCommands;
 import '../core/settings.dart' show Option, lastUsed;
 import '../core/widgets.dart' show WidgetPlace, widgetPlacesJson;
 import 'format.dart';
+import 'items.dart';
 import 'keymap.dart';
+import 'motion.dart';
 import 'picker.dart';
 import 'theme.dart';
 import 'tree.dart';
@@ -23,7 +25,7 @@ List<Command> commandsOf(Map<String, Object?> message) => [
     (name: '${c['name']}', description: c['description'] as String?, inline: c['inline'] == true),
 ]..sort((a, b) => a.name.compareTo(b.name));
 
-/// The commands that take a while, with the text of the spinner.
+/// The commands that take a while, with the text for the rule above the input.
 const slowCommands = {'compact': 'Compacting the context', 'reload': 'Reloading the extensions'};
 
 /// An option in `/settings`: the extension that has it, and its saved value.
@@ -43,6 +45,8 @@ class Menus {
     required this.session,
     required this.keymap,
     required this.board,
+    required this.items,
+    required this.options,
     required this.themes,
     required this.theme,
     required this.note,
@@ -58,6 +62,12 @@ class Menus {
   final Map<String, Object?> Function() session;
   final Keymap keymap;
   final WidgetBoard board;
+
+  /// All items of the screen.
+  final List<ScreenItem> Function() items;
+
+  /// The options of den that `/widgets` changes too, by key, as the core has them.
+  final Map<String, Object?> options;
   final Themes themes;
 
   /// The name of the theme that the user chose.
@@ -66,7 +76,7 @@ class Menus {
   /// Adds a line to the transcript.
   final void Function(String text, String color) note;
 
-  /// Called when a menu starts work of the core that takes a while, with the text of the spinner.
+  /// Called when a menu starts work of the core that takes a while, with the text for the rule above the input.
   final void Function(String label) onSlow;
 
   /// The open [Picker], [LineInput] or [KeyInput]; null when none shows.
@@ -76,6 +86,12 @@ class Menus {
   /// The theme that `/theme` marks, only while its menu shows: the answer to an earlier command can replace it.
   String? get previewedTheme => identical(_current, _themePicker) ? _markedTheme : null;
   Component? _themePicker;
+
+  /// [options] with the changes in `/widgets` that are not saved yet, only while its menu shows.
+  Map<String, Object?> get previewedOptions =>
+      identical(_current, _itemPicker) ? {...options, ..._changedOptions} : options;
+  Component? _itemPicker;
+  Map<String, Object?> _changedOptions = const {};
   String? _markedTheme;
 
   /// A text that shows in place of the transcript, as lines; null shows the transcript.
@@ -120,7 +136,7 @@ class Menus {
       case '/settings':
         send({'type': 'settings'});
       case '/widgets':
-        _pickWidget(board.allPlaces);
+        _pickItem(placesOf(items(), board.places));
       default:
         return false;
     }
@@ -304,44 +320,74 @@ class Menus {
     );
   }
 
-  /// Opens the picker of the widgets. Enter shows or hides the marked one, Alt+Up and Alt+Down move it; the
-  /// screen follows at once, and Esc saves.
-  void _pickWidget(List<WidgetPlace> places) {
-    if (places.isEmpty) return note('no extension has a widget', 'dim');
-    void change(List<WidgetPlace> next) => update(() {
+  /// Opens the picker of the items of the screen. Enter shows or hides the marked one, Alt+Up and Alt+Down move it in
+  /// its part; the screen follows at once, and Esc saves. The last rows have the motion and the icons. [changed]: the options
+  /// that the user changed since it opened.
+  void _pickItem(List<WidgetPlace> places, [Map<String, Object?> changed = const {}]) {
+    _changedOptions = changed;
+    final byId = {for (final item in items()) item.id: item};
+    void change(List<WidgetPlace> next, [Map<String, Object?> option = const {}]) => update(() {
       board.places = next;
-      _pickWidget(next);
+      _pickItem(next, {...changed, ...option});
     });
-    String title(String id) => '${board.widgets[id]?['title'] ?? id}';
-    String detail(String id) => [
-      id.split('/').first,
-      if (board.widgets[id] == null)
-        'its extension is off'
-      else if ((board.widgets[id]!['rows'] as List).isEmpty)
-        'nothing to show now',
-    ].join(' · ');
+    String title(String id) => byId[id]?.title ?? ScreenItem.nameOf(id);
+    String detail(String id) {
+      final part = ScreenItem.partOf(id);
+      final item = byId[id];
+      return [
+        part.name.padRight('status'.length),
+        ?item?.detail,
+        if (item == null && part == ItemPart.info)
+          '${id.split('/').first} · its extension is off'
+        else if (item == null || item.empty)
+          'nothing to show now',
+      ].join(' · ');
+    }
+
+    final shown = {...options, ...changed};
+    final motion = Motion.named(shown['motion']);
+    final icons = shown['icons'] == true;
     final longest = places.fold(0, (longest, place) => max(longest, title(place.id).length));
-    _current = Picker(
+    _current = _itemPicker = Picker(
       title: 'widgets',
       keys: 'enter shows or hides · alt+↑↓ moves · esc saves',
       labelWidth: '[x] '.length + longest,
       items: [
         for (final place in places)
           (id: place.id, label: '${place.visible ? '[x]' : '[ ]'} ${title(place.id)}', detail: detail(place.id)),
+        (id: 'motion', label: '    Motion', detail: '${motion.name} · enter changes it'),
+        (id: 'icons', label: '${icons ? '[x]' : '[ ]'} Icons', detail: 'needs a nerd font'),
       ],
-      onSelect: (id) =>
-          change([for (final place in places) place.id == id ? (id: id, visible: !place.visible) : place]),
+      onSelect: (id) {
+        change(
+          [for (final place in places) place.id == id ? (id: id, visible: !place.visible) : place],
+          {
+            if (id == 'icons') 'icons': !icons,
+            if (id == 'motion') 'motion': Motion.values[(motion.index + 1) % Motion.values.length].name,
+          },
+        );
+      },
       onMove: (id, step) {
         final at = places.indexWhere((place) => place.id == id);
+        if (at < 0 || at + step >= places.length) return false;
+        if (ScreenItem.partOf(places[at + step].id) != ScreenItem.partOf(id)) return false;
         change(
           [...places]
             ..removeAt(at)
             ..insert(at + step, places[at]),
         );
+        return true;
       },
       onClose: () {
+        final set = [
+          for (final MapEntry(:key, :value) in changed.entries)
+            if (value != options[key]) {'extension': 'den', 'key': key, 'value': value},
+        ];
+        // The screen keeps them until the `theme` message, which has what the core saved.
+        options.addAll(changed);
         _close();
         send({'type': 'widgets', 'set': widgetPlacesJson(places)});
+        if (set.isNotEmpty) send({'type': 'settings', 'set': set});
       },
     );
   }

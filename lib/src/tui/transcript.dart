@@ -1,5 +1,6 @@
 import 'package:nocterm/nocterm.dart' show Component;
 
+import 'format.dart';
 import 'menus.dart' show slowCommands;
 
 /// A rendered part of a block, kept until its key changes. Nocterm skips a component that is the same object, so
@@ -159,6 +160,9 @@ class _Sent {
   Prompt? block;
 }
 
+/// How a turn ended. [failed] is also true for a cancelled one.
+typedef TurnEnd = ({DateTime at, Duration took, bool failed});
+
 /// What the conversation shows: its [blocks], what waits for the core, and
 /// whether work runs. It follows the messages of the core and draws nothing.
 class Transcript {
@@ -177,11 +181,36 @@ class Transcript {
   /// Whether the prompt of the running turn arrived.
   bool _begun = false;
 
+  /// Whether the user cancelled the running turn.
+  bool _cancelled = false;
+
   /// When the running turn started; null when no turn runs.
+  DateTime? get turnStart => _turnStart;
   DateTime? _turnStart;
 
-  /// What a slow command does, for the spinner; null when none runs.
+  /// The last turn since the session opened here.
+  TurnEnd? get lastTurn => _lastTurn;
+  TurnEnd? _lastTurn;
+
+  /// What a slow command does; null when none runs.
   String? progress;
+
+  /// What the agent does now, in a few words; null when nothing runs.
+  String? get action {
+    if (!_busy) return progress;
+    return switch (blocks.lastOrNull) {
+      Thinking() => 'thinking',
+      Reply() => 'writing',
+      ToolGroup(:final tools) => switch (tools.where((t) => t.result == null).lastOrNull) {
+        final tool? => '${tool.name} ${callArgument(tool.name, tool.input)}'.replaceAll(
+          RegExp(r'[\x00-\x1f\x7f]'),
+          ' ',
+        ),
+        null => 'working',
+      },
+      _ => 'working',
+    };
+  }
 
   /// Whether each turn ends with a [Stamp].
   bool stamps = true;
@@ -201,6 +230,7 @@ class Transcript {
     }
     _tools.clear();
     _expanded = _thinkingOpen = false;
+    _lastTurn = null;
     for (final warning in (info['warnings'] as List?) ?? const []) {
       note('warning: $warning', 'warning');
     }
@@ -287,6 +317,8 @@ class Transcript {
           ..result = '${m['content'] ?? ''}'
           ..isError = m['is_error'] == true;
       case 'error':
+        // The core sends it right before the `turn_end`, which can have a part of the reply.
+        if (_busy && m['message'] == 'cancelled') _cancelled = true;
         note('error: ${m['message']}', 'bad');
       case 'compact':
         blocks.add(Compaction(m, open: _expanded));
@@ -299,13 +331,16 @@ class Transcript {
       case 'turn_end':
         // Without a provider the core takes the prompt with no `prompt` message.
         if (!_begun) _taken();
-        // A cancelled turn already reported `error: cancelled`.
-        _begun = _busy = false;
+        // A turn that failed has no text.
+        final failed = _cancelled || m['text'] == null;
+        _begun = _busy = _cancelled = false;
         final start = _turnStart;
         _turnStart = null;
-        if (start == null || !stamps) return;
+        if (start == null) return;
         final now = DateTime.now();
-        blocks.add(Stamp(now, now.difference(start)));
+        final took = now.difference(start);
+        _lastTurn = (at: now, took: took, failed: failed);
+        if (stamps) blocks.add(Stamp(now, took));
     }
   }
 

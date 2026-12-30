@@ -5,7 +5,7 @@ import 'package:nocterm/nocterm.dart';
 
 import '../lua/ffi.dart' show den_own_session;
 
-/// The stdio backend, with three input fixes.
+/// The stdio backend, with input fixes, and frames that show at once ([writeRaw]).
 ///
 /// Ctrl+J: a terminal without extended keys (tmux by default) sends Ctrl+J as
 /// a bare line feed, and Nocterm 0.9.0 reads that byte as Enter.
@@ -55,6 +55,9 @@ class DenBackend implements TerminalBackend {
   static const _altBackspaceIn = [0x1b, 0x7f];
   static final _altBackspaceOut = ascii.encode('\x1b[127;3u');
 
+  /// F1 to F4 as a terminal with the kitty keyboard protocol sends them, and in the only form that Nocterm reads.
+  static const _functionKeys = {'\x1b[P': '\x1bOP', '\x1b[Q': '\x1bOQ', '\x1b[13~': '\x1bOR', '\x1b[S': '\x1bOS'};
+
   /// The key Nocterm reports for Ctrl+End.
   static const ctrlEnd = LogicalKey(57424, 'end');
 
@@ -66,6 +69,7 @@ class DenBackend implements TerminalBackend {
     if (bytes.length == 1 && bytes[0] == 0x0a) return [_ctrlJ];
     if (bytes.length == _ctrlEndIn.length && _startsWith(bytes, 0, _ctrlEndIn)) return [_ctrlEndOut];
     if (bytes.length == 2 && _startsWith(bytes, 0, _altBackspaceIn)) return [_altBackspaceOut];
+    if (_functionKeys[latin1.decode(bytes)] case final plain?) return [ascii.encode(plain)];
     return _splitEnter(bytes);
   });
 
@@ -121,8 +125,13 @@ class DenBackend implements TerminalBackend {
     return true;
   }
 
+  static final _cursorMove = RegExp('\x1b\\[\\d+;\\d+H');
+
+  /// A frame moves the cursor to each cell that changed, and then back to the input. Synchronized output (mode 2026)
+  /// lets the terminal show it only when it is complete, so no cursor and no cursor shader jumps around. A terminal
+  /// without it ignores the mode.
   @override
-  void writeRaw(String data) => _inner.writeRaw(data);
+  void writeRaw(String data) => _inner.writeRaw(_cursorMove.hasMatch(data) ? '\x1b[?2026h$data\x1b[?2026l' : data);
   @override
   Size getSize() => _inner.getSize();
   @override

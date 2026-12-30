@@ -2,12 +2,12 @@ import 'dart:async';
 import 'dart:math' show max, min;
 
 import 'package:nocterm/nocterm.dart';
-// Nocterm does not export how wide a text is on the screen.
-// ignore: implementation_imports
-import 'package:nocterm/src/utils/unicode_width.dart';
 
 import '../core/widgets.dart' show WidgetPlace, widgetPlaces;
-import 'status.dart';
+import 'items.dart';
+import 'line.dart';
+import 'motion.dart';
+import 'scroll_thumb.dart';
 import 'theme.dart';
 
 /// From this width on the sidebar shows; the transcript keeps 80 columns next to it.
@@ -15,6 +15,9 @@ const wideScreen = 80 + sidebarWidth;
 
 /// The columns of the sidebar, with the line at its left.
 const sidebarWidth = 40;
+
+/// From this height on the sidebar has room for a picture.
+const pictureHeight = 26;
 
 /// The most rows of the panel that the summary row opens.
 const maxPanelHeight = 14;
@@ -54,204 +57,212 @@ class WidgetBoard {
   void fold(String id) {
     if (!folded.remove(id)) folded.add(id);
   }
-
-  /// The widgets that show, in the order of the user. A widget that the user never placed comes after the others.
-  List<({String id, Map<String, Object?> widget})> get shown => [
-    for (final place in allPlaces)
-      if (widgets[place.id] case final widget? when place.visible && _rows(widget).isNotEmpty)
-        (id: place.id, widget: widget),
-  ];
-
-  /// The places of the user, then one for each widget without a place.
-  List<WidgetPlace> get allPlaces => [
-    ...places,
-    for (final id in widgets.keys)
-      if (!places.any((place) => place.id == id)) (id: id, visible: true),
-  ];
 }
 
-List<Map<Object?, Object?>> _rows(Map<String, Object?> widget) =>
-    (widget['rows'] as List).cast<Map<Object?, Object?>>();
+/// The [info], and under a line the [statuses], which always show: the sidebar of a wide screen, or the panel of a
+/// narrow one. It has no background, because the terminal can have a color or a picture of its own.
+class ItemParts extends StatelessComponent {
+  const ItemParts({super.key, required this.info, required this.statuses, required this.height, required this.fill});
 
-/// The column at the right of a wide screen, [sidebarWidth] - 1 wide: the session and its model at the top, the
-/// [widgets], and at the bottom the status items that no widget replaces. It has no background, because the
-/// terminal can have a color or a picture of its own.
-class Sidebar extends StatelessComponent {
-  const Sidebar({
-    super.key,
-    required this.session,
-    required this.home,
-    required this.widgets,
-    required this.status,
-    required this.meter,
-    required this.replaced,
-  });
+  final ItemList info;
+  final ItemList statuses;
 
-  final Map<String, Object?> session;
+  /// The rows that it can take. The statuses take at most a third of them.
+  final double height;
 
-  /// The home directory, which shows as `~`; null shows full paths.
-  final String? home;
-  final WidgetList widgets;
-  final StatusItems status;
-  final Map<String, Object?>? meter;
-  final Set<Object?> replaced;
-
-  static const _bold = TextStyle(fontWeight: FontWeight.bold);
+  /// Whether it takes all of [height], as the sidebar does, or only what the items need.
+  final bool fill;
 
   @override
-  Component build(BuildContext context) {
-    final palette = Palette.of(context);
-    final grey = TextStyle(color: palette.dim);
-    const width = sidebarWidth - 3;
-    final (provider, model, level) = (session['provider'], session['model'], session['level']);
-    final levels = (session['levels'] as List?) ?? const [];
-    final at = levels.indexOf(level);
-    final chips = [
-      ...status.chips('left', replaced, palette),
-      ...status.chips('right', replaced, palette),
-      if (!replaced.contains('meter')) ?meterChip(meter, palette),
-    ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(left: 1, right: 1, bottom: 1),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _line(width, [('${session['name'] ?? 'new session'}', _bold)], const []),
-              _line(width, [(tilde('${session['cwd']}', home), grey)], const [], keepEnd: true),
-              if (session['branch'] case final branch?) _line(width, [('on $branch', grey)], const []),
-              const Text(''),
-              _line(
-                width,
-                [('${model ?? provider ?? 'no model'}', _bold)],
-                [
-                  if (at >= 0) (_gauge(at, levels.length - 1), TextStyle(color: palette.accent)),
-                  if (level != null) (' $level', grey),
-                ],
-              ),
-              if (model != null) _line(width, [('$provider', grey)], const []),
-            ],
-          ),
+  Component build(BuildContext context) => Column(
+    mainAxisSize: fill ? MainAxisSize.max : MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      fill ? Expanded(child: info) : Flexible(child: info),
+      if (statuses.items.isNotEmpty) ...[
+        if (fill || info.items.isNotEmpty) Divider(color: Palette.of(context).line),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: max(1, height ~/ 3).toDouble()),
+          child: statuses,
         ),
-        Expanded(child: widgets),
-        if (chips.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(left: 1, right: 1, top: 1),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final chip in chips) RichText(text: TextSpan(children: [chip])),
-              ],
-            ),
-          ),
       ],
-    );
-  }
-
-  /// The thinking level as signs: `▰▰▰▱▱`.
-  static String _gauge(int level, int most) => '▰' * level + '▱' * (most - level);
+    ],
+  );
 }
 
-/// The widgets in [columns] of a part of the screen that is [width] wide. A click on a title calls [onFold]
+/// The [items] in [columns] of a part of the screen that is [width] wide. A click on a title calls [onFold]
 /// with the id; only the title of a widget in [folded] shows.
-class WidgetList extends StatelessComponent {
-  const WidgetList({
+class ItemList extends StatefulComponent {
+  const ItemList({
     super.key,
-    required this.widgets,
+    required this.items,
     required this.width,
     required this.folded,
     required this.onFold,
     this.columns = 1,
   });
 
-  final List<({String id, Map<String, Object?> widget})> widgets;
+  final List<ScreenItem> items;
   final int width;
   final int columns;
   final Set<String> folded;
   final void Function(String id) onFold;
 
   @override
+  State<ItemList> createState() => _ItemListState();
+}
+
+class _ItemListState extends State<ItemList> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
   Component build(BuildContext context) {
     final palette = Palette.of(context);
-    final columnWidth = width ~/ columns;
-    return SingleChildScrollView(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+    final ItemList(:items, :columns) = component;
+    // The last column of the screen is for the thumb.
+    final columnWidth = (component.width - 1) ~/ columns;
+    // One blank column at the left, and one more between two columns.
+    final blockWidth = columnWidth - (columns > 1 ? 2 : 1);
+    final list = SingleChildScrollView(
+      controller: _scroll,
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          for (var first = 0; first < widgets.length; first += columns)
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final item in widgets.skip(first).take(columns))
-                  SizedBox(
-                    width: columnWidth.toDouble(),
-                    child: _block(item.id, item.widget, columnWidth - 2, palette),
-                  ),
-              ],
+          for (final column in _spread(items, columns, blockWidth))
+            SizedBox(
+              width: columnWidth.toDouble(),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final item in column)
+                    switch ((item.picture, item.widget)) {
+                      (final picture?, _) => Padding(
+                        padding: const EdgeInsets.only(left: 1, bottom: 1),
+                        child: picture,
+                      ),
+                      (_, final widget?) => _block(item.id, widget, blockWidth, palette),
+                      _ => _text(item),
+                    },
+                ],
+              ),
             ),
         ],
       ),
     );
+    return ScrollThumb(controller: _scroll, child: list);
   }
+
+  /// The [items] in [columns]: each goes to the column that is the shortest so far, so a high one leaves no gap
+  /// beside it.
+  List<List<ScreenItem>> _spread(List<ScreenItem> items, int columns, int blockWidth) {
+    final spread = [for (var i = 0; i < columns; i++) <ScreenItem>[]];
+    final heights = List.filled(columns, 0);
+    for (final item in items) {
+      final shortest = heights.indexOf(heights.reduce(min));
+      spread[shortest].add(item);
+      heights[shortest] += switch (item.widget) {
+        null => (textWidth(item.detail) / blockWidth).ceil(),
+        // The title and the blank line.
+        _ when component.folded.contains(item.id) => 2,
+        final widget => 2 + (widget['rows'] as List).length,
+      };
+    }
+    return spread;
+  }
+
+  /// The whole text of a status item.
+  Component _text(ScreenItem item) => Padding(
+    padding: const EdgeInsets.only(left: 1, right: 1),
+    child: RichText(
+      text: TextSpan(text: item.detail, style: item.short.first.$2),
+    ),
+  );
 
   /// The title with the count, the rows, and a blank line.
   Component _block(String id, Map<String, Object?> widget, int width, Palette palette) {
-    final isFolded = folded.contains(id);
+    final isFolded = component.folded.contains(id);
     final title = [('${isFolded ? '▸ ' : ''}${widget['title']}', const TextStyle(fontWeight: FontWeight.bold))];
     final count = [
       if (widget['count'] case final String count)
         (count, TextStyle(color: palette.colorOf(widget['color']) ?? palette.dim)),
     ];
     return Padding(
-      padding: const EdgeInsets.only(left: 1, right: 1, bottom: 1),
+      padding: const EdgeInsets.only(left: 1, bottom: 1),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => onFold(id), child: _line(width, title, count)),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => component.onFold(id),
+            child: partLine(width, title, count),
+          ),
           if (!isFolded)
-            for (final row in _rows(widget)) _WidgetRow(row: row, width: width),
+            for (final row in (widget['rows'] as List).cast<Map<Object?, Object?>>())
+              _WidgetRow(row: row, width: width),
         ],
       ),
     );
   }
 }
 
-/// The row of a narrow screen: the summary of each widget, as many as fit, and a sign that shows whether the
-/// panel is [open].
-class SummaryRow extends StatelessComponent {
-  const SummaryRow({super.key, required this.widgets, required this.width, required this.open, required this.onTap});
+/// The line under the input of a screen without a sidebar: the first item at the left, the others at the right end, and
+/// a sign that shows whether the panel is [open]. [items] must have one.
+class ItemLine extends StatelessComponent {
+  const ItemLine({super.key, required this.items, required this.width, required this.open, required this.onTap});
 
-  final List<({String id, Map<String, Object?> widget})> widgets;
+  final List<ScreenItem> items;
   final int width;
   final bool open;
   final void Function() onTap;
 
+  static const _gap = '   ';
+
   @override
   Component build(BuildContext context) {
-    final palette = Palette.of(context);
-    final grey = TextStyle(color: palette.dim);
-    final parts = <_Part>[(' ', null)];
-    final room = width - ' … ▾ '.length;
-    for (final (id: _, :widget) in widgets) {
-      final text = '${widget['summary'] ?? [widget['title'], ?widget['count']].join(' ')}';
-      final separator = parts.length == 1 ? '' : ' · ';
-      if (parts.length > 1 && _width(parts) + _textWidth(separator + text) > room) {
-        parts.add((' …', grey));
-        break;
-      }
-      parts
-        ..add((separator, grey))
-        ..add((text, TextStyle(color: palette.colorOf(widget['color']) ?? palette.dim)));
-    }
+    final fitting = _fitting(width - ' '.length - _gap.length - '▾ '.length);
+    final [first, ...others] = fitting;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      child: _line(width, parts, [(open ? '▴ ' : '▾ ', grey)]),
+      child: Slide(
+        value: fitting.map((i) => i.share).nonNulls.firstOrNull ?? 0,
+        builder: (context, share) => partLine(
+          width,
+          [(' ', null), ..._parts(first, share)],
+          [
+            for (final item in others) ...[..._parts(item, share), (_gap, null)],
+            (open ? '▴ ' : '▾ ', TextStyle(color: Palette.of(context).dim)),
+          ],
+        ),
+      ),
     );
+  }
+
+  /// The short text of [item], with its bar at [share].
+  static List<LinePart> _parts(ScreenItem item, double share) => switch (item.short) {
+    [final name, (_, final style), final value] when item.share != null => [name, (meterBar(share), style), value],
+    final parts => parts,
+  };
+
+  /// The items that fit into [room] columns, in their order: those that tell of a problem before the others, and
+  /// then up to the first one that does not fit. The most important one is always there, and the line cuts it.
+  List<ScreenItem> _fitting(int room) {
+    final chosen = <ScreenItem>{};
+    for (final item in [...items.where((i) => i.urgent), ...items.where((i) => !i.urgent)]) {
+      final needed = widthOf(item.short) + (chosen.isEmpty ? 0 : _gap.length);
+      if (needed > room && chosen.isNotEmpty) break;
+      room -= needed;
+      chosen.add(item);
+    }
+    return items.where(chosen.contains).toList();
   }
 }
 
@@ -302,7 +313,7 @@ class _WidgetRowState extends State<_WidgetRow> {
     final grey = TextStyle(color: palette.dim);
     final (row, width) = (component.row, component.width);
     final color = palette.colorOf(row['color']);
-    final right = <_Part>[
+    final right = <LinePart>[
       for (final (i, value) in ((row['values'] as List?) ?? const []).cast<Map>().indexed)
         ('${i > 0 ? ' ' : ''}${value['text']}', TextStyle(color: palette.colorOf(value['color']) ?? palette.dim)),
     ];
@@ -311,14 +322,19 @@ class _WidgetRowState extends State<_WidgetRow> {
       right.add(('${right.isEmpty ? '' : ' '}${passedTime(passed)}', grey));
     }
     if (row['bar'] case final num share) {
-      final cells = max(0, width - _width(right) - (right.isEmpty ? 0 : 1));
-      final full = (share * cells).round();
-      return _line(width, [
-        ('━' * full, TextStyle(color: color)),
-        ('━' * (cells - full), TextStyle(color: palette.line)),
-      ], right);
+      final cells = max(0, width - widthOf(right) - (right.isEmpty ? 0 : 1));
+      return Slide(
+        value: share.toDouble(),
+        builder: (context, shown) {
+          final full = (shown * cells).round();
+          return partLine(width, [
+            ('━' * full, TextStyle(color: color)),
+            ('━' * (cells - full), TextStyle(color: palette.line)),
+          ], right);
+        },
+      );
     }
-    return _line(
+    return partLine(
       width,
       [if (row['mark'] case final String mark) ('$mark ', TextStyle(color: color)), ('${row['label'] ?? ''}', null)],
       right,
@@ -332,49 +348,6 @@ String passedTime(Duration time) {
   String two(int n) => '${n % 60}'.padLeft(2, '0');
   if (time.inHours > 0) return '${time.inHours}h${two(time.inMinutes)}m';
   return time.inMinutes > 0 ? '${time.inMinutes}m${two(time.inSeconds)}s' : '${time.inSeconds}s';
-}
-
-/// A piece of a line.
-typedef _Part = (String text, TextStyle? style);
-
-/// One line of [width] columns: [left], then [right] at its end. The last part of [left] is cut when both do
-/// not fit, at its start with [keepEnd]; [right] is cut only when it is wider than the line.
-Component _line(int width, List<_Part> left, List<_Part> right, {bool keepEnd = false}) {
-  final end = _width(right) > width ? [(_cut(right.map((p) => p.$1).join(), width), right.first.$2)] : right;
-  final room = width - _width(end) - (end.isEmpty ? 0 : 1);
-  final before = _width(left.sublist(0, left.length - 1));
-  final (text, style) = left.last;
-  // With no room for the last part, nothing at the left shows.
-  final start = room > before
-      ? [...left.take(left.length - 1), (_cut(text, room - before, keepEnd: keepEnd), style)]
-      : <_Part>[];
-  final gap = max(0, width - _width(start) - _width(end));
-  return RichText(
-    maxLines: 1,
-    softWrap: false,
-    text: TextSpan(
-      children: [
-        for (final (text, style) in [...start, (' ' * gap, null), ...end]) TextSpan(text: text, style: style),
-      ],
-    ),
-  );
-}
-
-int _textWidth(String text) => UnicodeWidth.stringWidth(text);
-int _width(List<_Part> parts) => parts.fold(0, (sum, part) => sum + _textWidth(part.$1));
-
-/// [text] in at most [width] columns, with `…` where it is cut.
-String _cut(String text, int width, {bool keepEnd = false}) {
-  if (_textWidth(text) <= width) return text;
-  if (width <= 0) return '';
-  final signs = text.runes.map(String.fromCharCode).toList();
-  var (kept, used) = ('', 1);
-  for (final sign in keepEnd ? signs.reversed : signs) {
-    used += _textWidth(sign);
-    if (used > width) break;
-    kept = keepEnd ? '$sign$kept' : '$kept$sign';
-  }
-  return keepEnd ? '…$kept' : '$kept…';
 }
 
 /// The height of the panel on a screen of [height] rows: the transcript keeps at least half.

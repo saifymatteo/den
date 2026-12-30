@@ -8,6 +8,9 @@ import 'package:test/test.dart';
 /// A backend that only feeds input.
 class _Input implements TerminalBackend {
   final input = StreamController<List<int>>();
+  final written = <String>[];
+  @override
+  void writeRaw(String data) => written.add(data);
   @override
   Stream<List<int>> get inputStream => input.stream;
   @override
@@ -19,6 +22,14 @@ class _Input implements TerminalBackend {
 }
 
 void main() {
+  test('the terminal shows a frame only when it is complete; other output passes as it is', () {
+    final fake = _Input();
+    DenBackend(fake)
+      ..writeRaw('\x1b[2;15He\x1b[39;2H')
+      ..writeRaw('\x1b[?25l');
+    expect(fake.written, ['\x1b[?2026h\x1b[2;15He\x1b[39;2H\x1b[?2026l', '\x1b[?25l']);
+  });
+
   test('a lone line feed (ctrl+j without extended keys) reads as the ctrl+j key, not enter', () async {
     final fake = _Input();
     final reads = DenBackend(fake).inputStream!.map(utf8.decode).toList();
@@ -51,6 +62,17 @@ void main() {
     await fake.input.close();
 
     expect(await reads, ['\x1b[127;3u', '\x7f']);
+  });
+
+  test('F1 to F4 of a terminal with the kitty keyboard protocol read as keys Nocterm can parse', () async {
+    final fake = _Input();
+    final reads = DenBackend(fake).inputStream!.map(utf8.decode).toList();
+    for (final key in ['\x1b[P', '\x1b[Q', '\x1b[13~', '\x1b[S', '\x1b[15~']) {
+      fake.input.add(utf8.encode(key));
+    }
+    await fake.input.close();
+
+    expect(await reads, ['\x1bOP', '\x1bOQ', '\x1bOR', '\x1bOS', '\x1b[15~']);
   });
 
   test('a wheel report never reads as a button press: sideways ones go, modifiers come off', () async {

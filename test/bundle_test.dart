@@ -19,6 +19,10 @@ void main() {
     expect(bundledExtensions, onDisk);
   });
 
+  test('the binary embeds the current changelog (else run: dart run tool/bundle.dart)', () {
+    expect(denChangelog, File('CHANGELOG.md').readAsStringSync());
+  });
+
   test('the binary embeds the current test runner (else run: dart run tool/bundle.dart)', () {
     expect(testRunner, File('lib/src/lua/test.lua').readAsStringSync());
   });

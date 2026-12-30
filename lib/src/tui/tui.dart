@@ -1,18 +1,21 @@
 import 'dart:async';
+import 'dart:math' show max;
 
 import 'package:nocterm/nocterm.dart';
 
 import '../release_notes.dart';
 import 'block_view.dart';
 import 'copy_area.dart';
+import 'items.dart';
+import 'glow_rule.dart';
 import 'keymap.dart';
 import 'look.dart';
 import 'menus.dart';
+import 'motion.dart';
 import 'prompt_draft.dart';
 import 'prompt_editor.dart';
 import 'prompt_history.dart';
 import 'scroll_thumb.dart';
-import 'spinner.dart';
 import 'status.dart';
 import 'theme.dart';
 import 'transcript.dart';
@@ -30,7 +33,7 @@ import 'widgets.dart';
 /// second Ctrl+C in a row quits,
 /// Ctrl+D on an empty input quits, Ctrl+O opens or closes thinking text and
 /// all tool groups and calls, Ctrl+T only thinking text, Shift+Tab sets the next thinking level,
-/// Ctrl+P shows or hides the sidebar ([Sidebar]), or the widgets on a narrow screen ([SummaryRow]), PageUp/PageDown scroll, Ctrl+End jumps to the newest text, Up on the top line of the input shows the
+/// Ctrl+P shows or hides the sidebar ([Sidebar]), or the panel of a narrow screen, PageUp/PageDown scroll, Ctrl+End jumps to the newest text, Up on the top line of the input shows the
 /// previous prompt of [history] and Down on the bottom line the next one,
 /// then the draft. A click on a group line or a call line opens or
 /// closes it; a drag or a double click on any text copies it ([CopyArea]).
@@ -103,6 +106,8 @@ class _DenTuiState extends State<DenTui> {
     session: () => _session,
     keymap: _keymap,
     board: _board,
+    items: _items,
+    options: _options,
     themes: _themes,
     theme: () => _theme,
     note: _transcript.note,
@@ -118,6 +123,10 @@ class _DenTuiState extends State<DenTui> {
 
   /// The name of the theme, from each `session` and `theme` message.
   String _theme = defaultTheme;
+
+  /// The options of den that change how the screen looks and moves, from each `session` and `theme` message.
+  /// `/widgets` shows its changes before it saves them.
+  final _options = <String, Object?>{};
 
   /// A theme that is gone gives the default one.
   Palette get _palette => _themes[_menus.previewedTheme ?? _theme] ?? builtInThemes[defaultTheme]!;
@@ -186,6 +195,7 @@ class _DenTuiState extends State<DenTui> {
     _board.start(info);
     _setLook(info['style']);
     _theme = '${info['theme'] ?? defaultTheme}';
+    _setOptions(info);
     _setKeys(info['keys']);
     _transcript.start(info);
   }
@@ -204,6 +214,7 @@ class _DenTuiState extends State<DenTui> {
         _setLook(m['style']);
       case 'theme':
         _theme = '${m['theme']}';
+        _setOptions(m);
       case 'keys':
         // After `/reload`, which reads the files of the user again too.
         _keymap.load();
@@ -242,6 +253,8 @@ class _DenTuiState extends State<DenTui> {
     _look = Look(style);
     _transcript.stamps = _look['reply']?['time'] != false;
   }
+
+  void _setOptions(Map<String, Object?> m) => _options.addAll({'motion': m['motion'], 'icons': m['icons']});
 
   void _setKeys(Object? keys) {
     final all = [for (final k in (keys as List?) ?? const []) (k as Map).cast<String, Object?>()];
@@ -388,91 +401,108 @@ class _DenTuiState extends State<DenTui> {
   @override
   Component build(BuildContext context) => PaletteScope(
     palette: _palette,
-    child: LayoutBuilder(builder: _screen),
+    child: MotionScope(
+      motion: Motion.named(_menus.previewedOptions['motion']),
+      child: LayoutBuilder(builder: _screen),
+    ),
   );
 
   Component _screen(BuildContext context, BoxConstraints constraints) {
-    // Nocterm unmounts what a LayoutBuilder dropped only in the next frame. Until then the timer of a dropped
-    // spinner still ticks, on an element that must not rebuild. So this unmounts it at the end of this frame.
+    // Nocterm unmounts what a LayoutBuilder dropped only in the next frame. Until then a timer of a dropped
+    // part still ticks, on an element that must not rebuild. So this unmounts it at the end of this frame.
     SchedulerBinding.instance.addPostFrameCallback((_) => NoctermBinding.instance.buildOwner.finalizeTree());
-    final widgets = _board.shown;
     final width = constraints.maxWidth.toInt();
+    final height = constraints.maxHeight;
+    final items = [
+      for (final item in shownItems(_items(), _board.places))
+        if (item.picture == null || width >= wideScreen && height >= pictureHeight) item,
+    ];
     _wide = width >= wideScreen;
-    final beside = _wide && _sidebar;
-    final narrow = !_wide && widgets.isNotEmpty;
-    // A widget that shows takes the place of the status item with the same data.
-    final replaced = {
-      if (beside || narrow)
-        for (final item in widgets) ?item.widget['replaces'],
-    };
+    final beside = _wide && _sidebar && items.any((i) => ScreenItem.partOf(i.id) != ItemPart.rule);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: _main(items, width, height, beside: beside)),
+        if (beside) ...[
+          VerticalDivider(color: _palette.line),
+          SizedBox(width: sidebarWidth - 1, child: _copyable(_itemParts(items, sidebarWidth - 1, height, fill: true))),
+        ],
+      ],
+    );
+  }
+
+  /// All but the sidebar: the conversation, the input, and with no sidebar [beside] it the items in one line.
+  Component _main(List<ScreenItem> items, int width, double height, {required bool beside}) {
     final menu = _menus.current;
-    // The input and what belongs to it go over the whole width: a selection of the terminal there gets no sidebar.
+    final short = items.where((i) => i.short.isNotEmpty).toList();
     return Column(
       children: [
-        Expanded(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(child: _conversation()),
-              if (beside) ...[
-                VerticalDivider(color: _palette.line),
-                SizedBox(
-                  width: sidebarWidth - 1,
-                  child: _copyable(
-                    Sidebar(
-                      session: _session,
-                      home: component.home,
-                      widgets: _widgetList(widgets, sidebarWidth - 1),
-                      status: _status,
-                      meter: _meter,
-                      replaced: replaced,
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
+        Expanded(child: _conversation()),
         // The picker needs the rows of the panel.
-        if (narrow && _panel && menu == null)
+        if (!_wide && _panel && menu == null) ...[
+          Divider(color: _palette.line),
           ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: panelHeight(constraints.maxHeight).toDouble()),
-            child: _copyable(_widgetList(widgets, width, columns: width >= 100 ? 3 : 1)),
+            constraints: BoxConstraints(maxHeight: panelHeight(height).toDouble()),
+            child: _copyable(
+              _itemParts(
+                items,
+                width,
+                panelHeight(height).toDouble(),
+                columns: max(1, width ~/ sidebarWidth),
+                fill: false,
+              ),
+            ),
           ),
-        if (narrow)
-          SummaryRow(widgets: widgets, width: width, open: _panel, onTap: () => setState(() => _panel = !_panel)),
-        Divider(color: _palette.dim),
+        ],
+        GlowRule(
+          work: _work,
+          width: beside ? width - sidebarWidth : width,
+          showText: _quitting || items.any((i) => i.id == actionItem),
+        ),
         // In line with the replies.
         Padding(padding: const EdgeInsets.only(left: 1), child: menu ?? _editor.field(_onKey)),
         Divider(color: _palette.dim),
         if (menu == null)
           if (_editor.popup(_palette) case final rows when rows.isNotEmpty) _copyable(Column(children: rows)),
-        if (!beside) _copyable(Footer(session: _session, status: _status, meter: _meter, replaced: replaced)),
+        if (!beside && short.isNotEmpty)
+          _copyable(
+            ItemLine(items: short, width: width, open: !_wide && _panel, onTap: () => _act('app.widgets.toggle')),
+          ),
       ],
     );
   }
 
-  WidgetList _widgetList(List<({String id, Map<String, Object?> widget})> widgets, int width, {int columns = 1}) =>
-      WidgetList(
-        widgets: widgets,
-        width: width,
-        columns: columns,
-        folded: _board.folded,
-        onFold: (id) => setState(() => _board.fold(id)),
-      );
+  Work get _work => Work(
+    action: _quitting ? 'saving…' : _transcript.action,
+    since: _quitting ? null : _transcript.turnStart,
+    last: _transcript.lastTurn,
+  );
 
-  /// The transcript, or the page of a menu in its place; under it the work that runs and the prompts that wait.
+  List<ScreenItem> _items() => screenItems(
+    session: _session,
+    meter: _meter,
+    widgets: _board.widgets,
+    status: _status,
+    home: component.home,
+    palette: _palette,
+    work: _work,
+    icons: _menus.previewedOptions['icons'] == true,
+  );
+
+  ItemParts _itemParts(List<ScreenItem> items, int width, double height, {int columns = 1, required bool fill}) {
+    ItemList list(ItemPart part) => ItemList(
+      items: items.where((item) => ScreenItem.partOf(item.id) == part).toList(),
+      width: width,
+      columns: columns,
+      folded: _board.folded,
+      onFold: (id) => setState(() => _board.fold(id)),
+    );
+    return ItemParts(info: list(ItemPart.info), statuses: list(ItemPart.status), height: height, fill: fill);
+  }
+
+  /// The transcript, or the page of a menu in its place; under it the prompts that wait.
   Component _conversation() {
     final page = _menus.page;
-    // While work runs, its state shows here, as in pi, not in the input (#23).
-    final work = _quitting
-        ? const Spinner(label: 'saving…')
-        : _transcript.busy
-        ? const Spinner()
-        : switch (_transcript.progress) {
-            final label? => Spinner(label: label),
-            null => null,
-          };
     return Column(
       children: [
         Expanded(
@@ -491,8 +521,6 @@ class _DenTuiState extends State<DenTui> {
             ],
           ),
         ),
-        // Left-aligned: the outer column centres a line narrower than the screen.
-        if (work != null) _copyable(Align(alignment: Alignment.centerLeft, child: work)),
         if (_queue() case final rows when rows.isNotEmpty) _copyable(Column(children: rows)),
       ],
     );

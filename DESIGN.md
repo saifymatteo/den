@@ -142,11 +142,15 @@ Done when Matteo uses den instead of pi for one full working day, with no switch
 
 #### The look
 
-den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md)). `tool/look-demo.sh` shows it on a scripted session.
+den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md), [ADR 0026](docs/adr/0026-a-lively-look.md)). `tool/look-demo.sh` shows it on a scripted session.
 
-- **Sidebar**, from 120 columns: 40 columns at the right with the session name, the place, the branch, the model and the thinking level, then the widgets, then the status items. It has no background. Ctrl+P hides it.
+- **Sidebar**, from 120 columns: 40 columns at the right, as high as the screen. The **info** is at its top: the session name, the place and the branch, the model and the thinking level, the context, then the widgets. The **statuses** are at its bottom and always show. It has no background. Ctrl+P hides it.
+- **Motion**: while the agent works, a light runs along the rule above the input, and it flashes at the end of a turn. Bars slide to a new value. At rest nothing moves. The option `motion` is `full` (the default), `calm` or `off`; `/widgets` has it too.
+- **Room**: a picture in half blocks at the top of the sidebar, on a screen of 26 rows or more. Its lamp is on while the agent works. It is an item, so `/widgets` hides it.
+- The option `icons` puts icons of a nerd font into the line under the input. It is off, because a terminal cannot tell whether its font has them.
+- **Items**: each fact of the sidebar is one. `/widgets` shows, hides and orders them, also those of den. An item stays in its part, info or status.
 - **Themes** ([ADR 0019](docs/adr/0019-themes.md)): `/theme` lists them and shows the marked one at once. A file `~/.den/themes/<name>.json` adds one. The background of the screen and the text of replies stay those of the terminal.
-- **Last line**, on a narrower screen or with the sidebar hidden: `folder · branch · session name`, the status items and the context meter (a bar, orange from 50%, red from 70%) on the left, `(provider) model • level` on the right.
+- **Line under the input**, on a narrower screen or with the sidebar hidden: the items in short, such as `folder · branch`, `model • level`, the context (a bar, orange from 50%, red from 70%) and the summary of each widget. The first item is at the left, the others at the right end. Items that do not fit are left out from the end; a status that tells of a problem goes first.
 - A prompt of the user, a message of an extension to the model and a group of tool calls are tinted **bands** over the whole width of the transcript, with a bar at the left and a blank row above and below. Each kind has its own colors. What the model says has no band.
 - A message of an extension is a skill, the end of a job or the report of a subagent: `▸ skill grilling`. A click or Ctrl+O shows its text, rendered when it is markdown ([ADR 0025](docs/adr/0025-colors-in-blocks.md)).
 - **Copy buttons** have one look, `── copy text ──`, at the top right of what they copy. The label names what it copies: `copy code`, `copy table`, `copy text`, `copy list`, `copy heading`, `copy quote`, `copy prompt`, or `copy reply` for the whole reply. Those of a code block and a table always show. Those of any other block of a reply, a prompt, a message of an extension, a tool group and a call show under the mouse, in the blank row above the text. A clicked button shows a `✓`.
@@ -162,8 +166,8 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md)). `t
   - Ctrl+O opens or closes all groups and calls.
   - A failed call always shows its line, also in a closed group.
   - The sign `▸` shows only on a block that hides something.
-- The input sits between two rules over the whole width of the screen, also under the sidebar: no sides, no prompt sign, no placeholder. Its text is in line with the replies. While a turn runs, a spinner line `⠋ Working` shows above the rule; Esc cancels.
-- **Widgets** ([ADR 0017](docs/adr/0017-widgets.md)): from 120 columns, the sidebar shows them. On a narrower screen, one row above the input shows the summary of each; a click or Ctrl+P opens them in a panel there, and Esc closes it. A click on a title folds a widget. A widget can replace its status item while it shows.
+- The input sits between two rules, next to the sidebar: no sides, no prompt sign, no placeholder. Its text is in line with the replies. The rule above it tells what the agent does: `bash $ dart test · 12s`, then `✓ done · 14s` or `✗ stopped · 14s`. Esc cancels.
+- **Widgets** ([ADR 0017](docs/adr/0017-widgets.md)): the sidebar shows them. On a narrower screen, a click on the line under the input or Ctrl+P opens all items in a panel above the input, and Esc closes it. The panel has the info in columns, and the statuses under a line, as the sidebar. A click on a title folds a widget. A widget can replace its status item while it shows.
 - Nocterm bugs, such as #23, get a workaround in den code. An upstream report or a fork is the last resort.
 
 #### Input
@@ -183,7 +187,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 | Up, Down | Earlier and later prompts, at the top and bottom line of the input |
 | `/` | Open a popup of the commands under the input: Up and Down move, Tab completes, Enter runs, Esc closes. Inside a text it offers the skills; Enter completes there |
 | Esc | Cancel the running turn |
-| Mouse drag | Select text of the transcript, the sidebar or the last line; it is copied when the button is released, and `Copied` shows for 2 seconds |
+| Mouse drag | Select text of the transcript, the sidebar or the line under the input; it is copied when the button is released, and `Copied` shows for 2 seconds |
 | Click on a copy button | Copy what its label names; the button then shows a `✓` |
 | Mouse on a part of the transcript | Show its buttons, such as `copy text` and `copy reply`, or for tools `copy output` and `copy input` (`all …` for a group) |
 | Double click | Select and copy a word; a drag from the second press selects by word |
@@ -200,7 +204,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 | Ctrl+End | Go to the newest text; a label shows the key while the view is scrolled up |
 | Ctrl+O | Open or close all tool groups and calls |
 | Ctrl+T | Open or close only the thinking text |
-| Ctrl+P | Show or hide the sidebar; on a narrow screen, the widgets |
+| Ctrl+P | Show or hide the sidebar; on a narrow screen, the panel |
 
 - den keeps the prompt history per working directory in the data dir.
 - den saves the unsent prompt while you type, as Matteo's `pi-draft` does. After a quit or a crash, the next den in the same directory puts it back. `✎ draft saved` shows while it is on disk, and Alt+S saves it at once. Of two dens in one directory, the text typed last stays.
@@ -236,7 +240,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 
 #### Look APIs
 
-- `den.ui.status(id, text, {position, color})`: the item stands at the bottom of the sidebar, or in the last line. `position` is `left` (the default) or `right` in that line. `color` lets each extension color its own item, by a name that follows the theme or as `#rrggbb`; the TUI knows no item by name.
+- `den.ui.status(id, text, {position, color})`: the item stands at the bottom of the sidebar, or in the line under the input. Until the user orders the items, those with the `position` `left` (the default) come before those with `right`. `color` lets each extension color its own item, by a name that follows the theme or as `#rrggbb`; the TUI knows no item by name.
 - `den.ui.style(table)`: changes parts of the look: the colors of the prompt band, of the tool band and of code, and the last line of a turn.
 - `claude-code` shows the Claude usage (`Claude 5h 45% ↻2h18m · 7d 90% ↻3d4h`, with the time to each reset; orange from 75%, red from 90%) as a status item, only while it is the current provider.
 - `den.ui.widget(id, {title, count, summary, rows, …})`: a widget as structured rows; the TUI places and draws it (ADR 0017).

@@ -98,6 +98,15 @@ const denOptions = [
     description: 'Colors of the TUI; /theme shows them while you choose',
   ),
   Option(
+    'motion',
+    'choice',
+    'Motion',
+    byDefault: 'full',
+    choices: ['full', 'calm', 'off'],
+    description: 'How much the TUI moves while the agent works; calm also sends less to a slow terminal',
+  ),
+  Option('icons', 'bool', 'Icons', byDefault: false, description: 'Icons in the TUI; needs a nerd font'),
+  Option(
     'compact_at',
     'number',
     'Compact at (%)',
