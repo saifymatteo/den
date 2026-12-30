@@ -88,6 +88,15 @@ Map<String, Object?> toolResult(Object? value) => switch (value) {
   _ => {'content': '${value ?? ''}', 'is_error': false},
 };
 
+/// Runs [tool] for the call [id] and returns its [toolResult]. An error in the tool is a result too.
+Future<Map<String, Object?>> callTool(Tool tool, Object? input, Object? id) async {
+  try {
+    return toolResult(await tool.run.call([input, id]));
+  } on LuaError catch (e) {
+    return {'content': e.message, 'is_error': true};
+  }
+}
+
 /// Calls the handlers of [event] in [registry] one after another, in load order, and combines their answers by the
 /// rule of the event, from [start]. A failed handler goes to [onError]; the others still run.
 ///
