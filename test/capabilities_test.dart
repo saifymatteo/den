@@ -345,6 +345,7 @@ void main() {
 
   test('the bundled extensions declare their capabilities', () {
     for (final dir in Directory('extensions').listSync().whereType<Directory>()) {
+      if (dir.path.endsWith('${Platform.pathSeparator}lib')) continue; // The shared modules.
       final manifest = jsonDecode(File('${dir.path}/extension.json').readAsStringSync()) as Map;
       expect(manifest['capabilities'], isA<List>(), reason: dir.path);
     }

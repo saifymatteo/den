@@ -131,6 +131,34 @@ void main() {
     ]);
   });
 
+  test('a signed reply returns as fixed bytes: known fields only, and {} for a tool input that is not JSON', () async {
+    final h = Harness.create();
+    final tool = toolBlock(2, 'toolu_1', 'read', ['{"path": ']);
+    (tool.first['content_block'] as Map)['caller'] = {'type': 'direct'};
+    final text = textBlock(1, ['Reading.']);
+    text.first['content_block'] = {'type': 'text', 'text': '', 'citations': null};
+    final up = await FakeAnthropic.start([
+      ChatReply([messageStart(), ...thinkingBlock(0, 'Hm.', 'sig-1'), ...text, ...tool, ...messageEnd('tool_use')]),
+      ChatReply([
+        messageStart(),
+        ...textBlock(0, ['Done.']),
+        ...messageEnd('end_turn'),
+      ]),
+    ]);
+    providersFile(h, {'claude': _entry(up, models: _oneModel)});
+
+    final (code, _, err) = await h.cli(['--provider', 'claude', '-p', 'go']);
+
+    expect(code, 0, reason: err);
+    final messages = (up.calls[1].body as Map)['messages'] as List;
+    // jsonDecode keeps the order of the keys, so this compares the bytes that den sent.
+    expect(
+      jsonEncode(messages[1]),
+      '{"content":[{"signature":"sig-1","thinking":"Hm.","type":"thinking"},{"text":"Reading.","type":"text"},'
+      '{"id":"toolu_1","input":{},"name":"read","type":"tool_use"}],"role":"assistant"}',
+    );
+  });
+
   test('the signed thinking returns after a restart too; after a switch away and back it is gone', () async {
     final h = Harness.create();
     List<Map<String, Object?>> reply(String text, {bool thinks = false}) => [

@@ -1552,6 +1552,20 @@ void main() {
       }
     });
 
+    test('a tool input that is not JSON fails the turn', () async {
+      final h0 = Harness.create();
+      final odd = '${h0.root.path}/odd.jsonl';
+      final whole = File('$_fixtures/tool_call.jsonl').readAsStringSync();
+      final broken = whole.replaceFirst(r's.txt\"}"}', r's.txt\""}');
+      expect(broken, isNot(whole));
+      File(odd).writeAsStringSync(broken);
+      final (h, _, _) = await setup([UpstreamReply(fixture: odd)], ['tool_call.jsonl']);
+      final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+      expect(code, 1);
+      expect(err, contains('relay failure json: '));
+      expect(h.entries.where((e) => e['type'] == 'tool_call'), isEmpty);
+    });
+
     test('a final message that differs from the stream fails the turn', () async {
       // The text deltas arrive in a block that the final message holds as thinking.
       final h0 = Harness.create();
