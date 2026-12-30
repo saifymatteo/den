@@ -88,7 +88,7 @@ class ExtensionSet {
       final ext = await LuaExtension.load(source.manifest.name, source.source, source.modules, (e, op, args) {
         partial = e;
         return _serve(source.manifest, e, op, args);
-      });
+      }, shared: source.shared);
       registry.track(ext);
     } catch (e) {
       if (extension.origin == 'bundled') rethrow;

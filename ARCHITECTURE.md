@@ -96,6 +96,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
 | [lib/src/core/git.dart](lib/src/core/git.dart) | The branch of the working directory, without a git binary. |
 | [lib/src/core/extensions.dart](lib/src/core/extensions.dart) | Manifests, extension sources, registry. |
 | [lib/src/core/modules.dart](lib/src/core/modules.dart) | Reads the Lua modules of a directory, for den and for `tool/bundle.dart`. |
+| [lib/src/core/collection.dart](lib/src/core/collection.dart) | Reads and checks `collection.json`, and finds the collection of an extension. |
 | [lib/src/core/settings.dart](lib/src/core/settings.dart) | `<data dir>/settings.json`: the options of `/settings`, disabled and installed extensions. `<data dir>/auth.json` (mode 600): the options of type `secret`, `{extension: {key: value}}`. A write keeps unknown keys and a linked file. |
 | [lib/src/core/widgets.dart](lib/src/core/widgets.dart) | Checks the tables of `den.ui.widget`; the places of the widgets in `settings.json`. |
 | [lib/src/core/event_log.dart](lib/src/core/event_log.dart) | Append-only JSONL event log. |
@@ -182,6 +183,7 @@ A `cancel` message kills the processes and closes the HTTP streams that the runn
 - The shim gives each state a 64 MB allocator cap and an instruction budget of 200 million per resume. The budget hook re-arms itself, so `pcall` cannot swallow it. The main state has no hook, so no code of an extension runs there, and `setmetatable` refuses `__gc`, because Lua runs finalizers with the hooks off. The budget counts Lua instructions only: one long call of a C function, such as `string.find` with a pattern that backtracks much, can still hold den.
 - Safe libraries only: base, coroutine, table, string, math, utf8. `dofile` and `loadfile` are removed. `load` accepts text chunks only.
 - **Modules** ([ADR 0021](docs/adr/0021-extension-modules-and-collections.md)): `require("text.cut")` runs `text/cut.lua` of the extension, once per Lua state. [modules.dart](lib/src/core/modules.dart) reads all of its Lua files when den finds the extension, and their texts go into the state with the `load` message. So `require` never leaves Lua: it reads no file and needs no capability. A module runs in the task that requires it, under the same limits, and it can call host functions. When another task needs it meanwhile, that one waits. Names with a further dot (`.git`, `a.b.lua`) and links to directories hold no modules. The den modules (`den.<name>`, embedded in the binary) go into each state too; a file of an extension under `den/` never loads. A den module calls no host function that needs a capability while it loads.
+- **Collections**: `collection.json` is `{"extensions": ["<directory>", …]}`. Each name is a plain directory beside the file: no path, no link and not `lib`, because a collection comes from someone else. [collection.dart](lib/src/core/collection.dart) refuses all else with an error that names the file. When den reads an extension, it looks for `collection.json` in the parent of its real directory. If that file names the extension, the modules in `lib/` go into its Lua state too; a module of the extension with the same name wins. Each extension gets its own copy, so no state is shared. The root of a collection is never an extension itself.
 - An extension error, a memory error or a budget error fails only that call. The other extensions keep working.
 
 ## Capabilities
@@ -345,7 +347,7 @@ The TUI has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md))
 ## Build and bundling
 
 - [hook/build.dart](hook/build.dart) compiles `vendor/lua-5.4.9/src` and [native/den_shim.c](native/den_shim.c) into one library, `den_lua`. `dart test`, `dart run` and `dart build cli` run the hook. No system Lua is used.
-- [tool/bundle.dart](tool/bundle.dart) embeds `prelude.lua`, the den modules and every `extensions/<name>/` with its modules into [lib/src/bundled.g.dart](lib/src/bundled.g.dart). The binary is self-contained. The tool formats its output.
+- [tool/bundle.dart](tool/bundle.dart) embeds `prelude.lua`, the den modules and the collection of bundled extensions, `extensions/`, into [lib/src/bundled.g.dart](lib/src/bundled.g.dart). It takes the extensions that `extensions/collection.json` names, their modules, and the modules that they share in `extensions/lib/` (there are none yet). The binary is self-contained. The tool formats its output.
 - `test/bundle_test.dart` fails when `bundled.g.dart` is out of date.
 
 ## Invariants
