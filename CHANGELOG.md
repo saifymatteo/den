@@ -36,6 +36,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - ⚠ Without `redact`, den masks no secrets in tool output.
 - ⚠ den no longer reads the global instructions of pi. Copy `~/.pi/agent/AGENTS.md` to `~/.den/AGENTS.md`, or to `~/.agents/AGENTS.md`, which other tools can share.
 - ⚠ den no longer reads the skills of pi, or its list of skills that are off. Copy the skills in `~/.pi/agent/skills` to `~/.den/skills` or `~/.agents/skills`. In `/settings`, under `skills`, enter the names of those that are off, such as `tdd, pdf`.
+- ⚠ den no longer reads the MCP servers of pi. Copy `~/.pi/agent/mcp.json` to `~/.den/mcp.json`. If you have both, copy each server whole into `mcpServers` of den's file: an entry with only `enabled` is not enough.
 - ⚠ `web` has its own service and key, and reads nothing of 9router or pi. Choose the service in `/settings` and enter the key there, or set `WEB_API_KEY`.
 - ⚠ For extension authors: the status position `bar`, the style sections `bar` and `footer`, and the borders in styles are gone.
 - ⚠ For extension authors: an extension with an unknown capability in `extension.json` does not load, also with `--extension`. den names the capability.
@@ -59,7 +60,6 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - An update of an extension that fails halfway keeps the old version.
 - `claude-code`: after overage billing, den sends nothing until the limit resets. A `claude` that gives no output is stopped.
 - `den -p` exits with 1 only for a failed turn or command.
-- `mcp`: an empty `PI_CODING_AGENT_DIR` counts as not set, so den finds the servers of pi.
 - `http-providers`: a long error of a server that echoes your key no longer shows the start of the key.
 - Work that fails, such as a command on a full disk, no longer blocks the prompts after it or the exit of den.
 - For extension authors: an error of a `den` function names the line of your code that called it.
