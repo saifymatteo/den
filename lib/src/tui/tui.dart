@@ -125,7 +125,7 @@ class _DenTuiState extends State<DenTui> {
   String _theme = defaultTheme;
 
   /// The options of den that change how the screen looks and moves, from each `session` and `theme` message.
-  /// `/widgets` changes them before it saves them.
+  /// `/widgets` shows its changes before it saves them.
   final _options = <String, Object?>{};
 
   /// A theme that is gone gives the default one.
@@ -402,7 +402,7 @@ class _DenTuiState extends State<DenTui> {
   Component build(BuildContext context) => PaletteScope(
     palette: _palette,
     child: MotionScope(
-      motion: Motion.named(_options['motion']),
+      motion: Motion.named(_menus.previewedOptions['motion']),
       child: LayoutBuilder(builder: _screen),
     ),
   );
@@ -486,7 +486,7 @@ class _DenTuiState extends State<DenTui> {
     home: component.home,
     palette: _palette,
     work: _work,
-    icons: _options['icons'] == true,
+    icons: _menus.previewedOptions['icons'] == true,
   );
 
   ItemParts _itemParts(List<ScreenItem> items, int width, double height, {int columns = 1, required bool fill}) {

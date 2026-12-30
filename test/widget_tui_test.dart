@@ -408,12 +408,35 @@ void main() {
       expect(sent.last, {
         'type': 'settings',
         'set': [
-          {'extension': 'den', 'key': 'motion', 'value': 'calm'},
           {'extension': 'den', 'key': 'icons', 'value': true},
+          {'extension': 'den', 'key': 'motion', 'value': 'calm'},
         ],
       });
     });
   });
+
+  test(
+    'the answer to an earlier save keeps a newer change in /widgets, and a failed save gives the old value',
+    () async {
+      const old = {'type': 'theme', 'theme': 'den', 'motion': 'full', 'icons': false};
+      await _tui(100, _info(), (tester, receive, sent) async {
+        await tester.enterText('/widgets');
+        await tester.sendKeyEvent(const KeyboardEvent(logicalKey: LogicalKey.escape));
+        await tester.sendEnter();
+        await tester.sendKeyEvent(const KeyboardEvent(logicalKey: LogicalKey.pageDown));
+        await tester.sendEnter();
+        await receive(old);
+        expect(_lines(tester).last, startsWith(' \uf07b w '));
+        await tester.sendKeyEvent(const KeyboardEvent(logicalKey: LogicalKey.escape));
+        expect(sent.last['set'], [
+          {'extension': 'den', 'key': 'icons', 'value': true},
+        ]);
+        expect(_lines(tester).last, startsWith(' \uf07b w '));
+        await receive(old);
+        expect(_lines(tester).last, startsWith(' w '));
+      });
+    },
+  );
 
   test('the time of a row', () {
     expect(passedTime(const Duration(seconds: 31)), '31s');

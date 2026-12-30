@@ -66,7 +66,7 @@ class Menus {
   /// All items of the screen.
   final List<ScreenItem> Function() items;
 
-  /// The options of den that `/widgets` changes too, by key.
+  /// The options of den that `/widgets` changes too, by key, as the core has them.
   final Map<String, Object?> options;
   final Themes themes;
 
@@ -86,6 +86,12 @@ class Menus {
   /// The theme that `/theme` marks, only while its menu shows: the answer to an earlier command can replace it.
   String? get previewedTheme => identical(_current, _themePicker) ? _markedTheme : null;
   Component? _themePicker;
+
+  /// [options] with the changes in `/widgets` that are not saved yet, only while its menu shows.
+  Map<String, Object?> get previewedOptions =>
+      identical(_current, _itemPicker) ? {...options, ..._changedOptions} : options;
+  Component? _itemPicker;
+  Map<String, Object?> _changedOptions = const {};
   String? _markedTheme;
 
   /// A text that shows in place of the transcript, as lines; null shows the transcript.
@@ -315,14 +321,14 @@ class Menus {
   }
 
   /// Opens the picker of the items of the screen. Enter shows or hides the marked one, Alt+Up and Alt+Down move it in
-  /// its part; the screen follows at once, and Esc saves. The last rows have the motion and the icons. [before]: the options as they
-  /// were when it opened.
-  void _pickItem(List<WidgetPlace> places, [Map<String, Object?>? before]) {
-    final saved = before ?? {...options};
+  /// its part; the screen follows at once, and Esc saves. The last rows have the motion and the icons. [changed]: the options
+  /// that the user changed since it opened.
+  void _pickItem(List<WidgetPlace> places, [Map<String, Object?> changed = const {}]) {
+    _changedOptions = changed;
     final byId = {for (final item in items()) item.id: item};
-    void change(List<WidgetPlace> next) => update(() {
+    void change(List<WidgetPlace> next, [Map<String, Object?> option = const {}]) => update(() {
       board.places = next;
-      _pickItem(next, saved);
+      _pickItem(next, {...changed, ...option});
     });
     String title(String id) => byId[id]?.title ?? ScreenItem.nameOf(id);
     String detail(String id) {
@@ -338,10 +344,11 @@ class Menus {
       ].join(' · ');
     }
 
-    final motion = Motion.named(options['motion']);
-    final icons = options['icons'] == true;
+    final shown = {...options, ...changed};
+    final motion = Motion.named(shown['motion']);
+    final icons = shown['icons'] == true;
     final longest = places.fold(0, (longest, place) => max(longest, title(place.id).length));
-    _current = Picker(
+    _current = _itemPicker = Picker(
       title: 'widgets',
       keys: 'enter shows or hides · alt+↑↓ moves · esc saves',
       labelWidth: '[x] '.length + longest,
@@ -352,9 +359,13 @@ class Menus {
         (id: 'icons', label: '${icons ? '[x]' : '[ ]'} Icons', detail: 'needs a nerd font'),
       ],
       onSelect: (id) {
-        if (id == 'icons') options['icons'] = !icons;
-        if (id == 'motion') options['motion'] = Motion.values[(motion.index + 1) % Motion.values.length].name;
-        change([for (final place in places) place.id == id ? (id: id, visible: !place.visible) : place]);
+        change(
+          [for (final place in places) place.id == id ? (id: id, visible: !place.visible) : place],
+          {
+            if (id == 'icons') 'icons': !icons,
+            if (id == 'motion') 'motion': Motion.values[(motion.index + 1) % Motion.values.length].name,
+          },
+        );
       },
       onMove: (id, step) {
         final at = places.indexWhere((place) => place.id == id);
@@ -368,13 +379,15 @@ class Menus {
         return true;
       },
       onClose: () {
+        final set = [
+          for (final MapEntry(:key, :value) in changed.entries)
+            if (value != options[key]) {'extension': 'den', 'key': key, 'value': value},
+        ];
+        // The screen keeps them until the `theme` message, which has what the core saved.
+        options.addAll(changed);
         _close();
         send({'type': 'widgets', 'set': widgetPlacesJson(places)});
-        final changed = [
-          for (final MapEntry(:key, :value) in options.entries)
-            if (value != saved[key]) {'extension': 'den', 'key': key, 'value': value},
-        ];
-        if (changed.isNotEmpty) send({'type': 'settings', 'set': changed});
+        if (set.isNotEmpty) send({'type': 'settings', 'set': set});
       },
     );
   }

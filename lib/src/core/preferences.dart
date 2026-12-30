@@ -151,6 +151,8 @@ class Preferences {
       }
     } catch (e) {
       onError('/settings: $e');
+      // A client can show the new values already.
+      send({'type': 'theme', ...look});
     }
     send({'type': 'command_end', 'name': 'settings', 'text': text});
   }
