@@ -12,13 +12,7 @@ import 'support/harness.dart';
 /// `repo`, and tags it [tag]. Returns the git source.
 String commit(Harness h, String command, {List<String> capabilities = const [], String? tag, String name = 'mine'}) {
   final dir = Directory('${h.root.path}/repo');
-  void git(List<String> args) {
-    final result = Process.runSync('git', [
-      ...['-C', dir.path, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false'],
-      ...args,
-    ]);
-    if (result.exitCode != 0) fail('git $args: ${result.stderr}');
-  }
+  void git(List<String> args) => runGit(dir.path, args);
 
   if (!dir.existsSync()) {
     dir.createSync();

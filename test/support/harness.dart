@@ -21,6 +21,30 @@ Future<void> deleteTemp(Directory dir) async {
   }
 }
 
+/// Runs git in [dir] as a test user and returns its output. In a git hook or `git rebase --exec`, git sets variables
+/// such as `GIT_DIR` that point to the real repository, so no `GIT_*` variable of [inherited] reaches it.
+String runGit(String dir, List<String> args, {Map<String, String>? inherited}) {
+  final environment = {...inherited ?? Platform.environment}
+    ..removeWhere((name, _) => name.toUpperCase().startsWith('GIT_'));
+  final result = Process.runSync(
+    'git',
+    [
+      for (final setting in [
+        'user.name=t',
+        'user.email=t@example.com',
+        'commit.gpgsign=false',
+        'core.autocrlf=false',
+      ]) ...['-c', setting],
+      ...args,
+    ],
+    workingDirectory: dir,
+    environment: environment,
+    includeParentEnvironment: false,
+  );
+  if (result.exitCode != 0) throw StateError('git ${args.join(' ')}: ${result.stderr}');
+  return '${result.stdout}';
+}
+
 /// A temporary den setup: data dir, working dir and an echo script.
 class Harness {
   final Directory root;
