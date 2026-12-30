@@ -53,6 +53,17 @@ void main() {
     expect(await reads, ['\x1b[127;3u', '\x7f']);
   });
 
+  test('F1 to F4 of a terminal with the kitty keyboard protocol read as keys Nocterm can parse', () async {
+    final fake = _Input();
+    final reads = DenBackend(fake).inputStream!.map(utf8.decode).toList();
+    for (final key in ['\x1b[P', '\x1b[Q', '\x1b[13~', '\x1b[S', '\x1b[15~']) {
+      fake.input.add(utf8.encode(key));
+    }
+    await fake.input.close();
+
+    expect(await reads, ['\x1bOP', '\x1bOQ', '\x1bOR', '\x1bOS', '\x1b[15~']);
+  });
+
   test('a wheel report never reads as a button press: sideways ones go, modifiers come off', () async {
     final fake = _Input();
     final reads = DenBackend(fake).inputStream!.map(utf8.decode).toList();
