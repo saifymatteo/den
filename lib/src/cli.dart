@@ -35,7 +35,10 @@ final _parser = ArgParser()
   ..addOption('tools', help: 'The only tools the model gets, separated by commas. Default: all.')
   ..addOption('cwd', help: 'Working directory of the session.')
   ..addOption('data-dir', help: 'Where den keeps sessions. Default: ~/.den')
-  ..addOption('session-dir', help: 'Where den keeps the sessions of this run. Default: the data dir.')
+  ..addOption(
+    'session-dir',
+    help: 'The directory for the session files of this run. Default: sessions in the data dir.',
+  )
   ..addOption('resume', abbr: 'r', help: 'Continue the session with this id or log file.')
   ..addFlag(
     'continue',
@@ -128,7 +131,7 @@ Future<int> runCli(
       err.writeln('den: use --resume or --continue, not both');
       return 64;
     }
-    resume = EventLog.latest(opts.option('session-dir') ?? dataDir, cwd);
+    resume = EventLog.latest(opts.option('session-dir') ?? CoreOptions.defaultSessionDir(dataDir), cwd);
     if (resume == null) {
       err.writeln('den: no session to continue in $cwd');
       return 1;

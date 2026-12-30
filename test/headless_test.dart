@@ -116,10 +116,15 @@ void main() {
         emit({ type = "text", text = table.concat(names, ",") .. " " .. request.level })
       end })
     ''');
-    final apart = '${h.root.path}/apart';
+    final apart = '${h.dataDir}/sessions/agents';
     final args = ['--tools', 'read, edit', '--level', 'low', '--session-dir', apart];
     expect((await h.cli([...args, '-e', seen, '--provider', 'seen', '-p', 'x'])).$2, 'edit,read low\n');
-    expect(Directory('${h.dataDir}/sessions').existsSync(), isFalse);
+    expect(Directory(apart).listSync().single.path, endsWith('.jsonl'));
+    // Nobody continues the session of a subagent.
+    final (code, _, err) = await h.cli(['--provider', 'echo', '--continue', '-p', 'x']);
+    expect(code, 1);
+    expect(err, contains('no session to continue'));
+    expect((await h.cli(['--provider', 'echo', '--session-dir', apart, '--continue', '-p', 'x'])).$1, 0);
 
     final core = await Core.start(
       CoreOptions(dataDir: h.dataDir, cwd: h.workDir, provider: 'echo', tools: {'read'}, env: h.env),

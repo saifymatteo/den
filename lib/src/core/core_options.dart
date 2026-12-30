@@ -38,7 +38,7 @@ class CoreOptions {
   /// The only tools the model gets. Null: all.
   final Set<String>? tools;
 
-  /// Holds `sessions/`, the event logs. Default: [dataDir].
+  /// Holds the event logs. Default: [defaultSessionDir] of [dataDir].
   final String sessionDir;
 
   CoreOptions({
@@ -55,6 +55,9 @@ class CoreOptions {
     String? sessionDir,
     Map<String, String>? env,
   }) : cwd = absolutePath(cwd),
-       sessionDir = sessionDir ?? dataDir,
+       sessionDir = sessionDir ?? defaultSessionDir(dataDir),
        env = env ?? Platform.environment;
+
+  /// Where the sessions of the user are.
+  static String defaultSessionDir(String dataDir) => '$dataDir${Platform.pathSeparator}sessions';
 }
