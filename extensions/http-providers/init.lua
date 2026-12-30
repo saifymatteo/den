@@ -22,6 +22,7 @@ local json = den.json
 local mask = require("den.mask")
 local paths = require("den.paths")
 local sse = require("den.sse")
+local cut = require("den.text")
 local STREAM_TIMEOUT = 10 * 60 * 1000
 
 local function config_path()
@@ -117,7 +118,7 @@ local function upstream_error(status, body)
   local ok, decoded = pcall(json.decode, body)
   local message = ok and type(decoded) == "table" and type(decoded.error) == "table" and decoded.error.message
     or (ok and type(decoded) == "table" and type(decoded.error) == "string" and decoded.error)
-    or body:sub(1, 500)
+    or cut.head(mask.hide(body, secrets), 500) -- Masked first: a cut inside a key would show its start.
   fail("upstream status " .. status .. ": " .. tostring(message))
 end
 

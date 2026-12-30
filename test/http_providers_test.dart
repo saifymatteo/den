@@ -242,6 +242,19 @@ void main() {
     }
   });
 
+  test('a key at the cut of a long error body leaves no part of it', () async {
+    final h = Harness.create();
+    // The 500 bytes that den shows end inside the key.
+    final up = await FakeOpenAI.start([ChatReply.error(500, '${'x' * 490}$_key and more')]);
+    providersFile(h, {'local': _entry(up, models: _oneModel)});
+
+    final (code, _, err) = await h.cli(['--provider', 'local', '-p', 'hi']);
+
+    expect(code, isNot(0));
+    expect(err, contains('upstream status 500: xxx'));
+    expect(err, isNot(contains(_key.substring(0, 4))));
+  });
+
   test('an endpoint gets the full neutral history another provider wrote', () async {
     final h = Harness.create()
       ..file('a.txt', 'alpha')
