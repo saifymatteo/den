@@ -19,6 +19,10 @@ void main() {
     expect(bundledExtensions, onDisk);
   });
 
+  test('the binary embeds the current test runner (else run: dart run tool/bundle.dart)', () {
+    expect(testRunner, File('lib/src/lua/test.lua').readAsStringSync());
+  });
+
   test('the binary embeds the current den modules (else run: dart run tool/bundle.dart)', () {
     expect(denModules, {
       for (final file in Directory('lib/src/lua/den').listSync().whereType<File>())
