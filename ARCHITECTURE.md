@@ -109,7 +109,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
 | [lib/src/lua/ffi.dart](lib/src/lua/ffi.dart) | FFI bindings to the shim and a few Lua stack calls. |
 | [lib/src/lua/host.dart](lib/src/lua/host.dart) | One Lua state per extension; runs tasks as coroutines. |
 | [lib/src/lua/prelude.lua](lib/src/lua/prelude.lua) | The `den` API, `den.json` and `require`. |
-| [lib/src/lua/den/](lib/src/lua/den/) | The den modules, one file each: `den.paths` (the home, den and pi directories, and joining paths). |
+| [lib/src/lua/den/](lib/src/lua/den/) | The den modules, one file each: `den.paths` (the home, den and pi directories, and joining paths), `den.sse` (reads server-sent events), `den.frontmatter` (the fields at the top of a Markdown file), `den.text` (cuts text at a whole character), `den.mask` (hides given secrets in a text). |
 | [native/den_shim.c](native/den_shim.c) | Sandbox in C: memory cap, instruction budget, safe libraries. |
 
 ## Life of one turn

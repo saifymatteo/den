@@ -11,37 +11,9 @@
 -- The skills are read once per load; /reload reads them again.
 
 local paths = require("den.paths")
+local parse = require("den.frontmatter").parse
 local join, sep = paths.join, paths.separator
 local windows = den.platform() == "windows"
-
-local function unquote(value)
-  local inner = value:match('^"(.*)"$')
-  if inner then return (inner:gsub('\\(["\\])', "%1")) end
-  inner = value:match("^'(.*)'$")
-  if inner then return (inner:gsub("''", "'")) end
-  return (value:gsub("%s+#.*$", ""))
-end
-
--- The top-level text fields of the frontmatter, and the instructions after it. Reads the part of
--- YAML that skills use: plain, quoted and block (> and |) values; an indented line continues a value.
-local function parse(text)
-  text = text:gsub("\r\n", "\n")
-  local head, body = text:match("^%-%-%-\n(.-)\n%-%-%-[ \t]*\n?(.*)$")
-  if not head then return nil end
-  local fields, key = {}, nil
-  for line in (head .. "\n"):gmatch("(.-)\n") do
-    local name, value = line:match("^([%w_%-]+):%s*(.-)%s*$")
-    if name then
-      key = name
-      fields[key] = value:match("^[>|][%+%-]?$") and "" or value
-    elseif key and line:match("^%s+%S") then
-      local more = line:match("^%s+(.-)%s*$")
-      fields[key] = fields[key] == "" and more or fields[key] .. " " .. more
-    end
-  end
-  for k, v in pairs(fields) do fields[k] = unquote(v) end
-  return fields, body
-end
 
 local function exists(path)
   return (pcall(den.fs.list, path)) or (pcall(den.fs.read, path))
