@@ -68,4 +68,41 @@ void main() {
 
     expect(resumed.info['name'], 'named');
   });
+
+  test('den.name leaves another session than the one it is for alone', () async {
+    final h = Harness.create();
+    final ext = h.extension('namer', '''
+      local id
+      den.on("session_start", function(event) id = id or event.session_id end)
+      den.command("call", function() return tostring(den.name("old", { session = id })) end)
+    ''');
+    final core = await h.core(extensions: [ext]);
+    Future<Object?> command(String name) async {
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      core.send({'type': 'command', 'name': name});
+      return (await done)['text'];
+    }
+
+    await command('new');
+    expect(await command('call'), 'false');
+    expect(core.info['name'], isNull);
+  });
+
+  test('den.name keeps a name that is there, and removes control characters', () async {
+    final h = Harness.create();
+    final ext = h.extension('namer', r'''
+      den.command("call", function(args) return tostring(den.name("a\27]2;b\n" .. args)) end)
+    ''');
+    final core = await h.core(extensions: [ext]);
+    Future<Object?> call(String args) async {
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      core.send({'type': 'command', 'name': 'call', 'args': args});
+      return (await done)['text'];
+    }
+
+    expect(await call('c'), 'true');
+    expect(core.info['name'], 'a ]2;b c');
+    expect(await call('d'), 'false');
+    expect(core.info['name'], 'a ]2;b c');
+  });
 }
