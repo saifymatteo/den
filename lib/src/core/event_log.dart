@@ -47,12 +47,12 @@ class EventLog {
 
   EventLog._(this.sessionId, this.file, this._sink);
 
-  /// Creates a new session file in `<dataDir>/sessions/`.
-  static EventLog create(String dataDir) {
+  /// Creates a new session file in [sessionDir].
+  static EventLog create(String sessionDir) {
     final now = DateTime.now().toUtc();
     final stamp = now.toIso8601String().replaceAll(RegExp(r'[:.]'), '-');
     final sessionId = '$stamp-${_randomId()}';
-    final file = _sessionFile(dataDir, sessionId);
+    final file = _sessionFile(sessionDir, sessionId);
     file.parent.createSync(recursive: true);
     return EventLog._(sessionId, file, file.openSync(mode: FileMode.append));
   }
@@ -60,8 +60,8 @@ class EventLog {
   /// Opens an existing session to append to it. [session] is a session id or
   /// a path to a log file. A line that is not a JSON entry (for example a
   /// line cut by a crash) is skipped with a warning.
-  static EventLog open(String dataDir, String session) {
-    final file = File(session).existsSync() ? File(session) : _sessionFile(dataDir, session);
+  static EventLog open(String sessionDir, String session) {
+    final file = File(session).existsSync() ? File(session) : _sessionFile(sessionDir, session);
     if (!file.existsSync()) throw StateError('no session "$session" in ${file.parent.path}');
     final text = file.readAsStringSync();
     final sessionId = _idOf(file);
@@ -82,17 +82,17 @@ class EventLog {
 
   /// The id of the session of [cwd] that was used last, or null. A session
   /// with no prompt and no name does not count: a den that was only opened.
-  static String? latest(String dataDir, String cwd) {
-    final used = summaries(dataDir).where((s) => isSameDirectory(s.cwd, cwd) && s.label != null).toList()
+  static String? latest(String sessionDir, String cwd) {
+    final used = summaries(sessionDir).where((s) => isSameDirectory(s.cwd, cwd) && s.label != null).toList()
       ..sort((a, b) => (b.used ?? '').compareTo(a.used ?? ''));
     return used.firstOrNull?.id;
   }
 
-  /// The model of the newest session in [dataDir], any cwd: the data of its
+  /// The model of the newest session in [sessionDir], any cwd: the data of its
   /// last `model` entry, else `{provider}` of its `session_start` entry. Null
   /// when no session names a provider.
-  static Map<Object?, Object?>? lastModel(String dataDir) {
-    for (final file in _files(dataDir)) {
+  static Map<Object?, Object?>? lastModel(String sessionDir) {
+    for (final file in _files(sessionDir)) {
       final entries = file.readAsLinesSync().map(_decode).nonNulls;
       Map<Object?, Object?>? found;
       for (final e in entries) {
@@ -110,8 +110,10 @@ class EventLog {
   /// first entry, the label (the latest name, else the first prompt, else
   /// null), `ts` of the start and `used`, the time of the last prompt or name.
   /// Cut lines are skipped.
-  static Iterable<({String id, Object? cwd, String? label, String? ts, String? used})> summaries(String dataDir) sync* {
-    for (final file in _files(dataDir)) {
+  static Iterable<({String id, Object? cwd, String? label, String? ts, String? used})> summaries(
+    String sessionDir,
+  ) sync* {
+    for (final file in _files(sessionDir)) {
       final entries = file.readAsLinesSync().map(_decode).nonNulls.toList();
       if (entries.isEmpty) continue;
       String? data(Entry? e, String key) => e == null ? null : (e['data'] as Map?)?[key] as String?;
@@ -130,10 +132,11 @@ class EventLog {
     }
   }
 
-  /// Session files in [dataDir], newest start first. File names start with
-  /// the UTC start time, so name order is start order.
-  static List<File> _files(String dataDir) {
-    final dir = Directory('$dataDir${Platform.pathSeparator}sessions');
+  /// Session files in [sessionDir], newest start first. File names start with
+  /// the UTC start time, so name order is start order. A directory in it holds
+  /// sessions that nobody continues, such as those of subagents.
+  static List<File> _files(String sessionDir) {
+    final dir = Directory(sessionDir);
     if (!dir.existsSync()) return [];
     return dir.listSync().whereType<File>().where((f) => f.path.endsWith('.jsonl')).toList()
       ..sort((a, b) => b.path.compareTo(a.path));
@@ -155,8 +158,8 @@ class EventLog {
   List<Entry> get path => pathTo(_entries, leaf);
 
   /// Starts a new session with a copy of [path].
-  static EventLog fork(String dataDir, List<Entry> path) {
-    final log = create(dataDir);
+  static EventLog fork(String sessionDir, List<Entry> path) {
+    final log = create(sessionDir);
     log._sink
       ..writeStringSync([for (final entry in path) '${jsonEncode(entry)}\n'].join())
       ..flushSync();
@@ -193,8 +196,7 @@ List<Entry> pathTo(List<Entry> entries, Object? leaf) {
   return path.reversed.toList();
 }
 
-File _sessionFile(String dataDir, String sessionId) =>
-    File('$dataDir${Platform.pathSeparator}sessions${Platform.pathSeparator}$sessionId.jsonl');
+File _sessionFile(String sessionDir, String sessionId) => File('$sessionDir${Platform.pathSeparator}$sessionId.jsonl');
 
 Entry? _decode(String line) {
   try {
