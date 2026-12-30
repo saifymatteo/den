@@ -2,11 +2,9 @@ import 'dart:async';
 import 'dart:math' show max, min;
 
 import 'package:nocterm/nocterm.dart';
-// Nocterm does not export how wide a text is on the screen.
-// ignore: implementation_imports
-import 'package:nocterm/src/utils/unicode_width.dart';
 
 import '../core/widgets.dart' show WidgetPlace, widgetPlaces;
+import 'line.dart';
 import 'status.dart';
 import 'theme.dart';
 
@@ -119,11 +117,11 @@ class Sidebar extends StatelessComponent {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _line(width, [('${session['name'] ?? 'new session'}', _bold)], const []),
-              _line(width, [(tilde('${session['cwd']}', home), grey)], const [], keepEnd: true),
-              if (session['branch'] case final branch?) _line(width, [('on $branch', grey)], const []),
+              partLine(width, [('${session['name'] ?? 'new session'}', _bold)], const []),
+              partLine(width, [(tilde('${session['cwd']}', home), grey)], const [], keepEnd: true),
+              if (session['branch'] case final branch?) partLine(width, [('on $branch', grey)], const []),
               const Text(''),
-              _line(
+              partLine(
                 width,
                 [('${model ?? provider ?? 'no model'}', _bold)],
                 [
@@ -131,7 +129,7 @@ class Sidebar extends StatelessComponent {
                   if (level != null) (' $level', grey),
                 ],
               ),
-              if (model != null) _line(width, [('$provider', grey)], const []),
+              if (model != null) partLine(width, [('$provider', grey)], const []),
             ],
           ),
         ),
@@ -211,7 +209,11 @@ class WidgetList extends StatelessComponent {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => onFold(id), child: _line(width, title, count)),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => onFold(id),
+            child: partLine(width, title, count),
+          ),
           if (!isFolded)
             for (final row in _rows(widget)) _WidgetRow(row: row, width: width),
         ],
@@ -234,12 +236,12 @@ class SummaryRow extends StatelessComponent {
   Component build(BuildContext context) {
     final palette = Palette.of(context);
     final grey = TextStyle(color: palette.dim);
-    final parts = <_Part>[(' ', null)];
+    final parts = <LinePart>[(' ', null)];
     final room = width - ' … ▾ '.length;
     for (final (id: _, :widget) in widgets) {
       final text = '${widget['summary'] ?? [widget['title'], ?widget['count']].join(' ')}';
       final separator = parts.length == 1 ? '' : ' · ';
-      if (parts.length > 1 && _width(parts) + _textWidth(separator + text) > room) {
+      if (parts.length > 1 && widthOf(parts) + textWidth(separator + text) > room) {
         parts.add((' …', grey));
         break;
       }
@@ -250,7 +252,7 @@ class SummaryRow extends StatelessComponent {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      child: _line(width, parts, [(open ? '▴ ' : '▾ ', grey)]),
+      child: partLine(width, parts, [(open ? '▴ ' : '▾ ', grey)]),
     );
   }
 }
@@ -302,7 +304,7 @@ class _WidgetRowState extends State<_WidgetRow> {
     final grey = TextStyle(color: palette.dim);
     final (row, width) = (component.row, component.width);
     final color = palette.colorOf(row['color']);
-    final right = <_Part>[
+    final right = <LinePart>[
       for (final (i, value) in ((row['values'] as List?) ?? const []).cast<Map>().indexed)
         ('${i > 0 ? ' ' : ''}${value['text']}', TextStyle(color: palette.colorOf(value['color']) ?? palette.dim)),
     ];
@@ -311,14 +313,14 @@ class _WidgetRowState extends State<_WidgetRow> {
       right.add(('${right.isEmpty ? '' : ' '}${passedTime(passed)}', grey));
     }
     if (row['bar'] case final num share) {
-      final cells = max(0, width - _width(right) - (right.isEmpty ? 0 : 1));
+      final cells = max(0, width - widthOf(right) - (right.isEmpty ? 0 : 1));
       final full = (share * cells).round();
-      return _line(width, [
+      return partLine(width, [
         ('━' * full, TextStyle(color: color)),
         ('━' * (cells - full), TextStyle(color: palette.line)),
       ], right);
     }
-    return _line(
+    return partLine(
       width,
       [if (row['mark'] case final String mark) ('$mark ', TextStyle(color: color)), ('${row['label'] ?? ''}', null)],
       right,
@@ -332,49 +334,6 @@ String passedTime(Duration time) {
   String two(int n) => '${n % 60}'.padLeft(2, '0');
   if (time.inHours > 0) return '${time.inHours}h${two(time.inMinutes)}m';
   return time.inMinutes > 0 ? '${time.inMinutes}m${two(time.inSeconds)}s' : '${time.inSeconds}s';
-}
-
-/// A piece of a line.
-typedef _Part = (String text, TextStyle? style);
-
-/// One line of [width] columns: [left], then [right] at its end. The last part of [left] is cut when both do
-/// not fit, at its start with [keepEnd]; [right] is cut only when it is wider than the line.
-Component _line(int width, List<_Part> left, List<_Part> right, {bool keepEnd = false}) {
-  final end = _width(right) > width ? [(_cut(right.map((p) => p.$1).join(), width), right.first.$2)] : right;
-  final room = width - _width(end) - (end.isEmpty ? 0 : 1);
-  final before = _width(left.sublist(0, left.length - 1));
-  final (text, style) = left.last;
-  // With no room for the last part, nothing at the left shows.
-  final start = room > before
-      ? [...left.take(left.length - 1), (_cut(text, room - before, keepEnd: keepEnd), style)]
-      : <_Part>[];
-  final gap = max(0, width - _width(start) - _width(end));
-  return RichText(
-    maxLines: 1,
-    softWrap: false,
-    text: TextSpan(
-      children: [
-        for (final (text, style) in [...start, (' ' * gap, null), ...end]) TextSpan(text: text, style: style),
-      ],
-    ),
-  );
-}
-
-int _textWidth(String text) => UnicodeWidth.stringWidth(text);
-int _width(List<_Part> parts) => parts.fold(0, (sum, part) => sum + _textWidth(part.$1));
-
-/// [text] in at most [width] columns, with `…` where it is cut.
-String _cut(String text, int width, {bool keepEnd = false}) {
-  if (_textWidth(text) <= width) return text;
-  if (width <= 0) return '';
-  final signs = text.runes.map(String.fromCharCode).toList();
-  var (kept, used) = ('', 1);
-  for (final sign in keepEnd ? signs.reversed : signs) {
-    used += _textWidth(sign);
-    if (used > width) break;
-    kept = keepEnd ? '$sign$kept' : '$kept$sign';
-  }
-  return keepEnd ? '…$kept' : '$kept…';
 }
 
 /// The height of the panel on a screen of [height] rows: the transcript keeps at least half.
