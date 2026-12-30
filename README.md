@@ -81,6 +81,18 @@ den update --all                          # update den and the extensions
 den remove <name>
 ```
 
+To test your own extension, put Lua files such as `test/shout_test.lua` into it and run `den test ./my-extension`:
+
+```lua
+local test = require("den.test")
+
+test("shouts the text", function()
+  test.equal(test.tool("shout", { text = "hi" }).content, "HI")
+end)
+```
+
+[test.lua](lib/src/lua/test.lua) describes every function of `den.test`.
+
 den shows what an extension can access and asks before it installs it. It asks again when an update wants more. Use `/reload` in a running den after a change.
 
 After an update of den or of an extension, the next start shows what changed. `/changelog` shows all releases of den, `/changelog <name>` those of an installed extension. For your own extension, put a `version` such as `"1.2.0"` into `extension.json` and a `CHANGELOG.md` beside it, with a heading `## [1.2.0]` for each release. Raise the version with each release.
