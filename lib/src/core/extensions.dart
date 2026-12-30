@@ -48,7 +48,11 @@ class Manifest {
     json['name'] as String,
     {...(json['capabilities'] as List? ?? []).cast<String>()},
     description: json['description'] as String?,
-    version: json['version'] as String?,
+    // Only for release notes, so a wrong one does not stop the extension.
+    version: switch (json['version']) {
+      final String version => version,
+      _ => null,
+    },
     confinable: json['confinable'] == true,
     onByDefault: json['default'] != false,
     hidden: json['hidden'] == true,

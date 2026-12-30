@@ -15,7 +15,8 @@ typedef News = ({String title, String? text});
 
 /// The version at the start of [text], such as `v1.2.3` or `1.2.3-4-gabc1234`; null when there is none.
 Version? versionOf(String text) {
-  final match = RegExp(r'^v?(\d+)\.(\d+)\.(\d+)').firstMatch(text);
+  // At most 9 digits: int.parse throws on a number that is too large.
+  final match = RegExp(r'^v?(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?!\d)').firstMatch(text);
   if (match == null) return null;
   return (int.parse(match[1]!), int.parse(match[2]!), int.parse(match[3]!));
 }

@@ -46,7 +46,7 @@ void main() {
     File('${root.path}/CHANGELOG.md').writeAsStringSync(changelog);
   }
 
-  void setVersion(String version) => File(
+  void setVersion(Object version) => File(
     '$extension/extension.json',
   ).writeAsStringSync(jsonEncode({'name': 'mine', 'version': version, 'capabilities': <String>[]}));
 
@@ -110,6 +110,15 @@ void main() {
     setVersion('1.0.0');
     expect(start().news, isEmpty);
     expect(parseChangelog('## 1.0.0\r\n\x1b]0;title\x07- a\r\n').single.text, '## 1.0.0\n]0;title- a');
+  });
+
+  test('a wrong version stops neither the extension nor den', () async {
+    for (final wrong in [1, '99999999999999999999.0.0', '1.0.99999999999999999999', 'next']) {
+      setVersion(wrong);
+      expect(start().news, isEmpty, reason: '$wrong');
+      expect((await h.core(extensions: [extension])).log.warnings, isEmpty, reason: '$wrong');
+    }
+    expect(File('${h.dataDir}/changelog.json').existsSync(), isFalse);
   });
 
   test('the TUI shows the news at its start, and /changelog all releases', () async {
