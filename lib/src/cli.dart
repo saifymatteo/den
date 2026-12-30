@@ -258,10 +258,11 @@ Future<int> _tui(
   required String? resumeToken,
   required List<String> Function(String id) resumeCommand,
 }) async {
+  final session = await _ask(core, 'session');
   final backend = DenBackend();
   final status = ProgramStatus(
     write: backend.writeRaw,
-    info: core.info,
+    info: session,
     resumeCommand: resumeCommand,
     pid: pid,
     token: resumeToken,
@@ -285,7 +286,7 @@ Future<int> _tui(
     DenTui(
       messages: core.messages,
       send: send,
-      info: core.info,
+      info: session,
       onQuit: () {
         status.quit();
         quit();
@@ -332,7 +333,7 @@ Future<int> _headless(
     watch: watchSignal,
   );
 
-  for (final warning in core.log.warnings) {
+  for (final warning in (await _ask(core, 'session'))['warnings'] as List) {
     err.writeln('den: warning: $warning');
   }
   final commands = await _commands(core, prompt);
@@ -388,13 +389,18 @@ Future<int> _headless(
   return failed || answer == null ? 1 : 0;
 }
 
-/// The command names the core knows, from the `commands` message; none when
-/// [prompt] does not start with `/`.
+/// Sends the client message [type], which asks for the core message of the same type, and returns that.
+Future<Map<String, Object?>> _ask(Core core, String type) {
+  final answer = core.messages.firstWhere((m) => m['type'] == type);
+  core.send({'type': type});
+  return answer;
+}
+
+/// The command names the core knows; none when [prompt] does not start with `/`.
 Future<Set<Object?>> _commands(Core core, String prompt) async {
   if (!prompt.startsWith('/')) return const {};
-  final reply = core.messages.firstWhere((m) => m['type'] == 'commands');
-  core.send({'type': 'commands'});
-  return {for (final command in (await reply)['commands'] as List) (command as Map)['name']};
+  final answer = await _ask(core, 'commands');
+  return {for (final command in answer['commands'] as List) (command as Map)['name']};
 }
 
 String? _home(Map<String, String> env) => env['HOME'] ?? env['USERPROFILE'];

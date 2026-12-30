@@ -8,7 +8,8 @@ This file is a map of the code as it is today. It does not describe plans. For t
  bin/den.dart ─► lib/src/cli.dart
                    │  TUI client (lib/src/tui/tui.dart)  or  headless client (-p)
                    ▼
-           client protocol: Core.send(map) / Core.messages (stream of maps)
+           client protocol (lib/src/core/protocol.dart):
+           Core.send(map) / Core.messages (stream of maps)
                    │
                    ▼
  ┌──────────────── core (lib/src/core/) ─────────────────────────────┐
@@ -81,8 +82,8 @@ This file is a map of the code as it is today. It does not describe plans. For t
 | [lib/src/tui/copy_area.dart](lib/src/tui/copy_area.dart) | Reads the text that a mouse drag or a double click selects, in the transcript or in one other part of the screen (sidebar, popup, last line); the TUI copies it through OSC 52. |
 | [lib/src/tui/backend.dart](lib/src/tui/backend.dart) | Nocterm stdio backend for the TUI: turns off `icrnl` so Ctrl+J differs from Enter, gives each Enter outside a bracketed paste a read of its own (Nocterm reads one read as one paste), translates Ctrl+End and old-style Alt+Backspace (Nocterm reads neither), drops sideways wheel reports and the modifiers of the others (Nocterm reads both as a held button), and restores the saved tty settings on exit. |
 | [lib/src/tui/program_status.dart](lib/src/tui/program_status.dart) | Window title, state (OSC 7501) and resume command (OSC 7577) for the terminal. See "Program status". |
-| [lib/src/core/core.dart](lib/src/core/core.dart) | Agent loop, client protocol, sessions, choice of the model, and the host functions that need a running core. |
-| [lib/src/core/client_messages.dart](lib/src/core/client_messages.dart) | Checks the fields of each client message. A wrong one gives an `error` that names the field. Pure functions. |
+| [lib/src/core/core.dart](lib/src/core/core.dart) | Agent loop, sessions, choice of the model, and the host functions that need a running core. |
+| [lib/src/core/protocol.dart](lib/src/core/protocol.dart) | The client protocol: every message in both directions with its fields, and the checks. The core checks what a client sends: a wrong field gives an `error` that names it. The test harness checks what the core sends. Pure functions. |
 | [lib/src/core/core_options.dart](lib/src/core/core_options.dart) | How den was started: flags, directories, environment. |
 | [lib/src/core/extension_set.dart](lib/src/core/extension_set.dart) | One loaded set of extensions with its processes, streams and temp files; calls the gate and then the host function. `/reload` replaces it. |
 | [lib/src/core/host_functions.dart](lib/src/core/host_functions.dart) | The table of the host functions: capability, whether each works while an extension loads, and what serves it. |
@@ -222,7 +223,7 @@ Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, 
 - The `commands` client message asks for the commands. The core answers `commands` `{commands: [{name, description, inline}]}`: the core commands and the `den.command` ones, sorted by name, without the `/`; a command with no description has no such field. The TUI sends it when the word at the cursor starts with `/` and shows the matches in a popup under the input. Inside a text it shows only commands registered with `inline = true`, because the others work only at the start.
 - `--resume <id|path>` opens a session; `--continue` opens the session of the working directory that was used last: the one with the latest prompt or name. One that was only opened does not count. Two paths are the same directory when their absolute forms are, on Windows without case (`isSameDirectory` in [confine.dart](lib/src/core/confine.dart)); symlinks are not resolved. A cut line is skipped with a warning.
 - [history.dart](lib/src/core/history.dart) derives the model history: the path from the root to the last entry, with each `compact` entry in place of its range. Compactions nest.
-- The `session` client message (`Core.info`) gives a client the `cwd`, the git `branch` (null outside git), the `model`, the thinking `level`, the `levels` in Shift+Tab order and the session `name` (null until `/name`). The core reads the branch from `.git/HEAD`, also through the `gitdir:` file of a worktree, so it needs no git binary. The sidebar of the TUI shows them, or the last line.
+- A client starts with the client message `{type: session}`; the TUI and `den -p` do so too. The core answers with the `session` message (`Core.info`), which it also sends when another session or branch opens. It gives a client the `cwd`, the git `branch` (null outside git), the `model`, the thinking `level`, the `levels` in Shift+Tab order and the session `name` (null until `/name`). The core reads the branch from `.git/HEAD`, also through the `gitdir:` file of a worktree, so it needs no git binary. The sidebar of the TUI shows them, or the last line.
 - The transcript of the TUI shows no `/command`, only its result, as in pi: a grey hint, which replaces the hint right before it. A list of another command stays. `/compact` and `/reload` show a spinner while they run.
 - The unsent prompt is TUI state, because no extension can read the input: [prompt_draft.dart](lib/src/tui/prompt_draft.dart) saves it 300 ms after the typing pauses, and on a quit or a signal, to `<data-dir>/drafts/<key>.txt`, with the key of the prompt history. An empty input removes the file at once, unless it has the text of another den. The time of the file is that of the edit, so a save that waits does not replace a later text of another den. The next den in the directory puts it back.
 - The prompt history is TUI state, not core state: the TUI appends each sent prompt or command to [prompt_history.dart](lib/src/tui/prompt_history.dart). Up on the top line of the input shows the previous prompt, Down on the bottom line the next one, then the draft.
@@ -354,7 +355,7 @@ A change must keep all of these true.
 - `fs:cwd` paths resolve inside the working directory, symlinks included.
 - The event log is append-only; compaction appends, it never deletes.
 - `deriveHistory` and `meter` are pure: same entries in, same result out.
-- Clients know the core only through the client protocol.
+- Clients know the core only through the client protocol. A new message or field is defined in `protocol.dart`.
 - A wrong client message, or queued work that fails, gives an `error`; the work after it still runs.
 - `den.http.serve` binds only to 127.0.0.1 and uses a random path prefix.
 - Tokens and auth headers never reach the event log, a status item, an error, a message to a client or a file, except `<data dir>/auth.json`, which only the user can read ([ADR 0012](docs/adr/0012-secrets-in-auth-json.md)).

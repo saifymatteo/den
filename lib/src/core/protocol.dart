@@ -1,0 +1,354 @@
+/// The client protocol: every message between the core and a client, with its fields.
+///
+/// A message is a JSON object with a `type`. A client listens to the core, then sends `{type: session}` to start:
+/// the answer has all that it needs to show the session.
+/// The core checks what a client sends. The tests check what the core sends.
+library;
+
+/// Says what is wrong with the [value] of the field [name], or returns null.
+typedef Check = String? Function(String name, Object? value);
+
+/// The fields of a message or of an object in it, besides `type`.
+typedef Fields = Map<String, Check>;
+
+/// What a client sends, by type.
+final clientMessages = <String, Fields>{
+  // Asks for `session`.
+  'session': {},
+  // Joins the running turn, or starts one that ends with `turn_end`.
+  'prompt': {'text': _string},
+  // Runs a command of `commands`, without the `/`. It ends with `command_end`.
+  'command': {'name': _string, 'args': _optional(_string)},
+  // Stops the running turn and kills its processes.
+  'cancel': {},
+  // Runs the handler of a `key` in `keys`, whatever key the user pressed for it.
+  'key': {'key': _string},
+  // Sets the thinking level, one of `levels` in `session`, from the next provider call. Gives `model`.
+  'level': {'level': _string},
+  // Switches both from the next turn. Without a model: the default of the provider. Gives `model` and `meter`.
+  'model': {'provider': _string, 'model': _optional(_string)},
+  // Asks for `sessions`.
+  'sessions': {},
+  // Asks for `models`.
+  'models': {},
+  // Asks for `commands`.
+  'commands': {},
+  // Asks for `context`.
+  'context': {},
+  // Asks for `tree`. With `go`, the id of a node: goes there, and gives `session` and `command_end`.
+  // `summarize`: the model first sums up what is left.
+  'tree': {'go': _optional(_string), 'summarize': _optional(_bool)},
+  // Asks for `extensions`. With `set`, such as `{"web": true}`: turns them on or off and reloads. Ends with `command_end`.
+  'extensions': {'set': _optional(_mapOf(_bool))},
+  // Asks for `settings`. With `set`: saves these options, and reloads for one of an extension. Ends with `command_end`.
+  'settings': {
+    'set': _optional(_listOf(_object({'extension': _string, 'key': _string, 'value': _present}))),
+  },
+  // Saves the order and visibility of the widgets. Gives `widget_places`.
+  'widgets': {
+    'set': _listOf(_object({'id': _string, 'visible': _bool})),
+  },
+};
+
+/// What the core sends, by type. An optional field can be null or missing.
+final coreMessages = <String, Fields>{
+  // The session and all that clients show around it. The answer to `session`; also sent when another session or
+  // branch opens: after `/new`, `/resume`, `/fork` and `tree` with `go`.
+  'session': {
+    'id': _string,
+    // The path of the event log.
+    'log': _string,
+    // Null: none is selected yet.
+    'provider': _optional(_string),
+    // Null: the default of the provider.
+    'model': _optional(_string),
+    'level': _string,
+    // The thinking levels, from least to most reasoning.
+    'levels': _listOf(_string),
+    'name': _optional(_string),
+    'cwd': _string,
+    // The git branch, or null outside git.
+    'branch': _optional(_string),
+    // The status items by id: text, position and color. See `status`.
+    'status': _mapOf(_string),
+    'status_positions': _mapOf(_position),
+    'status_colors': _mapOf(_string),
+    'style': _style,
+    // By id; see `widget`.
+    'widgets': _mapOf(_widget),
+    'widget_places': _places,
+    'theme': _string,
+    'keys': _keys,
+    'meter': _closed(_meter),
+    // The entries of the active branch, as in the event log, without records. Only when the session goes on from
+    // an older log or branch.
+    'transcript': _optional(_listOf(_object({'id': _string, 'type': _string, 'ts': _optional(_string)}))),
+    'warnings': _listOf(_string),
+    // The text of the prompt that `tree` went to, to edit it.
+    'draft': _optional(_string),
+  },
+  // The other sessions of the directory, the one used last first. ts: the last prompt or name.
+  'sessions': {
+    'sessions': _listOf(_closed({'id': _string, 'label': _string, 'ts': _optional(_string)})),
+  },
+  // The models of every provider. A provider without a list has one item without a model: its default.
+  'models': {
+    'models': _listOf(
+      _closed({
+        'provider': _string,
+        'model': _optional(_string),
+        'name': _optional(_string),
+        'context_window': _optional(_int),
+      }),
+    ),
+  },
+  // The core and extension commands, sorted, without the `/`. inline: it also works inside a prompt.
+  'commands': {
+    'commands': _listOf(_closed({'name': _string, 'description': _optional(_string), 'inline': _optional(_bool)})),
+  },
+  // origin: `bundled`, a directory or a git source. flag: the command-line flag that decides `enabled`.
+  // problem: why an enabled one does not load.
+  'extensions': {
+    'extensions': _listOf(
+      _closed({
+        'name': _string,
+        'description': _optional(_string),
+        'origin': _string,
+        'enabled': _bool,
+        'flag': _optional(_string),
+        'problem': _optional(_string),
+      }),
+    ),
+  },
+  // The options that a client can change. extension: `den` for those of the core. The other fields are those of
+  // `Option`; the value of a `secret` is only whether it is set.
+  'settings': {
+    'settings': _listOf(
+      _closed({
+        'extension': _string,
+        'key': _string,
+        'type': _string,
+        'label': _string,
+        'description': _optional(_string),
+        'default': _any,
+        'choices': _optional(_listOf(_string)),
+        'min': _optional(_int),
+        'max': _optional(_int),
+        'value': _any,
+      }),
+    ),
+  },
+  // The entries of all branches. kind: `prompt`, `note` (a prompt of an extension), `reply`, `tool`, `compact` or
+  // `branch`. tool: the name of the tool. leaf: the node that the session is at.
+  'tree': {
+    'nodes': _listOf(
+      _closed({
+        'id': _string,
+        'parent': _optional(_string),
+        'kind': _string,
+        'text': _string,
+        'tool': _optional(_string),
+      }),
+    ),
+    'leaf': _optional(_string),
+  },
+  // What the model gets. tokens: an estimate. sent false: no turn ran yet, so what some extensions add is not known.
+  'context': {
+    'parts': _listOf(_closed({'title': _string, 'text': _string, 'tokens': _int})),
+    'sent': _bool,
+    'meter': _closed(_meter),
+  },
+
+  // After a change of the provider, the model or the thinking level. context_window: when den knows it.
+  'model': {
+    'provider': _optional(_string),
+    'model': _optional(_string),
+    'level': _string,
+    'context_window': _optional(_int),
+  },
+  // The new name of the session.
+  'name': {'name': _string},
+  // The tokens in the context. After each provider reply, a compaction and a switch of the model.
+  'meter': _meter,
+
+  // A prompt that enters the history.
+  'prompt': {
+    'text': _string,
+    // What to show for a long text.
+    'label': _optional(_string),
+    // The extension that sent it.
+    'from': _optional(_string),
+    // What extensions added to it, such as `skill grilling`.
+    'notes': _optional(_listOf(_string)),
+    // The part of an extension's prompt that the user typed.
+    'request': _optional(_string),
+    // The running turn took it, so it has no `turn_end` of its own.
+    'steered': _bool,
+    // A client sent it, but it is a message that `from` received.
+    'received': _optional(_bool),
+  },
+  'text_delta': {'text': _string},
+  'thinking_delta': {'text': _string},
+  'tool_call': {'id': _string, 'name': _string, 'input': _any},
+  // A part of the output of a tool that runs.
+  'tool_output': {'id': _string, 'text': _string},
+  // images: references to the files in `<data dir>/images`.
+  'tool_result': {
+    'id': _string,
+    'content': _string,
+    'is_error': _bool,
+    'images': _optional(_listOf(_closed({'id': _string, 'media_type': _string, 'bytes': _optional(_int)}))),
+  },
+  // text: the last reply; null when the turn failed.
+  'turn_end': {'text': _optional(_string)},
+  // A summary took the place of the entries `from` to `to`. before and after: the used tokens. prompts and
+  // tool_calls: how many it replaced.
+  'compact': {
+    'from': _string,
+    'to': _string,
+    'summary': _string,
+    'before': _int,
+    'after': _int,
+    'prompts': _int,
+    'tool_calls': _int,
+  },
+  // text: what to show. prompted: the command sent a prompt, so a turn follows. failed: an `error` says why.
+  'command_end': {
+    'name': _string,
+    'text': _optional(_string),
+    'prompted': _optional(_bool),
+    'failed': _optional(_bool),
+  },
+  // Also a problem that ends nothing, such as a handler that failed.
+  'error': {'message': _string},
+
+  // A status item of an extension. Without a text: it is gone. color: `#rrggbb` or a name of `colors.dart`.
+  'status': {'id': _string, 'text': _optional(_string), 'position': _optional(_position), 'color': _optional(_string)},
+  // A widget of an extension; the id is `<extension>/<id>`. Null: it is gone.
+  'widget': {'id': _string, 'widget': _optional(_widget)},
+  // The choice of the user, in order. A widget that is not in it shows after the others.
+  'widget_places': {'places': _places},
+  // All sections of `den.ui.style` set so far.
+  'style': {'style': _style},
+  // The name of the theme, after a change of the options and after `/reload`.
+  'theme': {'theme': _string},
+  // After `/reload`.
+  'keys': {'keys': _keys},
+  // Text to put into the input at the cursor.
+  'insert': {'text': _string},
+};
+
+final _meter = <String, Check>{'used': _int, 'limit': _int};
+
+/// The keys that extensions take, such as `alt+v`. action: the name for `keybindings.json`.
+final _keys = _listOf(_closed({'key': _string, 'action': _string, 'description': _string}));
+
+final _places = _listOf(_closed({'id': _string, 'visible': _bool}));
+
+/// `{section: {field: value}}`.
+final _style = _mapOf(_mapOf(_any));
+
+/// What `checkWidget` gives. replaces: the id of the status item with the same data. since: a time in milliseconds.
+final _widget = _closed({
+  'title': _string,
+  'count': _optional(_string),
+  'summary': _optional(_string),
+  'color': _optional(_string),
+  'replaces': _optional(_string),
+  'rows': _listOf(
+    _closed({
+      'mark': _optional(_string),
+      'label': _optional(_string),
+      'cut': _optional(_oneOf(const ['start', 'end'])),
+      'color': _optional(_string),
+      'bar': _optional(_number),
+      'since': _optional(_int),
+      'values': _optional(_listOf(_closed({'text': _string, 'color': _optional(_string)}))),
+    }),
+  ),
+});
+
+final _position = _oneOf(const ['left', 'right']);
+
+/// What is wrong with the client message [message], or null. It names the first wrong field, and never its value,
+/// which can be a secret. A field that the protocol does not define is no problem. The core reports an unknown type
+/// itself.
+String? clientMessageProblem(Map<String, Object?> message) {
+  final type = message['type'];
+  if (type is! String) return 'client message: type must be a string';
+  final problem = _firstProblem('', message, clientMessages[type] ?? const {});
+  return problem == null ? null : 'client message $type: $problem';
+}
+
+/// What is wrong with the core message [message], or null. Here a field that the protocol does not define is a
+/// problem, so the definition stays complete.
+String? coreMessageProblem(Map<String, Object?> message) {
+  final fields = coreMessages[message['type']];
+  if (fields == null) return 'unknown core message ${message['type']}';
+  final all = {'type': _string, ...fields};
+  final problem = _firstProblem('', message, all) ?? _undefined('', message, all);
+  return problem == null ? null : 'core message ${message['type']}: $problem';
+}
+
+/// The first problem of [fields] in [value]. [prefix] stands before each field name, such as `set[0].`.
+String? _firstProblem(String prefix, Map<Object?, Object?> value, Fields fields) {
+  for (final MapEntry(key: name, value: check) in fields.entries) {
+    final problem = check('$prefix$name', value[name]);
+    if (problem != null) return problem;
+  }
+  return null;
+}
+
+/// Names the first field of [value] that is not in [fields].
+String? _undefined(String prefix, Map<Object?, Object?> value, Fields fields) {
+  final name = value.keys.where((name) => !fields.containsKey(name)).firstOrNull;
+  return name == null ? null : '$prefix$name is not defined';
+}
+
+String? _string(String name, Object? value) => value is String ? null : '$name must be a string';
+
+String? _bool(String name, Object? value) => value is bool ? null : '$name must be true or false';
+
+String? _int(String name, Object? value) => value is int ? null : '$name must be a whole number';
+
+String? _number(String name, Object? value) => value is num ? null : '$name must be a number';
+
+/// The option decides later which values it accepts; none accepts null.
+String? _present(String name, Object? value) => value != null ? null : '$name must have a value';
+
+String? _any(String name, Object? value) => null;
+
+Check _oneOf(List<String> values) =>
+    (name, value) => values.contains(value) ? null : '$name must be ${values.join(' or ')}';
+
+Check _optional(Check check) =>
+    (name, value) => value == null ? null : check(name, value);
+
+/// An object with names that the protocol does not know, such as `{"web": true}`. Each value passes [check].
+Check _mapOf(Check check) => (name, value) {
+  if (value is! Map<Object?, Object?>) return '$name must be an object';
+  for (final MapEntry(:key, value: item) in value.entries) {
+    if (key is! String) return '$name must have strings as names';
+    final problem = check('$name.$key', item);
+    if (problem != null) return problem;
+  }
+  return null;
+};
+
+Check _listOf(Check check) => (name, value) {
+  if (value is! List<Object?>) return '$name must be a list';
+  for (final (i, item) in value.indexed) {
+    final problem = check('$name[$i]', item);
+    if (problem != null) return problem;
+  }
+  return null;
+};
+
+/// An object with [fields]. Others are no problem.
+Check _object(Fields fields) =>
+    (name, value) =>
+        value is Map<Object?, Object?> ? _firstProblem('$name.', value, fields) : '$name must be an object';
+
+/// An object with [fields] and no others.
+Check _closed(Fields fields) =>
+    (name, value) => _object(fields)(name, value) ?? _undefined('$name.', value! as Map<Object?, Object?>, fields);

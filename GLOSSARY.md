@@ -14,6 +14,7 @@
 - **Host function**: a core function that Lua extensions call, such as `den.proc`, `den.fs` or `den.http`.
 - **Capability**: a permission that an extension declares to use a host function, such as `fs`, `proc`, `http`, `prompt` or `http.serve` (the loopback server of `den.http.serve`).
 - **Client**: a UI that talks to the core through the client protocol. The TUI is the first client.
+- **Client protocol**: the messages between the core and a client. [protocol.dart](lib/src/core/protocol.dart) defines them.
 - **Event log**: the append-only JSONL file of a session. Entries link by `id` and `parent`.
 - **Session name**: a label for a session, set with `/name`, or by an extension while the session has none. The latest `name` entry in the event log wins; the derived history ignores it.
 - **Derived history**: the message list the core builds from the event log and sends to the model.
