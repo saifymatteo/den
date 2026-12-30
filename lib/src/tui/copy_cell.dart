@@ -1,20 +1,16 @@
 import 'package:nocterm/nocterm.dart';
 
-/// A button of a [CopyCell]: its label and what it copies.
-typedef CopyAction = ({String label, String text});
+import 'copy_button.dart';
 
-/// Shows [actions] as buttons at the top right of [child] while the mouse is on it.
+/// A part of the transcript that the user can copy alone. While the mouse is on it, a [CopyLine] shows at the
+/// right of its first row, which is blank in most cells, so the line covers no text.
 class CopyCell extends StatefulComponent {
   const CopyCell({super.key, required this.actions, required this.onCopy, required this.child});
 
-  final List<CopyAction> actions;
+  /// Read when the buttons show: the text can still grow until then.
+  final List<CopyAction> Function() actions;
   final void Function(String text) onCopy;
   final Component child;
-
-  /// No-break spaces around the label: no text of a reply looks the same, so
-  /// `CopyArea` can tell the buttons from the text that the mouse selects.
-  static String _button(String label) => '\u00a0$label\u00a0';
-  static bool isButton(String text) => text.startsWith('\u00a0') && text.endsWith('\u00a0');
 
   @override
   State<CopyCell> createState() => _CopyCellState();
@@ -23,20 +19,22 @@ class CopyCell extends StatefulComponent {
 class _CopyCellState extends State<CopyCell> {
   bool _hovered = false;
 
-  void _set(bool hovered) {
-    if (hovered != _hovered) setState(() => _hovered = hovered);
+  void _enter(MouseEvent event) {
+    // A drag selects text: the buttons stay away until the button of the mouse is up.
+    if (_hovered || event.isPrimaryButtonDown) return;
+    setState(() => _hovered = true);
   }
 
-  // A drag selects text: the buttons stay away until the button is up.
-  void _enter(MouseEvent event) => event.isPrimaryButtonDown ? null : _set(true);
-  void _exit(MouseEvent _) => _set(false);
+  void _leave(MouseEvent _) {
+    if (_hovered) setState(() => _hovered = false);
+  }
 
   @override
   Component build(BuildContext context) => MouseRegion(
     opaque: false,
     onEnter: _enter,
     onHover: _enter,
-    onExit: _exit,
+    onExit: _leave,
     child: Stack(
       children: [
         component.child,
@@ -44,21 +42,7 @@ class _CopyCellState extends State<CopyCell> {
           Positioned(
             top: 0,
             right: 0,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final (i, action) in component.actions.indexed) ...[
-                  if (i > 0) const SizedBox(width: 1),
-                  GestureDetector(
-                    onTap: () => component.onCopy(action.text),
-                    child: Text(
-                      CopyCell._button(action.label),
-                      style: const TextStyle(color: Color(0x1d1f21), backgroundColor: Color(0xe5c07b)),
-                    ),
-                  ),
-                ],
-              ],
-            ),
+            child: CopyLine(actions: component.actions(), onCopy: component.onCopy),
           ),
       ],
     ),

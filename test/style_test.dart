@@ -11,10 +11,10 @@ void main() {
       ]);
     final ext = h.extension('look', '''
       den.on("session_start", function()
-        den.ui.style({ prompt = { background = "#2a2f3a" }, bar = { color = "#8bd598" } })
+        den.ui.style({ prompt = { background = "#2a2f3a" }, tool = { color = "#8bd598" } })
       end)
       den.on("before_turn", function()
-        den.ui.style({ code = { border = "rounded", color = "#626875", label = true }, bar = { background = "#000000" } })
+        den.ui.style({ code = { color = "#626875" }, tool = { background = "#000000" } })
       end)
     ''');
     final core = await h.core(extensions: [ext]);
@@ -22,15 +22,15 @@ void main() {
     // A client that connects after session_start still gets the style.
     expect(core.info['style'], {
       'prompt': {'background': '#2a2f3a'},
-      'bar': {'color': '#8bd598'},
+      'tool': {'color': '#8bd598'},
     });
 
     final seen = await prompt(core, 'hello');
 
     final merged = {
       'prompt': {'background': '#2a2f3a'},
-      'bar': {'background': '#000000'},
-      'code': {'border': 'rounded', 'color': '#626875', 'label': true},
+      'tool': {'background': '#000000'},
+      'code': {'color': '#626875'},
     };
     expect(seen.where((m) => m['type'] == 'style'), [
       {'type': 'style', 'style': merged},
@@ -38,7 +38,7 @@ void main() {
     expect(core.info['style'], merged);
   });
 
-  test('den.ui.style refuses unknown sections, fields, colors and borders', () async {
+  test('den.ui.style refuses unknown sections, fields and colors', () async {
     final h = Harness.create()
       ..script([
         {'text': 'Hi.'},
@@ -49,7 +49,6 @@ void main() {
           { side = {} },
           { prompt = { size = 2 } },
           { prompt = { color = "red" } },
-          { code = { border = "wavy" } },
           { reply = { time = "yes" } },
         }) do
           local ok, err = pcall(den.ui.style, bad)
@@ -67,7 +66,6 @@ void main() {
         contains('unknown section side'),
         contains('unknown field prompt.size'),
         contains('prompt.color must be a #rrggbb color'),
-        contains('code.border must be one of'),
         contains('reply.time must be a boolean'),
       ],
     );
@@ -75,21 +73,14 @@ void main() {
     expect(core.info['style'], isEmpty);
   });
 
-  test('den-look loads by default and sets a style; disabled, it does not load', () async {
-    final h = Harness.create();
-    expect((await h.core(disabled: const {})).info['style'], isNotEmpty);
-    expect((await h.core()).info['style'], isEmpty);
-    expect((await h.core()).info['status'], isEmpty);
-  });
-
-  test('--disable turns off a bundled extension; den -p prints no bar items', () async {
+  test('--disable turns off a bundled extension', () async {
     final h = Harness.create()
       ..script([
         {'text': 'Hi.'},
         {'text': 'Hi.'},
       ]);
     expect(await h.cli(['--provider', 'echo', '-p', 'hi']), (0, 'Hi.\n', ''));
-    expect(await h.cli(['--provider', 'echo', '--disable', 'den-look', '-p', 'hi']), (0, 'Hi.\n', ''));
+    expect(await h.cli(['--provider', 'echo', '--disable', 'web', '-p', 'hi']), (0, 'Hi.\n', ''));
     expect(await h.cli(['--provider', 'echo', '--disable', 'echo', '-p', 'hi']), (
       1,
       '',

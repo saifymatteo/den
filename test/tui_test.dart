@@ -3,7 +3,9 @@ import 'dart:io';
 
 import 'package:den/den.dart';
 import 'package:den/src/tui/markdown.dart';
-import 'package:nocterm/nocterm.dart' show ClipboardManager, Color, Colors, FontStyle, FontWeight, ListView;
+import 'package:den/src/tui/table.dart' show columnWidths;
+import 'package:den/src/tui/theme.dart';
+import 'package:nocterm/nocterm.dart' show ClipboardManager, Color, FontStyle, FontWeight, ListView, Size, TextStyle;
 import 'package:nocterm/nocterm_test.dart';
 import 'package:test/test.dart';
 
@@ -44,6 +46,8 @@ Future<void> ctrlO(NoctermTester tester) =>
 
 const reply =
     '## Plan\n\nThis is **bold** and *italic*. See [docs](https://example.com).\n\n- first\n- second\n\n```dart\nprint(42);\n```\n';
+
+final palette = builtInThemes[defaultTheme]!;
 
 void main() {
   test('consecutive tool calls show as one closed group line', () async {
@@ -122,9 +126,18 @@ void main() {
           'notes': ['skill grill'],
           'request': 'the plan',
         });
-        expect(tester.terminalState, containsText('▸ skill grill'));
-        expect(tester.terminalState, containsText('> the plan'));
+        expect(tester.terminalState, containsText('┃ ▸ skill grill'));
+        expect(tester.terminalState, containsText('┃ the plan'));
         expect(tester.terminalState, isNot(containsText('Ask me.')));
+        // Each has a band in colors of its own.
+        TextStyle style(String text) {
+          final at = tester.terminalState.findText(text).single;
+          return tester.terminalState.getCellAt(at.x, at.y)!.style;
+        }
+
+        expect(style('the plan').backgroundColor, palette.promptBackground);
+        expect(style('skill grill').backgroundColor, palette.extensionBackground);
+        expect(style('skill grill').color, isNot(style('the plan').color));
         final at = tester.terminalState.findText('skill grill').single;
         await tester.tap(at.x, at.y);
         expect(tester.terminalState, containsText('Ask me.'));
@@ -155,7 +168,7 @@ void main() {
         final messages = await pump(tester);
         await tester.enterText('[wire] Look here.');
         await tester.sendEnter();
-        expect(tester.terminalState, containsText('> [wire]'));
+        expect(tester.terminalState, containsText('┃ [wire]'));
         await send(tester, messages, {
           'type': 'prompt',
           'text': 'Message from t7. Look here.',
@@ -180,7 +193,7 @@ void main() {
         expect(tester.terminalState, isNot(containsText('Reloaded 16')));
         final at = tester.terminalState.findText('· Reloaded 17 extensions.').single;
         expect(tester.terminalState.getText().split('\n')[at.y + 1].trim(), '', reason: 'off the rule');
-        expect(tester.terminalState.getCellAt(at.x, at.y)!.style.color, Colors.grey);
+        expect(tester.terminalState.getCellAt(at.x, at.y)!.style.color, palette.dim);
 
         await end('jobs', 'job 1\njob 2');
         expect(tester.terminalState, isNot(containsText('Reloaded')));
@@ -198,7 +211,7 @@ void main() {
         }
 
         await type('first');
-        expect(tester.terminalState, containsText('> first'));
+        expect(tester.terminalState, containsText('┃ first'));
         await send(tester, messages, {'type': 'prompt', 'text': 'first', 'steered': false});
         await type('second');
         await type('/jobs');
@@ -206,17 +219,17 @@ void main() {
         expect(tester.terminalState, containsText('queued, after this step: second'));
         expect(tester.terminalState, containsText('queued, after this turn: /jobs'));
         expect(tester.terminalState, containsText('queued, after this turn: third'));
-        expect(tester.terminalState, isNot(containsText('> second')));
+        expect(tester.terminalState, isNot(containsText('┃ second')));
 
         await send(tester, messages, {'type': 'prompt', 'text': 'second', 'steered': true});
-        expect(tester.terminalState, containsText('> second'));
+        expect(tester.terminalState, containsText('┃ second'));
         expect(tester.terminalState, isNot(containsText('step: second')));
         await send(tester, messages, {'type': 'turn_end', 'text': ''});
         await send(tester, messages, {'type': 'command_end', 'name': 'jobs', 'text': 'no background jobs'});
         await send(tester, messages, {'type': 'prompt', 'text': 'third', 'steered': false});
-        expect(tester.terminalState, containsText('> third'));
+        expect(tester.terminalState, containsText('┃ third'));
         expect(tester.terminalState, isNot(containsText('queued')));
-        expect(tester.terminalState.findText('> first'), hasLength(1));
+        expect(tester.terminalState.findText('┃ first'), hasLength(1));
       });
     });
 
@@ -226,12 +239,12 @@ void main() {
         await pumpTui(tester, core);
         await submit(tester, core, 'one');
         await submit(tester, core, 'two');
-        expect(tester.terminalState, containsText('> two'));
+        expect(tester.terminalState, containsText('┃ two'));
         expect(tester.terminalState, isNot(containsText('queued')));
       });
     });
   });
-  test('the input sits between two rules, above a 1-line footer; the header names the place (#71)', () async {
+  test('the input sits between two rules, above a 1-line footer, which names the place', () async {
     final h = Harness.create();
     Directory('${h.workDir}/.git').createSync();
     h.file('.git/HEAD', 'ref: refs/heads/main\n');
@@ -248,21 +261,14 @@ void main() {
       expect(lines[input + 2], contains(' 0.0% of 200k'));
       expect(lines[input + 2].trimRight(), endsWith('(echo) • medium'));
       expect(lines, hasLength(input + 3));
-      expect(lines.first.trim(), 'den ~/work · main');
+      expect(lines[input + 2], startsWith(' work · main · '));
       expect(lines.join(), isNot(contains(core.log.sessionId)));
     });
   });
-  test('the header shows no branch outside git; the footer shows the model when one is set', () async {
+  test('the footer shows no branch outside git, and the model when one is set', () async {
     final h = Harness.create();
     final core = await Core.start(
-      CoreOptions(
-        dataDir: h.dataDir,
-        cwd: h.workDir,
-        provider: 'echo',
-        model: 'echo-1',
-        env: h.env,
-        disabled: {'den-look'},
-      ),
+      CoreOptions(dataDir: h.dataDir, cwd: h.workDir, provider: 'echo', model: 'echo-1', env: h.env),
     );
     addTearDown(core.close);
 
@@ -270,25 +276,24 @@ void main() {
       await pumpTui(tester, core);
 
       final screen = tester.terminalState.getText();
-      expect(screen.split('\n').first.trim(), startsWith('den '));
-      expect(screen.split('\n').first, isNot(contains(' · ')));
+      expect(screen.split('\n').last, matches(RegExp(r'^ work ·  +0\.0% of 200k ')));
       expect(screen, contains('(echo) echo-1'));
     });
   });
-  test('the header shortens a Windows home, and only a whole directory name', () async {
+  test('the sidebar shortens a Windows home, and only a whole directory name', () async {
     final core = await Harness.create().core();
     final info = {...core.info, 'cwd': r'C:\Users\me\den', 'branch': 'main'};
 
-    await testNocterm('windows', (tester) async {
+    await testNocterm('windows', size: const Size(120, 24), (tester) async {
       Future<void> pump(String home) =>
           tester.pumpComponent(DenTui(messages: core.messages, send: core.send, info: info, home: home));
       await pump(r'C:\Users\me');
-      expect(tester.terminalState, containsText(r'den ~\den · main'));
+      expect(tester.terminalState, containsText(r' ~\den '));
       await pump(r'C:\Users\m');
-      expect(tester.terminalState, containsText(r'den C:\Users\me\den · main'));
+      expect(tester.terminalState, containsText(r' C:\Users\me\den '));
     });
   });
-  test('a new session message updates the header and the footer', () async {
+  test('a new session message updates the footer', () async {
     final core = await Harness.create().core();
     final messages = StreamController<Map<String, Object?>>.broadcast();
 
@@ -298,11 +303,11 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       await tester.pump();
 
-      expect(tester.terminalState, containsText('den /new/place · feature'));
+      expect(tester.terminalState, containsText(' place · feature'));
       expect(tester.terminalState, containsText('other-model'));
     });
   });
-  test('/name shows the session name in the header', () async {
+  test('/name shows the session name in the footer', () async {
     final h = Harness.create();
     final core = await h.core();
 
@@ -314,7 +319,7 @@ void main() {
       await done;
       await tester.pump();
 
-      expect(tester.terminalState.getText().split('\n').first.trimRight(), endsWith(' · fix the footer'));
+      expect(tester.terminalState.getText().split('\n').last, startsWith(' work · fix the footer · '));
     });
   });
   test('a start on an old session shows its history, also when its only turn failed', () async {
@@ -332,7 +337,7 @@ void main() {
     await testNocterm('history', (tester) async {
       await pumpTui(tester, core);
 
-      expect(tester.terminalState, containsText('> my long prompt'));
+      expect(tester.terminalState, containsText('┃ my long prompt'));
       expect(tester.terminalState, containsText('no login'));
     });
   });
@@ -357,7 +362,7 @@ void main() {
       expect(tester.terminalState, isNot(containsText('running…')));
     });
   });
-  test('a resumed named session shows its name in the header', () async {
+  test('a resumed named session shows its name in the footer', () async {
     final h = Harness.create();
     final first = await h.core();
     final done = first.messages.firstWhere((m) => m['type'] == 'command_end');
@@ -426,13 +431,26 @@ void main() {
       expect(footer, contains('3 memories'));
     });
   });
+  test('a long status at the right leaves room for the place', () async {
+    final h = Harness.create();
+    final ext = h.extension('look', '''
+      den.on("session_start", function()
+        den.ui.status("usage", string.rep("long ", 30), { position = "right" })
+      end)
+    ''');
+    final core = await h.core(extensions: [ext]);
+    await testNocterm('long status', (tester) async {
+      await pumpTui(tester, core);
+      expect(tester.terminalState, containsText(' work'));
+      expect(tester.terminalState, containsText('(echo)'));
+    });
+  });
   test('each status position renders in its place; an item without a position stays left', () async {
     final h = Harness.create();
     final ext = h.extension('look', '''
       den.on("session_start", function()
         den.ui.status("memo", "3 memories")
         den.ui.status("usage", "5h 45%", { position = "right" })
-        den.ui.status("ready", "● READY", { position = "bar" })
       end)
     ''');
     final core = await h.core(extensions: [ext]);
@@ -441,10 +459,7 @@ void main() {
       await pumpTui(tester, core);
 
       final lines = tester.terminalState.getText().split('\n');
-      // Bar items sit in the rule above the input; the empty input, the
-      // second rule and the footer follow.
-      expect(lines[lines.length - 4], startsWith('── ● READY ──'));
-      expect(lines.last, startsWith('3 memories · '));
+      expect(lines.last, startsWith(' work · 3 memories · '));
       expect(lines.last, contains(' 0.0% of 200k'));
       expect(lines.last.trimRight(), endsWith('5h 45% · (echo) • medium'));
     });
@@ -495,8 +510,39 @@ void main() {
       await tester.sendEnter();
       await tester.pump();
       await tester.pump();
-      expect(tester.terminalState, containsText('> my prompt'));
+      expect(tester.terminalState, containsText('┃ my prompt'));
       expect(tester.terminalState, isNot(label));
+    });
+  });
+  test('a thumb at the right shows how much there is, only when not all fits', () async {
+    final core = await Harness.create().core();
+    final messages = StreamController<Map<String, Object?>>.broadcast(sync: true);
+    await testNocterm('thumb', (tester) async {
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info));
+      List<int> thumb() => [
+        for (final (y, line) in tester.terminalState.getText().split('\n').indexed)
+          if (line.endsWith('▐')) y,
+      ];
+      Future<void> stream(int lines) async {
+        messages.add({'type': 'text_delta', 'text': 'line\n\n' * lines});
+        for (var i = 0; i < 3; i++) {
+          await tester.pump();
+        }
+      }
+
+      await stream(3);
+      expect(thumb(), <int>[]);
+      await stream(20);
+      final end = thumb();
+      expect(end, isNot(<int>[]));
+      expect(end.first, greaterThan(0), reason: 'at the end of the content');
+      await stream(60);
+      expect(thumb().length, lessThan(end.length), reason: 'more content, a smaller thumb');
+      for (var i = 0; i < 20; i++) {
+        await tester.sendKeyEvent(const KeyboardEvent(logicalKey: LogicalKey.pageUp));
+      }
+      await tester.pump();
+      expect(thumb().first, 0);
     });
   });
   test('the context meter is a bar that changes color at 50% and 70% (#67)', () async {
@@ -507,9 +553,9 @@ void main() {
     await testNocterm('meter', (tester) async {
       await tester.pumpComponent(DenTui(messages: messages.stream, send: core.send, info: core.info));
       for (final (used, bar, color) in [
-        (25, '██       25.0% of 100', const Color(0x6ea8fe)),
-        (50, '████     50.0% of 100', const Color(0xff9f43)),
-        (75, '██████   75.0% of 100', const Color(0xff5d73)),
+        (25, '██       25.0% of 100', palette.info),
+        (50, '████     50.0% of 100', palette.warning),
+        (75, '██████   75.0% of 100', palette.bad),
       ]) {
         messages.add({'type': 'meter', 'used': used, 'limit': 100});
         await Future<void>.delayed(Duration.zero);
@@ -523,7 +569,7 @@ void main() {
     final h = Harness.create();
     final ext = h.extension('look', '''
       den.on("session_start", function()
-        den.ui.status("ready", "● READY", { position = "bar", color = "#5489a4" })
+        den.ui.status("ready", "● READY", { color = "#5489a4" })
         den.ui.status("usage", "5h 80%", { position = "right", color = "#cd9a22" })
         local ok, err = pcall(den.ui.status, "bad", "x", { color = "red" })
         den.ui.status("err", tostring(err))
@@ -545,10 +591,10 @@ void main() {
         {'text': 'Hi.'},
       ]);
     final ext = h.extension('look', '''
-      den.on("session_start", function() den.ui.status("usage", "5h 45%", { position = "bar" }) end)
+      den.on("session_start", function() den.ui.status("usage", "5h 45%") end)
       den.on("before_turn", function()
         den.ui.status("usage", "5h 46%", { position = "right" })
-        den.ui.status("gone", "x", { position = "bar" })
+        den.ui.status("gone", "x")
         den.ui.status("gone", nil)
       end)
     ''');
@@ -563,6 +609,25 @@ void main() {
       expect(lines[input - 1].trim(), matches(RegExp(r'^─+$')));
       expect(lines.last.trimRight(), endsWith('5h 46% · (echo) • medium'));
       expect(tester.terminalState.getText(), isNot(contains('gone')));
+    });
+  });
+  test('a click on a call that runs shows its whole line, also without output', () async {
+    final core = await Harness.create().core();
+    final messages = StreamController<Map<String, Object?>>.broadcast(sync: true);
+    await testNocterm('long call', (tester) async {
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info));
+      messages.add({
+        'type': 'tool_call',
+        'id': 'c1',
+        'name': 'bash',
+        'input': {'command': 'sleep 1 ${'word ' * 20}end'},
+      });
+      await tester.pump();
+      expect(tester.terminalState, isNot(containsText('word end')));
+      final at = tester.terminalState.findText('bash \$ sleep').single;
+      await tester.tap(at.x, at.y);
+      await tester.pump();
+      expect(tester.terminalState, containsText('word end'));
     });
   });
   test('partial output of a running tool shows inside its block', () async {
@@ -745,38 +810,81 @@ void main() {
     expect(callArgument('read', {'path': 'a.txt'}), 'a.txt');
     expect(callArgument('nope', <String, Object?>{}), '{}');
   });
-  test('a tool group has a frame only with a tool style (#63)', () async {
+  test('a tool group is a band of its own; its bar and sign tell whether a call failed', () async {
     final h = Harness.create()
       ..file('a.txt', 'alpha')
       ..script([
         {
           'tool_calls': [readCall('c1', 'a.txt')],
         },
-        {'text': 'Done.'},
+        {'text': 'Good.'},
         {
-          'tool_calls': [readCall('c2', 'a.txt')],
+          'tool_calls': [readCall('c2', 'gone.txt')],
         },
-        {'text': 'Done.'},
+        {'text': 'Bad.'},
       ]);
-    final style = h.extension('card', '''
-      den.on("session_start", function() den.ui.style({ tool = { border = "rounded", color = "#d79921" } }) end)
-    ''');
-    final plain = await h.core();
-    await testNocterm('plain', (tester) async {
-      await pumpTui(tester, plain);
-      await submit(tester, plain, 'read it');
-      final line = tester.terminalState.getText().split('\n').firstWhere((l) => l.contains('Read 1 file'));
-      expect(line.trimLeft(), startsWith('▸ Read 1 file (ctrl+o to expand)'));
-      expect(tester.terminalState, isNot(containsText('╭')));
+    final core = await h.core();
+    await testNocterm('band', size: const Size(80, 40), (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'read it');
+      await submit(tester, core, 'read the other');
+      final state = tester.terminalState;
+      final lines = state.getText().split('\n');
+      final [good, bad] = [for (final at in state.findText('Read 1 file')) at.y];
+      expect(lines[good], startsWith('┃ ▸ ✓ Read 1 file  a.txt'));
+      expect(lines[bad], startsWith('┃ ✗ Read 1 file'));
+      expect(lines[bad + 1], startsWith('┃   ✗ read gone.txt'));
+      // A blank row above and below, as around a prompt.
+      expect([lines[good - 1].trimRight(), lines[good + 1].trimRight()], ['┃', '┃']);
+      expect(state.getCellAt(0, good)!.style.color, palette.good);
+      expect(state.getCellAt(0, bad)!.style.color, palette.bad);
+      expect(state.getCellAt(78, good)!.style.backgroundColor, palette.toolBackground);
+      expect(state.getCellAt(1, state.findText('Good.').single.y)!.style.backgroundColor, isNull);
     });
-    final card = await h.core(extensions: [style]);
-    await testNocterm('card', (tester) async {
-      await pumpTui(tester, card);
-      await submit(tester, card, 'read it');
-      final lines = tester.terminalState.getText().split('\n');
-      final at = lines.indexWhere((l) => l.contains('Read 1 file'));
-      expect(lines[at - 1].trimLeft(), startsWith('╭'));
-      expect(lines[at].trimLeft(), startsWith('│'));
+  });
+  test('only what hides something has a fold sign, and a click elsewhere changes nothing', () async {
+    final core = await Harness.create().core();
+    final messages = StreamController<Map<String, Object?>>.broadcast(sync: true);
+    await testNocterm('signs', size: const Size(80, 40), (tester) async {
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info));
+      Future<String> screenAfter(List<Map<String, Object?>> all) async {
+        all.forEach(messages.add);
+        await tester.pump();
+        return tester.terminalState.getText();
+      }
+
+      Map<String, Object?> result(String id, String text, {bool error = false}) => {
+        'type': 'tool_result',
+        'id': id,
+        'content': text,
+        'is_error': error,
+      };
+
+      // One line of error: all of it shows already.
+      var screen = await screenAfter([
+        {'type': 'tool_call', ...readCall('c1', 'one.txt')},
+        result('c1', 'gone', error: true),
+      ]);
+      expect(screen, isNot(contains('▸')));
+      final at = tester.terminalState.findText('Read 1 file').single;
+      await tester.tap(at.x, at.y);
+      expect(tester.terminalState, isNot(containsText('▾')));
+
+      // A longer error hides lines, and a call that is done hides itself.
+      screen = await screenAfter([
+        {'type': 'tool_call', ...readCall('c2', 'two.txt')},
+        result('c2', 'gone\nfor good', error: true),
+      ]);
+      expect(screen, contains('  ▸ ✗ read two.txt'));
+      expect(screen, contains('┃ ✗ Read 2 files'));
+      screen = await screenAfter([
+        {'type': 'tool_call', ...readCall('c3', 'three.txt')},
+        result('c3', ''),
+      ]);
+      expect(screen, contains('┃ ▸ ✗ Read 3 files'));
+      await ctrlO(tester);
+      // No output: the open group shows the call without a sign.
+      expect(tester.terminalState, containsText('┃     ✓ read three.txt'));
     });
   });
   test('a click on the group line opens its calls; a click on a call line opens its output', () async {
@@ -809,44 +917,39 @@ void main() {
       expect(tester.terminalState, isNot(containsText('✓ read')));
     });
   });
-  for (final framed in [false, true]) {
-    test('a click right of the text or on the output counts too${framed ? ', in a frame' : ''}', () async {
-      final h = Harness.create()
-        ..file('a.txt', 'alpha\nbeta')
-        ..script([
-          {
-            'tool_calls': [readCall('c1', 'a.txt'), readCall('c2', 'a.txt')],
-          },
-          {'text': 'Done.'},
-        ]);
-      final frame = h.extension('frame', '''
-        den.on("session_start", function() den.ui.style({ tool = { border = "rounded" } }) end)
-      ''');
-      final core = await h.core(extensions: [if (framed) frame]);
+  test('a click right of the text or on the output counts too', () async {
+    final h = Harness.create()
+      ..file('a.txt', 'alpha\nbeta')
+      ..script([
+        {
+          'tool_calls': [readCall('c1', 'a.txt'), readCall('c2', 'a.txt')],
+        },
+        {'text': 'Done.'},
+      ]);
+    final core = await h.core();
 
-      await testNocterm('click area', (tester) async {
-        await pumpTui(tester, core);
-        await submit(tester, core, 'read them');
-        const right = 70;
+    await testNocterm('click area', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'read them');
+      const right = 70;
 
-        final group = tester.terminalState.findText('Read 2 files').single;
-        await tester.tap(right, group.y);
-        expect(tester.terminalState.findText('read a.txt'), hasLength(2));
+      final group = tester.terminalState.findText('Read 2 files').single;
+      await tester.tap(right, group.y);
+      expect(tester.terminalState.findText('read a.txt'), hasLength(2));
 
-        await tester.tap(right, tester.terminalState.findText('read a.txt').first.y);
-        expect(tester.terminalState.findText('beta'), hasLength(1));
-        expect(tester.terminalState.findText('read a.txt'), hasLength(2), reason: 'the group stays open');
+      await tester.tap(right, tester.terminalState.findText('read a.txt').first.y);
+      expect(tester.terminalState.findText('beta'), hasLength(1));
+      expect(tester.terminalState.findText('read a.txt'), hasLength(2), reason: 'the group stays open');
 
-        final output = tester.terminalState.findText('beta').single;
-        await tester.tap(output.x, output.y);
-        expect(tester.terminalState, isNot(containsText('beta')));
-        expect(tester.terminalState.findText('read a.txt'), hasLength(2));
+      final output = tester.terminalState.findText('beta').single;
+      await tester.tap(output.x, output.y);
+      expect(tester.terminalState, isNot(containsText('beta')));
+      expect(tester.terminalState.findText('read a.txt'), hasLength(2));
 
-        await tester.tap(right, group.y);
-        expect(tester.terminalState, isNot(containsText('read a.txt')));
-      });
+      await tester.tap(right, group.y);
+      expect(tester.terminalState, isNot(containsText('read a.txt')));
     });
-  }
+  });
   test('text between tool calls starts a new group', () async {
     final h = Harness.create()
       ..file('a.txt', 'alpha')
@@ -888,7 +991,7 @@ void main() {
       ]);
     final core = await h.core();
 
-    await testNocterm('ctrl+o', (tester) async {
+    await testNocterm('ctrl+o', size: const Size(80, 40), (tester) async {
       await pumpTui(tester, core);
       await submit(tester, core, 'read it');
       expect(tester.terminalState, isNot(containsText('row 1')));
@@ -1042,13 +1145,20 @@ void main() {
         expect(ClipboardManager.paste(), '- first\n- second');
       });
     });
-    test('a framed code block is copied without its frame', () async {
-      const style = {
-        'code': {'border': 'rounded'},
-      };
+    test('a drag over a code block copies the code, without the line above it', () async {
       await testNocterm('code', (tester) async {
-        await drag(tester, '```sh\ncd den\n  dart test\n```', 'cd den', 'dart test', style: style);
+        await drag(tester, 'Run:\n\n```sh\ncd den\n  dart test\n```', 'cd den', 'dart test');
         expect(ClipboardManager.paste(), 'cd den\n  dart test');
+        final from = tester.terminalState.findText('Run:').single;
+        final to = tester.terminalState.findText('cd den').single;
+        await tester.mouseMove(from.x, from.y, to.x + 6, to.y);
+        expect(ClipboardManager.paste(), 'Run:\n\n\ncd den');
+      });
+    });
+    test('a drag over a table copies the cells, without the grid and the buttons', () async {
+      await testNocterm('table', (tester) async {
+        await drag(tester, '| ab | cd |\n|---|---|\n| ef | gh |\n\nEnd.', 'ab', 'End.');
+        expect(ClipboardManager.paste(), matches(RegExp(r'^ab cd\s+ef gh\s+End\.$')));
       });
     });
     test('a double click copies the word; a path is one word; two slow clicks copy nothing', () async {
@@ -1120,12 +1230,11 @@ void main() {
         expect(tester.terminalState, isNot(containsText('Copied')));
       });
     });
-    test('the header, the rule and the footer copy too; a new selection clears the old one', () async {
+    test('the footer copies too; a new selection clears the old one', () async {
       final h = Harness.create();
       final ext = h.extension('items', '''
         den.on("session_start", function()
           den.ui.status("memory", "Memory ready")
-          den.ui.status("state", "Bar item", { position = "bar" })
         end)
       ''');
       final core = await h.core(extensions: [ext]);
@@ -1137,7 +1246,7 @@ void main() {
         }
 
         final plain = background('Memory');
-        for (final text in ['Memory ready', 'Bar item', 'medium', 'den ']) {
+        for (final text in ['Memory ready', 'medium', 'work']) {
           final at = tester.terminalState.findText(text).first;
           await tester.mouseMove(at.x, at.y, at.x + text.length, at.y);
           await tester.pump();
@@ -1147,54 +1256,132 @@ void main() {
         expect(background('Memory'), plain);
       });
     });
-    group('buttons on a block of a reply', () {
-      const text =
-          '# Plan\n\nSome **bold** text.\n- one\n\n  more\n- two\n\n```sh\nls -l\n\npwd\n```\n'
-          '| a | b |\n|---|---|\n| 1,5 | x |';
+    group('buttons', () {
+      /// Clicks [button] in the row of the text [label], checks what it copied, and that it says so in its place.
+      Future<void> copies(NoctermTester tester, String label, String button, String copied) async {
+        final row = tester.terminalState.findText(label).single.y;
+        final at = tester.terminalState.findText('\u00a0$button\u00a0').singleWhere((at) => at.y == row);
+        await tester.tap(at.x + 1, at.y);
+        expect(ClipboardManager.paste(), copied);
+        await tester.pump();
+        // The sign takes the place of the label, so nothing moves.
+        final width = button.length + 2;
+        final done = tester.terminalState.getTextAt(at.x, row, length: width);
+        expect(done!.replaceAll('\u00a0', ' '), matches(RegExp(r'^ +✓( copied)? +$')));
+      }
 
-      Future<void> copies(NoctermTester tester, String on, String button, String copied) async {
-        final row = tester.terminalState.findText(on).first;
-        await tester.hover(row.x, row.y);
+      test('a code block and a table have them in the line above, without a hover', () async {
+        await testNocterm('blocks', (tester) async {
+          await drag(
+            tester,
+            'Some text.\n\n```sh\nls -l\n\npwd\n```\n| a | b |\n|---|---|\n| 1,5 | x |',
+            'Some',
+            'Some',
+          );
+          await copies(tester, '\u00a0sh\u00a0', 'copy code', 'ls -l\n\npwd');
+          await copies(tester, 'CSV', 'copy table', '| a | b |\n|---|---|\n| 1,5 | x |');
+          await copies(tester, 'CSV', 'CSV', 'a,b\n"1,5",x');
+        });
+        await testNocterm('tsv', (tester) async {
+          await drag(tester, '| a | b |\n|---|---|\n| 1,5 | x |', '1,5', '1,5');
+          await copies(tester, 'CSV', 'TSV', 'a\tb\n1,5\tx');
+        });
+      });
+    });
+    group('cells', () {
+      Future<void> hover(NoctermTester tester, String text) async {
+        final at = tester.terminalState.findText(text).first;
+        await tester.hover(at.x, at.y);
+      }
+
+      Future<void> copies(NoctermTester tester, String button, String copied) async {
         final at = tester.terminalState.findText('\u00a0$button\u00a0').single;
         await tester.tap(at.x + 1, at.y);
         expect(ClipboardManager.paste(), copied);
       }
 
-      test('each block has its own; a list and a code block with blank lines are one block', () async {
-        await testNocterm('cells', (tester) async {
-          await drag(tester, text, 'Plan', 'Plan');
-          await tester.hover(0, 0);
-          expect(tester.terminalState, isNot(containsText('\u00a0copy')));
-          await copies(tester, 'Plan', 'copy', '# Plan');
-          await copies(tester, 'bold', 'copy', 'Some **bold** text.');
-          await copies(tester, 'two', 'copy', '- one\n\n  more\n- two');
-          await copies(tester, 'pwd', 'copy', 'ls -l\n\npwd');
-          await copies(tester, '1,5', 'copy', '| a | b |\n|---|---|\n| 1,5 | x |');
-          await copies(tester, '1,5', 'TSV', 'a\tb\n1,5\tx');
-          await copies(tester, '1,5', 'CSV', 'a,b\n"1,5",x');
+      /// The rows with a copy button.
+      List<String> lines(NoctermTester tester) => [
+        for (final line in tester.terminalState.getText().split('\n'))
+          if (line.contains('copy')) line.replaceAll('\u00a0', ' ').trim(),
+      ];
+
+      test('the mouse on a block of a reply shows the buttons in the blank row above it', () async {
+        await testNocterm('reply', (tester) async {
+          const text = 'Some **bold** text.\n\n- one\n\n  more\n- two';
+          await drag(tester, text, 'Some', 'Some');
+          await tester.hover(0, 20);
+          final before = tester.terminalState.getText().split('\n');
+          expect(lines(tester), <String>[]);
+          await hover(tester, 'bold');
+          expect(lines(tester), ['── copy text  copy reply ──']);
+          final row = tester.terminalState.findText('copy').first.y;
+          expect(row, tester.terminalState.findText('bold').single.y - 1);
+          expect(before[row].trim(), '', reason: 'it covers no text');
+
+          await copies(tester, 'copy text', 'Some **bold** text.');
+          await hover(tester, 'two');
+          expect(lines(tester), ['── copy list  copy reply ──'], reason: 'only those of one block');
+          await copies(tester, 'copy reply', text);
+          await hover(tester, 'two');
+          await copies(tester, 'copy list', '- one\n\n  more\n- two');
+          await tester.hover(0, 20);
+          expect(lines(tester), <String>[]);
         });
       });
 
-      test('a framed code block has one; a double click on it does not copy the label', () async {
-        const style = {
-          'code': {'border': 'rounded'},
-        };
-        await testNocterm('framed', (tester) async {
-          await drag(tester, '```sh\nls -l\n```', 'ls', 'ls', style: style);
-          await copies(tester, 'ls -l', 'copy', 'ls -l');
-          await copies(tester, 'ls -l', 'copy', 'ls -l');
+      test('a list with a code block has two lines, and each label says what it copies', () async {
+        await testNocterm('nested', (tester) async {
+          await drag(tester, '1. Build:\n   ```sh\n   dart build\n   ```', 'Build', 'Build');
+          await hover(tester, 'dart build');
+          expect(lines(tester), ['── copy list ──', matches(RegExp(r'^── sh ─+ copy code ──$'))]);
         });
       });
 
-      test('a drag over a block with buttons copies only the text', () async {
-        await testNocterm('drag', (tester) async {
-          await drag(tester, 'First one.\n\nSecond one.', 'First', 'First');
-          final from = tester.terminalState.findText('First').single;
-          final to = tester.terminalState.findText('Second one.').single;
-          await tester.hover(from.x, from.y);
-          expect(tester.terminalState, containsText('\u00a0copy\u00a0'));
-          await tester.mouseMove(from.x, from.y, to.x + 11, to.y);
-          expect(ClipboardManager.paste(), 'First one.\n\nSecond one.');
+      test('a reply of only code blocks offers the whole reply too', () async {
+        await testNocterm('only code', (tester) async {
+          const text = '```sh\nls\n```\n\n```sh\npwd\n```';
+          await drag(tester, text, 'ls', 'ls');
+          await hover(tester, 'pwd');
+          expect(lines(tester), [endsWith(' copy code ──'), '── copy reply ──', endsWith(' copy code ──')]);
+          await copies(tester, 'copy reply', text);
+        });
+      });
+
+      test('a prompt, a message of an extension and tool calls copy; a click on a button folds nothing', () async {
+        final core = await Harness.create().core();
+        final messages = StreamController<Map<String, Object?>>.broadcast(sync: true);
+        await testNocterm('bands', size: const Size(80, 40), (tester) async {
+          await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info));
+          for (final m in [
+            {
+              'type': 'prompt',
+              'text': 'my prompt\n\nAsk me.',
+              'label': 'my prompt',
+              'notes': ['skill grill'],
+            },
+            {'type': 'tool_call', ...readCall('c1', 'a.txt')},
+            {'type': 'tool_result', 'id': 'c1', 'content': 'alpha'},
+            {'type': 'tool_call', ...readCall('c2', 'b.txt')},
+            {'type': 'tool_result', 'id': 'c2', 'content': 'beta'},
+          ]) {
+            messages.add(m);
+          }
+          await tester.pump();
+
+          await hover(tester, 'skill grill');
+          await copies(tester, 'copy text', 'Ask me.');
+          expect(tester.terminalState, isNot(containsText('Ask me.')), reason: 'still closed');
+          await hover(tester, 'Read 2 files');
+          await copies(tester, 'all output', '# read\nalpha\n\n# read\nbeta');
+          expect(tester.terminalState, isNot(containsText('read b.txt')), reason: 'still closed');
+
+          final group = tester.terminalState.findText('Read 2 files').single;
+          await tester.tap(group.x, group.y);
+          await hover(tester, 'read b.txt');
+          expect(lines(tester), [endsWith('── copy output  copy input ──')], reason: 'not those of the group too');
+          await copies(tester, 'copy output', 'beta');
+          await copies(tester, 'copy input', '{\n  "path": "b.txt"\n}');
         });
       });
     });
@@ -1202,7 +1389,7 @@ void main() {
       await testNocterm('click', (tester) async {
         await drag(tester, 'Some text.', 'Some', 'Some');
         ClipboardManager.copy('before');
-        final at = tester.terminalState.findText('text').single;
+        final at = tester.terminalState.findText('Some text').single;
         await tester.tap(at.x, at.y);
         expect(ClipboardManager.paste(), 'before');
       });
@@ -1306,7 +1493,7 @@ void main() {
       final label = tester.terminalState.findText('Thinking...').single;
       final cell = tester.terminalState.getCellAt(label.x, label.y)!.style;
       expect(cell.fontStyle, FontStyle.italic);
-      expect(cell.color, Colors.grey);
+      expect(cell.color, palette.dim);
       expect(tester.terminalState, isNot(containsText('idea 1')));
       expect(tester.terminalState, containsText('Answer.'));
 
@@ -1370,20 +1557,21 @@ void main() {
 
       final screen = tester.terminalState.getText();
       final state = tester.terminalState;
-      // Headings as in pi: no `## ` for h2, bold, in the heading color.
+      // No `## ` for h2, bold, in the heading color.
       final heading = state.findText('Plan').single;
       expect(state.getCellAt(heading.x, heading.y)!.style.fontWeight, FontWeight.bold);
-      expect(state.getCellAt(heading.x, heading.y)!.style.color, const Color(0xcd9a22));
+      expect(state.getCellAt(heading.x, heading.y)!.style.color, palette.accent);
       expect(screen, isNot(contains('## Plan')));
       // The read tool output keeps its `#`, unstyled.
       final rawHeading = state.findText('# raw heading').single;
       expect(state.getCellAt(rawHeading.x + 2, rawHeading.y)!.style.fontWeight, isNot(FontWeight.bold));
-      // Bullets are `- ` in the bullet color; fences stay as dim lines.
+      // Bullets are `- ` in the bullet color; a line with the language stands above the code.
       final bullet = state.findText('- first').single;
-      expect(state.getCellAt(bullet.x, bullet.y)!.style.color, const Color(0xa798d7));
+      expect(state.getCellAt(bullet.x, bullet.y)!.style.color, palette.accent);
       final code = state.findText('print(42)').single;
-      expect(state.getCellAt(code.x, code.y)!.style.color, const Color(0x68b78d));
-      expect(screen, contains('```dart'));
+      expect(state.getCellAt(code.x, code.y)!.style.color, palette.good);
+      expect(screen, contains('──\u00a0dart\u00a0──'));
+      expect(screen, isNot(contains('```')));
       expect(screen, isNot(contains('**')));
       // The tool output keeps its markdown signs.
       expect(screen, contains('- raw item'));
@@ -1400,7 +1588,63 @@ void main() {
       expect(tester.terminalState, containsText('- not a list'));
     });
   });
-  test('markdown as pi: inline code in color, a blank line between blocks, left padding (#65)', () async {
+  test('a table is a grid with aligned columns; on a narrow screen its cells wrap', () async {
+    final core = await Harness.create().core();
+    const table =
+        '| Part | Lines | What it does |\n|---|---:|---|\n'
+        '| `a.dart` | 40 | Shows the folder and the name of the session |\n| **b** | 120 | 界 |';
+    Future<List<String>> render(double width) async {
+      final messages = StreamController<Map<String, Object?>>.broadcast();
+      late List<String> lines;
+      await testNocterm('table', size: Size(width, 24), (tester) async {
+        await tester.pumpComponent(DenTui(messages: messages.stream, send: core.send, info: core.info));
+        messages.add({'type': 'text_delta', 'text': table});
+        await Future<void>.delayed(Duration.zero);
+        await tester.pump();
+        lines = [for (final line in tester.terminalState.getText().split('\n')) line.trimRight()];
+      });
+      return lines.skip(lines.indexWhere((l) => l.contains('Part')) - 1).toList();
+    }
+
+    final wide = await render(80);
+    expect(wide.take(6).map((l) => l.replaceAll('\u00a0', ' ')), [
+      ' ╭────────┬───────┬────────────────────── copy table  TSV  CSV ──╮',
+      ' │ Part   │ Lines │ What it does                                 │',
+      ' ├────────┼───────┼──────────────────────────────────────────────┤',
+      ' │ a.dart │    40 │ Shows the folder and the name of the session │',
+      startsWith(' │ b      │   120 │ 界'),
+      ' ╰────────┴───────┴──────────────────────────────────────────────╯',
+    ]);
+    final narrow = await render(40);
+    expect(narrow[3], ' │ a.dart │    40 │ Shows the folder  │');
+    expect(narrow[4], startsWith(' │        │       │ and the name of'));
+    expect(narrow.where((l) => l.startsWith(' ├')), hasLength(2), reason: 'a line between the rows');
+  });
+  test('columnWidths cuts the widest columns first', () {
+    expect(columnWidths([4, 10], 20), [4, 10]);
+    expect(columnWidths([4, 30, 20], 34), [4, 15, 15]);
+    expect(columnWidths([9, 9], 2), [3, 3]);
+  });
+  test('a list item can hold a code block and more than one paragraph', () async {
+    final core = await Harness.create().core();
+    final messages = StreamController<Map<String, Object?>>.broadcast();
+    await testNocterm('item', (tester) async {
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: core.send, info: core.info));
+      messages.add({
+        'type': 'text_delta',
+        'text': '1. Build it:\n   ```sh\n   dart build\n   ```\n\n   Then wait.\n2. Try it.',
+      });
+      await Future<void>.delayed(Duration.zero);
+      await tester.pump();
+      final lines = [for (final line in tester.terminalState.getText().split('\n')) line.trimRight()];
+      final at = lines.indexOf(' 1. Build it:');
+      expect(lines[at + 1], startsWith('    ──\u00a0sh\u00a0──'));
+      expect(lines[at + 2], '    dart build');
+      expect(lines[at + 4], '    Then wait.');
+      expect(lines[at + 5], ' 2. Try it.');
+    });
+  });
+  test('markdown: inline code in color, a blank line between blocks, left padding (#65)', () async {
     final core = await Harness.create().core();
     final messages = StreamController<Map<String, Object?>>.broadcast();
 
@@ -1420,10 +1664,10 @@ void main() {
       expect(lines[one + 4].trim(), '');
       expect(lines[one + 5].trim(), 'Two docs (https://example.com).');
       final code = state.findText('x here').single;
-      expect(state.getCellAt(code.x, code.y)!.style.color, const Color(0xa798d7));
-      expect(state.getCellAt(code.x + 2, code.y)!.style.color, isNot(const Color(0xa798d7)));
+      expect(state.getCellAt(code.x, code.y)!.style.color, palette.code);
+      expect(state.getCellAt(code.x + 2, code.y)!.style.color, isNot(palette.code));
       final link = state.findText('docs').single;
-      expect(state.getCellAt(link.x, link.y)!.style.color, const Color(0x69add0));
+      expect(state.getCellAt(link.x, link.y)!.style.color, palette.link);
     });
   });
   test('a reply that streams in parts renders the same as one that arrives whole', () async {
@@ -1601,7 +1845,7 @@ void main() {
         await tester.pump();
 
         final screen = tester.terminalState.getText();
-        expect(screen, contains('> fix the footer'));
+        expect(screen, contains('┃ fix the footer'));
         expect(screen, contains('Thinking...'));
         expect(screen, contains('Reading.'));
         expect(screen, contains('Read 2 files'));
@@ -1653,6 +1897,37 @@ void main() {
       expect(lines.last.trimRight(), endsWith('(beta) b-small • medium'));
       expect(lines.last, contains(' 0.0% of 500'));
       expect(core.info['provider'], 'beta');
+    });
+  });
+
+  test('/thinking opens a picker on the current level; /thinking <level> sets it at once', () async {
+    final core = await Harness.create().core();
+
+    await testNocterm('thinking', (tester) async {
+      await pumpTui(tester, core);
+      await tester.enterText('/thinking');
+      await tester.sendEnter();
+      await tester.pump();
+      expect(tester.terminalState, containsText('› medium'));
+      expect(tester.terminalState, containsText('xhigh'));
+
+      await tester.sendArrowDown();
+      final picked = core.messages.firstWhere((m) => m['type'] == 'model');
+      await tester.sendEnter();
+      expect((await picked)['level'], 'high');
+      await tester.pump();
+      expect(tester.terminalState.getText().trimRight(), endsWith('• high'));
+
+      final typed = core.messages.firstWhere((m) => m['type'] == 'model');
+      await tester.enterText('/thinking low');
+      await tester.sendEnter();
+      expect((await typed)['level'], 'low');
+
+      final refused = core.messages.firstWhere((m) => m['type'] == 'error');
+      await tester.enterText('/thinking max');
+      await tester.sendEnter();
+      expect((await refused)['message'], allOf(contains('max'), contains('xhigh')));
+      expect(core.info['level'], 'low');
     });
   });
 
@@ -1951,16 +2226,14 @@ void main() {
       den.on("session_start", function()
         den.ui.style({
           prompt = { background = "#2a2f3a" },
-          code = { border = "rounded", color = "#626875", label = true },
-          bar = { color = "#8bd598", background = "#101010" },
-          reply = { time = true },
+          code = { color = "#626875" },
+          reply = { time = false },
         })
-        den.ui.status("ready", "● READY", { position = "bar" })
       end)
     ''';
     final stamp = RegExp(r'\d\d:\d\d · \d+\.\ds');
 
-    test('den.ui.style tints prompt bands, frames code with a label, colors the bar, stamps replies', () async {
+    test('den.ui.style changes the prompt band and the code color, and hides the end of a turn', () async {
       final h = Harness.create()
         ..script([
           {'text': reply},
@@ -1973,80 +2246,32 @@ void main() {
 
         final state = tester.terminalState;
         final band = state.findText('show code').single;
-        expect(band.x, 1, reason: 'one column of padding, no `>`');
-        // The box fills the whole line and the rows above and below.
-        for (final (x, y) in [(0, band.y), (79, band.y), (0, band.y - 1), (0, band.y + 1)]) {
+        expect(band.x, 2, reason: 'the bar and one column of padding');
+        // The band fills the whole line, but not the column of the scroll thumb, and the rows above and below.
+        for (final (x, y) in [(1, band.y), (78, band.y), (1, band.y - 1), (1, band.y + 1)]) {
           expect(state.getCellAt(x, y)!.style.backgroundColor, const Color(0x2a2f3a));
         }
-        final label = state.findText(' dart ').single;
-        expect(state.getTextAt(label.x - 1, label.y, length: 1), '─');
-        expect(state.getCellAt(label.x - 1, label.y)!.style.color, const Color(0x626875));
-        expect(state.getText(), contains('╭'));
         final code = state.findText('print(42)').single;
-        expect(state.getText().split('\n')[code.y].trimLeft(), startsWith('│'));
-        expect(state.getText(), contains('- first'));
-        final ready = state.findText('● READY').single;
-        expect(state.getCellAt(ready.x, ready.y)!.style.color, const Color(0x8bd598));
-        expect(state.getCellAt(ready.x, ready.y)!.style.backgroundColor, const Color(0x101010));
-        expect(state.getText(), matches(stamp));
+        expect(state.getCellAt(code.x, code.y)!.style.color, const Color(0x626875));
+        expect(state.getText(), isNot(contains(stamp)));
       });
     });
 
-    test('without a style the bands, code blocks and bar stay plain', () async {
+    test('without a style den has a look of its own: a band for the prompt, the time after a turn', () async {
       final h = Harness.create()
         ..script([
           {'text': reply},
         ]);
-      final ext = h.extension(
-        'bar',
-        'den.on("session_start", function() den.ui.status("ready", "● READY", { position = "bar" }) end)',
-      );
-      final core = await h.core(extensions: [ext]);
+      final core = await h.core();
 
-      await testNocterm('plain', (tester) async {
+      await testNocterm('own', (tester) async {
         await pumpTui(tester, core);
         await submit(tester, core, 'show code');
 
         final state = tester.terminalState;
-        final band = state.findText('> show code').single;
-        expect(state.getCellAt(79, band.y)!.style.backgroundColor, isNull);
-        expect(state.getText(), isNot(contains('╭')));
-        expect(state.getText(), isNot(contains(' dart ')));
-        final ready = state.findText('● READY').single;
-        expect(state.getCellAt(ready.x, ready.y)!.style.color, Colors.grey);
-        expect(state.getText(), isNot(matches(stamp)));
-      });
-    });
-
-    test('den-look rebuilds the pi look; the bar follows the state, model and level', () async {
-      final h = Harness.create()
-        ..script([
-          {'text': reply},
-        ]);
-      final core = await h.core(disabled: const {});
-
-      await testNocterm('den-look', (tester) async {
-        await pumpTui(tester, core);
-        expect(tester.terminalState, containsText('── ● READY \u{e0b1} \u{eb08} echo · \u{f0eb} medium ─'));
-        final ready = tester.terminalState.findText('● READY').single;
-        expect(tester.terminalState.getCellAt(ready.x, ready.y)!.style.color, const Color(0x6ea8fe));
-
-        await submit(tester, core, 'show code');
-        final state = tester.terminalState;
-        expect(state.getText(), contains('╭'));
-        expect(state.findText(' dart '), hasLength(1));
-        expect(state.getText(), matches(stamp));
-        final band = state.findText('show code').single;
-        expect(state.getCellAt(79, band.y)!.style.backgroundColor, isNotNull);
-
-        final high = core.messages.firstWhere((m) => m['type'] == 'status' && '${m['text']}'.endsWith('high'));
-        await tester.sendKeyEvent(
-          KeyboardEvent(logicalKey: LogicalKey.tab, modifiers: const ModifierKeys(shift: true)),
-        );
-        await high;
-        await tester.pump();
-        expect(tester.terminalState, containsText('\u{eb08} echo · \u{f0eb} high'));
-        expect(tester.terminalState, isNot(containsText('(echo)')), reason: 'the bar shows the model');
+        final band = state.findText('┃ show code').single;
+        expect(state.getCellAt(78, band.y)!.style.backgroundColor, palette.promptBackground);
+        expect(state.getText(), contains(stamp));
       });
     });
   });

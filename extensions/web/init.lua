@@ -23,7 +23,7 @@ if service == "exa" and not key then missing = "set the API key in /settings" en
 if service == "custom" and not base:match("^https?://") then missing = "set the server URL in /settings" end
 local ready = service ~= "off" and not missing
 if missing then
-  den.on("session_start", function() den.ui.status("web", "web: " .. missing, { color = "#ff9f43" }) end)
+  den.on("session_start", function() den.ui.status("web", "web: " .. missing, { color = "warning" }) end)
 end
 
 -- `text` without the key: a server may echo it in an error.

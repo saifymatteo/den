@@ -1,59 +1,89 @@
 import 'package:markdown/markdown.dart' as md;
 import 'package:nocterm/nocterm.dart';
 
-import 'copy_cell.dart' show CopyAction;
+import 'copy_button.dart';
+import 'copy_cell.dart';
+import 'table.dart';
+import 'theme.dart';
 
-/// The colors of a markdown reply. The defaults are pi's dark theme
-/// (`mdHeading`, `mdCode`, `mdListBullet`, `mdLink`, `mdCodeBlock`, `muted`),
-/// converted from okhsl.
-class MarkdownColors {
-  const MarkdownColors({
-    this.heading = const Color(0xcd9a22),
-    this.code = const Color(0xa798d7),
-    this.bullet = const Color(0xa798d7),
-    this.link = const Color(0x69add0),
-    this.codeBlock = const Color(0x68b78d),
-    this.muted = const Color(0x9da5a9),
-  });
-
-  final Color heading, code, bullet, link, codeBlock, muted;
-}
-
-/// A markdown reply as pi renders it: headings without their `#` (from h3
+/// A markdown reply: headings without their `#` (from h3
 /// on, with it), `- ` bullets, inline code in color, links underlined with
-/// the URL after them when it differs from the text, code blocks between
-/// their fences, and one blank line between blocks.
+/// the URL after them when it differs from the text, code blocks between two lines,
+/// tables in a grid ([TableView]), and one blank line between blocks. A code block has a button above that
+/// copies it, a table has its buttons in the border, and any other block is a [CopyCell].
 ///
 /// Nocterm 0.9.0 has `MarkdownText`, but it keeps `## `, puts no blank line
 /// after a list and has no way to change bullets; den renders on its own.
 class Markdown extends StatelessComponent {
-  const Markdown(this.data, {super.key, this.colors = const MarkdownColors(), this.cell});
+  const Markdown(this.data, {super.key, this.codeColor, this.onCopy});
 
   final String data;
-  final MarkdownColors colors;
 
-  /// Wraps each block, with what a user can copy of it. Null: no wrapper.
-  final Component Function(Component block, List<CopyAction> actions)? cell;
+  /// The color of code blocks as an extension gave it; null: the `good` one of the theme.
+  final Object? codeColor;
+
+  /// Gets what a button copies. With it each block has a blank line above, where its buttons show. Null: no
+  /// buttons, and blank lines only between the blocks.
+  final void Function(String text)? onCopy;
 
   static List<md.Node> _parse(String text) =>
       md.Document(extensionSet: md.ExtensionSet.gitHubFlavored, encodeHtml: false).parse(text);
 
   @override
   Component build(BuildContext context) {
-    final nodes = _parse(data);
-    if (cell == null) return _column(nodes);
-    final cells = [for (final (source, nodes) in _sources(nodes)) cell!(_column(nodes), _actions(source, nodes))];
-    return _spaced(cells);
+    final palette = Palette.of(context);
+    final code = palette.colorOf(codeColor) ?? palette.good;
+    final sources = _sources(_parse(data));
+    final onCopy = this.onCopy;
+    List<Component> blocksOf(String source, List<md.Node> nodes) =>
+        _Blocks(palette, code, source, onCopy).blocks(nodes, 0);
+    if (onCopy == null) {
+      return _column([
+        for (final (i, block) in [for (final (source, nodes) in sources) ...blocksOf(source, nodes)].indexed) ...[
+          if (i > 0) _blank,
+          block,
+        ],
+      ]);
+    }
+    bool hasButtons(List<md.Node> nodes) => switch (nodes) {
+      [md.Element(tag: 'pre' || 'table')] => true,
+      _ => false,
+    };
+    final reply = (label: 'copy reply', text: data);
+    // Without any text, code blocks and tables offer the whole reply.
+    final onlyButtons = sources.length > 1 && sources.every((s) => hasButtons(s.$2));
+    return _column([
+      for (final (source, nodes) in sources)
+        if (_column([
+              for (final block in blocksOf(source, nodes)) ...[_blank, block],
+            ])
+            case final part)
+          if (hasButtons(nodes) && !onlyButtons)
+            part
+          else
+            CopyCell(
+              actions: () => [
+                if (!hasButtons(nodes)) (label: 'copy ${_kindOf(nodes)}', text: source),
+                if (sources.length > 1) reply,
+              ],
+              onCopy: onCopy,
+              child: part,
+            ),
+    ]);
   }
 
-  Component _column(List<md.Node> nodes) => _spaced(_Blocks(colors).blocks(nodes, 0));
+  static const _blank = Text('');
 
-  static Component _spaced(List<Component> blocks) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      for (final (i, block) in blocks.indexed) ...[if (i > 0) const Text(''), block],
-    ],
-  );
+  /// What the button of [nodes] calls them: a part can hold another one, so each label says how much it copies.
+  static String _kindOf(List<md.Node> nodes) => switch (nodes) {
+    [md.Element(tag: 'ul' || 'ol')] => 'list',
+    [md.Element(tag: 'h1' || 'h2' || 'h3' || 'h4' || 'h5' || 'h6')] => 'heading',
+    [md.Element(tag: 'blockquote')] => 'quote',
+    _ => 'text',
+  };
+
+  static Component _column(List<Component> children) =>
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
 
   /// [nodes] by the part of [data] they come from. The parser gives no places,
   /// so each part of [splitBlocks] is parsed alone. When that does not give the
@@ -75,20 +105,6 @@ class Markdown extends StatelessComponent {
     }
     return at == nodes.length ? parts : [(data, nodes)];
   }
-
-  static List<CopyAction> _actions(String source, List<md.Node> nodes) => switch (nodes) {
-    [final md.Element code] when code.tag == 'pre' => [
-      (label: 'copy', text: code.textContent.replaceFirst(RegExp(r'\n$'), '')),
-    ],
-    [final md.Element table] when table.tag == 'table' => [
-      (label: 'copy', text: source),
-      (label: 'TSV', text: _Blocks._rows(table).map((row) => row.join('\t')).join('\n')),
-      (label: 'CSV', text: _Blocks._rows(table).map((row) => row.map(_csv).join(',')).join('\n')),
-    ],
-    _ => [(label: 'copy', text: source)],
-  };
-
-  static String _csv(String cell) => cell.contains(RegExp('[",\n]')) ? '"${cell.replaceAll('"', '""')}"' : cell;
 }
 
 /// The source of each top-level block of the markdown [text]: a paragraph, a
@@ -138,8 +154,15 @@ List<String> splitBlocks(String text) {
 
 /// Turns markdown nodes into one component per block.
 class _Blocks {
-  _Blocks(this.colors);
-  final MarkdownColors colors;
+  _Blocks(this.palette, this.codeColor, this.source, this.onCopy);
+  final Palette palette;
+
+  /// The color of code blocks.
+  final Color codeColor;
+
+  /// The markdown that the nodes come from.
+  final String source;
+  final void Function(String text)? onCopy;
 
   List<Component> blocks(List<md.Node> nodes, int depth) => [for (final node in nodes) ?block(node, depth)];
 
@@ -150,7 +173,7 @@ class _Blocks {
       case 'h1' || 'h2' || 'h3' || 'h4' || 'h5' || 'h6':
         final level = int.parse(node.tag.substring(1));
         final style = TextStyle(
-          color: colors.heading,
+          color: palette.accent,
           fontWeight: FontWeight.bold,
           decoration: level == 1 ? TextDecoration.underline : null,
         );
@@ -168,13 +191,12 @@ class _Blocks {
       case 'pre':
         final code = node.textContent.replaceFirst(RegExp(r'\n$'), '');
         final lang = (node.children?.firstOrNull as md.Element?)?.attributes['class']?.replaceFirst('language-', '');
-        final fence = TextStyle(color: colors.muted);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('```${lang ?? ''}', style: fence),
-            for (final line in code.split('\n')) Text('  $line', style: TextStyle(color: colors.codeBlock)),
-            Text('```', style: fence),
+            CodeHeader(label: lang ?? 'code', code: code, onCopy: onCopy),
+            for (final line in code.split('\n')) Text(line, style: TextStyle(color: codeColor)),
+            Divider(color: palette.line),
           ],
         );
       case 'ul' || 'ol':
@@ -183,7 +205,7 @@ class _Blocks {
         return Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('│ ', style: TextStyle(color: colors.muted)),
+            Text('│ ', style: TextStyle(color: palette.dim)),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -193,22 +215,66 @@ class _Blocks {
           ],
         );
       case 'hr':
-        return Text('─' * 40, style: TextStyle(color: colors.muted));
+        return Text('─' * 40, style: TextStyle(color: palette.dim));
       case 'table':
-        // Rare in replies: the rows as plain lines, cells split by │.
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (final row in _rows(node))
-              Text(
-                row.join(' │ '),
-                style: row == _rows(node).first ? const TextStyle(fontWeight: FontWeight.bold) : null,
-              ),
-          ],
-        );
+        return table(node);
       default:
         return RichText(text: TextSpan(children: inline([node])));
     }
+  }
+
+  Component table(md.Element node) {
+    final rows = [
+      for (final section in (node.children ?? const []).whereType<md.Element>())
+        for (final row in (section.children ?? const []).whereType<md.Element>())
+          (row.children ?? const []).whereType<md.Element>().toList(),
+    ];
+    final texts = [
+      for (final row in rows) [for (final cell in row) cell.textContent.trim()],
+    ];
+    String csv(String cell) => cell.contains(RegExp('[",\n]')) ? '"${cell.replaceAll('"', '""')}"' : cell;
+    final cells = [
+      for (final row in rows) [for (final cell in row) inline(cell.children)],
+    ];
+    return TableView(
+      header: cells.first,
+      rows: cells.sublist(1),
+      aligns: [
+        for (final cell in rows.first)
+          switch (cell.attributes['align']) {
+            'right' => TextAlign.right,
+            'center' => TextAlign.center,
+            _ => TextAlign.left,
+          },
+      ],
+      actions: [
+        (label: 'copy table', text: source),
+        (label: 'TSV', text: texts.map((row) => row.join('\t')).join('\n')),
+        (label: 'CSV', text: texts.map((row) => row.map(csv).join(',')).join('\n')),
+      ],
+      onCopy: onCopy,
+    );
+  }
+
+  /// The parts of a list item under each other: its text, and blocks such as a code block.
+  List<Component> itemParts(List<md.Node> nodes) {
+    final parts = <Component>[];
+    var text = <md.Node>[];
+    void endText() {
+      if (text.isNotEmpty) parts.add(RichText(text: TextSpan(children: inline(text))));
+      text = [];
+    }
+
+    for (final node in nodes) {
+      if (node is md.Element && const {'p', 'pre', 'table', 'blockquote'}.contains(node.tag)) {
+        endText();
+        if (block(node, 0) case final part?) parts.add(part);
+      } else {
+        text.add(node);
+      }
+    }
+    endText();
+    return parts;
   }
 
   /// A list: one row per item, the marker (`- ` or `1. `) in the bullet
@@ -222,17 +288,13 @@ class _Blocks {
       final children = item.children ?? const <md.Node>[];
       final nested = children.whereType<md.Element>().where((e) => e.tag == 'ul' || e.tag == 'ol');
       final own = children.where((c) => !nested.contains(c)).toList();
-      // A loose item wraps its text in <p>; take the inline content either way.
-      final content = <md.Node>[
-        for (final c in own) ...(c is md.Element && c.tag == 'p' ? c.children ?? const <md.Node>[] : [c]),
-      ];
       rows.add(
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('${'    ' * depth}$marker', style: TextStyle(color: colors.bullet)),
+            Text('${'    ' * depth}$marker', style: TextStyle(color: palette.accent)),
             Expanded(
-              child: RichText(text: TextSpan(children: inline(content))),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: itemParts(own)),
             ),
           ],
         ),
@@ -271,34 +333,28 @@ class _Blocks {
     'code' => [
       TextSpan(
         text: node.textContent,
-        style: TextStyle(color: colors.code),
+        style: TextStyle(color: palette.code),
       ),
     ],
     'a' => [
       TextSpan(
-        style: TextStyle(color: colors.link, decoration: TextDecoration.underline),
+        style: TextStyle(color: palette.link, decoration: TextDecoration.underline),
         children: inline(node.children),
       ),
       if (node.attributes['href'] case final href?
           when href != node.textContent && 'mailto:${node.textContent}' != href)
         TextSpan(
           text: ' ($href)',
-          style: TextStyle(color: colors.muted),
+          style: TextStyle(color: palette.dim),
         ),
     ],
     'br' => [const TextSpan(text: '\n')],
     'img' => [
       TextSpan(
         text: '[image: ${node.attributes['alt'] ?? ''}]',
-        style: TextStyle(color: colors.muted),
+        style: TextStyle(color: palette.dim),
       ),
     ],
     _ => inline(node.children),
   };
-
-  static List<List<String>> _rows(md.Element table) => [
-    for (final section in (table.children ?? const []).whereType<md.Element>())
-      for (final row in (section.children ?? const []).whereType<md.Element>())
-        [for (final cell in (row.children ?? const []).whereType<md.Element>()) cell.textContent.trim()],
-  ];
 }

@@ -3,7 +3,7 @@
 -- after each turn, outside the turn, so no tool call waits for it. A headless run has no widgets.
 
 local max_files = 8
-local green, red, orange, blue = "#8bd598", "#ff5d73", "#ff9f43", "#6ea8fe"
+local green, red, orange, blue = "good", "bad", "warning", "info"
 local marks = { A = green, D = red, M = orange, R = blue, U = red }
 
 -- Runs git and returns its output, or nil when it failed.

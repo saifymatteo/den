@@ -1,4 +1,5 @@
 import '../lua/host.dart' show HostError;
+import 'colors.dart';
 
 /// The place of a widget and whether it shows, as `/widgets` saves it. [id] is `<extension>/<id>`.
 typedef WidgetPlace = ({String id, bool visible});
@@ -83,6 +84,6 @@ String? _text(String name, Object? value) {
 
 String? _color(Object? value) {
   if (value == null) return null;
-  if (value is String && RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(value)) return value;
-  throw HostError('den.ui.widget: color must be a #rrggbb color');
+  if (isColor(value)) return value as String;
+  throw HostError('den.ui.widget: color $colorRule');
 }

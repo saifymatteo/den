@@ -46,9 +46,17 @@ den also opens without a provider. Use `/model` to choose one; after a change of
 
 Type `/settings` to change the options of den and of the extensions that are on. Each has a group: Enter opens it, or type to find an option in any group. Enter changes an option, Esc goes back, and Esc in the list of groups saves. They stay in `~/.den/settings.json`. It takes keys and tokens too, and keeps them in `~/.den/auth.json`, which only you can read.
 
+Type `/theme` to choose the colors: `den`, `catppuccin-latte`, `catppuccin-mocha`, `dracula`, `gruvbox-dark`, `nord` or `tokyo-night`. To make your own, put the colors that differ from a built-in theme into `~/.den/themes/<name>.json`:
+
+```json
+{"base": "dracula", "accent": "#ffb86c", "tool_background": "#2f3142"}
+```
+
+The colors are `accent`, `extension`, `good`, `warning`, `bad`, `info`, `link`, `code`, `dim`, `line`, `prompt_background`, `extension_background`, `tool_background` and `band_text`.
+
 Type `/keys` to change a key, or to give a command a key. The keys stay in `~/.den/keybindings.json`, in pi's format.
 
-Widgets of extensions show at the right of a wide terminal, or in one row above the input of a narrow one. Ctrl+P shows or hides them. Type `/widgets` to order them and to turn one off. An extension adds its own with `den.ui.widget`; see [prelude.lua](lib/src/lua/prelude.lua).
+From 120 columns, a sidebar shows the session, the model and the widgets of extensions. On a narrower terminal, the widgets are one row above the input. Ctrl+P shows or hides them. Type `/widgets` to order them and to turn one off. An extension adds its own with `den.ui.widget`; see [prelude.lua](lib/src/lua/prelude.lua).
 
 ## Extensions
 
@@ -59,7 +67,6 @@ A new den has only the basics on. These are off until you turn them on:
 - `agents`: the model can delegate a task to a subagent with its own context. Agents are markdown files in `~/.den/agents` or `~/.pi/agent/agents`.
 - `web`: the `fetch` and `search` tools. For `search`, choose a service in `/settings` and enter its key there.
 - `session-rename`: names each session from its first prompt. Choose a small, fast model for it in `/settings`. That model gets the prompt. A name from `/name` always stays.
-- `den-look`: a richer look.
 - `hindsight`: memory over a [Hindsight](https://hindsight.vectorize.io) server, set up in `~/.hindsight/coding-agent.json`.
 - `herdr`: shows den in [herdr](https://herdr.dev), and reopens the session there and in the Herdr GUI.
 

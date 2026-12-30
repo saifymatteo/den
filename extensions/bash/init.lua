@@ -90,7 +90,7 @@ local function show_widget(running)
   for i, id in ipairs(running) do
     -- A widget takes 50 rows at most.
     if i > 20 then break end
-    rows[i] = { mark = "⚙", color = "#ff9f43", label = id .. ": " .. first_line(jobs[id].command, 100),
+    rows[i] = { mark = "⚙", color = "warning", label = id .. ": " .. first_line(jobs[id].command, 100),
       since = jobs[id].started }
   end
   den.ui.widget("jobs", { title = "Jobs", count = #running, summary = #running == 1 and "1 job" or #running .. " jobs",
@@ -113,7 +113,7 @@ local function show_running()
   elseif #running > 1 then
     text = "⚙ " .. #running .. " jobs · /jobs"
   end
-  den.ui.status("bash", text, { color = "#ff9f43" })
+  den.ui.status("bash", text, { color = "warning" })
 end
 
 den.command("jobs", function()

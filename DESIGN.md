@@ -75,7 +75,7 @@ Both transports use the same extension API.
 
 ### Bundled extensions
 
-A new den has a minimal set on. `"default": false` in `extension.json` keeps a bundled extension off until `/extensions` turns it on: `agents`, `web`, `den-look`, `hindsight`, `herdr` and `session-rename`.
+A new den has a minimal set on. `"default": false` in `extension.json` keeps a bundled extension off until `/extensions` turns it on: `agents`, `web`, `hindsight`, `herdr` and `session-rename`.
 
 - `bash`, `read`, `edit`, `write`: Lua scripts on top of the host functions. If `edit` is hard to write in Lua, the API is wrong. `bash` also runs background jobs: the footer shows them, `/jobs` lists them, and a prompt tells the model when one ends. `read` also shows images.
 - `context`: adds the working directory, platform, date and the instructions to the system prompt before each turn: the global `AGENTS.md` (or `CLAUDE.md`) of `~/.den`, else of pi, then those of the parent directories and of the working directory.
@@ -89,7 +89,6 @@ A new den has a minimal set on. `"default": false` in `extension.json` keeps a b
 - `herdr`: inside a [herdr](https://herdr.dev) pane, reports den's state (`idle`, `working`), its resume command and its exit, so herdr shows den in its sidebar and reopens the session after a restart. In a tab of the Herdr GUI, records the session on the terminal, so the shell profile reopens it after a restart, as for pi.
 - `agent-messages`: in a terminal of the Herdr GUI, the tool `message_agent` messages the agents in other terminals: den, pi, Claude Code and others ([ADR 0013](docs/adr/0013-messages-between-agents.md)). Elsewhere it does nothing.
 - `redact`: masks secrets in tool output (the secrets in `auth.json`, secret-named variables, the data dir's `.env`, known token formats) before the model, the log and the screen get it. It is a safety net, not a sandbox.
-- `den-look`: Matteo's pi look on top of `den.ui.style` and `den.ui.status` (ADR 0004). `/extensions` turns it off.
 
 ## Sessions
 
@@ -142,21 +141,30 @@ Scope: the TUI and the APIs it needs. `den serve`, the process transport and `de
 
 Done when Matteo uses den instead of pi for one full working day, with no switch to pi. Each switch to pi becomes an issue. Then the day starts again.
 
-#### Default look
+#### The look
 
-The default look is plain, as in pi and maki. A rich look comes from extensions ([ADR 0004](docs/adr/0004-rich-look-as-extensions.md)).
+den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md)). `tool/look-demo.sh` shows it on a scripted session.
 
-- Replies render as markdown, as pi renders it: headings without `#` up to h2, `- ` bullets, inline code and headings in pi's dark theme colors, one blank line between blocks, one column of left padding. den renders it itself (`lib/src/tui/markdown.dart`), because Nocterm's `MarkdownText` cannot change bullets or spacing. Thinking text and tool output stay plain text.
-- Thinking shows as one dim italic `Thinking...` line, as in pi. A click on it, Ctrl+T or Ctrl+O shows the text.
-- Tool calls in a row form one **tool group**: one line that counts the calls by kind, as pi-compact-tools does: `▸ Read 2 files, ran 1 command (ctrl+o to expand)`. Each call line shows its state (`✓`, `✗`, `…`), the tool and its main argument.
+- **Sidebar**, from 120 columns: 40 columns at the right with the session name, the place, the branch, the model and the thinking level, then the widgets, then the status items. It has no background. Ctrl+P hides it.
+- **Themes** ([ADR 0019](docs/adr/0019-themes.md)): `/theme` lists them and shows the marked one at once. A file `~/.den/themes/<name>.json` adds one. The background of the screen and the text of replies stay those of the terminal.
+- **Last line**, on a narrower screen or with the sidebar hidden: `folder · branch · session name`, the status items and the context meter (a bar, orange from 50%, red from 70%) on the left, `(provider) model • level` on the right.
+- A prompt of the user, a message of an extension to the model and a group of tool calls are tinted **bands** over the whole width of the transcript, with a bar at the left and a blank row above and below. Each kind has its own colors. What the model says has no band.
+- A message of an extension is a skill, the end of a job or the report of a subagent: `▸ skill grilling`. A click or Ctrl+O shows its text.
+- **Copy buttons** have one look, `── copy text ──`, at the top right of what they copy. The label names what it copies: `copy code`, `copy table`, `copy text`, `copy list`, `copy heading`, `copy quote`, `copy prompt`, or `copy reply` for the whole reply. Those of a code block and a table always show. Those of any other block of a reply, a prompt, a message of an extension, a tool group and a call show under the mouse, in the blank row above the text. A clicked button shows a `✓`.
+- A thin thumb at the right edge of the transcript shows how much there is and where the screen is. It shows only when not all fits. The last row above the input is blank.
+- A code block has a line above with its language and its button, and a line below. It has no sides, so a selection of the terminal gets only the code.
+- A table is a grid; long cells wrap. The buttons `copy table` (markdown), `TSV` and `CSV` stand in its top border, so a small table gets a wider last column.
+- The last line of a turn is `14:32 · 3.1s`.
+- Replies render as markdown: headings without `#` up to h2, `- ` bullets, inline code and headings in color, one blank line between blocks, one column of left padding. den renders it itself (`lib/src/tui/markdown.dart`), because Nocterm's `MarkdownText` cannot change bullets or spacing. Thinking text and tool output stay plain text.
+- Thinking shows as one dim italic `Thinking...` line. A click on it, Ctrl+T or Ctrl+O shows the text.
+- Tool calls in a row form one **tool group**: one line that counts the calls by kind, as pi-compact-tools does: `▸ ✓ Read 2 files, ran 1 command  $ dart test`, with the last call at the end. The sign and the bar tell whether a call runs or failed. Each call line shows its state (`✓`, `✗`, `…`), the tool and its main argument.
   - A mouse click on a group line opens or closes its call lines.
   - A mouse click on a call line opens or closes the full output of that call.
   - Ctrl+O opens or closes all groups and calls.
   - A failed call always shows its line, also in a closed group.
-- The input line sits between two rules, as in pi: no prompt sign, no placeholder. While a turn runs, a spinner line `⠋ Working` shows above the rule; Esc cancels.
-- The first line is a dim header: `den ~/project · branch · session name`. It stays while the transcript scrolls.
-- The footer is one row of chips, each in the color its extension gives: the status items and the context meter (a bar, orange from 50%, red from 70%) on the left, `(provider) model • level` on the right.
-- **Widgets** ([ADR 0017](docs/adr/0017-widgets.md)): from 120 columns, a sidebar of 40 columns at the right shows them. On a narrower screen, one row above the input shows the summary of each; a click or Ctrl+P opens them in a panel there, and Esc closes it. A click on a title folds a widget. A widget can replace its footer item while it shows. With no widget, the screen is as described above.
+  - The sign `▸` shows only on a block that hides something.
+- The input sits between two rules over the whole width of the screen, also under the sidebar: no sides, no prompt sign, no placeholder. Its text is in line with the replies. While a turn runs, a spinner line `⠋ Working` shows above the rule; Esc cancels.
+- **Widgets** ([ADR 0017](docs/adr/0017-widgets.md)): from 120 columns, the sidebar shows them. On a narrower screen, one row above the input shows the summary of each; a click or Ctrl+P opens them in a panel there, and Esc closes it. A click on a title folds a widget. A widget can replace its status item while it shows.
 - Nocterm bugs, such as #23, get a workaround in den code. An upstream report or a fork is the last resort.
 
 #### Input
@@ -176,8 +184,9 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 | Up, Down | Earlier and later prompts, at the top and bottom line of the input |
 | `/` | Open a popup of the commands under the input: Up and Down move, Tab completes, Enter runs, Esc closes. Inside a text it offers the skills; Enter completes there |
 | Esc | Cancel the running turn |
-| Mouse drag | Select text of the transcript, the header, a status item or the footer; it is copied when the button is released, and `Copied` shows for 2 seconds |
-| Mouse over a block of a reply | Show its `copy` button: the Markdown source, only the code of a code block; a table also copies as TSV or CSV |
+| Mouse drag | Select text of the transcript, the sidebar or the last line; it is copied when the button is released, and `Copied` shows for 2 seconds |
+| Click on a copy button | Copy what its label names; the button then shows a `✓` |
+| Mouse on a part of the transcript | Show its buttons, such as `copy text` and `copy reply`, or for tools `copy output` and `copy input` (`all …` for a group) |
 | Double click | Select and copy a word; a drag from the second press selects by word |
 | Ctrl+C | Copy the selected input text; with no selection, clear the input; a second Ctrl+C exits |
 | Ctrl+D | Exit, when the input is empty |
@@ -187,13 +196,15 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 | Ctrl+U, Ctrl+K | Delete to the start or end of the line |
 | Alt+V | Put the image on the clipboard into the prompt (the `clipboard` extension) |
 | Shift+Tab | Next thinking level |
+| Alt+S | Save the draft of the prompt now |
 | PageUp, PageDown | Scroll the transcript |
 | Ctrl+End | Go to the newest text; a label shows the key while the view is scrolled up |
 | Ctrl+O | Open or close all tool groups and calls |
 | Ctrl+T | Open or close only the thinking text |
-| Ctrl+P | Show or hide the widgets |
+| Ctrl+P | Show or hide the sidebar; on a narrow screen, the widgets |
 
 - den keeps the prompt history per working directory in the data dir.
+- den saves the unsent prompt while you type, as Matteo's `pi-draft` does. After a quit or a crash, the next den in the same directory puts it back. `✎ draft saved` shows while it is on disk, and Alt+S saves it at once.
 - Out of milestone 2: external editor, draft save, session finder.
 
 #### Sessions
@@ -213,7 +224,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 
 - `/model` opens one picker with the models of every provider, as `provider/model`. Typing filters the list.
 - A switch applies from the next turn. It can change the provider in the middle of a session ([ADR 0005](docs/adr/0005-provider-switch-mid-session.md)). The event log records the switch, so `/resume` continues on the last model.
-- **Thinking level:** `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, as in pi. Each provider maps the level to its own API. The default is `medium`.
+- **Thinking level:** `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, as in pi. Each provider maps the level to its own API. The default is `medium`. `/thinking` opens a picker of them, `/thinking high` sets one, and Shift+Tab sets the next.
 - den reads `~/.den/.env` at the start (`.env` in the data dir), in the format of pi's `.env`. The variables reach extensions and every child process, bash calls included; a variable already set in the environment wins. The file is for what those commands need. Keys and tokens of den go through `/settings` into `~/.den/auth.json` ([ADR 0012](docs/adr/0012-secrets-in-auth-json.md)): the token of `claude-code` there makes `claude auth login` unnecessary. `DEN_PROVIDER` and `DEN_MODEL` work only from the real environment.
 - `claude-code` stays its own extension. Its models show in `/model`.
 - A new bundled extension, `http-providers`, reads `~/.den/providers.json`:
@@ -227,10 +238,9 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 
 #### Look APIs
 
-- `den.ui.status(id, text, {position, color})`: `position` is `left` or `right` (footer), or `bar` (inside the rule above the input, as in pi). The default is `left`. `color` lets each extension color its own item; the TUI knows no item by name.
-- `den.ui.style(table)`: colors and borders for prompt bands, code block frames, tool group cards, the status bar and the footer.
-- A bundled extension, `den-look`, uses both APIs to give Matteo's pi look: prompt boxes, framed code blocks, time and duration under each reply, and pi's `● READY > model · level` status in the rule above the input. Without it, den has the default look.
-- `claude-code` shows the Claude usage (`Claude 5h 45% ↻2h18m · 7d 90% ↻3d4h`, with the time to each reset; orange from 75%, red from 90%) as a footer item, only while it is the current provider.
+- `den.ui.status(id, text, {position, color})`: the item stands at the bottom of the sidebar, or in the last line. `position` is `left` (the default) or `right` in that line. `color` lets each extension color its own item, by a name that follows the theme or as `#rrggbb`; the TUI knows no item by name.
+- `den.ui.style(table)`: changes parts of the look: the colors of the prompt band, of the tool band and of code, and the last line of a turn.
+- `claude-code` shows the Claude usage (`Claude 5h 45% ↻2h18m · 7d 90% ↻3d4h`, with the time to each reset; orange from 75%, red from 90%) as a status item, only while it is the current provider.
 - `den.ui.widget(id, {title, count, summary, rows, …})`: a widget as structured rows; the TUI places and draws it (ADR 0017).
 - Later milestones: `den.ui.message`, custom renderers.
 

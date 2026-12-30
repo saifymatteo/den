@@ -261,6 +261,8 @@ const clientCommands = {
   'keys': 'Change the key bindings',
   'extensions': 'Turn extensions on or off',
   'model': 'Switch the model',
+  'theme': 'Choose the colors',
+  'thinking': 'Set the thinking level',
   'tree': 'Go to another point of this session',
   'settings': 'Change the options of den and its extensions',
   'widgets': 'Order, show and hide the widgets',

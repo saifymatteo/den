@@ -1,0 +1,92 @@
+import 'dart:io';
+
+import '../lua/host.dart';
+import 'confine.dart';
+
+/// `den.fs.read`, `den.fs.list` and `den.fs.write`. A relative path starts at [cwd].
+Future<Object?> serveFiles(String cwd, String op, Map<String, Object?> args) async {
+  final path = args['path'];
+  if (path is! String) throw HostError('den.$op: path must be a string');
+  final resolved = resolvePath(path, cwd);
+  try {
+    switch (op) {
+      case 'fs.read':
+        return await File(resolved).readAsString();
+      case 'fs.list':
+        final names = {
+          await for (final e in Directory(resolved).list())
+            e.path.substring(e.parent.path.length).replaceFirst(RegExp(r'^[/\\]'), ''):
+                // A link counts as what it points to.
+                await FileSystemEntity.isDirectory(e.path) ? 'dir' : 'file',
+        };
+        return [
+          for (final name in names.keys.toList()..sort()) {'name': name, 'type': names[name]},
+        ];
+      case 'fs.write':
+        final content = args['content'];
+        if (content is! String) throw HostError('den.fs.write: content must be a string');
+        final file = File(resolved);
+        await file.parent.create(recursive: true);
+        await file.writeAsString(content, flush: true);
+        return null;
+    }
+  } on FileSystemException catch (e) {
+    throw HostError('den.$op: ${e.message}: $path${_reason(e)}');
+  }
+  throw HostError('unknown host function $op');
+}
+
+String _reason(FileSystemException e) => e.osError == null ? '' : ' (${e.osError!.message})';
+
+/// `den.fs.temp`: files that only the user can read, in one directory for each extension.
+class TempFiles {
+  TempFiles(this._parent);
+
+  /// Where the directories go.
+  final String _parent;
+  final _dirs = <LuaExtension, Directory>{};
+
+  /// Writes a temp file of [ext] and returns its path. Its directory is private before the file is in it, so
+  /// no other user ever reaches the file, not even after a crash.
+  Future<String> write(LuaExtension ext, Map<String, Object?> args) async {
+    final (name, content) = (args['name'], args['content']);
+    if (name is! String || !RegExp(r'^\w[\w.-]*$').hasMatch(name)) {
+      throw HostError('den.fs.temp: name must be a file name of letters, digits, ".", "_" and "-"');
+    }
+    if (content is! String) throw HostError('den.fs.temp: content must be a string');
+    try {
+      var dir = _dirs[ext];
+      // The system may have cleaned up its temp directory since the last call.
+      if (dir == null || !dir.existsSync()) {
+        dir = Directory(_parent).createTempSync('den-');
+        _makePrivate(dir);
+        _dirs[ext] = dir;
+      }
+      final file = File('${dir.path}${Platform.pathSeparator}$name');
+      await file.writeAsString(content, flush: true);
+      return file.path;
+    } on FileSystemException catch (e) {
+      throw HostError('den.fs.temp: ${e.message}: ${e.path}${_reason(e)}');
+    }
+  }
+
+  /// Lets only the user enter [dir]. createTemp makes it 0700 on macOS, but 0755 on Linux. The temp directory of
+  /// Windows belongs to the user.
+  static void _makePrivate(Directory dir) {
+    if (Platform.isWindows) return;
+    try {
+      if (Process.runSync('chmod', ['700', dir.path]).exitCode == 0) return;
+    } on ProcessException {
+      // No chmod on PATH.
+    }
+    dir.deleteSync();
+    throw HostError('den.fs.temp: cannot make ${dir.path} private');
+  }
+
+  Future<void> delete() async {
+    for (final dir in _dirs.values) {
+      // A file that something still holds (Windows) must not stop the exit.
+      await dir.delete(recursive: true).then<void>((_) {}, onError: (_) {});
+    }
+  }
+}

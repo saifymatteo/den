@@ -2,6 +2,8 @@ import 'dart:math' show max;
 
 import 'package:nocterm/nocterm.dart';
 
+import 'theme.dart';
+
 /// One choice of a [Picker]. [label] shows its first line; [detail] shows
 /// dimmed after it. Typing filters on both.
 typedef PickerItem = ({String id, String label, String? detail});
@@ -22,6 +24,7 @@ class Picker extends StatefulComponent {
     this.onKey,
     this.deeper = const [],
     this.onMove,
+    this.onMark,
   });
 
   final String title;
@@ -46,6 +49,9 @@ class Picker extends StatefulComponent {
 
   /// Alt+Up and Alt+Down move the marked item by [step] in the whole list; null: the order is fixed.
   final void Function(String id, int step)? onMove;
+
+  /// Gets the id of the marked item after each key that can move the mark.
+  final void Function(String id)? onMark;
 
   /// Rows of items that show at once.
   static const rows = 10;
@@ -72,6 +78,12 @@ class _PickerState extends State<Picker> {
     super.dispose();
   }
 
+  void _mark(int at) {
+    final shown = _shown;
+    setState(() => _marked = at.clamp(0, max(0, shown.length - 1)));
+    if (shown.isNotEmpty) component.onMark?.call(shown[_marked].id);
+  }
+
   bool _onKey(KeyboardEvent event) {
     final shown = _shown;
     if (component.onMove case final move? when event.isAltPressed) {
@@ -94,9 +106,9 @@ class _PickerState extends State<Picker> {
       case LogicalKey.enter:
         if (shown.isNotEmpty) component.onSelect(shown[_marked.clamp(0, shown.length - 1)].id);
       case LogicalKey.arrowUp:
-        setState(() => _marked = (_marked - 1).clamp(0, shown.length - 1));
+        _mark(_marked - 1);
       case LogicalKey.arrowDown:
-        setState(() => _marked = (_marked + 1).clamp(0, shown.length - 1));
+        _mark(_marked + 1);
       default:
         if (component.onKey?.call(event) ?? false) return true;
         final page = switch (event.logicalKey) {
@@ -105,7 +117,7 @@ class _PickerState extends State<Picker> {
           _ => 0,
         };
         if (page == 0) return false;
-        setState(() => _marked = (_marked + page).clamp(0, max(0, shown.length - 1)));
+        _mark(_marked + page);
     }
     return true;
   }
@@ -116,7 +128,7 @@ class _PickerState extends State<Picker> {
     final marked = shown.isEmpty ? -1 : _marked.clamp(0, shown.length - 1);
     // The marked row stays in the window of rows that show.
     final first = (marked - Picker.rows + 1).clamp(0, shown.length);
-    final grey = TextStyle(color: Colors.grey);
+    final grey = TextStyle(color: Palette.of(context).dim);
     final labelWidth = component.labelWidth;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -124,13 +136,13 @@ class _PickerState extends State<Picker> {
         Text('${component.title} · type to filter · ${component.keys}', style: grey),
         Row(
           children: [
-            Text('/ ', style: TextStyle(color: Colors.green)),
+            Text('/ ', style: TextStyle(color: Palette.of(context).accent)),
             Expanded(
               child: TextField(
                 controller: _filter,
                 focused: true,
                 maxLines: 1,
-                onChanged: (_) => setState(() => _marked = 0),
+                onChanged: (_) => _mark(0),
                 onKeyEvent: _onKey,
               ),
             ),
@@ -147,7 +159,7 @@ class _PickerState extends State<Picker> {
                     children: [
                       TextSpan(
                         text: '${i == marked ? '› ' : '  '}${item.label.split('\n').first.padRight(labelWidth ?? 0)}',
-                        style: TextStyle(color: i == marked ? Colors.cyan : null),
+                        style: TextStyle(color: i == marked ? Palette.of(context).accent : null),
                       ),
                       if (labelWidth != null) TextSpan(text: '  ${item.detail ?? ''}', style: grey),
                     ],
@@ -216,10 +228,10 @@ class _LineInputState extends State<LineInput> {
   Component build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text('${component.title} · enter takes it · esc goes back', style: TextStyle(color: Colors.grey)),
+      Text('${component.title} · enter takes it · esc goes back', style: TextStyle(color: Palette.of(context).dim)),
       Row(
         children: [
-          Text('› ', style: TextStyle(color: Colors.green)),
+          Text('› ', style: TextStyle(color: Palette.of(context).accent)),
           Expanded(
             child: TextField(
               controller: _line,
@@ -231,7 +243,7 @@ class _LineInputState extends State<LineInput> {
           ),
         ],
       ),
-      if (_problem case final problem?) Text('  $problem', style: TextStyle(color: Colors.red)),
+      if (_problem case final problem?) Text('  $problem', style: TextStyle(color: Palette.of(context).bad)),
     ],
   );
 }
@@ -254,7 +266,7 @@ class KeyInput extends StatelessComponent {
     child: Row(
       children: [
         Expanded(
-          child: Text(title, style: TextStyle(color: Colors.grey)),
+          child: Text(title, style: TextStyle(color: Palette.of(context).dim)),
         ),
       ],
     ),

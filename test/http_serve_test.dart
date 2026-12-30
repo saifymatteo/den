@@ -292,7 +292,7 @@ void main() {
     final up = await Upstream.start([utf8.encode('one'), utf8.encode('two')]);
     final h = Harness.create();
     // redact holds output until a line ends, and these chunks have none.
-    final core = await h.core(extensions: [relayExtension(h)], disabled: {'den-look', 'redact'});
+    final core = await h.core(extensions: [relayExtension(h)], disabled: {'redact'});
     final url = await startRelay(h, core, up.url);
     final before = h.entries.where((e) => e['type'] == 'assistant').length;
     more(h, call('p', 'pipe', {'url': '$url/v1/messages'}));

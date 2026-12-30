@@ -13,8 +13,8 @@ class Option {
   final String key;
 
   /// `bool`, `text`, `number` (whole), `choice` (one of [choices]), `secret` (a
-  /// text in `auth.json`, which no client sees; see ADR 0012), or `model`
-  /// (`<provider>/<model>` or `last`).
+  /// text in `auth.json`, which no client sees; see ADR 0012), `model`
+  /// (`<provider>/<model>` or `last`), or `theme` (a name; the client has the list).
   final String type;
   final String label;
   final String? description;
@@ -38,7 +38,7 @@ class Option {
   /// Throws [FormatException] when the declaration is wrong.
   factory Option.fromJson(String key, Map<Object?, Object?> json) {
     final type = json['type'];
-    if (!const ['bool', 'text', 'number', 'choice', 'secret', 'model'].contains(type)) {
+    if (!const ['bool', 'text', 'number', 'choice', 'secret', 'model', 'theme'].contains(type)) {
       throw FormatException('setting "$key" has an unknown type: $type');
     }
     final option = Option(
@@ -88,6 +88,13 @@ const denOptions = [
     byDefault: lastUsed,
     choices: [lastUsed, 'off', 'minimal', 'low', 'medium', 'high', 'xhigh'],
     description: 'Thinking level of a new den; last: the one used last',
+  ),
+  Option(
+    'theme',
+    'theme',
+    'Theme',
+    byDefault: 'den',
+    description: 'Colors of the TUI; /theme shows them while you choose',
   ),
   Option(
     'compact_at',

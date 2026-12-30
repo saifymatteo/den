@@ -5,13 +5,16 @@ import 'package:args/args.dart';
 import 'package:nocterm/nocterm.dart' show runApp, shutdownApp;
 
 import 'core/core.dart';
+import 'core/core_options.dart';
 import 'core/event_log.dart';
 import 'core/proc.dart' show resumeTokenVariable;
 import 'extension_commands.dart';
 import 'signals.dart';
 import 'tui/backend.dart';
 import 'tui/keymap.dart';
+import 'tui/theme.dart';
 import 'tui/program_status.dart';
+import 'tui/prompt_draft.dart';
 import 'tui/prompt_history.dart';
 import 'tui/tui.dart';
 import 'update.dart';
@@ -151,7 +154,9 @@ Future<int> runCli(
       () => _tui(
         core,
         PromptHistory.open(dataDir, cwd),
+        PromptDraft.open(dataDir, cwd),
         Keymap.open(dataDir),
+        Themes.open(dataDir),
         _home(vars),
         resumeToken: vars[resumeTokenVariable],
         resumeCommand: (id) => resumeCommand(
@@ -233,12 +238,14 @@ Future<int> _survivingHangup(Core core, Future<int> Function() tui) {
 }
 
 /// Terminal client: runs [DenTui] until the user quits, then closes [core].
-/// [home] shows as `~` in the header. [resumeToken] and [resumeCommand] go
+/// [home] shows as `~` in the sidebar. [resumeToken] and [resumeCommand] go
 /// to [ProgramStatus].
 Future<int> _tui(
   Core core,
   PromptHistory history,
+  PromptDraft draft,
   Keymap keymap,
+  Themes themes,
   String? home, {
   required String? resumeToken,
   required List<String> Function(String id) resumeCommand,
@@ -262,7 +269,10 @@ Future<int> _tui(
   // shutdownApp exits the process, so the core closes before it.
   void quit() => close().whenComplete(shutdownApp);
   // The backend takes SIGINT as Ctrl+C.
-  final signals = onEndSignal((_) => _terminateTui(core), interrupt: false);
+  final signals = onEndSignal((_) {
+    draft.save();
+    return _terminateTui(core);
+  }, interrupt: false);
   await runApp(
     DenTui(
       messages: core.messages,
@@ -273,7 +283,9 @@ Future<int> _tui(
         quit();
       },
       history: history,
+      draft: draft,
       keymap: keymap,
+      themes: themes,
       home: home,
     ),
     enableHotReload: false,
@@ -324,8 +336,6 @@ Future<int> _headless(
       case 'status':
         final id = m['id'] as String;
         final text = m['text'] as String?;
-        // The status bar is part of the TUI look; -p has no bar.
-        if (m['position'] == 'bar') break;
         if (text == null) {
           statuses.remove(id);
         } else if (statuses[id] != text) {

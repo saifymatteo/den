@@ -51,7 +51,7 @@ void main() {
     });
   });
 
-  test('a changed key replaces the default, whose key then does nothing; the hint shows the new one', () async {
+  test('a changed key replaces the default, whose key then does nothing', () async {
     final h = Harness.create()
       ..file('a.txt', 'alpha')
       ..script([
@@ -74,7 +74,7 @@ void main() {
       await tester.sendEnter();
       await done;
       await tester.pump();
-      expect(tester.terminalState, containsText('Read 1 file (alt+o to expand)'));
+      expect(tester.terminalState, containsText('Read 1 file'));
       await tester.enterText('one two');
       await tester.sendKeyEvent(ctrl(LogicalKey.keyO));
       await tester.sendKeyEvent(ctrl(LogicalKey.keyW));

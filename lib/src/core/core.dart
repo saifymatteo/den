@@ -1,19 +1,22 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import '../lua/host.dart';
 import 'confine.dart';
-import 'dotenv.dart';
+import 'core_options.dart';
 import 'event_log.dart';
+import 'extension_set.dart';
+import 'extension_ui.dart';
 import 'extensions.dart';
+import 'git.dart';
 import 'history.dart';
 import 'http.dart';
 import 'images.dart';
 import 'meter.dart';
+import 'preferences.dart';
 import 'proc.dart';
+import 'session_views.dart';
 import 'settings.dart';
-import 'widgets.dart';
 
 const systemPrompt =
     '''You are an agent working in a project directory. Use the tools to inspect and change it. Decide the workflow yourself. Be brief.''';
@@ -36,62 +39,6 @@ const terminateTimeout = Duration(seconds: 5);
 /// How long [Core.close] waits for the `shutdown` handlers.
 const shutdownTimeout = Duration(seconds: 3);
 
-class CoreOptions {
-  final String dataDir;
-
-  /// The working directory, absolute.
-  final String cwd;
-
-  /// Name of the provider to use. Must be registered by an extension.
-  final String? provider;
-
-  /// Directories of extra extensions, loaded after the bundled ones.
-  final List<String> extensionDirs;
-
-  /// Environment of the processes, and visible to extensions through `den.env`; the `.env` file of
-  /// [dataDir] adds the variables it does not set.
-  final Map<String, String> env;
-
-  /// Session id or log path to continue. Null starts a new session.
-  final String? resume;
-
-  /// Model name for the provider, sent as `model` in each request. Null: the provider's default.
-  final String? model;
-
-  /// Names of extensions that do not load in this run, such as `den-look`. The settings can turn off more.
-  final Set<String> disabled;
-
-  /// True when a person drives the session (the TUI); false for `den -p`. Extensions get it in
-  /// `session_start`, so one that claims the terminal (herdr) can stay quiet in a headless run.
-  final bool interactive;
-
-  /// The thinking level to start on. Null: the one of the session or of `/settings`.
-  final String? level;
-
-  /// The only tools the model gets. Null: all.
-  final Set<String>? tools;
-
-  /// Holds `sessions/`, the event logs. Default: [dataDir].
-  final String sessionDir;
-
-  CoreOptions({
-    required this.dataDir,
-    required String cwd,
-    this.provider,
-    this.resume,
-    this.model,
-    this.extensionDirs = const [],
-    this.disabled = const {},
-    this.interactive = false,
-    this.level,
-    this.tools,
-    String? sessionDir,
-    Map<String, String>? env,
-  }) : cwd = absolutePath(cwd),
-       sessionDir = sessionDir ?? dataDir,
-       env = env ?? Platform.environment;
-}
-
 /// The core: runs the agent loop and talks to clients through the client
 /// protocol. Clients send messages with [send] and read [messages].
 ///
@@ -107,10 +54,10 @@ class CoreOptions {
 /// (turns extensions on or off in the settings and reloads; answers with `command_end`),
 /// `{type: context}` (asks for what the model gets), `{type: tree}` (asks for the entries of all branches),
 /// `{type: tree, go: id, summarize: bool}` (goes to an entry; answers with `session` and `command_end`), `{type: settings}` (asks for the options), `{type: settings, set: [{extension, key, value}]}` (saves options,
-/// and reloads when one of an extension changed; answers with `command_end`),
+/// and reloads when one of an extension changed; answers with `command_end`, and with `theme` {theme} when that changed),
 /// `{type: widgets, set: [{id, visible}]}` (saves the order and visibility of the widgets; answers with `widget_places`).
 /// Core to client: `session` {id, log, provider (null: none selected yet), model, level, name, cwd, branch,
-/// status, status_positions, status_colors, style, widgets, widget_places, keys, meter, warnings} (model, name and branch can be null;
+/// status, status_positions, status_colors, style, widgets, widget_places, theme, keys, meter, warnings} (model, name and branch can be null;
 /// also after `/new`; after `/resume`, `/fork` and `/tree` with `transcript`, the entries of the
 /// active branch; after `/tree` to a prompt with `draft`, its text), `sessions` {sessions: [{id, label, ts}]} (last used first), `models` {models: [{provider, model, name,
 /// context_window}]} (model null: a provider without a list, at its default; name and context_window only when
@@ -118,7 +65,7 @@ class CoreOptions {
 /// level (context_window only when the model list gave one), `name` {name} after `/name`,
 /// `status` {id, text, position, color} (text null removes the item and has no position;
 /// color is `#rrggbb` when the extension gave one),
-/// `widget` {id, widget} (id: `<extension>/<id>`; widget: see [checkWidget], null removes it; `session` has all
+/// `widget` {id, widget} (id: `<extension>/<id>`; widget: see `checkWidget`, null removes it; `session` has all
 /// as `widgets` {id: widget}), `widget_places` {places: [{id, visible}]} (the choice of the user, in order),
 /// `style` {style: {section: {field: value}}} (all sections set so far; `session` has `style` too),
 /// `keys` {keys: [{key, action, description}]} after `/reload`: the keys that extensions take, such as `alt+v`
@@ -153,7 +100,7 @@ class Core {
   EventLog _log;
 
   /// The loaded extensions. `/reload` replaces them.
-  _Loaded _loaded;
+  ExtensionSet _loaded;
   Registry get registry => _loaded.registry;
   Processes get _procs => _loaded.procs;
   HttpStreams get _http => _loaded.http;
@@ -181,18 +128,14 @@ class Core {
   var _cancelled = false;
   final _stops = <Future<void>>[];
 
-  /// Status items by id, as set with `den.ui.status`.
-  final _status = <String, String>{};
-
-  /// Position of each status item: `left`, `right` or `bar`.
-  final _statusPositions = <String, String>{};
-  final _statusColors = <String, String>{};
-
-  /// The widgets of `den.ui.widget` by `<extension>/<id>`, as [checkWidget] gives them.
-  final _widgets = <String, Map<String, Object?>>{};
-
-  /// The look sections set with `den.ui.style`; a later call replaces a section.
-  final _style = <String, Map<String, Object?>>{};
+  late final _ui = ExtensionUi(_out.add);
+  late final _preferences = Preferences(
+    options,
+    loaded: () => _loaded,
+    reload: _reload,
+    send: _out.add,
+    onError: _error,
+  );
 
   /// The model and thinking level of the next provider call. A resumed session
   /// starts on its last `model` entry.
@@ -221,7 +164,7 @@ class Core {
   /// session is missing, or the provider: the one the caller names, or any in a
   /// headless run. An interactive session starts without one, with a warning.
   static Future<Core> start(CoreOptions options) async {
-    final loaded = await _Loaded.load(options, skipBroken: true);
+    final loaded = await ExtensionSet.load(options, skipBroken: true);
     final registry = loaded.registry;
     final Core core;
     try {
@@ -253,7 +196,8 @@ class Core {
             : ' (from ${fixed == null ? 'the last session' : '/settings'}; use --provider <name>)';
         throw StateError('unknown provider "$name"$from; known: $known$skipped');
       }
-      core = loaded.core = Core._(options, log, loaded, provider);
+      core = Core._(options, log, loaded, provider);
+      loaded.core = core._serveHost;
       core._model = options.model;
       core._restoreModel(last, log.warnings, keepModel: true);
       final level = loaded.option('level') as String;
@@ -371,9 +315,9 @@ class Core {
   /// goes on. The new set loads before the old one stops, so a broken
   /// extension throws here and changes nothing. Returns a line for the client.
   Future<String> _reload() async {
-    final _Loaded next;
+    final ExtensionSet next;
     try {
-      next = await _Loaded.load(options, skipBroken: false);
+      next = await ExtensionSet.load(options, skipBroken: false);
     } catch (e) {
       throw StateError('$e; the old extensions stay');
     }
@@ -385,164 +329,15 @@ class Core {
     await Future.wait(List.of(_stops));
     await _fireShutdown('reload');
     final old = _loaded;
-    _loaded = next..core = this;
+    _loaded = next..core = _serveHost;
     _provider = nextProvider;
     await old.close();
     // What the old extensions showed goes; `session_start` shows the new.
     _lists.clear();
-    for (final id in _status.keys.toList()) {
-      _setStatus(id, null);
-    }
-    for (final id in _widgets.keys.toList()) {
-      _setWidget(id, null);
-    }
-    _style.clear();
-    _out.add({'type': 'style', 'style': <String, Object?>{}});
+    _ui.clear();
     _out.add({'type': 'keys', 'keys': registry.keyInfo});
     await _fireSessionStart(resumed: true);
     return ['Reloaded ${next.registry.count} extensions.', ...next.warnings].join('\n');
-  }
-
-  List<Extension> get _extensions => findExtensions(
-    options.dataDir,
-    Settings.read(options.dataDir),
-    disabled: options.disabled,
-    extraDirs: options.extensionDirs,
-  );
-
-  void _sendExtensions() {
-    try {
-      _out.add({
-        'type': 'extensions',
-        'extensions': [
-          for (final e in _extensions.where((e) => !e.hidden))
-            {
-              'name': e.name,
-              'description': e.source?.manifest.description,
-              'origin': e.origin,
-              'enabled': e.enabled,
-              'flag': e.flag,
-              'problem': e.problem,
-            },
-        ],
-      });
-    } catch (e) {
-      _error('$e');
-    }
-  }
-
-  /// Saves which extensions are on, then reloads. When the reload fails, the old choice comes back.
-  Future<void> _setExtensions(Map<Object?, Object?> changes) async {
-    String? text;
-    try {
-      final byName = {for (final e in _extensions) e.name: e};
-      for (final name in changes.keys) {
-        final extension = byName[name];
-        if (extension == null) throw StateError('no extension "$name"');
-        if (extension.flag != null) throw StateError('${extension.flag} decides on "$name" in this run');
-      }
-      void save(bool Function(String name) on) => Settings.change(options.dataDir, (settings) {
-        for (final name in changes.keys.cast<String>()) {
-          settings.turn(name, on: on(name), byDefault: byName[name]!.onByDefault);
-        }
-      });
-      save((name) => changes[name] == true);
-      try {
-        text = await _reload();
-      } catch (_) {
-        save((name) => byName[name]!.enabled);
-        rethrow;
-      }
-    } catch (e) {
-      _error('/extensions: $e');
-    }
-    _out.add({'type': 'command_end', 'name': 'extensions', 'text': text});
-  }
-
-  /// Every option that `/settings` can change, with the extension that has it.
-  Iterable<(String, Option)> get _options sync* {
-    for (final option in denOptions) {
-      yield ('den', option);
-    }
-    for (final e in _extensions.where((e) => e.loads)) {
-      for (final option in e.source!.manifest.options) {
-        yield (e.name, option);
-      }
-    }
-  }
-
-  void _sendSettings() {
-    try {
-      final settings = Settings.read(options.dataDir);
-      _out.add({
-        'type': 'settings',
-        'settings': [
-          for (final (owner, option) in _options)
-            {
-              'extension': owner,
-              ...option.toJson(),
-              'value': switch (settings.valueOf(owner, option)) {
-                // Clients learn only whether there is one.
-                final String secret when option.type == 'secret' => secret.isNotEmpty,
-                final value => value,
-              },
-            },
-        ],
-      });
-    } catch (e) {
-      _error('$e');
-    }
-  }
-
-  /// Saves [changes], a list of `{extension, key, value}`. Extensions read their options while they
-  /// load, so a change of theirs reloads; when that fails, the old values come back.
-  Future<void> _setSettings(List<Object?> changes) async {
-    String? text;
-    try {
-      final settings = Settings.read(options.dataDir);
-      final next = <(String, Option), Object?>{};
-      for (final {'extension': owner, 'key': key, 'value': value} in changes.cast<Map<Object?, Object?>>()) {
-        final found = _options.where((o) => o.$1 == owner && o.$2.key == key).firstOrNull;
-        if (found == null) throw StateError('no setting "$key" of $owner');
-        if (!found.$2.accepts(value)) {
-          throw StateError('${found.$2.type == 'secret' ? 'the value' : '"$value"'} does not fit ${found.$2.label}');
-        }
-        next[found] = value;
-      }
-      final old = {for (final (owner, option) in next.keys) (owner, option): settings.valueOf(owner, option)};
-      void save(Map<(String, Option), Object?> values) => Settings.change(options.dataDir, (settings) {
-        for (final MapEntry(key: (owner, option), :value) in values.entries) {
-          settings.setOption(owner, option, value);
-        }
-      });
-      save(next);
-      if (next.keys.any((o) => o.$1 != 'den')) {
-        try {
-          text = await _reload();
-        } catch (_) {
-          save(old);
-          rethrow;
-        }
-      } else {
-        _loaded.settings = Settings.read(options.dataDir);
-        text = 'Saved the settings.';
-      }
-    } catch (e) {
-      _error('/settings: $e');
-    }
-    _out.add({'type': 'command_end', 'name': 'settings', 'text': text});
-  }
-
-  /// Saves [places], the order and visibility of the widgets.
-  void _placeWidgets(Object? places) {
-    try {
-      final next = widgetPlaces(places);
-      Settings.change(options.dataDir, (settings) => settings.widgets = next);
-      _loaded.settings.widgets = next;
-    } catch (e) {
-      _error('/widgets: $e');
-    }
-    _out.add({'type': 'widget_places', 'places': widgetPlacesJson(_loaded.settings.widgets)});
   }
 
   /// `/new`: closes the current log and starts a new session in the same
@@ -589,49 +384,6 @@ class Core {
     _out.add(info);
   }
 
-  /// Whether the user typed the prompt in [data]; false for one of an extension, such as a report.
-  static bool _isTyped(Map<Object?, Object?> data) => data['from'] == null || '${data['label']}'.startsWith('/');
-
-  /// The first prompt of the session that the user typed, as clients show it. Null before one.
-  String? get _firstTyped {
-    final prompts = log.entries.where((e) => e['type'] == EntryType.user).map((e) => e['data'] as Map);
-    final first = prompts.where(_isTyped).firstOrNull;
-    return (first?['label'] ?? first?['text']) as String?;
-  }
-
-  /// Sends the `tree` message: what `/tree` can go to, over all branches.
-  void _sendTree() {
-    final calls = <Object?, Map<Object?, Object?>>{};
-    final nodes = <Map<String, Object?>>[];
-    // The entry that stands for each entry that is no node: its nearest ancestor that is one.
-    final standIn = <Object?, Object?>{};
-    for (final entry in log.entries) {
-      final data = entry['data'] as Map;
-      if (entry['type'] == EntryType.toolCall) calls[data['id']] = data;
-      final (String, Object?)? shown = switch (entry['type']) {
-        EntryType.user => (_isTyped(data) ? 'prompt' : 'note', data['label'] ?? data['text']),
-        EntryType.assistant when '${data['text'] ?? ''}'.trim().isNotEmpty => ('reply', data['text']),
-        // A call and its result are one step.
-        EntryType.toolResult => ('tool', jsonEncode(calls[data['id']]?['input'])),
-        EntryType.compact => ('compact', data['summary']),
-        EntryType.branch when data['summary'] != null => ('branch', data['summary']),
-        _ => null,
-      };
-      final parent = standIn[entry['parent']];
-      standIn[entry['id']] = shown == null ? parent : entry['id'];
-      if (shown == null) continue;
-      final text = '${shown.$2}'.trim();
-      nodes.add({
-        'id': entry['id'],
-        'parent': parent,
-        'kind': shown.$1,
-        'text': text.length > 300 ? text.substring(0, 300) : text,
-        if (shown.$1 == 'tool') 'tool': calls[data['id']]?['name'],
-      });
-    }
-    _out.add({'type': 'tree', 'nodes': nodes, 'leaf': standIn[log.leaf]});
-  }
-
   /// Goes to the entry [id]: before a prompt of the user, whose text the client
   /// gets as `draft` to edit it, or after any other entry. The next prompt starts
   /// a new branch there. With [summarize], the model first sums up what is left.
@@ -641,7 +393,7 @@ class Core {
       final entry = log.entries.where((e) => e['id'] == id).firstOrNull;
       if (entry == null) throw StateError('no entry "$id" in this session');
       final data = entry['data'] as Map;
-      final again = entry['type'] == EntryType.user && _isTyped(data);
+      final again = entry['type'] == EntryType.user && isTyped(data);
       final target = (again ? entry['parent'] : id) as String?;
       if (target == null) throw StateError('nothing comes before that prompt');
       if (target == log.leaf) {
@@ -695,7 +447,9 @@ class Core {
         _key(message['key']);
       case 'level':
         final level = message['level'];
-        if (!thinkingLevels.contains(level)) return _error('unknown thinking level $level');
+        if (!thinkingLevels.contains(level)) {
+          return _error('unknown thinking level "$level"; known: ${thinkingLevels.join(', ')}');
+        }
         // Queued like `model`: the entry must not land between the entries of a running turn.
         _enqueue(() async {
           _level = level as String;
@@ -709,17 +463,19 @@ class Core {
         _sendModels();
       case 'tree':
         final id = message['go'];
-        id == null ? _sendTree() : _enqueue(() => _go(id, summarize: message['summarize'] == true));
+        id == null
+            ? _out.add({'type': 'tree', ...treeOf(log.entries, log.leaf)})
+            : _enqueue(() => _go(id, summarize: message['summarize'] == true));
       case 'context':
         unawaited(_sendContext());
       case 'extensions':
         final changes = message['set'];
-        changes is Map ? _enqueue(() => _setExtensions(changes)) : _sendExtensions();
+        changes is Map ? _enqueue(() => _preferences.setExtensions(changes)) : _preferences.sendExtensions();
       case 'settings':
         final changes = message['set'];
-        changes is List ? _enqueue(() => _setSettings(changes)) : _sendSettings();
+        changes is List ? _enqueue(() => _preferences.setOptions(changes)) : _preferences.sendOptions();
       case 'widgets':
-        _placeWidgets(message['set']);
+        _preferences.placeWidgets(message['set']);
       case 'commands':
         final names = [...coreCommands.keys, ...registry.commands.keys]..sort();
         _out.add({
@@ -921,12 +677,9 @@ class Core {
     'name': log.name,
     'cwd': options.cwd,
     'branch': gitBranch(options.cwd),
-    'status': Map.of(_status),
-    'status_positions': Map.of(_statusPositions),
-    'status_colors': Map.of(_statusColors),
-    'style': Map.of(_style),
-    'widgets': Map.of(_widgets),
-    'widget_places': widgetPlacesJson(_loaded.settings.widgets),
+    ..._ui.info,
+    'widget_places': _preferences.places,
+    'theme': _preferences.theme,
     'keys': registry.keyInfo,
     'meter': _meter,
     if (_resumed) 'transcript': log.path.where((e) => e['type'] != EntryType.record).toList(),
@@ -1025,14 +778,14 @@ class Core {
 
   /// What the `before_turn` handlers add to the system prompt, in load order.
   /// With [preview], only those run that change nothing.
-  Future<List<_Contribution>> _contribute(String prompt, {bool preview = false}) async {
-    final added = <_Contribution>[];
+  Future<List<Contribution>> _contribute(String prompt, {bool preview = false}) async {
+    final added = <Contribution>[];
     for (final handler in registry.handlers['before_turn'] ?? const <Handler>[]) {
       if (preview && !registry.previews.contains(handler)) continue;
       if (_cancelled && !preview) break;
       try {
         final answer = await handler.call([
-          {'prompt': prompt, 'name': log.name, 'first_prompt': _firstTyped},
+          {'prompt': prompt, 'name': log.name, 'first_prompt': firstTyped(log.entries)},
         ]);
         if (answer is String) added.add((extension: handler.extension.name, text: answer));
       } on LuaError catch (e) {
@@ -1044,54 +797,17 @@ class Core {
 
   /// What the running or the last turn added to the system prompt. Null before the first turn of a
   /// session, and after a change of the extensions.
-  List<_Contribution>? _contributions;
+  List<Contribution>? _contributions;
 
   /// Sends the `context` message: all that the model gets, in parts.
   Future<void> _sendContext() async {
     final sent = _contributions;
     final system = sent ?? await _contribute('', preview: true);
-    final parts = <Map<String, Object?>>[];
-    void add(String title, String text, {int? tokens}) {
-      if (text.isNotEmpty) parts.add({'title': title, 'text': text, 'tokens': tokens ?? estimateText(text)});
-    }
-
-    add('system · den', systemPrompt);
-    for (final part in system) {
-      add('system · ${part.extension}', part.text);
-    }
-    final tools = <String, List<Tool>>{};
-    for (final tool in registry.tools.values.where((t) => _offers(t.name))) {
-      tools.putIfAbsent(tool.run.extension.name, () => []).add(tool);
-    }
-    const json = JsonEncoder.withIndent('  ');
-    for (final MapEntry(key: extension, value: list) in tools.entries) {
-      add(
-        'tools · $extension (${list.length})',
-        [for (final t in list) '${t.name}\n${t.description}\n${json.convert(t.parameters)}'].join('\n\n'),
-        tokens: list.fold<int>(0, (sum, t) => sum + estimateText(jsonEncode(t.schema))),
-      );
-    }
-
-    // The conversation by kind, each in order, as derived for the next call.
-    final path = compactedPath(log.path);
-    void addEntries(String title, Set<String> types, String Function(Map<Object?, Object?> data) text) {
-      final entries = path.where((e) => types.contains(e['type'])).toList();
-      add(
-        '$title (${entries.length})',
-        [for (final e in entries) text(e['data'] as Map)].where((t) => t.isNotEmpty).join('\n\n───\n\n'),
-        tokens: entries.fold<int>(0, (sum, e) => sum + estimateTokens(e)),
-      );
-    }
-
-    addEntries('summary of what came before', {EntryType.compact}, (d) => '${d['summary']}');
-    addEntries('summary of other branches', {EntryType.branch}, (d) => '${d['summary'] ?? ''}');
-    addEntries('prompts', {EntryType.user}, (d) => '${d['text']}');
-    addEntries('replies', {EntryType.assistant}, (d) => '${d['text']}');
-    addEntries('tool calls', {EntryType.toolCall}, (d) => '${d['name']} ${json.convert(d['input'])}');
-    addEntries('tool results', {EntryType.toolResult}, (d) {
-      final images = d['images'];
-      return '${d['content']}${images is List ? '\n[${images.length} images]' : ''}';
-    });
+    final parts = contextParts(
+      system: [(extension: 'den', text: systemPrompt), ...system],
+      tools: registry.tools.values.where((t) => _offers(t.name)),
+      path: log.path,
+    );
     _out.add({'type': 'context', 'parts': parts, 'sent': sent != null, 'meter': _meter});
   }
 
@@ -1375,26 +1091,6 @@ class Core {
     _out.add({'type': 'error', 'message': message});
   }
 
-  /// Sets the status item [id], or removes it when [text] is null.
-  void _setStatus(String id, String? text, {String position = 'left', String? color}) {
-    if (text == null) {
-      _status.remove(id);
-      _statusPositions.remove(id);
-      _statusColors.remove(id);
-    } else {
-      _status[id] = text;
-      _statusPositions[id] = position;
-      color == null ? _statusColors.remove(id) : _statusColors[id] = color;
-    }
-    _out.add({'type': 'status', 'id': id, 'text': text, if (text != null) 'position': position, 'color': ?color});
-  }
-
-  /// Shows [widget] under [id], or removes it when null.
-  void _setWidget(String id, Map<String, Object?>? widget) {
-    widget == null ? _widgets.remove(id) : _widgets[id] = widget;
-    _out.add({'type': 'widget', 'id': id, 'widget': widget});
-  }
-
   Future<Object?> _serveHost(LuaExtension ext, String op, Map<String, Object?> args, Registry registry) async {
     switch (op) {
       case 'emit':
@@ -1459,204 +1155,14 @@ class Core {
         }
         if (text.isNotEmpty) _out.add({'type': 'tool_output', 'id': args['id'], 'text': text});
         return null;
-      case 'ui.status':
-        final (id, text) = (args['id'], args['text']);
-        if (id is! String) throw HostError('den.ui.status: id must be a string');
-        if (text is! String?) throw HostError('den.ui.status: text must be a string or nil');
-        final position = args['position'] ?? 'left';
-        if (position is! String || !statusPositions.contains(position)) {
-          throw HostError('den.ui.status: position must be left, right or bar');
-        }
-        final color = args['color'];
-        if (color != null && (color is! String || !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(color))) {
-          throw HostError('den.ui.status: color must be a #rrggbb color');
-        }
-        _setStatus(id, text, position: position, color: color as String?);
-        return null;
-      case 'ui.widget':
-        final (id, widget) = (args['id'], args['widget']);
-        if (id is! String || id.isEmpty) throw HostError('den.ui.widget: id must be a string');
-        final checked = widget == null ? null : checkWidget(widget);
-        // An extension that /reload replaced has no say any more.
-        if (registry == this.registry) _setWidget('${ext.name}/$id', checked);
-        return null;
-      case 'ui.insert':
-        final text = args['text'];
-        if (text is! String) throw HostError('den.ui.insert: text must be a string');
-        _out.add({'type': 'insert', 'text': text});
-        return null;
-      case 'ui.style':
-        _style.addAll(_checkStyle(args['style']));
-        _out.add({'type': 'style', 'style': Map.of(_style)});
+      case _ when op.startsWith('ui.'):
+        _ui.serve(ext.name, op, args, replaced: registry != this.registry);
         return null;
       default:
         throw HostError('unknown host function $op');
     }
   }
 }
-
-/// One loaded set of extensions, with the processes and the HTTP streams they
-/// started. `/reload` replaces the whole set.
-class _Loaded {
-  final registry = Registry();
-  final ImageStore images;
-  final HttpStreams http;
-  final Processes procs;
-
-  /// The enabled extensions that did not load, and why.
-  final warnings = <String>[];
-
-  /// The core the extensions talk to. Null while they load.
-  Core? core;
-
-  /// The settings as they were when this set loaded, or when the user last saved a core option.
-  Settings settings;
-
-  /// The directory of each extension that wrote a temp file. [close] deletes them.
-  final _temps = <LuaExtension, Directory>{};
-
-  _Loaded._(this.procs, this.images, this.settings) : http = HttpStreams(images);
-
-  /// The value of the core option [key].
-  Object? option(String key) => settings.valueOf('den', denOptions.firstWhere((o) => o.key == key));
-
-  /// Loads the extensions of [findExtensions] that are on. With [skipBroken], one of
-  /// the user that fails gives a warning; a bundled one that fails always throws.
-  static Future<_Loaded> load(CoreOptions options, {required bool skipBroken}) async {
-    final dotenv = readDotEnv(options.dataDir, options.env);
-    final settings = Settings.read(options.dataDir);
-    final loaded = _Loaded._(Processes(options.env, dotenv), ImageStore(options.dataDir), settings);
-    final known = {for (final src in ExtensionSource.bundled()) src.manifest.name, ...settings.installed.keys};
-    final unknown = options.disabled.difference(known);
-    if (unknown.isNotEmpty) throw StateError('cannot disable "${unknown.join('", "')}": no such extension');
-    final extensions = findExtensions(
-      options.dataDir,
-      settings,
-      disabled: options.disabled,
-      extraDirs: options.extensionDirs,
-    );
-    try {
-      for (final extension in extensions) {
-        if (extension.enabled && extension.problem != null) {
-          loaded.warnings.add('extension "${extension.name}" is not loaded: ${extension.problem}');
-        }
-        if (!extension.loads) continue;
-        final src = extension.source!;
-        LuaExtension? partial;
-        try {
-          final ext = await LuaExtension.load(src.manifest.name, src.source, (e, op, args) {
-            partial = e;
-            if (op == 'register') return Future.sync(() => loaded.registry.register(e, args));
-            if (op == 'unregister') return Future.sync(() => loaded.registry.unregister(e, args));
-            if (op == 'setting') return Future.sync(() => _setting(src.manifest, settings, args['key']));
-            if (!_granted(src.manifest, op)) return _denied(e, op);
-            if (op == 'secrets') return Future.value(settings.secrets);
-            final confined = _isConfined(src.manifest, confineFiles: loaded.option('confine_files') == true);
-            return loaded._serve(options, dotenv, e, op, confined ? _confine(op, args, options.cwd) : args);
-          });
-          loaded.registry.track(ext);
-        } catch (e) {
-          if (extension.origin == 'bundled') rethrow;
-          if (!skipBroken) throw StateError('extension "${extension.name}": $e');
-          loaded.warnings.add('extension "${extension.name}" is not loaded: $e');
-          if (partial case final ext?) {
-            loaded.registry.drop(ext);
-            await loaded.procs.killOf(ext);
-            await loaded.http.closeAll(ext);
-          }
-        }
-      }
-    } catch (_) {
-      await loaded.close();
-      rethrow;
-    }
-    return loaded;
-  }
-
-  static Object? _setting(Manifest manifest, Settings settings, Object? key) {
-    final option = manifest.options.where((o) => o.key == key).firstOrNull;
-    if (option == null) throw HostError('den.setting: extension.json has no setting "$key"');
-    return settings.valueOf(manifest.name, option);
-  }
-
-  /// Serves a host function. Those that need the [core] fail while the extensions load.
-  Future<Object?> _serve(
-    CoreOptions options,
-    Map<String, String> dotenv,
-    LuaExtension ext,
-    String op,
-    Map<String, Object?> args,
-  ) async => switch (op) {
-    'platform' => Platform.operatingSystem,
-    'executable' => Platform.resolvedExecutable,
-    'cwd' => options.cwd,
-    'now' => DateTime.now().millisecondsSinceEpoch,
-    'date' => DateTime.now().toIso8601String().substring(0, 10),
-    _ when op.startsWith('proc.') => procs.serve(ext, op, args, options.cwd),
-    _ when op.startsWith('http.') => http.serve(ext, op, args),
-    'env' when args['name'] == null => {...dotenv, ...options.env},
-    'env' => options.env[args['name']] ?? dotenv[args['name']],
-    'fs.image' => switch (args['path']) {
-      final String path => images.add(resolvePath(path, options.cwd)),
-      _ => throw HostError('den.fs.image: path must be a string'),
-    },
-    'fs.temp' => _writeTemp(options, ext, args),
-    'fs.read' || 'fs.write' || 'fs.list' || 'http' => _serveOptions(options, op, args),
-    _ => (core ?? (throw HostError('$op does not work while an extension loads')))._serveHost(ext, op, args, registry),
-  };
-
-  /// Writes a temp file of [ext] and returns its path. Its directory is private before the file is in it, so
-  /// no other user ever reaches the file, not even after a crash.
-  Future<String> _writeTemp(CoreOptions options, LuaExtension ext, Map<String, Object?> args) async {
-    final (name, content) = (args['name'], args['content']);
-    if (name is! String || !RegExp(r'^\w[\w.-]*$').hasMatch(name)) {
-      throw HostError('den.fs.temp: name must be a file name of letters, digits, ".", "_" and "-"');
-    }
-    if (content is! String) throw HostError('den.fs.temp: content must be a string');
-    try {
-      var dir = _temps[ext];
-      // The system may have cleaned up its temp directory since the last call.
-      if (dir == null || !dir.existsSync()) {
-        final parent = Directory(options.env['TMPDIR'] ?? Directory.systemTemp.path);
-        dir = parent.createTempSync('den-');
-        _makePrivate(dir);
-        _temps[ext] = dir;
-      }
-      final file = File('${dir.path}${Platform.pathSeparator}$name');
-      await file.writeAsString(content, flush: true);
-      return file.path;
-    } on FileSystemException catch (e) {
-      throw HostError('den.fs.temp: ${e.message}: ${e.path}${e.osError == null ? '' : ' (${e.osError!.message})'}');
-    }
-  }
-
-  /// Lets only the user enter [dir]. createTemp makes it 0700 on macOS, but 0755 on Linux. The temp directory of
-  /// Windows belongs to the user.
-  static void _makePrivate(Directory dir) {
-    if (Platform.isWindows) return;
-    try {
-      if (Process.runSync('chmod', ['700', dir.path]).exitCode == 0) return;
-    } on ProcessException {
-      // No chmod on PATH.
-    }
-    dir.deleteSync();
-    throw HostError('den.fs.temp: cannot make ${dir.path} private');
-  }
-
-  /// Kills the processes, deletes the temp files they used, closes the streams and closes the Lua states.
-  Future<void> close() async {
-    await procs.kill();
-    for (final dir in _temps.values) {
-      // A file that something still holds (Windows) must not stop the exit.
-      await dir.delete(recursive: true).then<void>((_) {}, onError: (_) {});
-    }
-    await http.closeAll();
-    registry.close();
-  }
-}
-
-/// Text that [extension] adds to the system prompt.
-typedef _Contribution = ({String extension, String text});
 
 /// A prompt of a client, or of the extension [from]. Clients show [label], if any, in place of [text].
 class _Prompt {
@@ -1691,182 +1197,4 @@ class _Reply {
 
   /// The model that answered, from the `usage` event, if the provider names it.
   String? model;
-}
-
-/// Host functions that need only [options], so they also serve extensions
-/// while they load: `fs.read`, `fs.write`, `fs.list` and `http`.
-Future<Object?> _serveOptions(CoreOptions options, String op, Map<String, Object?> args) async => switch (op) {
-  'http' => await httpRequest(args),
-  _ => await _serveFs(options.cwd, op, args),
-};
-
-Future<Object?> _serveFs(String cwd, String op, Map<String, Object?> args) async {
-  String resolve(String path) => resolvePath(path, cwd);
-  switch (op) {
-    case 'fs.read':
-      final path = args['path'];
-      if (path is! String) throw HostError('den.fs.read: path must be a string');
-      final file = File(resolve(path));
-      try {
-        return await file.readAsString();
-      } on FileSystemException catch (e) {
-        throw HostError('den.fs.read: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
-      }
-    case 'fs.list':
-      final path = args['path'];
-      if (path is! String) throw HostError('den.fs.list: path must be a string');
-      try {
-        final names = {
-          await for (final e in Directory(resolve(path)).list())
-            e.path.substring(e.parent.path.length).replaceFirst(RegExp(r'^[/\\]'), ''):
-                // A link counts as what it points to.
-                await FileSystemEntity.isDirectory(e.path) ? 'dir' : 'file',
-        };
-        return [
-          for (final name in names.keys.toList()..sort()) {'name': name, 'type': names[name]},
-        ];
-      } on FileSystemException catch (e) {
-        throw HostError('den.fs.list: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
-      }
-    case 'fs.write':
-      final path = args['path'];
-      final content = args['content'];
-      if (path is! String) throw HostError('den.fs.write: path must be a string');
-      if (content is! String) throw HostError('den.fs.write: content must be a string');
-      final file = File(resolve(path));
-      try {
-        await file.parent.create(recursive: true);
-        await file.writeAsString(content, flush: true);
-        return null;
-      } on FileSystemException catch (e) {
-        throw HostError('den.fs.write: ${e.message}: $path${e.osError == null ? '' : ' (${e.osError!.message})'}');
-      }
-  }
-  throw HostError('unknown host function $op');
-}
-
-/// Places of a status item: the left or right of the footer, or the bar above the input.
-const statusPositions = {'left', 'right', 'bar'};
-
-/// The fields of each `den.ui.style` section and the kind of value each takes:
-/// `color` (`#rrggbb`), `border` (one of [borderStyles]), `text` or `bool`.
-const styleFields = {
-  'prompt': {'background': 'color', 'color': 'color'},
-  'code': {'border': 'border', 'color': 'color', 'label': 'bool'},
-  'bar': {'background': 'color', 'color': 'color'},
-  'reply': {'time': 'bool', 'color': 'color'},
-  'tool': {'border': 'border', 'color': 'color'},
-  'footer': {'model': 'bool', 'separator': 'text'},
-};
-
-/// Border styles of a code block frame.
-const borderStyles = {'solid', 'rounded', 'double', 'bold', 'dashed', 'dotted'};
-
-/// Checks a `den.ui.style` table against [styleFields]; throws [HostError].
-Map<String, Map<String, Object?>> _checkStyle(Object? style) {
-  if (style is! Map) throw HostError('den.ui.style: expected a table');
-  return {
-    for (final MapEntry(key: section, value: fields) in style.entries)
-      '$section': {
-        for (final MapEntry(key: field, value: value) in _section(section, fields).entries)
-          '$field': _checkField('$section.$field', styleFields[section]![field], value),
-      },
-  };
-}
-
-Map<Object?, Object?> _section(Object? section, Object? fields) {
-  if (!styleFields.containsKey(section)) throw HostError('den.ui.style: unknown section $section');
-  if (fields is! Map) throw HostError('den.ui.style: $section must be a table');
-  return fields;
-}
-
-Object? _checkField(String name, String? kind, Object? value) {
-  final ok = switch (kind) {
-    null => throw HostError('den.ui.style: unknown field $name'),
-    'color' => value is String && RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(value),
-    'border' => borderStyles.contains(value),
-    'text' => value is String,
-    _ => value is bool,
-  };
-  if (ok) return value;
-  throw HostError(switch (kind) {
-    'color' => 'den.ui.style: $name must be a #rrggbb color',
-    'border' => 'den.ui.style: $name must be one of ${borderStyles.join(', ')}',
-    'text' => 'den.ui.style: $name must be a string',
-    _ => 'den.ui.style: $name must be a boolean',
-  });
-}
-
-/// Host functions each capability grants. `register`, `emit`, `ui.status`, `ui.style`, `ui.widget`, `ui.insert`, `record`,
-/// `name`, `platform`, `cwd`, `date`, `now`, `sleep`, `task`, `unregister`, `cancelled` and `tool.output` need none.
-const _capabilityOf = {
-  'fs.read': 'fs',
-  'fs.write': 'fs',
-  'fs.list': 'fs',
-  'fs.image': 'fs',
-  'fs.temp': 'fs',
-  'env': 'env',
-  'http': 'http',
-  'prompt': 'prompt',
-  'secrets': 'secrets',
-};
-
-/// `fs:cwd` grants the `fs` host functions, limited to the working directory.
-const _fsCwd = 'fs:cwd';
-
-/// Host functions with a prefix, such as `proc.spawn`, need the prefix as capability.
-String? _capability(String op) => switch (op) {
-  _ when op.startsWith('proc.') => 'proc',
-  'http.open' || 'http.read' || 'http.close' => 'http',
-  _ when op.startsWith('http.') => 'http.serve',
-  _ => _capabilityOf[op],
-};
-
-bool _granted(Manifest manifest, String op) {
-  final needed = _capability(op);
-  if (needed == 'fs' && manifest.capabilities.contains(_fsCwd)) return true;
-  return needed == null || manifest.capabilities.contains(needed);
-}
-
-/// Whether the `fs` functions of [manifest] stay inside the working directory: it has only `fs:cwd`,
-/// or the option [confineFiles] is on and it is one of those that the option counts for.
-bool _isConfined(Manifest manifest, {required bool confineFiles}) =>
-    !manifest.capabilities.contains('fs') || manifest.confinable && confineFiles;
-
-/// Replaces `args.path` of an `fs` function with its real path inside [cwd].
-/// Throws [HostError] for a path outside [cwd].
-Map<String, Object?> _confine(String op, Map<String, Object?> args, String cwd) {
-  final path = args['path'];
-  if (_capabilityOf[op] != 'fs' || path is! String) return args;
-  final real = confine(path, cwd);
-  if (real == null) throw HostError('den.$op: $path is outside the working directory');
-  return {...args, 'path': real};
-}
-
-Future<Object?> _denied(LuaExtension ext, String op) =>
-    Future.error(HostError('${ext.name}: $op needs the "${_capability(op)}" capability'));
-
-/// The git branch of the repository around [cwd], or the short commit id of a
-/// detached HEAD. Null outside git. Reads `.git` files, so it needs no git binary.
-String? gitBranch(String cwd) {
-  for (Directory? dir = Directory(cwd).absolute; dir != null; dir = dir.parent.path == dir.path ? null : dir.parent) {
-    final dotGit = '${dir.path}${Platform.pathSeparator}.git';
-    var gitDir = dotGit;
-    if (File(dotGit).existsSync()) {
-      // A worktree or submodule: `.git` is a file with `gitdir: <path>`.
-      final line = File(dotGit).readAsStringSync().trim();
-      if (!line.startsWith('gitdir:')) return null;
-      final path = line.substring('gitdir:'.length).trim();
-      gitDir = File(path).isAbsolute ? path : '${dir.path}${Platform.pathSeparator}$path';
-    } else if (!Directory(dotGit).existsSync()) {
-      continue;
-    }
-    final head = File('$gitDir${Platform.pathSeparator}HEAD');
-    if (!head.existsSync()) return null;
-    final ref = head.readAsStringSync().trim();
-    const prefix = 'ref: refs/heads/';
-    if (ref.startsWith(prefix)) return ref.substring(prefix.length);
-    return ref.length >= 7 ? ref.substring(0, 7) : null;
-  }
-  return null;
 }

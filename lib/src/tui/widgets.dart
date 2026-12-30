@@ -6,7 +6,9 @@ import 'package:nocterm/nocterm.dart';
 // ignore: implementation_imports
 import 'package:nocterm/src/utils/unicode_width.dart';
 
-import '../core/widgets.dart' show WidgetPlace;
+import '../core/widgets.dart' show WidgetPlace, widgetPlaces;
+import 'status.dart';
+import 'theme.dart';
 
 /// From this width on the sidebar shows; the transcript keeps 80 columns next to it.
 const wideScreen = 80 + sidebarWidth;
@@ -17,29 +19,140 @@ const sidebarWidth = 40;
 /// The most rows of the panel that the summary row opens.
 const maxPanelHeight = 14;
 
-const _grey = TextStyle(color: Colors.grey);
+/// The widgets of the extensions, and where the user wants them.
+class WidgetBoard {
+  /// By `<extension>/<id>`.
+  final widgets = <String, Map<String, Object?>>{};
 
-/// The widgets that show, in the order of the user. A widget that the user never placed comes after the others.
-List<({String id, Map<String, Object?> widget})> shownWidgets(
-  Map<String, Map<String, Object?>> widgets,
-  List<WidgetPlace> places,
-) => [
-  for (final place in allPlaces(widgets, places))
-    if (widgets[place.id] case final widget? when place.visible && _rows(widget).isNotEmpty)
-      (id: place.id, widget: widget),
-];
+  /// The order and visibility that the user chose.
+  List<WidgetPlace> places = const [];
 
-/// The places of the user, then one for each widget without a place.
-List<WidgetPlace> allPlaces(Map<String, Map<String, Object?>> widgets, List<WidgetPlace> places) => [
-  ...places,
-  for (final id in widgets.keys)
-    if (!places.any((place) => place.id == id)) (id: id, visible: true),
-];
+  /// The widgets of which only the title shows.
+  final folded = <String>{};
+
+  /// Takes the widgets of a `session` message in place of the old ones.
+  void start(Map<String, Object?> info) {
+    widgets
+      ..clear()
+      ..addAll({
+        for (final MapEntry(:key, :value) in ((info['widgets'] as Map?) ?? {}).entries)
+          '$key': (value as Map).cast<String, Object?>(),
+      });
+    places = widgetPlaces(info['widget_places']);
+  }
+
+  void receive(Map<String, Object?> m) {
+    switch (m['type']) {
+      case 'widget':
+        final widget = (m['widget'] as Map?)?.cast<String, Object?>();
+        widget == null ? widgets.remove(m['id']) : widgets['${m['id']}'] = widget;
+      case 'widget_places':
+        places = widgetPlaces(m['places']);
+    }
+  }
+
+  void fold(String id) {
+    if (!folded.remove(id)) folded.add(id);
+  }
+
+  /// The widgets that show, in the order of the user. A widget that the user never placed comes after the others.
+  List<({String id, Map<String, Object?> widget})> get shown => [
+    for (final place in allPlaces)
+      if (widgets[place.id] case final widget? when place.visible && _rows(widget).isNotEmpty)
+        (id: place.id, widget: widget),
+  ];
+
+  /// The places of the user, then one for each widget without a place.
+  List<WidgetPlace> get allPlaces => [
+    ...places,
+    for (final id in widgets.keys)
+      if (!places.any((place) => place.id == id)) (id: id, visible: true),
+  ];
+}
 
 List<Map<Object?, Object?>> _rows(Map<String, Object?> widget) =>
     (widget['rows'] as List).cast<Map<Object?, Object?>>();
 
-Color? _hex(Object? hex) => hex is String ? Color(int.parse(hex.substring(1), radix: 16)) : null;
+/// The column at the right of a wide screen, [sidebarWidth] - 1 wide: the session and its model at the top, the
+/// [widgets], and at the bottom the status items that no widget replaces. It has no background, because the
+/// terminal can have a color or a picture of its own.
+class Sidebar extends StatelessComponent {
+  const Sidebar({
+    super.key,
+    required this.session,
+    required this.home,
+    required this.widgets,
+    required this.status,
+    required this.meter,
+    required this.replaced,
+  });
+
+  final Map<String, Object?> session;
+
+  /// The home directory, which shows as `~`; null shows full paths.
+  final String? home;
+  final WidgetList widgets;
+  final StatusItems status;
+  final Map<String, Object?>? meter;
+  final Set<Object?> replaced;
+
+  static const _bold = TextStyle(fontWeight: FontWeight.bold);
+
+  @override
+  Component build(BuildContext context) {
+    final palette = Palette.of(context);
+    final grey = TextStyle(color: palette.dim);
+    const width = sidebarWidth - 3;
+    final (provider, model, level) = (session['provider'], session['model'], session['level']);
+    final levels = (session['levels'] as List?) ?? const [];
+    final at = levels.indexOf(level);
+    final chips = [
+      ...status.chips('left', replaced, palette),
+      ...status.chips('right', replaced, palette),
+      if (!replaced.contains('meter')) ?meterChip(meter, palette),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 1, right: 1, bottom: 1),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _line(width, [('${session['name'] ?? 'new session'}', _bold)], const []),
+              _line(width, [(tilde('${session['cwd']}', home), grey)], const [], keepEnd: true),
+              if (session['branch'] case final branch?) _line(width, [('on $branch', grey)], const []),
+              const Text(''),
+              _line(
+                width,
+                [('${model ?? provider ?? 'no model'}', _bold)],
+                [
+                  if (at >= 0) (_gauge(at, levels.length - 1), TextStyle(color: palette.accent)),
+                  if (level != null) (' $level', grey),
+                ],
+              ),
+              if (model != null) _line(width, [('$provider', grey)], const []),
+            ],
+          ),
+        ),
+        Expanded(child: widgets),
+        if (chips.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(left: 1, right: 1, top: 1),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final chip in chips) RichText(text: TextSpan(children: [chip])),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// The thinking level as signs: `▰▰▰▱▱`.
+  static String _gauge(int level, int most) => '▰' * level + '▱' * (most - level);
+}
 
 /// The widgets in [columns] of a part of the screen that is [width] wide. A click on a title calls [onFold]
 /// with the id; only the title of a widget in [folded] shows.
@@ -61,6 +174,7 @@ class WidgetList extends StatelessComponent {
 
   @override
   Component build(BuildContext context) {
+    final palette = Palette.of(context);
     final columnWidth = width ~/ columns;
     return SingleChildScrollView(
       child: Column(
@@ -72,7 +186,10 @@ class WidgetList extends StatelessComponent {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 for (final item in widgets.skip(first).take(columns))
-                  SizedBox(width: columnWidth.toDouble(), child: _block(item.id, item.widget, columnWidth - 2)),
+                  SizedBox(
+                    width: columnWidth.toDouble(),
+                    child: _block(item.id, item.widget, columnWidth - 2, palette),
+                  ),
               ],
             ),
         ],
@@ -81,11 +198,12 @@ class WidgetList extends StatelessComponent {
   }
 
   /// The title with the count, the rows, and a blank line.
-  Component _block(String id, Map<String, Object?> widget, int width) {
+  Component _block(String id, Map<String, Object?> widget, int width, Palette palette) {
     final isFolded = folded.contains(id);
     final title = [('${isFolded ? '▸ ' : ''}${widget['title']}', const TextStyle(fontWeight: FontWeight.bold))];
     final count = [
-      if (widget['count'] case final String count) (count, TextStyle(color: _hex(widget['color']) ?? Colors.grey)),
+      if (widget['count'] case final String count)
+        (count, TextStyle(color: palette.colorOf(widget['color']) ?? palette.dim)),
     ];
     return Padding(
       padding: const EdgeInsets.only(left: 1, right: 1, bottom: 1),
@@ -114,23 +232,25 @@ class SummaryRow extends StatelessComponent {
 
   @override
   Component build(BuildContext context) {
+    final palette = Palette.of(context);
+    final grey = TextStyle(color: palette.dim);
     final parts = <_Part>[(' ', null)];
     final room = width - ' … ▾ '.length;
     for (final (id: _, :widget) in widgets) {
       final text = '${widget['summary'] ?? [widget['title'], ?widget['count']].join(' ')}';
       final separator = parts.length == 1 ? '' : ' · ';
       if (parts.length > 1 && _width(parts) + _textWidth(separator + text) > room) {
-        parts.add((' …', _grey));
+        parts.add((' …', grey));
         break;
       }
       parts
-        ..add((separator, _grey))
-        ..add((text, TextStyle(color: _hex(widget['color']) ?? Colors.grey)));
+        ..add((separator, grey))
+        ..add((text, TextStyle(color: palette.colorOf(widget['color']) ?? palette.dim)));
     }
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      child: _line(width, parts, [(open ? '▴ ' : '▾ ', _grey)]),
+      child: _line(width, parts, [(open ? '▴ ' : '▾ ', grey)]),
     );
   }
 }
@@ -178,22 +298,24 @@ class _WidgetRowState extends State<_WidgetRow> {
 
   @override
   Component build(BuildContext context) {
+    final palette = Palette.of(context);
+    final grey = TextStyle(color: palette.dim);
     final (row, width) = (component.row, component.width);
-    final color = _hex(row['color']);
+    final color = palette.colorOf(row['color']);
     final right = <_Part>[
       for (final (i, value) in ((row['values'] as List?) ?? const []).cast<Map>().indexed)
-        ('${i > 0 ? ' ' : ''}${value['text']}', TextStyle(color: _hex(value['color']) ?? Colors.grey)),
+        ('${i > 0 ? ' ' : ''}${value['text']}', TextStyle(color: palette.colorOf(value['color']) ?? palette.dim)),
     ];
     if (row['since'] case final int since) {
       final passed = Duration(milliseconds: max(0, DateTime.now().millisecondsSinceEpoch - since));
-      right.add(('${right.isEmpty ? '' : ' '}${passedTime(passed)}', _grey));
+      right.add(('${right.isEmpty ? '' : ' '}${passedTime(passed)}', grey));
     }
     if (row['bar'] case final num share) {
       final cells = max(0, width - _width(right) - (right.isEmpty ? 0 : 1));
       final full = (share * cells).round();
       return _line(width, [
         ('━' * full, TextStyle(color: color)),
-        ('━' * (cells - full), const TextStyle(color: Colors.brightBlack)),
+        ('━' * (cells - full), TextStyle(color: palette.line)),
       ], right);
     }
     return _line(

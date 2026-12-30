@@ -2,9 +2,11 @@
 library;
 
 export 'src/cli.dart' show runCli;
-export 'src/core/core.dart' show Core, CoreOptions, shutdownTimeout;
+export 'src/core/core.dart' show Core, shutdownTimeout;
+export 'src/core/core_options.dart' show CoreOptions;
 export 'src/core/event_log.dart' show Entry, EntryType;
 export 'src/core/history.dart' show Message, compactedPath, deriveHistory, summaryPrefix;
 export 'src/core/meter.dart' show meter;
 export 'src/tui/prompt_history.dart' show PromptHistory;
-export 'src/tui/tui.dart' show DenTui, callArgument, formatTokens, groupSummary;
+export 'src/tui/format.dart' show callArgument, formatTokens, groupSummary;
+export 'src/tui/tui.dart' show DenTui;
