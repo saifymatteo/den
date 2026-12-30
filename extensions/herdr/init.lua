@@ -42,9 +42,7 @@ local function report_pane()
   -- sessions somewhere other than ~/.den.
   local function resume_argv(id, data_dir)
     local argv = { "den" }
-    local home = den.env("HOME") or den.env("USERPROFILE")
-    local sep = den.platform() == "windows" and "\\" or "/"
-    if data_dir and (not home or data_dir ~= home .. sep .. ".den") then
+    if data_dir and data_dir ~= require("den.paths").den() then
       argv[#argv + 1], argv[#argv + 2] = "--data-dir", data_dir
     end
     argv[#argv + 1], argv[#argv + 2] = "-r", id

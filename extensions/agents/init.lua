@@ -6,9 +6,9 @@
 -- agent directory. The files are read once per load; /reload reads them again.
 -- $DEN_BIN replaces the den binary.
 
+local paths = require("den.paths")
+local join = paths.join
 local max_report = 50 * 1024
-local sep = den.platform() == "windows" and "\\" or "/"
-local function join(...) return table.concat({ ... }, sep) end
 
 local levels = { off = true, minimal = true, low = true, medium = true, high = true, xhigh = true }
 -- Tools of pi that den has not.
@@ -63,11 +63,9 @@ local function load_place(dir)
   end
 end
 
-local home = den.env("HOME") or den.env("USERPROFILE")
-local pi = den.env("PI_CODING_AGENT_DIR")
-if not pi or pi == "" then pi = home and join(home, ".pi", "agent") end
-if home then load_place(join(home, ".den", "agents")) end
-if pi then load_place(join(pi, "agents")) end
+local own_dir, pi_dir = paths.den(), paths.pi()
+if own_dir then load_place(join(own_dir, "agents")) end
+if pi_dir then load_place(join(pi_dir, "agents")) end
 add({ name = "worker", description = "Does any self-contained task, with every tool.", instructions = "" })
 table.sort(agents, function(a, b) return a.name < b.name end)
 

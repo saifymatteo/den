@@ -19,22 +19,12 @@
 -- A new API adds one table; loading, keys, model lists, SSE and errors are shared.
 
 local json = den.json
+local paths = require("den.paths")
 local STREAM_TIMEOUT = 10 * 60 * 1000
 
-local function home() return den.env("HOME") or den.env("USERPROFILE") end
-local function sep() return den.platform() == "windows" and "\\" or "/" end
 local function config_path()
-  local dir = home()
-  if not dir then return nil end
-  return dir .. sep() .. ".den" .. sep() .. "providers.json"
-end
-
--- pi's agent directory, or nil.
-local function pi_dir()
-  local dir = den.env("PI_CODING_AGENT_DIR")
-  if dir and dir ~= "" then return dir end
-  local h = home()
-  return h and (h .. sep() .. ".pi" .. sep() .. "agent") or nil
+  local dir = paths.den()
+  return dir and paths.join(dir, "providers.json")
 end
 
 -- The decoded JSON file at `path`, or nil when it is missing or not JSON.
@@ -706,11 +696,11 @@ local function load()
   end
 
   local pi_models, auth = {}, nil
-  local dir = config.pi ~= false and pi_dir()
+  local dir = config.pi ~= false and paths.pi()
   if dir then
-    local models = read_json(dir .. sep() .. "models.json")
+    local models = read_json(paths.join(dir, "models.json"))
     if type(models) == "table" and type(models.providers) == "table" then pi_models = models.providers end
-    if next(pi_models) then auth = read_json(dir .. sep() .. "auth.json") end
+    if next(pi_models) then auth = read_json(paths.join(dir, "auth.json")) end
   end
 
   local names, seen = {}, {}

@@ -5,6 +5,7 @@
 -- through Lua. Programs: wl-paste or xclip on Linux, osascript on macOS, PowerShell on Windows.
 -- DEN_WL_PASTE replaces wl-paste.
 
+local paths = require("den.paths")
 local dir
 
 den.on("session_start", function(event) dir = event.data_dir end)
@@ -41,9 +42,8 @@ local images, saved = {}, 0
 
 den.key("alt+v", function()
   local cmd, argv = writer()
-  local sep = den.platform() == "windows" and "\\" or "/"
   saved = saved + 1
-  local path = table.concat({ dir, "clipboard", den.now() .. "-" .. saved .. ".png" }, sep)
+  local path = paths.join(dir, "clipboard", den.now() .. "-" .. saved .. ".png")
   den.fs.write(path, "") -- makes the directory
   local proc = den.proc.spawn({ cmd = cmd, args = argv, env = { DEN_PASTE_FILE = path }, timeout = 10000,
     background = true })

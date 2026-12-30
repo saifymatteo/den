@@ -5,27 +5,20 @@
 -- the root down to the working directory, so the nearest comes last. In each
 -- directory AGENTS.md wins over CLAUDE.md. The files are read once per load.
 
+local paths = require("den.paths")
 local windows = den.platform() == "windows"
-local sep = windows and "\\" or "/"
 
 local function read_instructions(dir)
   for _, name in ipairs({ "AGENTS.md", "CLAUDE.md" }) do
-    local path = dir:gsub("[/\\]$", "") .. sep .. name
+    local path = paths.join(dir, name)
     local ok, text = pcall(den.fs.read, path)
     if ok then return { path = path, text = text } end
   end
 end
 
 local function global_dirs()
-  local home = den.env("HOME") or den.env("USERPROFILE")
-  local dirs = {}
-  if home then dirs[1] = home .. sep .. ".den" end
-  local pi = den.env("PI_CODING_AGENT_DIR")
-  if pi and pi ~= "" then
-    dirs[#dirs + 1] = pi
-  elseif home then
-    dirs[#dirs + 1] = home .. sep .. ".pi" .. sep .. "agent"
-  end
+  local dirs = { paths.den() }
+  dirs[#dirs + 1] = paths.pi()
   return dirs
 end
 
