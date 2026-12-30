@@ -10,6 +10,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - A sidebar of full height. The session, the model, the context and the widgets of extensions, such as Claude usage and jobs, are at its top, and the status items at its bottom. On a narrow terminal, one line under the input has them in short, and Ctrl+P opens a panel with all. `changes` of den-extensions adds the changed files. Extensions add their own with `den.ui.widget`.
 - `/widgets` shows, hides and orders everything in the sidebar, also the parts of den itself.
 - The line above the input tells what the agent does and for how long, then `✓ done` or `✗ stopped`. A light runs along it while the agent works. `/widgets` and `/settings` change the motion: `full`, `calm` or `off`.
+- A room at the top of the sidebar, whose lamp goes on while the agent works. `/widgets` hides it.
 - `/theme` chooses the colors: seven built-in themes, or your own in `~/.den/themes`.
 - `/settings` changes the options of den and of its extensions. It keeps keys and tokens in `~/.den/auth.json`.
 - `/tree` goes to another point of the session, and `/fork` goes on in a copy of it.

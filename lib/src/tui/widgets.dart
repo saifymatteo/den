@@ -15,6 +15,9 @@ const wideScreen = 80 + sidebarWidth;
 /// The columns of the sidebar, with the line at its left.
 const sidebarWidth = 40;
 
+/// From this height on the sidebar has room for a picture.
+const pictureHeight = 26;
+
 /// The most rows of the panel that the summary row opens.
 const maxPanelHeight = 14;
 
@@ -117,9 +120,13 @@ class ItemList extends StatelessComponent {
                 for (final item in items.skip(first).take(columns))
                   SizedBox(
                     width: columnWidth.toDouble(),
-                    child: switch (item.widget) {
-                      final widget? => _block(item.id, widget, columnWidth - 2, palette),
-                      null => _text(item),
+                    child: switch ((item.picture, item.widget)) {
+                      (final picture?, _) => Padding(
+                        padding: const EdgeInsets.only(left: 1, right: 1, bottom: 1),
+                        child: picture,
+                      ),
+                      (_, final widget?) => _block(item.id, widget, columnWidth - 2, palette),
+                      _ => _text(item),
                     },
                   ),
               ],

@@ -413,7 +413,10 @@ class _DenTuiState extends State<DenTui> {
     SchedulerBinding.instance.addPostFrameCallback((_) => NoctermBinding.instance.buildOwner.finalizeTree());
     final width = constraints.maxWidth.toInt();
     final height = constraints.maxHeight;
-    final items = shownItems(_items(), _board.places);
+    final items = [
+      for (final item in shownItems(_items(), _board.places))
+        if (item.picture == null || width >= wideScreen && height >= pictureHeight) item,
+    ];
     _wide = width >= wideScreen;
     final beside = _wide && _sidebar && items.any((i) => ScreenItem.partOf(i.id) != ItemPart.rule);
     return Row(
@@ -457,11 +460,7 @@ class _DenTuiState extends State<DenTui> {
             ),
           ),
         GlowRule(
-          work: Work(
-            action: _quitting ? 'saving…' : _transcript.action,
-            since: _quitting ? null : _transcript.turnStart,
-            last: _transcript.lastTurn,
-          ),
+          work: _work,
           width: beside ? width - sidebarWidth : width,
           showText: _quitting || items.any((i) => i.id == actionItem),
         ),
@@ -478,6 +477,12 @@ class _DenTuiState extends State<DenTui> {
     );
   }
 
+  Work get _work => Work(
+    action: _quitting ? 'saving…' : _transcript.action,
+    since: _quitting ? null : _transcript.turnStart,
+    last: _transcript.lastTurn,
+  );
+
   List<ScreenItem> _items() => screenItems(
     session: _session,
     meter: _meter,
@@ -485,6 +490,7 @@ class _DenTuiState extends State<DenTui> {
     status: _status,
     home: component.home,
     palette: _palette,
+    work: _work,
   );
 
   ItemList _itemList(Iterable<ScreenItem> items, int width, {int columns = 1}) => ItemList(

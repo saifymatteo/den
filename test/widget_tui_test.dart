@@ -65,7 +65,8 @@ Future<void> _tui(
     List<Map<String, Object?>> sent,
   )
   body, {
-  double height = 30,
+  // One row too low for the room.
+  double height = 25,
 }) => testNocterm('widgets', size: Size(width, height), (tester) async {
   final messages = StreamController<Map<String, Object?>>.broadcast(sync: true);
   final sent = <Map<String, Object?>>[];
@@ -230,7 +231,7 @@ void main() {
       // The popup of the commands takes the first Enter when it is open.
       await tester.sendKeyEvent(const KeyboardEvent(logicalKey: LogicalKey.escape));
       await tester.sendEnter();
-      expect(tester.terminalState, containsText('› [x] Session         info   · folder, branch and name'));
+      expect(tester.terminalState, containsText('[x] Session         info   · folder, branch and name'));
       expect(tester.terminalState, containsText('  [x] Changed files   info   · x'));
       expect(tester.terminalState, containsText('  [x] Jobs            info   · bash · nothing to show now'));
       expect(tester.terminalState, containsText('  [x] bash            status · job 1 runs'));
@@ -241,8 +242,8 @@ void main() {
         }
       }
 
-      // Session, Model and Context of den stand before it.
-      await down(3);
+      // Room, Session, Model and Context of den stand before it.
+      await down(4);
       expect(tester.terminalState, containsText('› [x] Changed files'));
       await tester.sendKeyEvent(alt(LogicalKey.arrowDown));
       expect(tester.terminalState, containsText('› [x] Changed files'));
@@ -268,6 +269,7 @@ void main() {
         {
           'type': 'widgets',
           'set': [
+            {'id': 'den/room', 'visible': true},
             {'id': 'den/session', 'visible': true},
             {'id': 'den/model', 'visible': true},
             {'id': 'den/context', 'visible': true},
@@ -280,6 +282,37 @@ void main() {
           ],
         },
       ]);
+    });
+  });
+
+  test('a high sidebar starts with the room, whose lamp goes on while the agent works', () async {
+    int lamp(NoctermTester tester) {
+      // The wall right under the lamp.
+      final wall = tester.terminalState.getCellAt(110, 2)!;
+      expect(wall.char, '▀');
+      return wall.style.color!.red;
+    }
+
+    await _tui(130, _info(), height: 26, (tester, receive, sent) async {
+      final rest = lamp(tester);
+      expect(_lines(tester)[6], contains('│ new session'));
+      await receive({'type': 'prompt', 'text': 'go'});
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      await tester.pump();
+      expect(lamp(tester), greaterThan(rest));
+      await receive({
+        'type': 'widget_places',
+        'places': [
+          {'id': 'den/room', 'visible': false},
+        ],
+      });
+      expect(_lines(tester)[0], contains('│ new session'));
+    });
+    // Below 120 columns it shows nowhere, also not in the panel.
+    await _tui(119, _info(), height: 40, (tester, receive, sent) async {
+      await tester.sendKeyEvent(_ctrl(LogicalKey.keyP));
+      expect(tester.terminalState, containsText('new session'));
+      expect(tester.terminalState, isNot(containsText('▀')));
     });
   });
 

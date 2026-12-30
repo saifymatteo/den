@@ -2,7 +2,9 @@ import 'package:nocterm/nocterm.dart';
 
 import '../core/widgets.dart' show WidgetPlace;
 import 'format.dart';
+import 'glow_rule.dart' show Work;
 import 'line.dart';
+import 'room.dart';
 import 'status.dart';
 import 'theme.dart';
 
@@ -27,6 +29,7 @@ class ScreenItem {
     required this.detail,
     this.short = const [],
     this.widget,
+    this.picture,
     this.share,
     this.empty = false,
     this.urgent = false,
@@ -41,8 +44,11 @@ class ScreenItem {
   /// The text for the line of a narrow screen; empty when it has no place there.
   final List<LinePart> short;
 
-  /// The block in the sidebar, as `den.ui.widget` gives it; null shows [short].
+  /// The block in the sidebar, as `den.ui.widget` gives it; null shows [detail] in the style of [short].
   final Map<String, Object?>? widget;
+
+  /// Shows in the sidebar in place of [widget], and nowhere else.
+  final Component? picture;
 
   /// How full the bar in [short] is, its second part; null without a bar.
   final double? share;
@@ -73,6 +79,7 @@ List<ScreenItem> screenItems({
   required StatusItems status,
   required String? home,
   required Palette palette,
+  required Work work,
 }) {
   List<LinePart> short(String text, [Object? color]) => [
     (cutText(text, 40), TextStyle(color: palette.colorOf(color) ?? palette.dim)),
@@ -86,6 +93,12 @@ List<ScreenItem> screenItems({
   // The thinking level as signs: `▰▰▰▱▱`.
   final gauge = at < 0 ? null : '▰' * at + '▱' * (levels.length - 1 - at);
   return [
+    ScreenItem(
+      'den/room',
+      'Room',
+      detail: 'a picture, in the sidebar of a high screen',
+      picture: Room(work: work),
+    ),
     ScreenItem(
       'den/session',
       'Session',
