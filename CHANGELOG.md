@@ -21,7 +21,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - Skills work inside a prompt: type `/` in the text.
 - Copy buttons for each part of the transcript. The mouse also copies text outside the transcript.
 - The unsent prompt survives a quit and a crash.
-- For extension authors: an extension can have several Lua files. `require("text.cut")` loads `text/cut.lua`.
+- For extension authors: an extension can have several Lua files. `require("text.cut")` loads `text/cut.lua`. `require("den.paths")` finds the home, den and pi directories and joins paths.
 
 ### Changed
 

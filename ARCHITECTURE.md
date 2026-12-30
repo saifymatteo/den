@@ -104,6 +104,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
 | [lib/src/lua/ffi.dart](lib/src/lua/ffi.dart) | FFI bindings to the shim and a few Lua stack calls. |
 | [lib/src/lua/host.dart](lib/src/lua/host.dart) | One Lua state per extension; runs tasks as coroutines. |
 | [lib/src/lua/prelude.lua](lib/src/lua/prelude.lua) | The `den` API, `den.json` and `require`. |
+| [lib/src/lua/den/](lib/src/lua/den/) | The den modules, one file each: `den.paths` (the home, den and pi directories, and joining paths). |
 | [native/den_shim.c](native/den_shim.c) | Sandbox in C: memory cap, instruction budget, safe libraries. |
 
 ## Life of one turn
@@ -174,7 +175,7 @@ A `cancel` message kills the processes and closes the HTTP streams that the runn
 - Lua never calls into Dart. Every shim call that can allocate runs inside `lua_pcall`, so a Lua error never unwinds through a Dart frame.
 - The shim gives each state a 64 MB allocator cap and an instruction budget of 200 million per resume. The budget hook re-arms itself, so `pcall` cannot swallow it. The main state has no hook, so no code of an extension runs there, and `setmetatable` refuses `__gc`, because Lua runs finalizers with the hooks off. The budget counts Lua instructions only: one long call of a C function, such as `string.find` with a pattern that backtracks much, can still hold den.
 - Safe libraries only: base, coroutine, table, string, math, utf8. `dofile` and `loadfile` are removed. `load` accepts text chunks only.
-- **Modules** ([ADR 0021](docs/adr/0021-extension-modules-and-collections.md)): `require("text.cut")` runs `text/cut.lua` of the extension, once per Lua state. [modules.dart](lib/src/core/modules.dart) reads all of its Lua files when den finds the extension, and their texts go into the state with the `load` message. So `require` never leaves Lua: it reads no file and needs no capability. A module runs in the task that requires it, under the same limits, and it can call host functions. When another task needs it meanwhile, that one waits. Names with a further dot (`.git`, `a.b.lua`) and links to directories hold no modules.
+- **Modules** ([ADR 0021](docs/adr/0021-extension-modules-and-collections.md)): `require("text.cut")` runs `text/cut.lua` of the extension, once per Lua state. [modules.dart](lib/src/core/modules.dart) reads all of its Lua files when den finds the extension, and their texts go into the state with the `load` message. So `require` never leaves Lua: it reads no file and needs no capability. A module runs in the task that requires it, under the same limits, and it can call host functions. When another task needs it meanwhile, that one waits. Names with a further dot (`.git`, `a.b.lua`) and links to directories hold no modules. The den modules (`den.<name>`, embedded in the binary) go into each state too; a file of an extension under `den/` never loads. A den module calls no host function that needs a capability while it loads.
 - An extension error, a memory error or a budget error fails only that call. The other extensions keep working.
 
 ## Capabilities
@@ -338,7 +339,7 @@ The TUI has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md))
 ## Build and bundling
 
 - [hook/build.dart](hook/build.dart) compiles `vendor/lua-5.4.9/src` and [native/den_shim.c](native/den_shim.c) into one library, `den_lua`. `dart test`, `dart run` and `dart build cli` run the hook. No system Lua is used.
-- [tool/bundle.dart](tool/bundle.dart) embeds `prelude.lua` and every `extensions/<name>/` into [lib/src/bundled.g.dart](lib/src/bundled.g.dart). The binary is self-contained. The tool formats its output.
+- [tool/bundle.dart](tool/bundle.dart) embeds `prelude.lua`, the den modules and every `extensions/<name>/` with its modules into [lib/src/bundled.g.dart](lib/src/bundled.g.dart). The binary is self-contained. The tool formats its output.
 - `test/bundle_test.dart` fails when `bundled.g.dart` is out of date.
 
 ## Invariants
@@ -361,5 +362,5 @@ A change must keep all of these true.
 - No child process gets `OSC7577_TOKEN`; with it, a command could register what the terminal runs after a restart.
 - A cancel kills every process the turn started, with its children, except `background` ones. The exit of den kills all.
 - Image bytes never enter a Lua state, the event log or a client message.
-- `lib/src/bundled.g.dart` matches `prelude.lua` and `extensions/`.
+- `lib/src/bundled.g.dart` matches `prelude.lua`, `lib/src/lua/den/` and `extensions/`.
 - Linux, macOS and Windows all work.

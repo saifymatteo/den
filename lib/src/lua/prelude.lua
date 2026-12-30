@@ -534,7 +534,9 @@ local function run_module(name)
   -- A task that spent its budget is dead and never finishes its module.
   while loading[name] and coroutine.status(loading[name]) ~= "dead" do den.sleep(1) end
   if loaded[name] then return end
-  local chunk, problem = raw_load(sources[name], "@" .. extension .. "/" .. name:gsub("%.", "/") .. ".lua", "t")
+  local file = name:gsub("%.", "/") .. ".lua"
+  if name:sub(1, 4) ~= "den." then file = extension .. "/" .. file end
+  local chunk, problem = raw_load(sources[name], "@" .. file, "t")
   if not chunk then error(problem, 0) end
   local task = coroutine.running()
   local outer = running[task]
@@ -547,11 +549,14 @@ end
 
 --- Loads a module of this extension and returns its value: "text.cut" is text/cut.lua beside init.lua. It runs
 --- once, with the capabilities of the extension. den reads the files at the load and at /reload.
---- Needs no capability.
+--- "den.<name>" is a module that den ships for every extension, such as "den.paths"; an extension cannot
+--- replace one. Needs no capability.
 function require(name)
   if loaded[name] then return loaded[name].value end
   if not sources[name] then
-    error('no module "' .. tostring(name) .. '" in this extension when it loaded ("a.b" is the file a/b.lua)', 2)
+    name = tostring(name)
+    if name:sub(1, 4) == "den." then error('this den has no module "' .. name .. '"; update den', 2) end
+    error('no module "' .. name .. '" in this extension when it loaded ("a.b" is the file a/b.lua)', 2)
   end
   local from = running[coroutine.running()]
   if from then needs[from] = name end

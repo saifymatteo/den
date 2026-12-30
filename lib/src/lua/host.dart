@@ -3,7 +3,7 @@ import 'dart:ffi';
 
 import 'package:ffi/ffi.dart';
 
-import '../bundled.g.dart' show prelude;
+import '../bundled.g.dart' show denModules, prelude;
 import 'ffi.dart';
 
 /// Serves one host request that [ext] yielded (`op` plus JSON-like `args`).
@@ -41,14 +41,19 @@ class LuaExtension {
   LuaExtension._(this.name, this._state, this._host);
 
   /// Opens a state, runs the prelude, then runs the extension [source]. [modules] are the texts that its
-  /// `require` finds, by name.
+  /// `require` finds, by name; those of den come on top, and the prefix `den.` is theirs alone.
   static Future<LuaExtension> load(String name, String source, Map<String, String> modules, HostHandler host) async {
     final state = den_newstate(_memoryLimit);
     if (state == nullptr) throw LuaError('$name: cannot create a Lua state');
     final ext = LuaExtension._(name, state, host);
+    final all = {
+      for (final MapEntry(:key, :value) in modules.entries)
+        if (!key.startsWith('den.')) key: value,
+      ...denModules,
+    };
     try {
       ext._runPrelude();
-      await ext._task({'op': 'load', 'name': name, 'source': source, 'modules': modules});
+      await ext._task({'op': 'load', 'name': name, 'source': source, 'modules': all});
     } catch (_) {
       ext.close();
       rethrow;

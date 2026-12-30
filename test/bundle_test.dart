@@ -13,6 +13,13 @@ void main() {
     expect(bundledExtensions, onDisk);
   });
 
+  test('the binary embeds the current den modules (else run: dart run tool/bundle.dart)', () {
+    expect(denModules, {
+      for (final file in Directory('lib/src/lua/den').listSync().whereType<File>())
+        'den.${file.uri.pathSegments.last.replaceFirst('.lua', '')}': file.readAsStringSync(),
+    });
+  });
+
   test('the binary embeds every other Lua file of the bundled extensions (else run: dart run tool/bundle.dart)', () {
     final onDisk = {
       for (final file in Directory('extensions').listSync(recursive: true).whereType<File>())

@@ -71,7 +71,7 @@ Both transports use the same extension API.
   - A `tool_result` handler that returns a table `{content, is_error}` replaces the result, but keeps its images; later handlers see the replacement.
 - Host functions: `den.proc` (start a process, stream its output), `den.fs` (with `den.fs.list`, `den.fs.image` and `den.fs.temp`), `den.http`, `den.task` (work that goes on after a call returns). Small ones: `den.env`, `den.sleep`, `den.cwd`, `den.date`, `den.now`, `den.platform`, `den.executable` and `den.proc.which`. The [capabilities table](ARCHITECTURE.md#capabilities) lists all, with the capability each needs. [ADR 0007](docs/adr/0007-host-functions-for-daily-extensions.md) gives the reasons for the newer ones.
 - Each extension declares the capabilities it needs. The core grants nothing else. For a third-party extension, the user approves them first ([ADR 0008](docs/adr/0008-extension-settings-and-installs.md)).
-- An extension can have several Lua files and loads them with `require` ([ADR 0021](docs/adr/0021-extension-modules-and-collections.md)).
+- An extension can have several Lua files and loads them with `require`. den ships a few modules for every extension, such as `den.paths` ([ADR 0021](docs/adr/0021-extension-modules-and-collections.md)).
 - An extension that is not bundled can have a `version` in `extension.json` and a `CHANGELOG.md`. After an update, the TUI shows what changed, as for den itself. `/changelog` shows all releases of den, `/changelog <name>` those of an extension ([ADR 0020](docs/adr/0020-changelogs.md)).
 - Custom TUI overlays are out of version 1.
 

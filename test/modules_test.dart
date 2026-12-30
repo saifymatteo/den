@@ -86,6 +86,49 @@ void main() {
     expect(await startError(h, dir), contains('mine/text/cut.lua:2: no scissors'));
   });
 
+  test('a den module that this den does not have says to update den', () async {
+    final h = Harness.create();
+    final dir = h.extension('mine', 'require("den.future")');
+    // An extension cannot supply one either.
+    modules(dir, {'den/future.lua': 'return 1'});
+    expect(await startError(h, dir), allOf(contains('"den.future"'), contains('update den')));
+  });
+
+  test('an extension cannot replace a den module', () async {
+    final h = Harness.create();
+    final dir = h.extension('mine', '''
+      den.command("kind", function() return type(require("den.paths")) end)
+    ''');
+    modules(dir, {'den/paths.lua': 'return "mine"'});
+    expect(await run(await h.core(extensions: [dir]), 'kind'), 'table');
+  });
+
+  test('den.paths finds the directories of the user and joins paths', () async {
+    final h = Harness.create();
+    final dir = h.extension(
+      'mine',
+      '''
+      local paths = require("den.paths")
+      den.command("dirs", function()
+        return table.concat({ tostring(paths.home()), tostring(paths.den()), tostring(paths.pi()) }, "\\n")
+      end)
+      den.command("join", function()
+        return paths.join("a") .. "\\n" .. paths.join("a/", "b", "c.md") .. "\\n" .. paths.join("/", "b")
+          .. "\\n" .. ("x"):gsub("x", function(x) return paths.join(x, x) end)
+      end)
+    ''',
+      capabilities: ['env'],
+    );
+    final sep = Platform.pathSeparator;
+    Future<Object?> dirs(Map<String, String> env) async => run(await h.core(extensions: [dir], env: env), 'dirs');
+
+    expect(await dirs({'HOME': 'h'}), 'h\nh$sep.den\nh$sep.pi${sep}agent');
+    expect(await dirs({'USERPROFILE': 'u', 'PI_CODING_AGENT_DIR': ''}), 'u\nu$sep.den\nu$sep.pi${sep}agent');
+    expect(await dirs({'HOME': 'h', 'PI_CODING_AGENT_DIR': 'p'}), 'h\nh$sep.den\np');
+    expect(await dirs({}), 'nil\nnil\nnil');
+    expect(await run(await h.core(extensions: [dir]), 'join'), 'a\na${sep}b${sep}c.md\n${sep}b\nx${sep}x');
+  });
+
   test('modules that load each other give an error that names them', () async {
     final h = Harness.create();
     final dir = h.extension('mine', 'require("a")');
@@ -134,9 +177,9 @@ void main() {
       den.command("read", function() return require("read") end)
       den.command("big", function() return require("big") end)
     ''');
-    modules(dir, {'read.lua': 'return den.fs.read("x")', 'big.lua': 'return #("x"):rep(100 * 1024 * 1024)'});
+    modules(dir, {'read.lua': 'return require("den.paths").home()', 'big.lua': 'return #("x"):rep(100 * 1024 * 1024)'});
     final core = await h.core(extensions: [dir]);
-    expect(await run(core, 'read'), contains('"fs"'));
+    expect(await run(core, 'read'), contains('"env"'));
     expect(await run(core, 'big'), contains('not enough memory'));
   });
 
