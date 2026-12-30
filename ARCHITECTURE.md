@@ -239,7 +239,22 @@ Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, 
 
 ## The claude-code provider
 
-[extensions/claude-code/init.lua](extensions/claude-code/init.lua) uses the Claude subscription through `claude -p`. Claude Code acts only as the model ([ADR 0002](docs/adr/0002-claude-p-as-pure-model.md), [ADR 0003](docs/adr/0003-claude-code-relay.md)).
+[extensions/claude-code/](extensions/claude-code/) uses the Claude subscription through `claude -p`. Claude Code acts only as the model ([ADR 0002](docs/adr/0002-claude-p-as-pure-model.md), [ADR 0003](docs/adr/0003-claude-code-relay.md)).
+
+Each piece of state has one owner. The other parts call the functions of the owner and never change its tables:
+
+| Module | What it owns |
+| --- | --- |
+| [session.lua](extensions/claude-code/session.lua) | What the next request of the session depends on: the native content of the replies (signed thinking), the changes of the tools and the prompt, the system messages of Claude Code, the default model. It writes them as records and reads them back. |
+| [workers.lua](extensions/claude-code/workers.lua) | The pool of `claude` processes, the history that each one has seen, the talk over stdin and stdout, the retry and the idle limit. |
+| [relay.lua](extensions/claude-code/relay.lua) | The loopback server of one worker and the state of its running turn: the request, the captured reply, the errors of the upstream. |
+| [usage.lua](extensions/claude-code/usage.lua) | The last known Claude usage, its widget and its status item. |
+| [billing.lua](extensions/claude-code/billing.lua) | The stop after a reply on overage, and the check of the billing variables. |
+| [cli.lua](extensions/claude-code/cli.lua) | The result of the last login check. It finds and starts `claude` and lists the models. |
+| [rewrite.lua](extensions/claude-code/rewrite.lua) | No state. It turns the request of Claude Code into the one that den sends: the same arguments give the same bytes. Its tests in [test/claude_code/](test/claude_code/) start no process. |
+| [tools.lua](extensions/claude-code/tools.lua), [wire.lua](extensions/claude-code/wire.lua) | No state. The tools and the thinking level for Claude Code, and the shapes of a request. |
+
+[init.lua](extensions/claude-code/init.lua) runs a turn with these parts and registers the provider, the events and the command. A turn:
 
 1. The provider refuses to start when a variable that changes billing is set. After a reply that Claude billed as overage, it sends nothing until the reset time of the limit (without one, until `/reload`), unless `DEN_CLAUDE_CODE_ALLOW_USAGE_CREDITS` is on.
 2. It starts a loopback relay with `den.http.serve`: `http://127.0.0.1:<port>/<random 256-bit path>`.

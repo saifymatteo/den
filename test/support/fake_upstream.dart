@@ -14,7 +14,10 @@ class UpstreamReply {
   /// Ends the connection before `message_stop`.
   final bool cut;
 
-  const UpstreamReply({this.fixture, this.status = 200, this.body, this.cut = false});
+  /// Stops after the first text and leaves the connection open.
+  final bool stall;
+
+  const UpstreamReply({this.fixture, this.status = 200, this.body, this.cut = false, this.stall = false});
 }
 
 /// A request the fake upstream received.
@@ -73,9 +76,11 @@ class FakeUpstream {
         frames.removeLast();
         response.contentLength = frames.join().length + 1000;
       }
+      if (reply.stall) response.bufferOutput = false; // Else dart:io keeps the text until the end.
       for (final frame in frames) {
         response.write(frame);
         await response.flush();
+        if (reply.stall && frame.contains('text_delta')) return;
       }
       await response.close();
     } on Object {
