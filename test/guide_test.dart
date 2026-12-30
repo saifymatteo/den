@@ -6,6 +6,7 @@ import 'package:den/src/core/extensions.dart' show ExtensionSource, Manifest, ca
 import 'package:den/src/core/hooks.dart' show Event;
 import 'package:den/src/core/host_functions.dart' show hostFunctions;
 import 'package:den/src/core/proc.dart' show which;
+import 'package:den/src/new_extension.dart' show typeFiles;
 import 'package:image/image.dart' as img;
 import 'package:test/test.dart';
 
@@ -267,7 +268,7 @@ void main() {
   test('the types in the directory of an extension are no modules of it', () {
     final h = Harness.create();
     final dir = '${write(h)}/shout';
-    modules(dir, {for (final MapEntry(:key, :value) in _typeFiles.entries) '.types/$key': value});
+    modules(dir, {for (final MapEntry(:key, :value) in typeFiles.entries) '.types/$key': value});
     expect(ExtensionSource.fromDir(dir).modules, isEmpty);
   });
 
@@ -296,7 +297,7 @@ io.open("x")
       'mistakes.lua': mistakes,
       // At the root, because the server checks all examples at once.
       '.luarc.json': examples()['shout/.luarc.json']!,
-      for (final MapEntry(:key, :value) in _typeFiles.entries) '.types/$key': value,
+      for (final MapEntry(:key, :value) in typeFiles.entries) '.types/$key': value,
     });
     final report = '${h.root.path}/report.json';
     final result = await Process.run(server!, [
@@ -320,12 +321,6 @@ io.open("x")
     });
   }, skip: server == null ? 'no lua-language-server on PATH' : null);
 }
-
-/// What goes into `.types/`: the types of den, and the den modules.
-final _typeFiles = {
-  ...editorTypes,
-  for (final MapEntry(:key, :value) in denModules.entries) '${key.replaceFirst('.', '/')}.lua': value,
-};
 
 /// The text of the guide under the heading [title], up to the next one of the same or a higher level.
 String _section(String title) {

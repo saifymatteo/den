@@ -26,9 +26,15 @@ den runs every example on this page in its own tests.
 
 ## Your first tool
 
-1. Make a directory `shout`.
+1. Make the extension:
 
-2. Write the manifest, `shout/extension.json`:
+   ```bash
+   den new shout
+   ```
+
+   The new directory `shout` has a tool that works, a test, and the types for your editor. `den new` never changes a file that exists.
+
+2. Look at the manifest, `shout/extension.json`:
 
    ```json
    {
@@ -38,7 +44,7 @@ den runs every example on this page in its own tests.
    }
    ```
 
-3. Write the code, `shout/init.lua`:
+3. Look at the code, `shout/init.lua`. Your own tool goes here:
 
    ```lua
    den.tool({
@@ -58,7 +64,7 @@ den runs every example on this page in its own tests.
    })
    ```
 
-4. Write a test, `shout/test/shout_test.lua`:
+4. Look at the test, `shout/test/shout_test.lua`:
 
    ```lua
    local test = require("den.test")
@@ -834,6 +840,8 @@ den.command("quiet", function(text) return clean(text):lower() end)
 - A name in `collection.json` is a plain directory: letters, digits, `-` and `_`. It cannot be a path, a link or `lib`.
 - An extension cannot load a module of another extension.
 
+In the root of a collection, `den new <name>` makes one more extension. It does not change `collection.json`, so add the name there.
+
 `den --extension ./tools/loud` loads one extension with the shared modules. `den test ./tools` runs the tests of all.
 
 ## Tests
@@ -904,27 +912,27 @@ end)
 
 With types, an editor completes `den.` and marks mistakes. They work in each editor that uses the [Lua language server](https://luals.github.io).
 
-1. Copy the types from the source of den into `.types/` of your extension, or of the root of your collection:
+`den new` writes them into `.types/` of the extension, or of the root of the collection. Open that directory in your editor. den never loads `.types/`, because of the dot in its name.
 
-   ```bash
-   git clone --depth 1 https://github.com/saifymatteo/den den-source
-   mkdir -p shout/.types/den
-   cp den-source/lib/src/lua/types/den.lua shout/.types/
-   cp den-source/lib/src/lua/types/den/*.lua den-source/lib/src/lua/den/*.lua shout/.types/den/
-   ```
+`den new` also turns off the libraries that den does not have, in `shout/.luarc.json`:
 
-2. Turn off the libraries that den does not have, in `shout/.luarc.json`:
+```json
+{
+  "runtime.version": "Lua 5.4",
+  "runtime.builtin": { "io": "disable", "os": "disable", "debug": "disable", "package": "disable" }
+}
+```
 
-   ```json
-   {
-     "runtime.version": "Lua 5.4",
-     "runtime.builtin": { "io": "disable", "os": "disable", "debug": "disable", "package": "disable" }
-   }
-   ```
+An update of den does not change your types. To get the new ones, take those of a fresh extension. Run this in the directory that has `shout`:
 
-3. Open the directory `shout` in your editor.
+```bash
+den new fresh
+rm -r shout/.types
+mv fresh/.types shout/
+rm -r fresh
+```
 
-den never loads `.types/`, because of the dot in its name. Copy the types again after an update of den.
+This also gives types to an extension that has none: leave out the second line, and move `fresh/.luarc.json` too. For a collection, run it beside the collection, with the name of its directory in place of `shout`.
 
 ## Publish
 

@@ -82,7 +82,7 @@ den update --all                          # update den and the extensions
 den remove <name>
 ```
 
-[Write an extension](docs/extensions.md) leads from an empty directory to a working tool, and describes all that an extension can do.
+To start your own extension, run `den new <name>`. It makes a directory with a tool that works, a test and the types for your editor. [Write an extension](docs/extensions.md) leads from an empty directory to a working tool, and describes all that an extension can do.
 
 To test your own extension, put Lua files such as `test/shout_test.lua` into it and run `den test ./my-extension`:
 
