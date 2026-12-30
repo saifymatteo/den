@@ -2,6 +2,20 @@ import 'package:nocterm/nocterm.dart' show Component;
 
 import 'menus.dart' show slowCommands;
 
+/// A rendered part of a block, kept until its key changes. Nocterm skips a component that is the same object, so
+/// new output does not parse or color every old block again.
+class KeptView {
+  Component? _view;
+  Object? _key;
+
+  /// The view for [key], which holds all that [render] reads.
+  Component of(Object key, Component Function() render) {
+    if (_view case final view? when _key == key) return view;
+    _key = key;
+    return _view = render();
+  }
+}
+
 /// One part of the transcript, from top to bottom.
 sealed class Block {}
 
@@ -59,20 +73,7 @@ class Stamp extends Block {
 
 class Reply extends Block {
   final text = StringBuffer();
-
-  /// The rendered text, kept until the text or the look changes. Nocterm
-  /// skips a component that is the same object, so new output does not parse
-  /// the markdown of every old reply again.
-  Component? _view;
-  int _length = 0;
-  Object? _look;
-
-  Component view(Object look, Component Function(String text) render) {
-    if (_view case final view? when _length == text.length && identical(_look, look)) return view;
-    _length = text.length;
-    _look = look;
-    return _view = render('$text');
-  }
+  final view = KeptView();
 }
 
 /// Thinking text. Closed, it shows as one `Thinking...` line, as in pi.
@@ -124,11 +125,16 @@ class ToolCall implements Foldable {
   String? result;
   bool isError = false;
 
+  /// The shown lines of the output.
+  final view = KeptView();
+
   /// The lines of the result, or of the output so far.
-  List<String> get lines {
-    final text = result ?? '$output'.trimRight();
-    return text.isEmpty ? const [] : text.split('\n');
-  }
+  List<String> get lines => result == null ? _split('$output'.trimRight()) : _resultLines;
+
+  /// Kept, because each frame asks for them.
+  late final _resultLines = _split(result!);
+
+  static List<String> _split(String text) => text.isEmpty ? const [] : text.split('\n');
 
   /// How many of [lines] show while the call is closed: the first ones while it runs, the first one of an error.
   int get closedLines => result == null ? shortResultLines : (isError ? 1 : 0);

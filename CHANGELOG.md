@@ -50,6 +50,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 ### Fixed
 
 - A restart, `/reload` or a changed set of extensions keeps the prompt cache.
+- The open output of a tool with thousands of lines no longer slows down den, and its long lines wrap under their start.
 - A cancel keeps the partial reply, and never asks the provider again.
 - No child process stays behind after a signal, a cancel or a quit.
 - A command of a tool can no longer take the terminal from den.

@@ -6,6 +6,7 @@ import 'band.dart';
 import 'copy_button.dart';
 import 'copy_cell.dart';
 import 'format.dart';
+import 'long_column.dart';
 import 'look.dart';
 import 'markdown.dart';
 import 'theme.dart';
@@ -47,7 +48,7 @@ class BlockView extends StatelessComponent {
     final Extra extra => _cell(() => [(label: 'copy text', text: extra.text)], _extra(extra)),
     Prompt(:final text) => _cell(() => [(label: 'copy prompt', text: text)], _prompt(text)),
     final Stamp stamp => _stamp(stamp),
-    final Reply reply => reply.view(look, _reply),
+    final Reply reply => reply.view.of((reply.text.length, look), () => _reply('${reply.text}')),
     // In an open group each call has its own buttons, so two never show at once.
     final ToolGroup group when group.open && group.tools.length > 1 => _group(group),
     final ToolGroup group => _cell(() => _callActions(group.tools), _group(group)),
@@ -232,11 +233,15 @@ class BlockView extends StatelessComponent {
               : _tool(tool, signs),
       ],
     );
-    return Band(
-      bar: state,
-      background: palette.colorOf(look.color('tool', 'background')) ?? palette.toolBackground,
-      child: rows,
-    );
+    return Band(bar: state, background: _toolBackground, child: rows);
+  }
+
+  Color get _toolBackground => palette.colorOf(look.color('tool', 'background')) ?? palette.toolBackground;
+
+  /// The [lines] of the output that show: dim, and red for an error.
+  Component _output(ToolCall tool, List<String> lines) {
+    final style = TextStyle(color: tool.isError ? palette.bad : palette.dim);
+    return LongColumn(children: [for (final line in lines) Text(line, style: style)]);
   }
 
   /// A call line, `▸ ✓ read a.txt`; under it the output: all of it when the
@@ -253,7 +258,6 @@ class BlockView extends StatelessComponent {
       (_, true) => ('✗', palette.bad),
       _ => ('✓', palette.good),
     };
-    final output = tool.isError ? palette.bad : palette.dim;
     return GestureDetector(
       onTap: folds || result == null ? () => _flip(tool) : null,
       child: Column(
@@ -289,7 +293,16 @@ class BlockView extends StatelessComponent {
             maxLines: tool.open || result != null && !folds ? null : 1,
           ),
           if (result == null) Text('    running…', style: _grey),
-          for (final line in lines.take(limit)) Text('    $line', style: TextStyle(color: output)),
+          if (limit > 0 && lines.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: tool.view.of((
+                tool.result ?? tool.output.length,
+                limit,
+                look,
+                palette,
+              ), () => _output(tool, lines.take(limit).toList())),
+            ),
           if (cut && limit > 0) Text('    … ${lines.length - limit} more lines (click to open)', style: _grey),
         ],
       ),
