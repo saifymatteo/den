@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:nocterm/nocterm.dart';
 
@@ -74,6 +75,44 @@ class Palette {
   /// A text on [accent].
   Color get onAccent =>
       0.299 * accent.red + 0.587 * accent.green + 0.114 * accent.blue > 128 ? const Color(0x1d1f21) : Colors.white;
+
+  /// This palette for text on the band [background]: a color that is hard to read there gets lighter on a
+  /// dark band and darker on a light one.
+  Palette on(Color background) {
+    const black = Color(0x000000), white = Color(0xffffff);
+    final end = contrast(black, background) > contrast(white, background) ? black : white;
+    Color readable(Color color) {
+      for (var part = 0.0; part < 1; part += 0.05) {
+        final mixed = Color.lerp(color, end, part)!;
+        if (contrast(mixed, background) >= 4.5) return mixed;
+      }
+      return end;
+    }
+
+    return Palette.over(this, {
+      'accent': readable(accent),
+      'extension': readable(extension),
+      'good': readable(good),
+      'warning': readable(warning),
+      'bad': readable(bad),
+      'info': readable(info),
+      'link': readable(link),
+      'code': readable(code),
+      'dim': readable(dim),
+    });
+  }
+
+  /// The contrast of two colors as WCAG 2 defines it: from 1 to 21. Text needs 4.5.
+  static double contrast(Color a, Color b) {
+    double linear(int part) {
+      final value = part / 255;
+      return value <= 0.04045 ? value / 12.92 : math.pow((value + 0.055) / 1.055, 2.4).toDouble();
+    }
+
+    double light(Color c) => 0.2126 * linear(c.red) + 0.7152 * linear(c.green) + 0.0722 * linear(c.blue);
+    final (x, y) = (light(a), light(b));
+    return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05);
+  }
 
   /// The color that an extension gave: `#rrggbb`, or one of [colorNames]. Null when it gave none.
   Color? colorOf(Object? given) => switch (given) {

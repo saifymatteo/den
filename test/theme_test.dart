@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:den/den.dart';
 import 'package:den/src/core/colors.dart';
@@ -184,19 +183,18 @@ void main() {
   });
 
   test('the text on each band and on a button is readable in each theme', () {
-    double light(Color c) {
-      double part(int v) => v / 255 <= 0.04045 ? v / 255 / 12.92 : _pow((v / 255 + 0.055) / 1.055);
-      return 0.2126 * part(c.red) + 0.7152 * part(c.green) + 0.0722 * part(c.blue);
-    }
-
-    double contrast(Color a, Color b) {
-      final (x, y) = (light(a), light(b));
-      return (x > y ? x + 0.05 : y + 0.05) / (x > y ? y + 0.05 : x + 0.05);
-    }
+    const contrast = Palette.contrast;
+    expect(contrast(const Color(0x000000), const Color(0xffffff)), closeTo(21, 0.01));
 
     for (final MapEntry(key: name, value: p) in builtInThemes.entries) {
       for (final band in [p.promptBackground, p.extensionBackground, p.toolBackground]) {
         expect(contrast(p.bandText, band), greaterThan(4.5), reason: name);
+      }
+      for (final band in [p.extensionBackground, p.toolBackground]) {
+        final on = p.on(band);
+        for (final color in [on.accent, on.good, on.warning, on.bad, on.info, on.link, on.code, on.dim]) {
+          expect(contrast(color, band), greaterThanOrEqualTo(4.5), reason: '$name $color on $band');
+        }
       }
       expect(contrast(p.extension, p.extensionBackground), greaterThan(2.7), reason: '$name extension');
       expect(contrast(p.dim, p.toolBackground), greaterThan(3), reason: '$name tool');
@@ -206,5 +204,3 @@ void main() {
 }
 
 final palette = builtInThemes[defaultTheme]!;
-
-double _pow(double v) => math.pow(v, 2.4).toDouble();

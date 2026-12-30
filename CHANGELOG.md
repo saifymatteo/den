@@ -42,6 +42,8 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - ⚠ For extension authors: the status position `bar`, the style sections `bar` and `footer`, and the borders in styles are gone.
 - ⚠ For extension authors: an extension with an unknown capability in `extension.json` does not load, also with `--extension`. den names the capability.
 - den has one look of its own, around the sidebar.
+- An open skill, report or other message of an extension shows its Markdown rendered.
+- An open `read` shows the file in the colors of its language, for 55 languages.
 - `claude-code`: `/model` lists full model ids. Opus 5.6, Sonnet 5.6 and Fable 5.2 take a change of the tools without a new cache.
 - `den -c` and `/resume` go by the last use, and skip a session that was only opened.
 - Prompts that wait show above the input. Skills, reports and command results no longer look like your prompts.
@@ -54,6 +56,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 ### Fixed
 
 - A restart, `/reload` or a changed set of extensions keeps the prompt cache.
+- The open output of a tool with thousands of lines no longer slows down den, and its long lines wrap under their start.
 - A cancel keeps the partial reply, and never asks the provider again.
 - No child process stays behind after a signal, a cancel or a quit.
 - A command of a tool can no longer take the terminal from den.
