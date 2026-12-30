@@ -116,6 +116,17 @@ void main() {
     });
   });
 
+  test('a themes directory that den cannot read is a warning', () {
+    final h = Harness.create();
+    write(h, 'mine', {'base': 'nord'});
+    final dir = '${h.dataDir}/themes';
+    Process.runSync('chmod', ['000', dir]);
+    addTearDown(() => Process.runSync('chmod', ['700', dir]));
+    final themes = Themes.open(h.dataDir);
+    expect(themes.problems.single, startsWith('themes: '));
+    expect(themes['nord'], isNotNull);
+  }, skip: Platform.isWindows ? 'no chmod' : null);
+
   test('a chosen theme that is gone gives the default one and a warning', () async {
     final h = Harness.create();
     File('${h.dataDir}/settings.json').writeAsStringSync('{"options": {"den": {"theme": "gone"}}}');

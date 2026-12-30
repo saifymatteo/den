@@ -137,8 +137,14 @@ class Themes {
     problems.clear();
     final dir = _dir;
     if (dir == null || !dir.existsSync()) return;
-    final files = dir.listSync().whereType<File>().where((f) => f.path.endsWith('.json')).toList()
-      ..sort((a, b) => a.path.compareTo(b.path));
+    final List<File> files;
+    try {
+      files = dir.listSync().whereType<File>().where((f) => f.path.endsWith('.json')).toList()
+        ..sort((a, b) => a.path.compareTo(b.path));
+    } on FileSystemException catch (e) {
+      problems.add('themes: ${e.message}');
+      return;
+    }
     for (final file in files) {
       final fileName = file.uri.pathSegments.last;
       try {
