@@ -7,13 +7,7 @@ import 'package:test/test.dart';
 import 'core_test.dart' show prompt;
 import 'support/harness.dart';
 
-void _git(Harness h, List<String> args) {
-  final result = Process.runSync('git', [
-    '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', //
-    ...args,
-  ], workingDirectory: h.workDir);
-  if (result.exitCode != 0) throw StateError('git ${args.join(' ')}: ${result.stderr}');
-}
+void _git(Harness h, List<String> args) => runGit(h.workDir, args);
 
 /// The widget [id] once [ready] accepts it: git runs beside the turn.
 Future<Map<Object?, Object?>> _widget(Core core, String id, bool Function(Map<Object?, Object?>) ready) async {
