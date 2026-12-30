@@ -31,6 +31,19 @@ Map<String, Object?> settings(Harness h) =>
 
 Future<Iterable<Object?>> loadedCommands(Harness h) async => (await commands(await h.core())).keys;
 
+/// Updates [name] while its new files go away during the question, so they cannot move to their place.
+Future<int> updateWithoutFiles(Harness h, String name) => runCli(
+  ['--data-dir', h.dataDir, 'update', name],
+  env: h.env,
+  out: StringBuffer(),
+  err: StringBuffer(),
+  confirm: (_) {
+    final checkouts = Directory('${h.dataDir}/extensions').listSync().whereType<Directory>();
+    checkouts.singleWhere((dir) => dir.path.contains('.new-')).deleteSync(recursive: true);
+    return true;
+  },
+);
+
 void main() {
   test('install asks, and installs a git extension only after a yes', () async {
     final h = Harness.create();
@@ -111,6 +124,17 @@ void main() {
     expect(await loadedCommands(h), contains('one'));
   });
 
+  test('an update that fails halfway brings the old files and the old approval back', () async {
+    final h = Harness.create();
+    await h.cli(['install', commit(h, 'one'), '--yes']);
+    final before = settings(h);
+    commit(h, 'two', capabilities: ['http']);
+    expect(await updateWithoutFiles(h, 'mine'), 1);
+    expect(settings(h), before);
+    expect(await loadedCommands(h), contains('one'));
+    expect([for (final e in Directory('${h.dataDir}/extensions').listSync()) e.uri.pathSegments], hasLength(1));
+  });
+
   test('a change of the settings during the question of install is kept', () async {
     final h = Harness.create();
     final dir = h.extension('local', '');
@@ -162,8 +186,8 @@ void main() {
 
   test('install warns when it replaces a bundled extension', () async {
     final h = Harness.create();
-    final dir = h.extension('redact', '');
-    expect((await h.cli(['install', dir], answer: false)).$2, contains('replaces the bundled "redact"'));
+    final dir = h.extension('skills', '');
+    expect((await h.cli(['install', dir], answer: false)).$2, contains('replaces the bundled "skills"'));
   });
 
   test('install refuses a bad name, an unknown capability and a missing extension', () async {

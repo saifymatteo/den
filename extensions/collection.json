@@ -1,0 +1,15 @@
+{
+  "extensions": [
+    "bash",
+    "claude-code",
+    "clipboard",
+    "context",
+    "echo",
+    "edit",
+    "http-providers",
+    "mcp",
+    "read",
+    "skills",
+    "write"
+  ]
+}

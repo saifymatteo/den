@@ -1,1 +1,0 @@
-{"name": "changes", "description": "Widget: the uncommitted changes of the git repository", "capabilities": ["proc"]}

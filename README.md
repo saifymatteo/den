@@ -56,32 +56,52 @@ The colors are `accent`, `extension`, `good`, `warning`, `bad`, `info`, `link`, 
 
 Type `/keys` to change a key, or to give a command a key. The keys stay in `~/.den/keybindings.json`, in pi's format.
 
-From 120 columns, a sidebar shows the session, the model and the widgets of extensions. On a narrower terminal, the widgets are one row above the input. Ctrl+P shows or hides them. Type `/widgets` to order them and to turn one off. An extension adds its own with `den.ui.widget`; see [prelude.lua](lib/src/lua/prelude.lua).
+From 120 columns, a sidebar shows the session, the model and the widgets of extensions. On a narrower terminal, the widgets are one row above the input. Ctrl+P shows or hides them. Type `/widgets` to order them and to turn one off. An extension adds its own with `den.ui.widget`.
 
 ## Extensions
 
 Type `/extensions` in den to turn extensions on or off. Enter changes one, Esc saves. The choice stays in `~/.den/settings.json`.
 
-A new den has only the basics on. These are off until you turn them on:
+den has the basics built in: the tools `bash`, `read`, `edit` and `write`, the providers, skills, MCP servers and images from the clipboard. More extensions are in the collection [den-extensions](https://github.com/saifymatteo/den-extensions), such as `web`, `agents` (subagents), `hindsight` (memory) and widgets for the sidebar:
 
-- `agents`: the model can delegate a task to a subagent with its own context. Agents are markdown files in `~/.den/agents` or `~/.pi/agent/agents`.
-- `web`: the `fetch` and `search` tools. For `search`, choose a service in `/settings` and enter its key there.
-- `session-rename`: names each session from its first prompt. Choose a small, fast model for it in `/settings`. That model gets the prompt. A name from `/name` always stays.
-- `hindsight`: memory over a [Hindsight](https://hindsight.vectorize.io) server, set up in `~/.hindsight/coding-agent.json`.
-- `herdr`: shows den in [herdr](https://herdr.dev), and reopens the session there and in the Herdr GUI.
+```bash
+den install git:github.com/saifymatteo/den-extensions              # all of them
+den install git:github.com/saifymatteo/den-extensions redact web   # only these
+```
 
-⚠ An extension can read and change the whole session. Read its `init.lua` before you install it.
+⚠ den does not mask secrets in tool output by itself. A command that prints a key sends it to the model and writes it into the session file. The extension `redact` masks keys and tokens that it knows. Install it with `den install git:github.com/saifymatteo/den-extensions redact`. It is a safety net, not a guarantee.
+
+⚠ An extension can read and change the whole session. Read its Lua files before you install it.
 
 ```bash
 den list                                  # every extension and its state
 den install git:github.com/user/repo@v1   # a git repository; the tag, branch or commit is optional
 den install ./my-extension                # a directory, loaded in place
+den install <source> <name> <name>        # only these extensions of a collection
 den update --extensions                   # update the installed extensions, not den
 den update --all                          # update den and the extensions
 den remove <name>
 ```
 
+To start your own extension, run `den new <name>`. It makes a directory with a tool that works, a test and the types for your editor. [Write an extension](docs/extensions.md) leads from an empty directory to a working tool, and describes all that an extension can do.
+
+To test your own extension, put Lua files such as `test/shout_test.lua` into it and run `den test ./my-extension`:
+
+```lua
+local test = require("den.test")
+
+test("shouts the text", function()
+  test.equal(test.tool("shout", { text = "hi" }).content, "HI")
+end)
+```
+
+The [guide](docs/extensions.md#tests) describes every function of `den.test`.
+
 den shows what an extension can access and asks before it installs it. It asks again when an update wants more. Use `/reload` in a running den after a change.
+
+A collection is one repository or directory with several extensions. `den install <source>` shows what each of them can access, and installs all after one yes. `/extensions` turns each one on or off, and `den remove <name>` removes one.
+
+Extensions that you installed from the same source of a git collection have the same commit. So `den update <name>` updates the others from that source too, and a no to new access leaves all of them as they are. A source with a ref, such as `<source>@v1`, is a source of its own. An update names new extensions of the collection, but does not install them.
 
 After an update of den or of an extension, the next start shows what changed. `/changelog` shows all releases of den, `/changelog <name>` those of an installed extension. For your own extension, put a `version` such as `"1.2.0"` into `extension.json` and a `CHANGELOG.md` beside it, with a heading `## [1.2.0]` for each release. Raise the version with each release.
 
@@ -104,6 +124,7 @@ Put `DOCS_TOKEN` in `~/.den/.env`, then use `/reload`. den also reads the server
 
 ## Docs
 
+- [docs/extensions.md](docs/extensions.md): how to write an extension.
 - [DESIGN.md](DESIGN.md): why den exists, the settled decisions, the milestones.
 - [ARCHITECTURE.md](ARCHITECTURE.md): a map of the code as it is today.
 - [CHANGELOG.md](CHANGELOG.md): what changed in each release.

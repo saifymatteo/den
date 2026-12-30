@@ -6,6 +6,8 @@
 -- holds no output, because only tool results pass through `redact`. A status item shows the
 -- running jobs, and /jobs lists them all.
 
+local cut = require("den.text")
+
 local default_timeout, max_timeout = 120, 3600
 -- Bytes of output kept in the result; the tail is kept, the head is cut.
 local max_output = 50 * 1024
@@ -33,9 +35,8 @@ local shell, shell_args, shell_name = find_shell()
 -- Collects output and keeps its last max_output bytes.
 local function collector()
   local c = { output = "", cut = 0 }
-  -- Starts the kept part on a whole UTF-8 character.
   local function keep_tail()
-    local tail = c.output:sub(-max_output):gsub("^[\128-\191]+", "")
+    local tail = cut.tail(c.output, max_output)
     c.cut = c.cut + #c.output - #tail
     c.output = tail
   end
@@ -71,8 +72,8 @@ local session, interactive
 -- The first line of `text`, at most `max` characters.
 local function first_line(text, max)
   local line = text:match("^%s*([^\r\n]*)")
-  local ok, stop = pcall(utf8.offset, line, max + 1)
-  return ok and stop and stop <= #line and line:sub(1, stop - 1) .. "…" or line
+  local start = cut.chars(line, max)
+  return start == line and line or start .. "…"
 end
 
 -- The numbers of the jobs that run, in order.

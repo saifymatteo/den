@@ -1,0 +1,127 @@
+import '../lua/host.dart';
+import 'extensions.dart';
+import 'images.dart';
+import 'session_views.dart';
+
+/// The events that an extension can handle with `den.on`, each with the rule that combines the answers of its
+/// handlers. [T] is what the answers combine to; void for an event that takes no answer.
+enum Event<T> {
+  sessionStart<void>('session_start', _ignore),
+  prompt<PromptAnswer>('prompt', _replacePrompt, _promptSoFar),
+  beforeTurn<List<Contribution>>('before_turn', _collect),
+  steer<void>('steer', _ignore),
+  toolCall<String?>('tool_call', _firstBlock),
+  toolOutput<String>('tool_output', _lastText, _textSoFar),
+  toolResult<Map<String, Object?>>('tool_result', _replaceResult, _resultSoFar),
+  compact<String>('compact', _lastText),
+  branch<void>('branch', _ignore),
+  stop<void>('stop', _ignore),
+  shutdown<void>('shutdown', _ignore),
+  model<void>('model', _ignore),
+  meter<void>('meter', _ignore);
+
+  /// The name in `den.on`.
+  final String id;
+
+  /// The rule: what [soFar] becomes with the [answer] of a handler of [extension].
+  final T Function(T soFar, Object? answer, String extension) combine;
+
+  /// For an event whose answers replace: the fields that show the next handler what the earlier ones made.
+  /// Null: each handler gets the same.
+  final Map<String, Object?> Function(T soFar)? fieldsSoFar;
+
+  const Event(this.id, this.combine, [this.fieldsSoFar]);
+}
+
+/// A prompt after the `prompt` handlers: its text, the notes they added, and the extension that knows it as a
+/// message that it received, if any.
+typedef PromptAnswer = ({String text, List<String> notes, String? receiver});
+
+void _ignore(void soFar, Object? answer, String extension) {}
+
+/// Collect: each text joins the list.
+List<Contribution> _collect(List<Contribution> soFar, Object? answer, String extension) => [
+  ...soFar,
+  if (answer is String) (extension: extension, text: answer),
+];
+
+/// First block wins: the reason of the first `{block = reason}`. Null: none.
+String? _firstBlock(String? soFar, Object? answer, String extension) {
+  if (soFar != null || answer is! Map) return soFar;
+  final reason = answer['block'];
+  return reason == null || reason == false ? null : '$reason';
+}
+
+/// Last text wins. With [_textSoFar] it is a replace: the next handler gets the changed text.
+String _lastText(String soFar, Object? answer, String extension) => answer is String ? answer : soFar;
+
+Map<String, Object?> _textSoFar(String soFar) => {'text': soFar};
+
+/// Replace: a text, or a table with `text`, and `note` or `received` if given.
+PromptAnswer _replacePrompt(PromptAnswer soFar, Object? answer, String extension) {
+  if (answer is String) return (text: answer, notes: soFar.notes, receiver: soFar.receiver);
+  if (answer is! Map || answer['text'] is! String) return soFar;
+  return (
+    text: answer['text'] as String,
+    notes: [...soFar.notes, if (answer['note'] case final String note) note],
+    receiver: answer['received'] == true ? extension : soFar.receiver,
+  );
+}
+
+Map<String, Object?> _promptSoFar(PromptAnswer soFar) => {'text': soFar.text};
+
+/// Replace: a table is the new result. One that names no images leaves those of the tool.
+Map<String, Object?> _replaceResult(Map<String, Object?> soFar, Object? answer, String extension) =>
+    answer is Map ? {'id': soFar['id'], 'images': ?soFar['images'], ...toolResult(answer)} : soFar;
+
+Map<String, Object?> _resultSoFar(Map<String, Object?> soFar) => soFar;
+
+/// The result `{content, is_error, images}` that [value] stands for, the answer of a tool or of a `tool_result`
+/// handler.
+Map<String, Object?> toolResult(Object? value) => switch (value) {
+  String text => {'content': text, 'is_error': false},
+  Map map => {
+    'content': '${map['content'] ?? ''}',
+    'is_error': map['is_error'] == true,
+    if (imageReferences(map['images']) case final images when images.isNotEmpty) 'images': images,
+  },
+  _ => {'content': '${value ?? ''}', 'is_error': false},
+};
+
+/// Runs [tool] for the call [id] and returns its [toolResult]. An error in the tool is a result too.
+Future<Map<String, Object?>> callTool(Tool tool, Object? input, Object? id) async {
+  try {
+    return toolResult(await tool.run.call([input, id]));
+  } on LuaError catch (e) {
+    return {'content': e.message, 'is_error': true};
+  }
+}
+
+/// Calls the handlers of [event] in [registry] one after another, in load order, and combines their answers by the
+/// rule of the event, from [start]. A failed handler goes to [onError]; the others still run.
+///
+/// [payload] gives the fields for a handler of an extension, just before it runs. A handler for which [when] is
+/// false does not run.
+Future<T> runHandlers<T>(
+  Registry registry,
+  Event<T> event,
+  T start, {
+  required Map<String, Object?> Function(String extension) payload,
+  required void Function(String message) onError,
+  bool Function(Handler handler)? when,
+}) async {
+  var soFar = start;
+  for (final handler in registry.handlers[event] ?? const <Handler>[]) {
+    if (when != null && !when(handler)) continue;
+    final extension = handler.extension.name;
+    try {
+      final answer = await handler.call([
+        {...payload(extension), ...?event.fieldsSoFar?.call(soFar)},
+      ]);
+      soFar = event.combine(soFar, answer, extension);
+    } on LuaError catch (e) {
+      onError('$extension: ${event.id} handler failed: $e');
+    }
+  }
+  return soFar;
+}

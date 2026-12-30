@@ -1,1 +1,0 @@
-{"name": "redact", "description": "Masks secrets in tool output", "capabilities": ["env", "secrets"]}

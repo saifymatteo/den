@@ -71,25 +71,22 @@ Both transports use the same extension API.
   - A `tool_result` handler that returns a table `{content, is_error}` replaces the result, but keeps its images; later handlers see the replacement.
 - Host functions: `den.proc` (start a process, stream its output), `den.fs` (with `den.fs.list`, `den.fs.image` and `den.fs.temp`), `den.http`, `den.task` (work that goes on after a call returns). Small ones: `den.env`, `den.sleep`, `den.cwd`, `den.date`, `den.now`, `den.platform`, `den.executable` and `den.proc.which`. The [capabilities table](ARCHITECTURE.md#capabilities) lists all, with the capability each needs. [ADR 0007](docs/adr/0007-host-functions-for-daily-extensions.md) gives the reasons for the newer ones.
 - Each extension declares the capabilities it needs. The core grants nothing else. For a third-party extension, the user approves them first ([ADR 0008](docs/adr/0008-extension-settings-and-installs.md)).
+- An extension can have several Lua files and loads them with `require`. den ships a few modules for every extension: `den.paths`, `den.sse`, `den.frontmatter`, `den.text` and `den.mask`. A collection is a directory with several extensions and the modules they share ([ADR 0021](docs/adr/0021-extension-modules-and-collections.md)).
+- `den new <name>` makes an extension with a tool, a test and the types for editors. In the root of a collection, the types go there. It refuses the name of a bundled extension and a name that Windows reserves, and never changes a file that exists.
+- `den test <directory>` runs the Lua tests of an extension with the den binary alone: no Dart, no model, no data of the user. A test calls a tool, sends an event or runs a command. den does not test the screen for extensions.
+- [docs/extensions.md](docs/extensions.md) is the guide for authors. It and the types for the Lua language server name every `den.*` function; a test compares them with the code.
 - An extension that is not bundled can have a `version` in `extension.json` and a `CHANGELOG.md`. After an update, the TUI shows what changed, as for den itself. `/changelog` shows all releases of den, `/changelog <name>` those of an extension ([ADR 0020](docs/adr/0020-changelogs.md)).
 - Custom TUI overlays are out of version 1.
 
 ### Bundled extensions
 
-A new den has a minimal set on. `"default": false` in `extension.json` keeps a bundled extension off until `/extensions` turns it on: `agents`, `web`, `hindsight`, `herdr` and `session-rename`.
+den bundles what a new den needs to work without the network, and all of it is on. The hidden `echo` plays a script, for the tests of den and of extensions. The other extensions of den are in the collection [den-extensions](https://github.com/saifymatteo/den-extensions) ([ADR 0022](docs/adr/0022-den-extensions-repository.md)). After the update, den shows the install command for each of them that was on, and installs nothing itself.
 
 - `bash`, `read`, `edit`, `write`: Lua scripts on top of the host functions. If `edit` is hard to write in Lua, the API is wrong. `bash` also runs background jobs: the footer shows them, `/jobs` lists them, and a prompt tells the model when one ends. `read` also shows images.
 - `context`: adds the working directory, platform, date and the instructions to the system prompt before each turn: the global `AGENTS.md` (or `CLAUDE.md`) of `~/.den`, else of pi, then those of the parent directories and of the working directory.
-- `changes` and `meter`: the widgets Changed files and Context (ADR 0017). `agents`, `bash` and `claude-code` have a widget too.
 - `skills`: lists [Agent Skills](https://agentskills.io) in the system prompt and adds `/skill:<name>` for each, which also works inside a prompt. It reads the places pi reads.
-- `web`: the `fetch` and `search` tools, through Exa or a server of the user. `/settings` chooses it ([ADR 0010](docs/adr/0010-settings-screen.md)).
 - `mcp`: the tools of MCP servers, from `mcp.json` of den and of pi ([ADR 0009](docs/adr/0009-mcp-servers.md)). `/mcp` turns a server on or off.
-- `agents`: the `delegate` tool gives a task to a subagent, a den process with its own context. It reads pi's agent files ([ADR 0011](docs/adr/0011-subagents.md)).
-- `session-rename`: names a session from its first prompt, with a model that `/settings` chooses. A name from `/name` always stays ([ADR 0016](docs/adr/0016-automatic-session-names.md)).
 - `clipboard`: Alt+V puts the image on the clipboard into the prompt as `[Image #1]`, as often as needed.
-- `herdr`: inside a [herdr](https://herdr.dev) pane, reports den's state (`idle`, `working`), its resume command and its exit, so herdr shows den in its sidebar and reopens the session after a restart. In a tab of the Herdr GUI, records the session on the terminal, so the shell profile reopens it after a restart, as for pi.
-- `agent-messages`: in a terminal of the Herdr GUI, the tool `message_agent` messages the agents in other terminals: den, pi, Claude Code and others ([ADR 0013](docs/adr/0013-messages-between-agents.md)). Elsewhere it does nothing.
-- `redact`: masks secrets in tool output (the secrets in `auth.json`, secret-named variables, the data dir's `.env`, known token formats) before the model, the log and the screen get it. It is a safety net, not a sandbox.
 
 ## Sessions
 
@@ -213,7 +210,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 - `/new` starts a new session in the same working directory.
 - `/resume` opens a picker of the sessions of the working directory, the one used last first. The label is the session name, or the first prompt. The TUI replays the history of the selected session.
 - `/reload` loads the extensions and `.env` again without a restart; the session goes on. A broken extension changes nothing. The core itself (Dart) needs `den update` and a restart.
-- `/extensions` turns extensions on or off, for every project. `den install`, `den remove`, `den list` and `den update` manage third-party ones.
+- `/extensions` turns extensions on or off, for every project. `den install`, `den remove`, `den list` and `den update` manage third-party ones. The installed extensions of a git collection share one checkout and update together.
 - `/settings` changes the options of den (model and thinking level of a new den, when to compact, whether `read`, `write` and `edit` stay in the working directory) and those that extensions declare ([ADR 0010](docs/adr/0010-settings-screen.md)). Keys and tokens go to `auth.json`.
 - `/widgets` orders, shows and hides the widgets, for every project: Enter shows or hides, Alt+Up and Alt+Down move.
 - `/context` shows what the model gets: each part of the system prompt, the tools and the conversation, with an estimate of its tokens. Enter shows the full text.

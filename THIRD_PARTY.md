@@ -2,7 +2,7 @@
 
 ## pi-claude-code
 
-`extensions/claude-code/init.lua` is ported from [earendil-works/pi-claude-code](https://github.com/earendil-works/pi-claude-code).
+The Lua files in `extensions/claude-code/` and `extensions/lib/claude_messages.lua` are ported from [earendil-works/pi-claude-code](https://github.com/earendil-works/pi-claude-code).
 
 MIT License
 

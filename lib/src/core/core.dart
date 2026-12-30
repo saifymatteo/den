@@ -10,11 +10,13 @@ import 'extension_ui.dart';
 import 'extensions.dart';
 import 'git.dart';
 import 'history.dart';
+import 'hooks.dart';
+import 'host_functions.dart';
 import 'http.dart';
-import 'images.dart';
 import 'meter.dart';
 import 'preferences.dart';
 import 'proc.dart';
+import 'protocol.dart';
 import 'session_views.dart';
 import 'settings.dart';
 
@@ -41,57 +43,7 @@ const shutdownTimeout = Duration(seconds: 3);
 
 /// The core: runs the agent loop and talks to clients through the client
 /// protocol. Clients send messages with [send] and read [messages].
-///
-/// Client to core: `{type: prompt, text}`, `{type: command, name, args}`
-/// (`/compact`, `/new`, `/fork`, `/name`, `/reload` and `/resume <id>` are core commands; extensions add others with
-/// `den.command`), `{type: cancel}` (stops the running turn and kills its processes),
-/// `{type: key, key}` (runs the handler of a key from the `keys` list, whatever key the user pressed for it),
-/// `{type: level, level}` (sets the thinking level from the next provider call),
-/// `{type: model, provider, model}` (switches both from the next turn; model null:
-/// the provider's default), `{type: sessions}` (asks for the sessions to resume),
-/// `{type: models}` (asks for the models of every provider), `{type: commands}`
-/// (asks for the command names), `{type: extensions}` (asks for the extensions), `{type: extensions, set: {name: bool}}`
-/// (turns extensions on or off in the settings and reloads; answers with `command_end`),
-/// `{type: context}` (asks for what the model gets), `{type: tree}` (asks for the entries of all branches),
-/// `{type: tree, go: id, summarize: bool}` (goes to an entry; answers with `session` and `command_end`), `{type: settings}` (asks for the options), `{type: settings, set: [{extension, key, value}]}` (saves options,
-/// and reloads when one of an extension changed; answers with `command_end`, and with `theme` {theme} when that changed),
-/// `{type: widgets, set: [{id, visible}]}` (saves the order and visibility of the widgets; answers with `widget_places`).
-/// Core to client: `session` {id, log, provider (null: none selected yet), model, level, name, cwd, branch,
-/// status, status_positions, status_colors, style, widgets, widget_places, theme, keys, meter, warnings} (model, name and branch can be null;
-/// also after `/new`; after `/resume`, `/fork` and `/tree` with `transcript`, the entries of the
-/// active branch; after `/tree` to a prompt with `draft`, its text), `sessions` {sessions: [{id, label, ts}]} (last used first), `models` {models: [{provider, model, name,
-/// context_window}]} (model null: a provider without a list, at its default; name and context_window only when
-/// known), `model` {provider, model, level, context_window} after a change of the provider, model or thinking
-/// level (context_window only when the model list gave one), `name` {name} after `/name`,
-/// `status` {id, text, position, color} (text null removes the item and has no position;
-/// color is `#rrggbb` when the extension gave one),
-/// `widget` {id, widget} (id: `<extension>/<id>`; widget: see `checkWidget`, null removes it; `session` has all
-/// as `widgets` {id: widget}), `widget_places` {places: [{id, visible}]} (the choice of the user, in order),
-/// `style` {style: {section: {field: value}}} (all sections set so far; `session` has `style` too),
-/// `keys` {keys: [{key, action, description}]} after `/reload`: the keys that extensions take, such as `alt+v`
-/// (`session` has them too; action: the name for `keybindings.json`),
-/// `insert` {text} (text to put into the input at the cursor),
-/// `prompt` {text, label, from, notes, request, steered} when a prompt enters the history (label: what to show for
-/// a long text; notes: what extensions added to it; request: the part of an extension's prompt that the user typed;
-/// from: the extension that sent it; received: a client sent it, but it is a message that `from` received; steered: the running turn took it, so it has no `turn_end` of its own),
-/// `text_delta` {text}, `thinking_delta` {text},
-/// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
-/// a running tool), `tool_result` {id, content, is_error, images} (images: references
-/// `{id, media_type}` to files in `<data dir>/images`, when the result has any),
-/// `meter` {used, limit} after each provider reply, `turn_end` {text} (text null: the turn failed),
-/// `compact` {from, to, summary, before, after, prompts, tool_calls} after a compaction (the used tokens before
-/// and after it, and what the summary replaces), `command_end` {name, text, prompted, failed} (prompted: the
-/// command sent a prompt, so a turn follows; failed: a `command` message failed, and an `error` says why),
-/// `commands` {commands: [name]} (core and extension commands, sorted, without `/`),
-/// `extensions` {extensions: [{name, origin, enabled, flag, problem}]} (flag: the command-line flag that decides
-/// `enabled`; problem: why an enabled one does not load; both can be null),
-/// `tree` {nodes: [{id, parent, kind, text, tool}], leaf} (kind: `prompt`, `note` (a prompt of an extension),
-/// `reply`, `tool`, `compact` or `branch`; leaf: the node the session is at),
-/// `context` {parts: [{title, text, tokens}], sent, meter} (tokens: an estimate; sent false: no turn ran yet, so
-/// what some extensions add is not known),
-/// `settings` {settings: [{extension, key, type, label, description, default, choices, min, max, value}]}
-/// (extension `den`: the core; value of a `secret`: whether it is set; see [Option]),
-/// `error` {message} (also a problem that ends nothing, such as a handler that failed).
+/// `protocol.dart` defines the messages of both.
 class Core {
   final CoreOptions options;
 
@@ -100,6 +52,7 @@ class Core {
   EventLog _log;
 
   /// The loaded extensions. `/reload` replaces them.
+  ExtensionSet get loaded => _loaded;
   ExtensionSet _loaded;
   Registry get registry => _loaded.registry;
   Processes get _procs => _loaded.procs;
@@ -163,7 +116,8 @@ class Core {
   /// session, or continues [CoreOptions.resume]. Throws [StateError] when the
   /// session is missing, or the provider: the one the caller names, or any in a
   /// headless run. An interactive session starts without one, with a warning.
-  static Future<Core> start(CoreOptions options) async {
+  /// [onMessage] gets every core message, also those that come before this returns.
+  static Future<Core> start(CoreOptions options, {void Function(Map<String, Object?> message)? onMessage}) async {
     final loaded = await ExtensionSet.load(options, skipBroken: true);
     final registry = loaded.registry;
     final Core core;
@@ -197,7 +151,7 @@ class Core {
         throw StateError('unknown provider "$name"$from; known: $known$skipped');
       }
       core = Core._(options, log, loaded, provider);
-      loaded.core = core._serveHost;
+      loaded.core = _CoreFunctions(core);
       core._model = options.model;
       core._restoreModel(last, log.warnings, keepModel: true);
       final level = loaded.option('level') as String;
@@ -209,6 +163,7 @@ class Core {
       await loaded.close();
       rethrow;
     }
+    if (onMessage != null) core.messages.listen(onMessage);
     await core._startSession(resumed: options.resume != null);
     return core;
   }
@@ -279,8 +234,8 @@ class Core {
   Future<void> _fireSessionStart({required bool resumed}) async {
     _contributions = null;
     final payload = _sessionStart(resumed: resumed);
-    await _fireEach('session_start', (extension) => {...payload, 'records': _recordsOf(extension)});
-    await _fire('meter', _meter);
+    await _handle(Event.sessionStart, null, (extension) => {...payload, 'records': _recordsOf(extension)});
+    await _tell(Event.meter, _meter);
   }
 
   Map<String, int> get _meter => meter(log.path, _contextWindow);
@@ -288,7 +243,7 @@ class Core {
   /// Tells the clients and the extensions how full the context is.
   Future<void> _sendMeter() async {
     _out.add({'type': 'meter', ..._meter});
-    await _fire('meter', _meter);
+    await _tell(Event.meter, _meter);
   }
 
   /// What [extension] wrote with `den.record` on the active branch, oldest first.
@@ -329,7 +284,7 @@ class Core {
     await Future.wait(List.of(_stops));
     await _fireShutdown('reload');
     final old = _loaded;
-    _loaded = next..core = _serveHost;
+    _loaded = next..core = _CoreFunctions(this);
     _provider = nextProvider;
     await old.close();
     // What the old extensions showed goes; `session_start` shows the new.
@@ -410,8 +365,8 @@ class Core {
         // The model stays; the other branch may have ended on another one.
         if (model != null && '${_lastModel(log)}' != '$_modelData') log.append(EntryType.model, _modelData);
         final payload = {'session_id': log.sessionId, 'history': deriveHistory(log.path)};
-        await _fireEach('branch', (extension) => {...payload, 'records': _recordsOf(extension)});
-        await _fire('meter', _meter);
+        await _handle(Event.branch, null, (extension) => {...payload, 'records': _recordsOf(extension)});
+        await _tell(Event.meter, _meter);
         _resumed = true;
         _out.add({...info, if (again) 'draft': data['label'] ?? data['text']});
       }
@@ -438,7 +393,9 @@ class Core {
   Stream<Map<String, Object?>> get messages => _out.stream;
 
   /// Sends a client message to the core. Commands run one after another; a prompt joins the running turn.
+  /// A message with a missing or wrong field gives an `error` and does nothing else.
   void send(Map<String, Object?> message) {
+    if (clientMessageProblem(message) case final problem?) return _error(problem);
     switch (message['type']) {
       case 'prompt':
         _prompt(_Prompt(message['text'] as String));
@@ -454,10 +411,13 @@ class Core {
         // Queued like `model`: the entry must not land between the entries of a running turn.
         _enqueue(() async {
           _level = level as String;
-          await _fire('model', _modelChanged());
+          await _tell(Event.model, _modelChanged());
         });
       case 'model':
-        _enqueue(() => _switch(message['provider'], message['model']));
+        _enqueue(() => _switch(message['provider'] as String, message['model'] as String?));
+      case 'session':
+        // Who asks may have missed the start of the session.
+        _out.add({...info, 'transcript': _transcript});
       case 'sessions':
         _out.add({'type': 'sessions', 'sessions': sessions});
       case 'models':
@@ -514,10 +474,15 @@ class Core {
   /// Runs [work] after everything sent before it. A prompt sent later waits for it too.
   void _enqueue(Future<void> Function() work) {
     _pending++;
-    _queue = _queue.then((_) {
+    _queueLast(() {
       _pending--;
       return work();
     });
+  }
+
+  /// Puts [work] at the end of the queue. A failure is reported and never stops the queue.
+  void _queueLast(Future<void> Function() work) {
+    _queue = _queue.then((_) => work()).catchError((Object e) => _error('$e'));
   }
 
   /// Runs [prompt] as a turn, or lets the running turn take it (see [_steer]).
@@ -525,7 +490,7 @@ class Core {
   void _prompt(_Prompt prompt) {
     if (_pending > 0) return _enqueue(() => _start(prompt));
     _waiting.add(prompt);
-    _queue = _queue.then((_) async {
+    _queueLast(() async {
       if (prompt.taken) return;
       _waiting.remove(prompt);
       await _start(prompt);
@@ -550,30 +515,14 @@ class Core {
     while (_waiting.isNotEmpty) {
       final prompt = await _rewritten(_waiting.removeAt(0)..taken = true);
       _logPrompt(prompt, steered: true);
-      await _fire('steer', {'prompt': prompt.text});
+      await _tell(Event.steer, {'prompt': prompt.text});
     }
   }
 
   /// [prompt] after the `prompt` handlers. Clients go on showing what was sent.
   Future<_Prompt> _rewritten(_Prompt prompt) async {
-    var text = prompt.text;
-    final notes = [...prompt.notes];
-    String? receiver;
-    for (final handler in registry.handlers['prompt'] ?? const <Handler>[]) {
-      try {
-        final answer = await handler.call([
-          {'text': text},
-        ]);
-        if (answer is String) text = answer;
-        if (answer is Map && answer['text'] is String) {
-          text = answer['text'] as String;
-          if (answer['note'] case final String note) notes.add(note);
-          if (answer['received'] == true) receiver = handler.extension.name;
-        }
-      } on LuaError catch (e) {
-        _error('${handler.extension.name}: prompt handler failed: $e');
-      }
-    }
+    final PromptAnswer start = (text: prompt.text, notes: prompt.notes, receiver: null);
+    final (:text, :notes, :receiver) = await _handle(Event.prompt, start, (_) => const {});
     if (text == prompt.text) return prompt;
     return _Prompt(
       text,
@@ -640,10 +589,9 @@ class Core {
   /// Switches to [name] and [model] (null: its default) from the next turn.
   /// The meter takes the window of the new model, from the model list if it
   /// has one; the next turn compacts first when the history no longer fits.
-  Future<void> _switch(Object? name, Object? model) async {
+  Future<void> _switch(String name, String? model) async {
     final next = registry.providers[name];
     if (next == null) return _error('unknown provider "$name"; known: ${registry.providers.keys.join(', ')}');
-    if (model is! String?) return _error('model must be a string');
     _provider = next;
     _model = model;
     _window = null;
@@ -653,7 +601,7 @@ class Core {
     } on LuaError {
       // No list: the provider's registered window stands until its first reply.
     }
-    await _fire('model', _modelChanged());
+    await _tell(Event.model, _modelChanged());
     await _sendMeter();
   }
 
@@ -666,7 +614,11 @@ class Core {
     return data;
   }
 
-  /// Info a client shows at start.
+  /// The entries of the active branch that clients can show.
+  List<Map<String, Object?>> get _transcript => log.path.where((e) => e['type'] != EntryType.record).toList();
+
+  /// The `session` message that follows a change of the session or the branch. It has the transcript only when the
+  /// session is resumed: the clients see a new one from its start. The answer to a client that asks always has it.
   Map<String, Object?> get info => {
     'type': 'session',
     'id': log.sessionId,
@@ -683,7 +635,7 @@ class Core {
     'theme': _preferences.theme,
     'keys': registry.keyInfo,
     'meter': _meter,
-    if (_resumed) 'transcript': log.path.where((e) => e['type'] != EntryType.record).toList(),
+    if (_resumed) 'transcript': _transcript,
     'warnings': log.warnings,
   };
 
@@ -725,7 +677,7 @@ class Core {
 
   /// `shutdown` handlers get a short time; a hung one must not keep den open.
   Future<void> _fireShutdown(String reason) =>
-      _fire('shutdown', {'reason': reason}).timeout(shutdownTimeout, onTimeout: () => const []);
+      _tell(Event.shutdown, {'reason': reason}).timeout(shutdownTimeout, onTimeout: () {});
 
   Future<void> _turn(_Prompt sent) async {
     _procs.turn = {};
@@ -778,23 +730,13 @@ class Core {
   }
 
   /// What the `before_turn` handlers add to the system prompt, in load order.
-  /// With [preview], only those run that change nothing.
-  Future<List<Contribution>> _contribute(String prompt, {bool preview = false}) async {
-    final added = <Contribution>[];
-    for (final handler in registry.handlers['before_turn'] ?? const <Handler>[]) {
-      if (preview && !registry.previews.contains(handler)) continue;
-      if (_cancelled && !preview) break;
-      try {
-        final answer = await handler.call([
-          {'prompt': prompt, 'name': log.name, 'first_prompt': firstTyped(log.entries)},
-        ]);
-        if (answer is String) added.add((extension: handler.extension.name, text: answer));
-      } on LuaError catch (e) {
-        _error('${handler.extension.name}: before_turn handler failed: $e');
-      }
-    }
-    return added;
-  }
+  /// With [preview], only those run that change nothing. A cancel of the turn stops the others.
+  Future<List<Contribution>> _contribute(String prompt, {bool preview = false}) => _handle(
+    Event.beforeTurn,
+    const [],
+    (_) => {'prompt': prompt, 'name': log.name, 'first_prompt': firstTyped(log.entries)},
+    when: (handler) => preview ? registry.previews.contains(handler) : !_cancelled,
+  );
 
   /// What the running or the last turn added to the system prompt. Null before the first turn of a
   /// session, and after a change of the extensions.
@@ -816,7 +758,7 @@ class Core {
   /// the prompt back, so the turn does not wait for it; [close] does.
   void _stop(Map<String, Object?> payload) {
     final stop = Processes.outsideTurn(
-      () => _fire('stop', payload),
+      () => _tell(Event.stop, payload),
     ).then<void>((_) {}, onError: (Object e) => _error('$e'));
     _stops.add(stop);
     stop.whenComplete(() => _stops.remove(stop));
@@ -827,7 +769,7 @@ class Core {
   Future<void> _pin(String? answered) async {
     if (_model != null || answered == null) return;
     _model = answered;
-    await _fire('model', _modelChanged());
+    await _tell(Event.model, _modelChanged());
   }
 
   Future<void> _command(String name, String args) async {
@@ -921,10 +863,10 @@ class Core {
     if (!range.any((e) => e['type'] == EntryType.user)) return false;
     final messages = messagesOf(range);
     final before = meter(log.path, _contextWindow);
-    var summary = await _summarize(messages);
+    final written = await _summarize(messages);
     final (from, to) = (range.first['id'], range.last['id']);
-    final changed = await _fire('compact', {'summary': summary, 'messages': messages, 'from': from, 'to': to});
-    summary = changed.whereType<String>().lastOrNull ?? summary;
+    final event = {'summary': written, 'messages': messages, 'from': from, 'to': to};
+    final summary = await _handle(Event.compact, written, (_) => event);
     final data = {'from': from, 'to': to, 'summary': summary};
     log.append(EntryType.compact, data);
     final after = meter(log.path, _contextWindow);
@@ -1007,13 +949,7 @@ class Core {
   Future<void> _runTool(Map<String, Object?> call) async {
     log.append(EntryType.toolCall, call);
     _out.add({'type': 'tool_call', ...call});
-    // A tool_call handler returning {block = reason} stops the call; the first block wins.
-    String? blocked;
-    for (final answer in await _fire('tool_call', call)) {
-      if (blocked == null && answer is Map && answer['block'] != null && answer['block'] != false) {
-        blocked = '${answer['block']}';
-      }
-    }
+    final blocked = await _handle(Event.toolCall, null, (_) => call);
     final tool = _offers(call['name']) ? registry.tools[call['name']] : null;
     Map<String, Object?> result;
     if (blocked != null) {
@@ -1021,56 +957,23 @@ class Core {
     } else if (tool == null) {
       result = {'content': 'unknown tool "${call['name']}"', 'is_error': true};
     } else {
-      try {
-        result = _toolResult(await tool.run.call([call['input'], call['id']]));
-      } on LuaError catch (e) {
-        result = {'content': e.message, 'is_error': true};
-      }
+      result = await callTool(tool, call['input'], call['id']);
     }
-    result = {'id': call['id'], ...result};
-    // A tool_result handler returning a table replaces the result; later handlers see the change.
-    for (final handler in registry.handlers['tool_result'] ?? const <Handler>[]) {
-      try {
-        final answer = await handler.call([
-          {...result, 'name': call['name']},
-        ]);
-        // A handler that names no images leaves those of the tool.
-        if (answer is Map) result = {'id': call['id'], 'images': ?result['images'], ..._toolResult(answer)};
-      } on LuaError catch (e) {
-        _error('${handler.extension.name}: tool_result handler failed: $e');
-      }
-    }
+    result = await _handle(Event.toolResult, {'id': call['id'], ...result}, (_) => {'name': call['name']});
     log.append(EntryType.toolResult, result);
     _out.add({'type': 'tool_result', ...result});
   }
 
-  Map<String, Object?> _toolResult(Object? value) => switch (value) {
-    String text => {'content': text, 'is_error': false},
-    Map map => {
-      'content': '${map['content'] ?? ''}',
-      'is_error': map['is_error'] == true,
-      if (imageReferences(map['images']) case final images when images.isNotEmpty) 'images': images,
-    },
-    _ => {'content': '${value ?? ''}', 'is_error': false},
-  };
+  /// [runHandlers] on the loaded extensions. A failed handler becomes an error message.
+  Future<T> _handle<T>(
+    Event<T> event,
+    T start,
+    Map<String, Object?> Function(String extension) payload, {
+    bool Function(Handler handler)? when,
+  }) => runHandlers(registry, event, start, payload: payload, onError: _error, when: when);
 
-  /// Runs the handlers of [event] in load order and returns their results.
-  /// A failing handler becomes an error message; the others still run.
-  Future<List<Object?>> _fire(String event, Map<String, Object?> payload) => _fireEach(event, (_) => payload);
-
-  /// [_fire] with a payload for each extension.
-  Future<List<Object?>> _fireEach(String event, Map<String, Object?> Function(String) payload) async {
-    final results = <Object?>[];
-    for (final handler in registry.handlers[event] ?? const <Handler>[]) {
-      final extension = handler.extension.name;
-      try {
-        results.add(await handler.call([payload(extension)]));
-      } on LuaError catch (e) {
-        _error('${handler.extension.name}: $event handler failed: $e');
-      }
-    }
-    return results;
-  }
+  /// Tells every handler of [event] the same, for an event that takes no answer.
+  Future<void> _tell(Event<void> event, Map<String, Object?> payload) => _handle(event, null, (_) => payload);
 
   /// Runs a `den.task` function on its own. Its extension can close first, at `/reload` or at exit.
   Future<void> _task(Handler task, Registry owner) async {
@@ -1087,81 +990,94 @@ class Core {
     _error(message);
   }
 
+  /// Tells the client, also when the log cannot be written, such as on a full disk.
   void _error(String message) {
-    log.append(EntryType.error, {'message': message});
+    if (_out.isClosed) return;
+    try {
+      log.append(EntryType.error, {'message': message});
+    } on FileSystemException {
+      // The write that matters failed too, and that is an error of its own.
+    }
     _out.add({'type': 'error', 'message': message});
   }
+}
 
-  Future<Object?> _serveHost(LuaExtension ext, String op, Map<String, Object?> args, Registry registry) async {
-    switch (op) {
-      case 'emit':
-        final emit = _emit;
-        if (emit == null) throw HostError('emit: no provider call is running');
-        emit(args);
-        return null;
-      case 'task':
-        unawaited(_task(Handler(ext, args['handler'] as int), registry));
-        return null;
-      case 'prompt':
-        final (text, label) = (args['text'], args['label']);
-        if (text is! String || text.trim().isEmpty) throw HostError('den.prompt: text must be a string with content');
-        if (label is! String?) throw HostError('den.prompt: label must be a string');
-        final (note, request) = (args['note'], args['request']);
-        if (note is! String? || request is! String?) throw HostError('den.prompt: note and request must be strings');
-        // An extension that /reload replaced has no say any more.
-        if (registry != this.registry) return null;
-        _prompted = true;
-        _prompt(_Prompt(text, label: label, from: ext.name, session: log.sessionId, notes: [?note], request: request));
-        return null;
-      case 'record':
-        final data = args['data'];
-        if (data is! Map) throw HostError('den.record: data must be a table with names');
-        // An extension that /reload replaced has no say any more.
-        if (registry == this.registry) log.append(EntryType.record, {'extension': ext.name, 'data': data});
-        return null;
-      case 'name':
-        final text = args['text'];
-        // The name goes to the terminal: no control or text direction characters.
-        final name = text is String
-            ? text.replaceAll(RegExp(r'[\s\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]+'), ' ').trim()
-            : '';
-        if (name.isEmpty) throw HostError('den.name: text must be a string with content');
-        // The text can be for a session that `/new` replaced meanwhile.
-        if (args['session'] case final id? when id != log.sessionId) return false;
-        // A name that is there can be the one of the user. A replaced extension has no say any more.
-        if (log.name != null || registry != this.registry) return false;
-        _setName(name);
-        return true;
-      case 'sleep':
-        final ms = args['ms'];
-        if (ms is! num) throw HostError('den.sleep: ms must be a number');
-        await Future<void>.delayed(Duration(milliseconds: ms.toInt()));
-        return null;
-      case 'cancelled':
-        return _cancelled;
-      case 'tool.output':
-        var text = '${args['text'] ?? ''}';
-        // A tool_output handler returning a string replaces the text. Handlers of the tool's own
-        // extension are skipped: its Lua state is busy running the tool.
-        for (final handler in registry.handlers['tool_output'] ?? const <Handler>[]) {
-          if (handler.extension == ext) continue;
-          try {
-            final answer = await handler.call([
-              {'id': args['id'], 'text': text},
-            ]);
-            if (answer is String) text = answer;
-          } on LuaError catch (e) {
-            _error('${handler.extension.name}: tool_output handler failed: $e');
-          }
-        }
-        if (text.isNotEmpty) _out.add({'type': 'tool_output', 'id': args['id'], 'text': text});
-        return null;
-      case _ when op.startsWith('ui.'):
-        _ui.serve(ext.name, op, args, replaced: registry != this.registry);
-        return null;
-      default:
-        throw HostError('unknown host function $op');
-    }
+/// Serves the host functions that need the running [Core].
+class _CoreFunctions implements CoreFunctions {
+  final Core _core;
+  _CoreFunctions(this._core);
+
+  @override
+  ExtensionUi get ui => _core._ui;
+
+  @override
+  bool isReplaced(HostCall call) => call.set != _core._loaded;
+
+  @override
+  void emit(HostCall call) {
+    final emit = _core._emit;
+    if (emit == null) throw HostError('emit: no provider call is running');
+    emit(call.args);
+  }
+
+  @override
+  void startTask(HostCall call) =>
+      unawaited(_core._task(Handler(call.ext, call.args['handler'] as int), call.set.registry));
+
+  @override
+  void prompt(HostCall call) {
+    final HostCall(:args, :ext) = call;
+    final (text, label) = (args['text'], args['label']);
+    if (text is! String || text.trim().isEmpty) throw HostError('den.prompt: text must be a string with content');
+    if (label is! String?) throw HostError('den.prompt: label must be a string');
+    final (note, request) = (args['note'], args['request']);
+    if (note is! String? || request is! String?) throw HostError('den.prompt: note and request must be strings');
+    if (isReplaced(call)) return;
+    _core._prompted = true;
+    _core._prompt(
+      _Prompt(text, label: label, from: ext.name, session: _core.log.sessionId, notes: [?note], request: request),
+    );
+  }
+
+  @override
+  void record(HostCall call) {
+    final data = call.args['data'];
+    if (data is! Map) throw HostError('den.record: data must be a table with names');
+    if (!isReplaced(call)) _core.log.append(EntryType.record, {'extension': call.ext.name, 'data': data});
+  }
+
+  @override
+  bool nameSession(HostCall call) {
+    final text = call.args['text'];
+    // The name goes to the terminal: no control or text direction characters.
+    final name = text is String
+        ? text.replaceAll(RegExp(r'[\s\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]+'), ' ').trim()
+        : '';
+    if (name.isEmpty) throw HostError('den.name: text must be a string with content');
+    // The text can be for a session that `/new` replaced meanwhile.
+    if (call.args['session'] case final id? when id != _core.log.sessionId) return false;
+    // A name that is there can be the one of the user.
+    if (_core.log.name != null || isReplaced(call)) return false;
+    _core._setName(name);
+    return true;
+  }
+
+  @override
+  bool get cancelled => _core._cancelled;
+
+  @override
+  Future<void> toolOutput(HostCall call) async {
+    final id = call.args['id'];
+    final text = await runHandlers(
+      call.set.registry,
+      Event.toolOutput,
+      '${call.args['text'] ?? ''}',
+      payload: (_) => {'id': id},
+      onError: _core._error,
+      // The Lua state of the tool's own extension is busy running the tool.
+      when: (handler) => handler.extension != call.ext,
+    );
+    if (text.isNotEmpty) _core._out.add({'type': 'tool_output', 'id': id, 'text': text});
   }
 }
 

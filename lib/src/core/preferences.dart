@@ -62,7 +62,7 @@ class Preferences {
       }
       void save(bool Function(String name) on) => Settings.change(_options.dataDir, (settings) {
         for (final name in changes.keys.cast<String>()) {
-          settings.turn(name, on: on(name), byDefault: byName[name]!.onByDefault);
+          settings.turn(name, on: on(name));
         }
       });
       save((name) => changes[name] == true);

@@ -1,4 +1,5 @@
--- den prelude: runs first in every extension state, before the extension.
+-- den prelude: runs first in every extension state, before the extension. docs/extensions.md is the guide for
+-- authors, and types/den.lua has the types for their editors.
 -- Host functions yield a JSON request from the task coroutine; the core
 -- serves it and resumes the coroutine with a JSON reply.
 
@@ -213,10 +214,22 @@ local function handler(fn)
   return handler_count
 end
 
+-- The "<file>:<line>: " of the extension code that called den: the first place outside of this file and the den
+-- modules. A fixed error level cannot find it, because `return host(...)` is a tail call and leaves no level.
+-- "" when that code is a tail call itself.
+local function caller_place()
+  local level = 2
+  while true do
+    local _, place = pcall(error, "", level)
+    if not (place:find("^prelude:") or place:find("^den/")) then return place end
+    level = level + 1
+  end
+end
+
 -- Sends one request to the core and returns its value; raises its error.
 local function host(op, args)
   local reply = json.decode(coroutine.yield(json.encode({ op = op, args = args or {} })))
-  if reply.error then error(reply.error, 3) end
+  if reply.error then error(caller_place() .. reply.error, 0) end
   if reply.value == json.null then return nil end
   return reply.value
 end
@@ -247,8 +260,9 @@ function den.cancelled() return host("cancelled") end
 --- Registers a provider: {name, context_window, stream = function(request, emit), models = function()}.
 --- `models` (optional) returns the models a user can pick: {{id, name, context_window}, ...}; name and
 --- context_window are optional. A provider without it shows once, with its default model.
---- request = {system, messages, tools, purpose, model}; purpose is "turn", or "compact" for a summary
---- request; model is the `--model` choice or nil.
+--- request = {system, messages, tools, purpose, model, level}; purpose is "turn", or "compact" for a summary
+--- request; model is the choice of the user or nil; level is the thinking level: "off", "minimal", "low",
+--- "medium", "high" or "xhigh".
 --- `emit` sends one event: {type = "text"|"thinking"|"tool_call"|"usage"|"stop", ...}. A usage event
 --- may carry `context_window`, the window of the model in use; it replaces the registered one.
 function den.provider(spec)
@@ -290,7 +304,8 @@ end
 
 --- Registers a command the user runs as `/name args`. `fn(args)` gets the
 --- text after the name; a string it returns goes to the client.
---- `opts.description`: one line for the completion popup.
+--- `opts.description`: one line for the completion popup. `opts.inline = true`: the popup also completes the name
+--- inside a prompt; the command does not run there, so a prompt handler must read the text.
 function den.command(name, fn, opts)
   host("register", { kind = "command", name = name, handler = handler(fn), description = opts and opts.description,
     inline = opts and opts.inline })
@@ -511,12 +526,71 @@ function den.http.serve(spec)
   return server
 end
 
+---------------------------------------------------------------- modules
+-- The text of every module comes with the load, so `require` reads no file and needs no capability.
+local extension, sources = nil, {}
+local shared = {} -- by module that comes from lib/ of the collection: true
+local loaded = {} -- by module: {value}
+local loading = {} -- by module that runs now: its task
+local needs = {} -- by module that runs now: the module that it requires
+local running = setmetatable({}, { __mode = "k" }) -- by task: the module that it runs
+
+local function check_cycle(name)
+  local path, at = { name }, needs[name]
+  while at do
+    path[#path + 1] = at
+    if at == name then error("modules load each other: " .. table.concat(path, " -> "), 0) end
+    at = needs[at]
+  end
+end
+
+local function run_module(name)
+  check_cycle(name)
+  -- A host function in a module lets other tasks run, and one of them can need the same module.
+  -- A task that spent its budget is dead and never finishes its module.
+  while loading[name] and coroutine.status(loading[name]) ~= "dead" do den.sleep(1) end
+  if loaded[name] then return end
+  local file = name:gsub("%.", "/") .. ".lua"
+  if name:sub(1, 4) ~= "den." then file = (shared[name] and "lib" or extension) .. "/" .. file end
+  local chunk, problem = raw_load(sources[name], "@" .. file, "t")
+  if not chunk then error(problem, 0) end
+  local task = coroutine.running()
+  local outer = running[task]
+  loading[name], running[task] = task, name
+  local ok, value = pcall(chunk, name)
+  loading[name], running[task] = nil, outer
+  if not ok then error(value, 0) end
+  loaded[name] = { value = value == nil or value }
+end
+
+--- Loads a module of this extension and returns its value: "text.cut" is text/cut.lua beside init.lua, else
+--- text/cut.lua in lib/ of the collection. It runs once per extension, with the capabilities of the extension.
+--- den reads the files at the load and at /reload.
+--- "den.<name>" is a module that den ships for every extension, such as "den.paths"; an extension cannot
+--- replace one. Needs no capability.
+function require(name)
+  if loaded[name] then return loaded[name].value end
+  if not sources[name] then
+    name = tostring(name)
+    if name:sub(1, 4) == "den." then error('this den has no module "' .. name .. '"; update den', 2) end
+    error('no module "' .. name .. '" in this extension when it loaded, or in lib/ of a collection whose '
+      .. 'collection.json names it ("a.b" is the file a/b.lua)', 2)
+  end
+  local from = running[coroutine.running()]
+  if from then needs[from] = name end
+  local ok, problem = pcall(run_module, name)
+  if from then needs[from] = nil end
+  if not ok then error(problem, 0) end
+  return loaded[name].value
+end
+
 -- Entry point of every task the core starts: load the extension, or call a handler. The shim keeps
 -- it out of the globals, where an extension could replace it.
 return function(input)
   local msg = json.decode(input)
   local ok, value = pcall(function()
     if msg.op == "load" then
+      extension, sources, shared = msg.name, msg.modules, msg.shared
       local chunk, err = raw_load(msg.source, "@" .. msg.name, "t")
       if not chunk then error(err, 0) end
       return chunk()

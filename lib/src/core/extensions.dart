@@ -1,8 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
-import '../bundled.g.dart' show bundledExtensions;
+import 'package:crypto/crypto.dart';
+
+import '../bundled.g.dart' show bundledExtensions, bundledModules, bundledShared;
 import '../lua/host.dart';
+import 'collection.dart';
+import 'hooks.dart';
+import 'modules.dart';
 import 'settings.dart';
 
 /// What an extension declares in `extension.json`.
@@ -24,9 +29,6 @@ class Manifest {
   /// that the model gives. An extension with files of its own leaves this out. See ADR 0015.
   final bool confinable;
 
-  /// Whether a bundled extension is on until the user chooses.
-  final bool onByDefault;
-
   /// Whether the lists of extensions leave it out: it is there for tests, not for users.
   final bool hidden;
 
@@ -39,10 +41,15 @@ class Manifest {
     this.description,
     this.version,
     this.confinable = false,
-    this.onByDefault = true,
     this.hidden = false,
     this.options = const [],
   });
+
+  /// The [capabilities] that this den does not know: a typo, or those of a newer den.
+  List<String> get unknownCapabilities => [
+    for (final c in capabilities)
+      if (!capabilityMeaning.containsKey(c)) c,
+  ];
 
   factory Manifest.fromJson(Map<String, Object?> json) => Manifest(
     json['name'] as String,
@@ -54,7 +61,6 @@ class Manifest {
       _ => null,
     },
     confinable: json['confinable'] == true,
-    onByDefault: json['default'] != false,
     hidden: json['hidden'] == true,
     options: [
       for (final MapEntry(:key, :value) in (json['settings'] as Map? ?? const {}).entries)
@@ -63,26 +69,56 @@ class Manifest {
   );
 }
 
-/// The source of one extension: manifest plus `init.lua`.
+/// The source of one extension: manifest, `init.lua` and modules.
 class ExtensionSource {
   final Manifest manifest;
   final String source;
 
+  /// The text of each module of the extension, by the name that `require` takes.
+  final Map<String, String> modules;
+
+  /// The same for the modules in `lib/` of its collection. `require` looks in [modules] first.
+  final Map<String, String> shared;
+
   /// Where its files are; null for a bundled one.
   final String? dir;
-  ExtensionSource(this.manifest, this.source, {this.dir});
+  ExtensionSource(this.manifest, this.source, this.modules, {this.shared = const {}, this.dir});
 
-  /// Reads `<dir>/extension.json` and `<dir>/init.lua`.
+  /// Reads `<dir>/extension.json`, `<dir>/init.lua`, the other Lua files of [dir] and the shared modules of its
+  /// collection.
   factory ExtensionSource.fromDir(String dir) {
+    // An extension there would have the files of all the others as modules.
+    if (Collection.at(dir) case final collection?) {
+      throw CollectionError('"$dir" is a collection; name the directory of one: ${collection.directories.join(', ')}');
+    }
     final manifest = jsonDecode(File('$dir/extension.json').readAsStringSync()) as Map<String, Object?>;
-    return ExtensionSource(Manifest.fromJson(manifest), File('$dir/init.lua').readAsStringSync(), dir: dir);
+    final source = File('$dir/init.lua').readAsStringSync();
+    final shared = Collection.of(dir)?.readShared() ?? const <String, String>{};
+    return ExtensionSource(Manifest.fromJson(manifest), source, readModules(dir), shared: shared, dir: dir);
   }
 
   static List<ExtensionSource> bundled() => [
-    for (final MapEntry(key: manifest, value: source) in bundledExtensions.entries)
-      ExtensionSource(Manifest.fromJson(jsonDecode(manifest) as Map<String, Object?>), source),
+    for (final MapEntry(:key, value: source) in bundledExtensions.entries)
+      if (Manifest.fromJson(jsonDecode(key) as Map<String, Object?>) case final manifest)
+        ExtensionSource(manifest, source, bundledModules[manifest.name] ?? const {}, shared: bundledShared),
   ];
 }
+
+/// The extensions that den bundled before they moved to a repository of their own (ADR 0022).
+const movedExtensions = {
+  'agent-messages',
+  'agents',
+  'changes',
+  'herdr',
+  'hindsight',
+  'meter',
+  'redact',
+  'session-rename',
+  'web',
+};
+
+/// The source of the [movedExtensions].
+const movedTo = 'git:github.com/saifymatteo/den-extensions';
 
 /// What each capability lets an extension do, as `den install` says it.
 const capabilityMeaning = {
@@ -107,24 +143,17 @@ class Extension {
   final ExtensionSource? source;
   final bool enabled;
 
-  /// Whether it is on until the user chooses; true for every extension that is not bundled.
-  final bool onByDefault;
-
   /// The flag that decides [enabled] for this run, so the settings cannot.
   final String? flag;
 
   /// Why an enabled extension does not load.
   final String? problem;
 
-  Extension(
-    this.name,
-    this.origin, {
-    this.source,
-    this.enabled = true,
-    this.onByDefault = true,
-    this.flag,
-    this.problem,
-  });
+  /// Whether den bundled it before, and the user had it on and has not installed it. The client tells the user at its
+  /// start, so the load gives no warning.
+  final bool moved;
+
+  Extension(this.name, this.origin, {this.source, this.enabled = true, this.flag, this.problem, this.moved = false});
 
   bool get loads => enabled && problem == null;
 
@@ -132,8 +161,18 @@ class Extension {
   bool get hidden => origin == 'bundled' && source!.manifest.hidden;
 }
 
-/// The directory of an installed git extension.
+/// The directory [name] among the installed git extensions.
 String installedDir(String dataDir, String name) => [dataDir, 'extensions', name].join(Platform.pathSeparator);
+
+/// The checkout of [entry], the installed extension [name]: its own one, or that of its collection, which all
+/// extensions from the same source share. Null for a source that is a directory: it loads in place.
+String? checkoutOf(String dataDir, String name, Installed entry) {
+  if (!isGitSource(entry.source)) return null;
+  if (entry.directory == null) return installedDir(dataDir, name);
+  // A long hash: another source must never get the same place. No extension can have a name with "@".
+  final id = sha256.convert(utf8.encode(entry.source)).toString().substring(0, 32);
+  return installedDir(dataDir, 'collection@$id');
+}
 
 /// Whether [source] is a git source, not a directory.
 bool isGitSource(String source) => RegExp(r'^(git:|https://|ssh://|file://|[\w.-]+@[\w.-]+:)').hasMatch(source);
@@ -141,7 +180,8 @@ bool isGitSource(String source) => RegExp(r'^(git:|https://|ssh://|file://|[\w.-
 /// Every extension den knows, in load order: bundled, installed, then
 /// [extraDirs]. An installed one replaces a bundled one of the same name; if
 /// it cannot load, the bundled one stays. One of [extraDirs] replaces both.
-/// [disabled] adds to the names that [settings] turns off.
+/// [disabled] adds to the names that [settings] turns off. One of the
+/// [movedExtensions] that was on is there too, until the user installs it or turns it off.
 List<Extension> findExtensions(
   String dataDir,
   Settings settings, {
@@ -153,15 +193,15 @@ List<Extension> findExtensions(
       if (ExtensionSource.fromDir(dir) case final source)
         Extension(source.manifest.name, dir, source: source, flag: '--extension'),
   ];
-  bool enabled(String name, {bool byDefault = true}) =>
-      !disabled.contains(name) && !settings.disabled.contains(name) && (byDefault || settings.enabled.contains(name));
+  bool enabled(String name) => !disabled.contains(name) && !settings.disabled.contains(name);
   String? flag(String name) => disabled.contains(name) ? '--disable' : null;
 
   final installed = <Extension>[];
   for (final MapEntry(key: name, value: entry) in settings.installed.entries) {
     ExtensionSource? source;
     String? problem;
-    final dir = isGitSource(entry.source) ? installedDir(dataDir, name) : entry.source;
+    final root = checkoutOf(dataDir, name, entry) ?? entry.source;
+    final dir = [root, ?entry.directory].join(Platform.pathSeparator);
     if (!Directory(dir).existsSync()) {
       problem = 'its files are missing; run den update $name';
     } else {
@@ -191,16 +231,19 @@ List<Extension> findExtensions(
   return [
     for (final source in ExtensionSource.bundled())
       if (source.manifest.name case final name when !replaced.contains(name))
-        Extension(
-          name,
-          'bundled',
-          source: source,
-          enabled: enabled(name, byDefault: source.manifest.onByDefault),
-          onByDefault: source.manifest.onByDefault,
-          flag: flag(name),
-        ),
+        Extension(name, 'bundled', source: source, enabled: enabled(name), flag: flag(name)),
     for (final e in installed)
       if (!extraNames.contains(e.name)) e,
+    for (final name in movedExtensions.where(settings.enabled.contains))
+      if (!settings.disabled.contains(name) && !settings.installed.containsKey(name) && !extraNames.contains(name))
+        Extension(
+          name,
+          movedTo,
+          enabled: enabled(name),
+          flag: flag(name),
+          problem: 'not built in any more; run den install $movedTo $name',
+          moved: true,
+        ),
     ...extra,
   ];
 }
@@ -237,23 +280,6 @@ class Provider {
   Provider(this.name, this.contextWindow, this.stream, [this.models]);
 }
 
-/// Events an extension can handle with `den.on`.
-const events = {
-  'session_start',
-  'prompt',
-  'before_turn',
-  'steer',
-  'tool_call',
-  'tool_output',
-  'tool_result',
-  'compact',
-  'branch',
-  'stop',
-  'shutdown',
-  'model',
-  'meter',
-};
-
 /// A key an extension can take: without a modifier it would take typed text.
 final _keyName = RegExp(r'^(ctrl\+alt\+|ctrl\+|alt\+)[a-z0-9]$');
 
@@ -285,7 +311,7 @@ const clientCommands = {
 class Registry {
   final tools = <String, Tool>{};
   final providers = <String, Provider>{};
-  final handlers = <String, List<Handler>>{};
+  final handlers = <Event<Object?>, List<Handler>>{};
   final commands = <String, Handler>{};
 
   /// The `before_turn` handlers that may run without a turn, to show their text in `/context`.
@@ -349,8 +375,9 @@ class Registry {
           'description': description ?? 'Key of ${ext.name}',
         });
       case 'event':
-        final event = args['event'] as String;
-        if (!events.contains(event)) throw HostError('den.on: unknown event "$event"');
+        final id = args['event'] as String;
+        final event = Event.values.where((e) => e.id == id).firstOrNull;
+        if (event == null) throw HostError('den.on: unknown event "$id"');
         handlers.putIfAbsent(event, () => []).add(handler);
         if (args['preview'] == true) previews.add(handler);
       default:

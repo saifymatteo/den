@@ -29,15 +29,27 @@ On Windows, run the script in Git Bash. Without Bash, push the branch and read t
 
 ## Bundled extensions
 
-The binary embeds `lib/src/lua/prelude.lua` and `extensions/`. After you change a `.lua` file or an `extension.json` file, run `dart run tool/bundle.dart`. It writes and formats the file.
+The binary embeds `lib/src/lua/prelude.lua`, `lib/src/lua/test.lua`, the den modules in `lib/src/lua/den/`, the types in `lib/src/lua/types/` and `extensions/`. After you change a `.lua` file, an `extension.json` file or `extensions/collection.json`, run `dart run tool/bundle.dart`. It writes and formats the file.
+
+The bundled extensions are a collection: a new one needs its directory in `extensions/collection.json`. A module that several of them share, and no other extension should use, goes into `extensions/lib/`.
 
 `test/bundle_test.dart` fails if you forget it.
+
+## Guide and types for extension authors
+
+[docs/extensions.md](docs/extensions.md) describes all that an extension can use, and `lib/src/lua/types/` has the types for editors. A den module is its own type, so it has `---@param` and `---@return` lines.
+
+A new `den.*` function, event, capability or den module needs both. `test/guide_test.dart` fails without them. It also runs each example of the guide, with the tests that the guide does not show in `test/guide/`.
+
+After a change of the types, check them with the [Lua language server](https://luals.github.io) on your PATH: run `dart test test/guide_test.dart`. Without it, one test is skipped, as in CI.
+
+To take away a function, deprecate it first: keep it, give a notice, add `---@deprecated` to its type, and name its replacement in the changelog.
 
 ## Rules for a change
 
 - **The core stays a room.** A tool, a provider or a UI point that one extension can supply goes into an extension, not into the core.
 - **ADR first.** A change that contradicts DESIGN.md needs a new ADR in `docs/adr/` before the code.
-- **Test from outside.** Every change ships with a test that drives den through `test/support/harness.dart`. Assert on client protocol messages, CLI output or the event log.
+- **Test from outside.** Every change ships with a test that drives den through `test/support/harness.dart`. Assert on client protocol messages, CLI output or the event log. Den modules have Lua tests in `test/den_modules/test/`; run them with `dart run bin/den.dart test test/den_modules`.
 - **No real services in tests.** Use the fakes in `test/support/`.
 - **Docs follow behaviour.** When behaviour changes, update DESIGN.md, ARCHITECTURE.md, GLOSSARY.md or an ADR in the same change.
 - **Changelog.** A change that a user of den sees adds a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), in the group `Added`, `Changed`, `Removed` or `Fixed`. Start a line with ⚠ when the user must act. Changes of bundled extensions go there too. Leave out refactors, tests and CI.

@@ -1,7 +1,9 @@
+import 'dart:io';
+
+import 'package:den/den.dart';
 import 'package:test/test.dart';
 
-import 'hindsight_test.dart' show hindsightHome, selfHosted;
-import 'support/fake_http.dart';
+import 'core_test.dart' show prompt;
 import 'support/harness.dart';
 
 void main() {
@@ -20,20 +22,23 @@ void main() {
   });
 
   test('den -p prints status items to stderr when they change', () async {
-    final server = await FakeHttp.start();
     final h = Harness.create()
       ..script([
         {'text': 'Done.'},
       ]);
-    h.vars.addAll(hindsightHome(h, selfHosted(server, {'autoInject': 'recall'})));
-    h.enableOptional();
+    final ext = h.extension('job', '''
+      den.on("before_turn", function()
+        den.ui.status("job", "busy")
+        den.ui.status("job", "busy")
+        den.ui.status("job", "ready")
+      end)
+    ''');
 
-    final (code, out, err) = await h.cli(['--provider', 'echo', '-p', 'hi']);
+    final (code, out, err) = await h.cli(['--provider', 'echo', '--extension', ext, '-p', 'hi']);
 
     expect(code, 0);
     expect(out, 'Done.\n');
-    expect(err, contains('den: hindsight: ● Hindsight · recall failed: HTTP 404'));
-    expect(err, isNot(contains('hindsight: hindsight:')));
+    expect(err, 'den: job: busy\nden: job: ready\n');
   });
 
   test('a read tool call logs tool_call and tool_result with the file content', () async {
@@ -82,6 +87,48 @@ void main() {
     expect(code, 0);
     expect(out, 'Hello.\n');
     expect(err, 'meter: 1234 / 200000 tokens\n');
+  });
+
+  test('--tools limits what the model gets and what runs; --session-dir keeps the session apart', () async {
+    final h = Harness.create()
+      ..file('a.txt', 'alpha')
+      ..script([
+        {
+          'tool_calls': [
+            {
+              'id': 'r1',
+              'name': 'read',
+              'input': {'path': 'a.txt'},
+            },
+            {
+              'id': 'b1',
+              'name': 'bash',
+              'input': {'command': 'echo no'},
+            },
+          ],
+        },
+        {'text': 'Done.'},
+      ]);
+    final seen = h.extension('seen', '''
+      den.provider({ name = "seen", context_window = 1000, stream = function(request, emit)
+        local names = {}
+        for i, tool in ipairs(request.tools) do names[i] = tool.name end
+        emit({ type = "text", text = table.concat(names, ",") .. " " .. request.level })
+      end })
+    ''');
+    final apart = '${h.root.path}/apart';
+    final args = ['--tools', 'read, edit', '--level', 'low', '--session-dir', apart];
+    expect((await h.cli([...args, '-e', seen, '--provider', 'seen', '-p', 'x'])).$2, 'edit,read low\n');
+    expect(Directory('${h.dataDir}/sessions').existsSync(), isFalse);
+
+    final core = await Core.start(
+      CoreOptions(dataDir: h.dataDir, cwd: h.workDir, provider: 'echo', tools: {'read'}, env: h.env),
+    );
+    addTearDown(core.close);
+    await prompt(core, 'go');
+    final [read, bash] = h.entries.where((e) => e['type'] == 'tool_result').map((e) => e['data'] as Map).toList();
+    expect(read['content'], contains('alpha'));
+    expect(bash['content'], 'unknown tool "bash"');
   });
 }
 

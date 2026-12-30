@@ -1379,16 +1379,25 @@ void main() {
 
       test('a tool that an extension brings after a reload is a late one; the start of the request stays', () async {
         final (h, up, _) = await rig(['u', 'uau', 'uauau'], fresh: true);
+        final late = h.extension('late', 'den.tool({ name = "late", run = function() return "" end })');
+        File('${h.dataDir}/settings.json').writeAsStringSync(
+          jsonEncode({
+            'disabled': ['late'],
+            'extensions': {
+              'late': {'source': late, 'capabilities': <String>[]},
+            },
+          }),
+        );
         final core = await start(h, model: 'opus');
         await ask(core, 'one');
         await run(core, {
           'type': 'extensions',
-          'set': {'web': true},
+          'set': {'late': true},
         });
         await ask(core, 'two');
         await run(core, {
           'type': 'extensions',
-          'set': {'web': false},
+          'set': {'late': false},
         });
         await ask(core, 'three');
 
@@ -1404,9 +1413,55 @@ void main() {
 
         expect(prefix(1), prefix(0));
         expect(prefix(2), prefix(0));
-        expect(blocks(sent(up, 1), 3), ['tool_addition:mcp__den__fetch']);
-        expect(blocks(sent(up, 2), 3), ['tool_addition:mcp__den__fetch']);
-        expect(blocks(sent(up, 2), 6), ['tool_removal:mcp__den__fetch']);
+        expect(blocks(sent(up, 1), 3), ['tool_addition:mcp__den__late']);
+        expect(blocks(sent(up, 2), 3), ['tool_addition:mcp__den__late']);
+        expect(blocks(sent(up, 2), 6), ['tool_removal:mcp__den__late']);
+      });
+
+      test('a cancel in the middle of a reply ends the warm claude; the next prompt replays on a fresh one', () async {
+        final (h, up, calls) = await rig(['u', 'uau', 'uauau'], fresh: true);
+        up.replies[1] = UpstreamReply(fixture: '$_fixtures/plain.jsonl', stall: true);
+        final core = await start(h, model: 'opus');
+        await ask(core, 'one');
+        final first = pids(calls).single;
+
+        final errors = <Object?>[];
+        final end = core.messages.firstWhere((m) {
+          if (m['type'] == 'error') errors.add(m['message']);
+          if (m['type'] == 'text_delta') core.send({'type': 'cancel'});
+          return m['type'] == 'turn_end';
+        });
+        core.send({'type': 'prompt', 'text': 'two'});
+        await end;
+        expect(errors, ['cancelled']);
+        expect(up.received, hasLength(2));
+        await gone(first);
+
+        await ask(core, 'three');
+        expect(pids(calls), hasLength(2));
+        expect(roles(sent(up, 2)), ['user', 'assistant', 'user', 'assistant', 'user']);
+        expect(lines(calls, pids(calls).last, 'assistant'), hasLength(2));
+      });
+
+      test('a resumed session keeps the system messages that its first request had', () async {
+        final (h, up, _) = await rig(['u', 'uau'], marked: true, fresh: true);
+        final later = File('${h.root.path}/body1.json');
+        later.writeAsStringSync(later.readAsStringSync().replaceFirst('environment', 'another day'));
+        final first = await start(h, model: 'opus');
+        await ask(first, 'one');
+        closed.add(first);
+        await first.close();
+
+        final resumed = await Core.start(
+          CoreOptions(dataDir: h.dataDir, cwd: h.workDir, resume: first.log.sessionId, env: h.env),
+        );
+        addTearDown(resumed.close);
+        await ask(resumed, 'two');
+
+        expect(roles(sent(up, 1)), ['user', 'system', 'assistant', 'user']);
+        expect(blocks(sent(up, 1), 1), ['text']);
+        expect(utf8.decode(up.received[1].body), contains('"environment"'));
+        expect(utf8.decode(up.received[1].body), isNot(contains('another day')));
       });
 
       test('the marks of Claude Code and den stay within the 4 cache breakpoints of the API', () async {
@@ -1550,6 +1605,20 @@ void main() {
         expect(err, contains('unique ASCII identifiers of at most 50 characters'), reason: name);
         expect(calls.existsSync(), isFalse, reason: name);
       }
+    });
+
+    test('a tool input that is not JSON fails the turn', () async {
+      final h0 = Harness.create();
+      final odd = '${h0.root.path}/odd.jsonl';
+      final whole = File('$_fixtures/tool_call.jsonl').readAsStringSync();
+      final broken = whole.replaceFirst(r's.txt\"}"}', r's.txt\""}');
+      expect(broken, isNot(whole));
+      File(odd).writeAsStringSync(broken);
+      final (h, _, _) = await setup([UpstreamReply(fixture: odd)], ['tool_call.jsonl']);
+      final (code, _, err) = await h.cli(['--provider', 'claude-code', '-p', 'hi']);
+      expect(code, 1);
+      expect(err, contains('relay failure json: '));
+      expect(h.entries.where((e) => e['type'] == 'tool_call'), isEmpty);
     });
 
     test('a final message that differs from the stream fails the turn', () async {

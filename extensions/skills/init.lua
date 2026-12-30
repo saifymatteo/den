@@ -10,38 +10,10 @@
 -- relative path counts in each global place.
 -- The skills are read once per load; /reload reads them again.
 
+local paths = require("den.paths")
+local parse = require("den.frontmatter").parse
+local join, sep = paths.join, paths.separator
 local windows = den.platform() == "windows"
-local sep = windows and "\\" or "/"
-local function join(...) return table.concat({ ... }, sep) end
-
-local function unquote(value)
-  local inner = value:match('^"(.*)"$')
-  if inner then return (inner:gsub('\\(["\\])', "%1")) end
-  inner = value:match("^'(.*)'$")
-  if inner then return (inner:gsub("''", "'")) end
-  return (value:gsub("%s+#.*$", ""))
-end
-
--- The top-level text fields of the frontmatter, and the instructions after it. Reads the part of
--- YAML that skills use: plain, quoted and block (> and |) values; an indented line continues a value.
-local function parse(text)
-  text = text:gsub("\r\n", "\n")
-  local head, body = text:match("^%-%-%-\n(.-)\n%-%-%-[ \t]*\n?(.*)$")
-  if not head then return nil end
-  local fields, key = {}, nil
-  for line in (head .. "\n"):gmatch("(.-)\n") do
-    local name, value = line:match("^([%w_%-]+):%s*(.-)%s*$")
-    if name then
-      key = name
-      fields[key] = value:match("^[>|][%+%-]?$") and "" or value
-    elseif key and line:match("^%s+%S") then
-      local more = line:match("^%s+(.-)%s*$")
-      fields[key] = fields[key] == "" and more or fields[key] .. " " .. more
-    end
-  end
-  for k, v in pairs(fields) do fields[k] = unquote(v) end
-  return fields, body
-end
 
 local function exists(path)
   return (pcall(den.fs.list, path)) or (pcall(den.fs.read, path))
@@ -59,10 +31,8 @@ local function places()
   -- Outside a repository only the working directory counts: a parent may belong to anyone.
   if not (dir and dir ~= "") then dirs = { dirs[1] } end
   local project = #dirs
-  local home = den.env("HOME") or den.env("USERPROFILE")
-  local pi = den.env("PI_CODING_AGENT_DIR")
-  if not pi or pi == "" then pi = home and join(home, ".pi", "agent") end
-  if home then dirs[#dirs + 1] = join(home, ".den", "skills") end
+  local home, own, pi = paths.home(), paths.den(), paths.pi()
+  if own then dirs[#dirs + 1] = join(own, "skills") end
   if pi then dirs[#dirs + 1] = join(pi, "skills") end
   if home then dirs[#dirs + 1] = join(home, ".agents", "skills") end
   return dirs, project, pi, home

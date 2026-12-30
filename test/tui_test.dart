@@ -2123,7 +2123,7 @@ void main() {
         await type(tester, core, '/');
         final lines = tester.terminalState.getText().split('\n');
         final rule = lines.lastIndexWhere((l) => l.startsWith('─'));
-        expect(lines[rule + 1], matches(RegExp(r'^ → agents +\[stop <number>\]')));
+        expect(lines[rule + 1], matches(RegExp(r'^ → changelog +\[extension\]')));
         expect(tester.terminalState, containsText('Show what the model gets'), reason: '/context runs in the TUI');
 
         await tester.enterText('res');

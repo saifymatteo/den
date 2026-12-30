@@ -15,26 +15,20 @@
 --   stream(entry, model, request, emit)  sends one request and emits den events
 -- and two optional fields: `auth(key) -> headers` (default `authorization: Bearer <key>`) and
 -- `headers`, sent unless the entry sets the same header.
--- `entry` holds name, base and headers (auth included); `fail` redacts every secret.
+-- `entry` holds name, base and headers (auth included); `fail` hides every secret.
 -- A new API adds one table; loading, keys, model lists, SSE and errors are shared.
 
 local json = den.json
+local claude = require("claude_messages")
+local mask = require("den.mask")
+local paths = require("den.paths")
+local sse = require("den.sse")
+local cut = require("den.text")
 local STREAM_TIMEOUT = 10 * 60 * 1000
 
-local function home() return den.env("HOME") or den.env("USERPROFILE") end
-local function sep() return den.platform() == "windows" and "\\" or "/" end
 local function config_path()
-  local dir = home()
-  if not dir then return nil end
-  return dir .. sep() .. ".den" .. sep() .. "providers.json"
-end
-
--- pi's agent directory, or nil.
-local function pi_dir()
-  local dir = den.env("PI_CODING_AGENT_DIR")
-  if dir and dir ~= "" then return dir end
-  local h = home()
-  return h and (h .. sep() .. ".pi" .. sep() .. "agent") or nil
+  local dir = paths.den()
+  return dir and paths.join(dir, "providers.json")
 end
 
 -- The decoded JSON file at `path`, or nil when it is missing or not JSON.
@@ -50,24 +44,8 @@ end
 -- Every resolved key and header value of every entry: an upstream may echo any of them.
 local secrets = {}
 
--- Replaces each secret value in `text` with [redacted].
-local function redact(text)
-  text = tostring(text)
-  for _, secret in ipairs(secrets) do
-    local at = 1
-    -- An empty secret matches everywhere and would loop forever.
-    while secret ~= "" do
-      local i, j = text:find(secret, at, true)
-      if not i then break end
-      text = text:sub(1, i - 1) .. "[redacted]" .. text:sub(j + 1)
-      at = i + 10
-    end
-  end
-  return text
-end
-
 -- Fails the call with a message that never holds a secret. The core adds "provider <name>: ".
-local function fail(message) error(redact(message), 0) end
+local function fail(message) error(mask.hide(tostring(message), secrets), 0) end
 
 local function run_command(command)
   local cmd, args
@@ -104,7 +82,7 @@ local function resolve(value, pi)
   return nil
 end
 
--- Resolves the key and the headers once per entry; records each secret for redact.
+-- Resolves the key and the headers once per entry; records each secret for `fail`.
 local function prepare(entry)
   if entry.headers then return entry end
   local raw = entry.raw
@@ -141,7 +119,7 @@ local function upstream_error(status, body)
   local ok, decoded = pcall(json.decode, body)
   local message = ok and type(decoded) == "table" and type(decoded.error) == "table" and decoded.error.message
     or (ok and type(decoded) == "table" and type(decoded.error) == "string" and decoded.error)
-    or body:sub(1, 500)
+    or cut.head(mask.hide(body, secrets), 500) -- Masked first: a cut inside a key would show its start.
   fail("upstream status " .. status .. ": " .. tostring(message))
 end
 
@@ -171,22 +149,12 @@ local function post_sse(entry, path, body, on_data)
       end
       upstream_error(res.status, table.concat(parts))
     end
-    local pending = ""
+    local read = sse.reader()
     while true do
       local chunk = res:read()
       if not chunk then return end
-      pending = pending .. chunk:gsub("\r", "")
-      while true do
-        local i, j = pending:find("\n\n", 1, true)
-        if not i then break end
-        local frame = pending:sub(1, i - 1)
-        pending = pending:sub(j + 1)
-        local data = {}
-        for line in (frame .. "\n"):gmatch("([^\n]*)\n") do
-          if line:sub(1, 5) == "data:" then data[#data + 1] = line:sub(6):gsub("^%s+", "") end
-        end
-        local text = table.concat(data, "\n")
-        if text ~= "" and text ~= "[DONE]" then on_data(text) end
+      for _, data in ipairs(read(chunk)) do
+        if data ~= "[DONE]" then on_data(data) end
       end
     end
   end)
@@ -515,77 +483,30 @@ function anthropic.stream(entry, model, request, emit)
     if request.level ~= "off" then body.thinking = { type = "adaptive", display = "summarized" } end
   end
 
-  local blocks, usage, stop, done = {}, {}, nil, false
-  local function add_usage(u)
-    if type(u) ~= "table" then return end
-    for k, v in pairs(u) do
-      if math.type(v) == "integer" then usage[k] = v end
-    end
-  end
+  local reply = claude.capture()
   post_sse(entry, "/v1/messages", body, function(text)
     local ok, event = pcall(json.decode, text)
     if not ok or type(event) ~= "table" then fail("bad stream event") end
-    local kind = event.type
-    if kind == "error" then
-      fail("upstream error: " .. tostring(type(event.error) == "table" and event.error.message or event.error))
-    elseif kind == "message_start" then
-      add_usage(type(event.message) == "table" and event.message.usage)
-    elseif kind == "content_block_start" then
-      local b = event.content_block or {}
-      local block = { type = b.type }
-      if b.type == "text" then
-        block.text = ""
-      elseif b.type == "thinking" then
-        block.thinking, block.signature = "", ""
-      elseif b.type == "redacted_thinking" then
-        block.data = b.data
-      elseif b.type == "tool_use" then
-        block.id, block.name, block.json = b.id, b.name, {}
-      end
-      blocks[(event.index or #blocks) + 1] = block
-    elseif kind == "content_block_delta" then
-      local block, d = blocks[(event.index or 0) + 1], event.delta or {}
-      if not block then return end
-      if d.type == "text_delta" and block.type == "text" then
-        block.text = block.text .. d.text
-        emit({ type = "text", text = d.text })
-      elseif d.type == "thinking_delta" and block.type == "thinking" then
-        block.thinking = block.thinking .. d.thinking
-        emit({ type = "thinking", text = d.thinking })
-      elseif d.type == "signature_delta" and block.type == "thinking" then
-        block.signature = block.signature .. d.signature
-      elseif d.type == "input_json_delta" and block.type == "tool_use" then
-        block.json[#block.json + 1] = d.partial_json
-      end
-    elseif kind == "message_delta" then
-      add_usage(event.usage)
-      if type(event.delta) == "table" and type(event.delta.stop_reason) == "string" then
-        stop = event.delta.stop_reason
-      end
-    elseif kind == "message_stop" then
-      done = true
+    reply.apply(event)
+    if reply.error then
+      fail("upstream error: " .. tostring(type(reply.error) == "table" and reply.error.message or reply.error))
     end
+    local delta = claude.delta(event)
+    if delta then emit(delta) end
   end)
-  if not done then fail("the stream ended before message_stop") end
+  if not reply.stopped then fail("the stream ended before message_stop") end
 
-  local content = {}
-  for i = 1, #blocks do
-    local b = blocks[i]
-    if b.type == "tool_use" then
-      local args = table.concat(b.json)
-      local ok, input = pcall(json.decode, args == "" and "{}" or args)
-      b.input, b.json = ok and type(input) == "table" and input or {}, nil
-      emit({ type = "tool_call", id = b.id, name = b.name, input = b.input })
-    end
-    if b.type == "text" or b.type == "thinking" or b.type == "redacted_thinking" or b.type == "tool_use" then
-      content[#content + 1] = b
+  local content = reply.content()
+  for _, block in ipairs(content) do
+    if block.type == "tool_use" then
+      emit({ type = "tool_call", id = block.id, name = block.name, input = block.input })
     end
   end
   keep_signed(entry, model, content)
-  emit({ type = "usage", input = usage.input_tokens or 0, output = usage.output_tokens or 0,
-    cache_read = usage.cache_read_input_tokens or 0, cache_write = usage.cache_creation_input_tokens or 0,
-    context_window = model.context_window })
-  emit({ type = "stop", reason = stop or "end_turn" })
+  local usage = claude.usage_event(reply.usage)
+  usage.context_window = model.context_window
+  emit(usage)
+  emit({ type = "stop", reason = reply.stop_reason or "end_turn" })
 end
 
 local apis = { ["openai-completions"] = openai, ["anthropic-messages"] = anthropic }
@@ -706,11 +627,11 @@ local function load()
   end
 
   local pi_models, auth = {}, nil
-  local dir = config.pi ~= false and pi_dir()
+  local dir = config.pi ~= false and paths.pi()
   if dir then
-    local models = read_json(dir .. sep() .. "models.json")
+    local models = read_json(paths.join(dir, "models.json"))
     if type(models) == "table" and type(models.providers) == "table" then pi_models = models.providers end
-    if next(pi_models) then auth = read_json(dir .. sep() .. "auth.json") end
+    if next(pi_models) then auth = read_json(paths.join(dir, "auth.json")) end
   end
 
   local names, seen = {}, {}

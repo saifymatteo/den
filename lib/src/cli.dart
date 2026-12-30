@@ -9,6 +9,9 @@ import 'core/core_options.dart';
 import 'core/event_log.dart';
 import 'core/proc.dart' show resumeTokenVariable;
 import 'extension_commands.dart';
+import 'extension_tests.dart';
+import 'moved.dart';
+import 'new_extension.dart';
 import 'release_notes.dart';
 import 'signals.dart';
 import 'tui/backend.dart';
@@ -52,6 +55,8 @@ final _parser = ArgParser()
   ..addCommand('list')
   ..addCommand('install', ArgParser()..addFlag('yes', abbr: 'y', negatable: false))
   ..addCommand('remove')
+  ..addCommand('new')
+  ..addCommand('test')
   ..addCommand(
     'update',
     ArgParser()
@@ -65,10 +70,16 @@ Usage: den [-p "<prompt>"] [--provider <name>]
        den list                  Show the extensions: bundled and installed.
        den install <source>      Add an extension: a directory, or a git repository
                                  such as git:github.com/user/repo@v1.
+       den install <source> <name>...
+                                 Add only these extensions of a collection.
        den remove <name>         Remove an installed extension.
+       den new <name>            Make a new extension in the directory <name>, with
+                                 a tool, a test and types for your editor.
+       den test <directory>      Run the tests of an extension, or of all in a
+                                 collection: test/<name>_test.lua.
        den update                Update den itself.
        den update --extensions   Update the installed extensions.
-       den update <name>         Update one installed extension.
+       den update <name>         Update one installed extension, with the others of its collection.
        den update --all          Update den and the installed extensions.
 install and update ask before they give an extension access; --yes agrees.
 ''';
@@ -101,7 +112,8 @@ Future<int> runCli(
   }
   final dataDir = opts.option('data-dir') ?? _defaultDataDir(env ?? Platform.environment);
   if (opts.command case final command?) {
-    return _runCommand(command, dataDir, out: out, err: err, confirm: confirm);
+    final cwd = opts.option('cwd') ?? Directory.current.path;
+    return _runCommand(command, dataDir, cwd, out: out, err: err, confirm: confirm);
   }
   if (opts.rest.isNotEmpty) {
     err.writeln('den: unknown command: ${opts.rest.join(' ')}');
@@ -123,8 +135,12 @@ Future<int> runCli(
     }
   }
 
+  final disabled = {...opts.multiOption('disable')};
+  final extraDirs = opts.multiOption('extension');
+  final List<String> moved;
   final Core core;
   try {
+    moved = findMoved(dataDir, disabled: disabled, extraDirs: extraDirs);
     core = await Core.start(
       CoreOptions(
         dataDir: dataDir,
@@ -135,8 +151,8 @@ Future<int> runCli(
         level: opts.option('level'),
         tools: opts.option('tools')?.split(',').map((t) => t.trim()).toSet(),
         sessionDir: opts.option('session-dir'),
-        extensionDirs: opts.multiOption('extension'),
-        disabled: {...opts.multiOption('disable')},
+        extensionDirs: extraDirs,
+        disabled: disabled,
         interactive: prompt == null,
         env: env,
       ),
@@ -148,40 +164,36 @@ Future<int> runCli(
     err.writeln('den: $e');
     return 1;
   }
+  final vars = env ?? Platform.environment;
+  final otherDataDir = dataDir == _defaultDataDir(vars) ? null : dataDir;
   if (prompt == null) {
-    final vars = env ?? Platform.environment;
-    return _survivingHangup(
-      core,
-      () => _tui(
+    return _survivingHangup(core, () {
+      final notes = ReleaseNotes.open(dataDir, installedRoot(), disabled: disabled, extraDirs: extraDirs);
+      if (moved.isNotEmpty) notes.news.add(movedNews(moved, dataDir: otherDataDir));
+      return _tui(
         core,
         PromptHistory.open(dataDir, cwd),
         PromptDraft.open(dataDir, cwd),
         Keymap.open(dataDir),
         Themes.open(dataDir),
-        ReleaseNotes.open(
-          dataDir,
-          installedRoot(),
-          disabled: {...opts.multiOption('disable')},
-          extraDirs: opts.multiOption('extension'),
-        ),
+        notes,
         _home(vars),
+        resumed: resume != null,
         resumeToken: vars[resumeTokenVariable],
-        resumeCommand: (id) => resumeCommand(
-          id,
-          dataDir: dataDir == _defaultDataDir(vars) ? null : dataDir,
-          extensions: opts.multiOption('extension'),
-          disabled: opts.multiOption('disable'),
-        ),
-      ),
-    );
+        resumeCommand: (id) =>
+            resumeCommand(id, dataDir: otherDataDir, extensions: extraDirs, disabled: opts.multiOption('disable')),
+      );
+    });
   }
+  if (moved.isNotEmpty) err.writeln('den: ${movedLine(moved, dataDir: otherDataDir)}');
   return _headless(core, prompt, out, err, showMeter: opts.flag('meter'), watchSignal: watchSignal);
 }
 
-/// Runs `den list`, `install`, `remove` or `update`.
+/// Runs `den list`, `install`, `remove`, `new`, `test` or `update`.
 Future<int> _runCommand(
   ArgResults command,
-  String dataDir, {
+  String dataDir,
+  String cwd, {
   required StringSink out,
   required StringSink err,
   required Confirm confirm,
@@ -191,10 +203,14 @@ Future<int> _runCommand(
   switch ((command.name, command.rest)) {
     case ('list', []):
       return extensions.list();
-    case ('install', [final source]):
-      return extensions.install(source);
+    case ('install', [final source, ...final names]):
+      return extensions.install(source, names);
     case ('remove', [final name]):
       return extensions.remove(name);
+    case ('new', [final name]):
+      return newExtension(name, cwd, out: out, err: err);
+    case ('test', [final dir]):
+      return testExtensions(dir, out: out, err: err);
     case ('update', [final name]) when !flag('extensions') && !flag('all'):
       return extensions.update(name);
     case ('update', []) when flag('all'):
@@ -255,13 +271,17 @@ Future<int> _tui(
   Themes themes,
   ReleaseNotes releaseNotes,
   String? home, {
+  required bool resumed,
   required String? resumeToken,
   required List<String> Function(String id) resumeCommand,
 }) async {
+  final session = await _ask(core, 'session');
+  // A new session starts with an empty screen: its first entries are only those of the start.
+  if (!resumed) session.remove('transcript');
   final backend = DenBackend();
   final status = ProgramStatus(
     write: backend.writeRaw,
-    info: core.info,
+    info: session,
     resumeCommand: resumeCommand,
     pid: pid,
     token: resumeToken,
@@ -285,7 +305,7 @@ Future<int> _tui(
     DenTui(
       messages: core.messages,
       send: send,
-      info: core.info,
+      info: session,
       onQuit: () {
         status.quit();
         quit();
@@ -332,7 +352,7 @@ Future<int> _headless(
     watch: watchSignal,
   );
 
-  for (final warning in core.log.warnings) {
+  for (final warning in (await _ask(core, 'session'))['warnings'] as List) {
     err.writeln('den: warning: $warning');
   }
   final commands = await _commands(core, prompt);
@@ -388,13 +408,18 @@ Future<int> _headless(
   return failed || answer == null ? 1 : 0;
 }
 
-/// The command names the core knows, from the `commands` message; none when
-/// [prompt] does not start with `/`.
+/// Sends the client message [type], which asks for the core message of the same type, and returns that.
+Future<Map<String, Object?>> _ask(Core core, String type) {
+  final answer = core.messages.firstWhere((m) => m['type'] == type);
+  core.send({'type': type});
+  return answer;
+}
+
+/// The command names the core knows; none when [prompt] does not start with `/`.
 Future<Set<Object?>> _commands(Core core, String prompt) async {
   if (!prompt.startsWith('/')) return const {};
-  final reply = core.messages.firstWhere((m) => m['type'] == 'commands');
-  core.send({'type': 'commands'});
-  return {for (final command in (await reply)['commands'] as List) (command as Map)['name']};
+  final answer = await _ask(core, 'commands');
+  return {for (final command in answer['commands'] as List) (command as Map)['name']};
 }
 
 String? _home(Map<String, String> env) => env['HOME'] ?? env['USERPROFILE'];
