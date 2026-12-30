@@ -55,7 +55,7 @@ void main() {
       final [command, ...args] = name.split(' ');
       await _ask(core, {'type': 'command', 'name': command, 'args': args.join()}, 'command_end');
     }
-    for (final type in ['commands', 'context', 'extensions', 'models', 'sessions', 'settings', 'tree']) {
+    for (final type in ['commands', 'context', 'extensions', 'models', 'session', 'sessions', 'settings', 'tree']) {
       await _ask(core, {'type': type}, type);
     }
     await _ask(core, {'type': 'level', 'level': 'low'}, 'model');
@@ -64,6 +64,19 @@ void main() {
 
     // The harness checks the fields of each message.
     expect(seen, coreMessages.keys.toSet());
+  });
+
+  test('a client gets the session, with what the extensions show and the warnings, by a message', () async {
+    final h = Harness.create();
+    final ext = h.extension('hello', 'den.on("session_start", function() den.ui.status("hello", "ready") end)');
+    final core = await h.core(extensions: [ext]);
+    await _ask(core, {'type': 'command', 'name': 'name', 'args': 'my work'}, 'command_end');
+
+    final session = await _ask(core, {'type': 'session'}, 'session');
+
+    expect(session, allOf(containsPair('name', 'my work'), containsPair('provider', 'echo')));
+    expect(session['status'], containsPair('hello', 'ready'));
+    expect(session['warnings'], isEmpty);
   });
 
   test('the core knows each client message of the protocol', () async {

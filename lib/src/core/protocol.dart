@@ -1,6 +1,7 @@
 /// The client protocol: every message between the core and a client, with its fields.
 ///
-/// A message is a JSON object with a `type`.
+/// A message is a JSON object with a `type`. A client listens to the core, then sends `{type: session}` to start:
+/// the answer has all that it needs to show the session.
 /// The core checks what a client sends. The tests check what the core sends.
 library;
 
@@ -12,6 +13,8 @@ typedef Fields = Map<String, Check>;
 
 /// What a client sends, by type.
 final clientMessages = <String, Fields>{
+  // Asks for `session`.
+  'session': {},
   // Joins the running turn, or starts one that ends with `turn_end`.
   'prompt': {'text': _string},
   // Runs a command of `commands`, without the `/`. It ends with `command_end`.
@@ -49,8 +52,8 @@ final clientMessages = <String, Fields>{
 
 /// What the core sends, by type. An optional field can be null or missing.
 final coreMessages = <String, Fields>{
-  // The session and all that clients show around it. Sent when another session or branch opens:
-  // after `/new`, `/resume`, `/fork` and `tree` with `go`.
+  // The session and all that clients show around it. The answer to `session`; also sent when another session or
+  // branch opens: after `/new`, `/resume`, `/fork` and `tree` with `go`.
   'session': {
     'id': _string,
     // The path of the event log.

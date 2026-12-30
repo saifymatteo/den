@@ -411,6 +411,8 @@ class Core {
         });
       case 'model':
         _enqueue(() => _switch(message['provider'] as String, message['model'] as String?));
+      case 'session':
+        _out.add(info);
       case 'sessions':
         _out.add({'type': 'sessions', 'sessions': sessions});
       case 'models':
@@ -623,7 +625,7 @@ class Core {
     return data;
   }
 
-  /// Info a client shows at start.
+  /// The `session` message: what a client shows at start. A client asks for it with a message.
   Map<String, Object?> get info => {
     'type': 'session',
     'id': log.sessionId,
