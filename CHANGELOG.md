@@ -22,7 +22,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - Copy buttons for each part of the transcript. The mouse also copies text outside the transcript.
 - The unsent prompt survives a quit and a crash.
 - `den install <source>` installs all extensions of a collection after one question, and `den install <source> <name>...` only some. They update together. `/extensions` and `den remove` work on each one.
-- For extension authors: an extension can have several Lua files. `require("text.cut")` loads `text/cut.lua`. `require("den.paths")` finds the home, den and pi directories and joins paths.
+- For extension authors: an extension can have several Lua files. `require("text.cut")` loads `text/cut.lua`. `require("den.paths")` finds the home directory, `~/.den` and `~/.agents`, and joins paths.
 - For extension authors: `require("den.sse")` reads a stream of server-sent events, and `require("den.frontmatter")` the fields at the top of a Markdown file. `require("den.text")` cuts text at a whole character, and `require("den.mask")` hides secrets in a text.
 - For extension authors: `den new <name>` makes an extension that works, with a tool, a test and the types for your editor.
 - For extension authors: `den test <directory>` runs the tests of an extension, written in Lua, without a model and without your data. It loads each `test/<name>_test.lua`.

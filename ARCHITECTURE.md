@@ -106,7 +106,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/lua/ffi.dart](lib/src/lua/ffi.dart) | FFI bindings to the shim and a few Lua stack calls. |
 | [lib/src/lua/host.dart](lib/src/lua/host.dart) | One Lua state per extension; runs tasks as coroutines. |
 | [lib/src/lua/prelude.lua](lib/src/lua/prelude.lua) | The `den` API, `den.json` and `require`. |
-| [lib/src/lua/den/](lib/src/lua/den/) | The den modules, one file each: `den.paths` (the home, den and pi directories, and joining paths), `den.sse` (reads server-sent events), `den.frontmatter` (the fields at the top of a Markdown file), `den.text` (cuts text at a whole character), `den.mask` (hides given secrets in a text). |
+| [lib/src/lua/den/](lib/src/lua/den/) | The den modules, one file each: `den.paths` (the home directory, `~/.den` and `~/.agents`, and joining paths), `den.sse` (reads server-sent events), `den.frontmatter` (the fields at the top of a Markdown file), `den.text` (cuts text at a whole character), `den.mask` (hides given secrets in a text). |
 | [lib/src/lua/test.lua](lib/src/lua/test.lua) | `den.test`: the functions of a test file. Only `den test` loads it. |
 | [lib/src/lua/types/](lib/src/lua/types/) | The types of `den` and `den.test` for the Lua language server; den never runs them. The den modules are their own types. `editorTypes` in the bundle holds them. |
 | [docs/extensions.md](docs/extensions.md) | The guide for extension authors. `test/guide_test.dart` runs its examples and compares it and the types with the code. |

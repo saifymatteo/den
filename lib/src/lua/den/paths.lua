@@ -41,13 +41,4 @@ function paths.agents()
   return home and paths.join(home, ".agents")
 end
 
---- The agent directory of pi, or nil: $PI_CODING_AGENT_DIR, else ~/.pi/agent. An empty variable counts as not set.
----@return string?
-function paths.pi()
-  local dir = den.env("PI_CODING_AGENT_DIR")
-  if dir and dir ~= "" then return dir end
-  local home = paths.home()
-  return home and paths.join(home, ".pi", "agent")
-end
-
 return paths
