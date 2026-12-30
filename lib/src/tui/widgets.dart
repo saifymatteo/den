@@ -6,6 +6,7 @@ import 'package:nocterm/nocterm.dart';
 import '../core/widgets.dart' show WidgetPlace, widgetPlaces;
 import 'items.dart';
 import 'line.dart';
+import 'motion.dart';
 import 'theme.dart';
 
 /// From this width on the sidebar shows; the transcript keeps 80 columns next to it.
@@ -183,16 +184,25 @@ class ItemLine extends StatelessComponent {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      child: partLine(
-        width,
-        [(' ', null), ...first.short],
-        [
-          for (final item in others) ...[...item.short, (_gap, null)],
-          (open ? '▴ ' : '▾ ', TextStyle(color: Palette.of(context).dim)),
-        ],
+      child: Slide(
+        value: fitting.map((i) => i.share).nonNulls.firstOrNull ?? 0,
+        builder: (context, share) => partLine(
+          width,
+          [(' ', null), ..._parts(first, share)],
+          [
+            for (final item in others) ...[..._parts(item, share), (_gap, null)],
+            (open ? '▴ ' : '▾ ', TextStyle(color: Palette.of(context).dim)),
+          ],
+        ),
       ),
     );
   }
+
+  /// The short text of [item], with its bar at [share].
+  static List<LinePart> _parts(ScreenItem item, double share) => switch (item.short) {
+    [final name, (_, final style), final value] when item.share != null => [name, (meterBar(share), style), value],
+    final parts => parts,
+  };
 
   /// The items that fit into [room] columns, in their order: those that tell of a problem before the others, and
   /// then up to the first one that does not fit.
@@ -265,11 +275,16 @@ class _WidgetRowState extends State<_WidgetRow> {
     }
     if (row['bar'] case final num share) {
       final cells = max(0, width - widthOf(right) - (right.isEmpty ? 0 : 1));
-      final full = (share * cells).round();
-      return partLine(width, [
-        ('━' * full, TextStyle(color: color)),
-        ('━' * (cells - full), TextStyle(color: palette.line)),
-      ], right);
+      return Slide(
+        value: share.toDouble(),
+        builder: (context, shown) {
+          final full = (shown * cells).round();
+          return partLine(width, [
+            ('━' * full, TextStyle(color: color)),
+            ('━' * (cells - full), TextStyle(color: palette.line)),
+          ], right);
+        },
+      );
     }
     return partLine(
       width,

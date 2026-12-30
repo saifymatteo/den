@@ -5,7 +5,8 @@ import 'package:den/den.dart';
 import 'package:den/src/tui/markdown.dart';
 import 'package:den/src/tui/table.dart' show columnWidths;
 import 'package:den/src/tui/theme.dart';
-import 'package:nocterm/nocterm.dart' show ClipboardManager, Color, FontStyle, FontWeight, ListView, Size, TextStyle;
+import 'package:nocterm/nocterm.dart'
+    show ClipboardManager, Color, FontStyle, FontWeight, ListView, NoctermBinding, Size, TextStyle;
 import 'package:nocterm/nocterm_test.dart';
 import 'package:test/test.dart';
 
@@ -256,7 +257,7 @@ void main() {
       final lines = tester.terminalState.getText().split('\n');
       final input = lines.lastIndexWhere((l) => l.startsWith('─')) - 1;
       expect(lines[input].trim(), '', reason: 'no prompt sign, no placeholder (#68)');
-      expect(lines[input - 1].trim(), matches(RegExp(r'^─+$')));
+      expect(lines[input - 1].trim(), matches(RegExp(r'^━+$')));
       expect(lines[input + 1].trim(), matches(RegExp(r'^─+$')));
       expect(lines[input + 2], matches(RegExp(r'^ work · main  +echo • medium   ctx +0%   ▾ $')));
       expect(lines, hasLength(input + 3));
@@ -546,7 +547,8 @@ void main() {
     final messages = StreamController<Map<String, Object?>>.broadcast();
 
     await testNocterm('meter', (tester) async {
-      await tester.pumpComponent(DenTui(messages: messages.stream, send: core.send, info: core.info));
+      final info = {...core.info, 'motion': 'off'};
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: core.send, info: info));
       for (final (used, bar, color) in [
         (25, '██       25%', palette.info),
         (50, '████     50%', palette.warning),
@@ -601,7 +603,7 @@ void main() {
 
       final lines = tester.terminalState.getText().split('\n');
       final input = lines.lastIndexWhere((l) => l.startsWith('─')) - 1;
-      expect(lines[input - 1].trim(), matches(RegExp(r'^─+$')));
+      expect(lines[input - 1], endsWith(' ✓ done · 0s ━━'));
       expect(lines.last, endsWith('   5h 46%   ▾ '));
       expect(tester.terminalState.getText(), isNot(contains('gone')));
     });
@@ -1060,18 +1062,94 @@ void main() {
       expect(quits, 1);
     });
   });
-  test('the spinner turns without a rebuild of the transcript', () async {
-    final core = await Harness.create().core();
-    await testNocterm('spinner', (tester) async {
-      await tester.pumpComponent(DenTui(messages: const Stream.empty(), send: (_) {}, info: core.info));
-      await tester.enterText('hi');
-      await tester.sendEnter();
-      String frame() => tester.terminalState.getText().split('\n').firstWhere((l) => l.contains('Working'));
-      final (first, transcript) = (frame(), tester.findComponent<ListView>());
-      await Future<void>.delayed(const Duration(milliseconds: 120));
+  group('the rule above the input', () {
+    /// The color of each column of the rule.
+    List<Color?> colors(NoctermTester tester) {
+      final y = tester.terminalState.getText().split('\n').indexWhere((l) => l.startsWith('━'));
+      return [for (var x = 0; x < 80; x++) tester.terminalState.getCellAt(x, y)!.style.color];
+    }
+
+    Future<void> withTurn(
+      String motion,
+      Future<void> Function(NoctermTester tester, Future<void> Function(Map<String, Object?>) receive) body,
+    ) async {
+      final info = {...(await Harness.create().core()).info, 'motion': motion};
+      final messages = StreamController<Map<String, Object?>>.broadcast(sync: true);
+      addTearDown(messages.close);
+      await testNocterm('rule', (tester) async {
+        await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: info));
+        await tester.enterText('hi');
+        await tester.sendEnter();
+        await body(tester, (m) async {
+          messages.add(m);
+          await tester.pump();
+        });
+      });
+    }
+
+    Future<void> wait(NoctermTester tester, int milliseconds) async {
+      await Future<void>.delayed(Duration(milliseconds: milliseconds));
       await tester.pump();
-      expect(frame(), isNot(first));
-      expect(tester.findComponent<ListView>(), same(transcript));
+    }
+
+    test('a light runs along it without a rebuild of the transcript', () async {
+      await withTurn('full', (tester, receive) async {
+        final (first, transcript) = (colors(tester), tester.findComponent<ListView>());
+        await wait(tester, 300);
+        expect(colors(tester), isNot(first));
+        expect(tester.findComponent<ListView>(), same(transcript));
+      });
+    });
+
+    test('with the motion off it has one color', () async {
+      await withTurn('off', (tester, receive) async {
+        expect(colors(tester).toSet(), {palette.accent});
+        await wait(tester, 300);
+        expect(colors(tester).toSet(), {palette.accent});
+      });
+    });
+
+    test('it names what the agent does, and how the turn ended', () async {
+      await withTurn('full', (tester, receive) async {
+        expect(tester.terminalState, containsText(' working · 0s ━━'));
+        await receive({'type': 'prompt', 'text': 'hi'});
+        await receive({'type': 'thinking_delta', 'text': 'Hm.'});
+        expect(tester.terminalState, containsText(' thinking · 0s ━━'));
+        await receive({
+          'type': 'tool_call',
+          'id': '1',
+          'name': 'bash',
+          'input': {'command': 'dart\ttest ${'x' * 90}'},
+        });
+        expect(tester.terminalState.getText(), matches(RegExp(r'━━ bash \$ dart test x+… ━━')));
+        await receive({'type': 'tool_result', 'id': '1', 'content': 'ok'});
+        await receive({'type': 'text_delta', 'text': 'Good.'});
+        expect(tester.terminalState, containsText(' writing · 0s ━━'));
+        await receive({'type': 'turn_end', 'text': 'Good.'});
+        expect(tester.terminalState, containsText(' ✓ done · 0s ━━'));
+
+        await receive({'type': 'prompt', 'text': 'again'});
+        await receive({'type': 'turn_end', 'text': null});
+        expect(tester.terminalState, containsText(' ✗ stopped · 0s ━━'));
+      });
+    });
+
+    test('it flashes after a turn, then comes to rest', () async {
+      await withTurn('full', (tester, receive) async {
+        await receive({'type': 'prompt', 'text': 'hi'});
+        await receive({'type': 'turn_end', 'text': 'Good.'});
+        expect(colors(tester).first, palette.good);
+        // Whether a timer asked for another frame.
+        Future<bool> asked() async {
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+          return NoctermBinding.instance.buildOwner.hasDirtyElements;
+        }
+
+        expect(await asked(), isTrue);
+        await wait(tester, 2100);
+        expect(colors(tester).first, palette.dim);
+        expect(await asked(), isFalse);
+      });
     });
   });
   test('new output does not parse the replies before it again', () async {
@@ -1439,14 +1517,14 @@ void main() {
       await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info, onQuit: () {}));
       await tester.enterText('hi');
       await tester.sendEnter();
-      expect(tester.terminalState, containsText('Working'));
+      expect(tester.terminalState, containsText(' working · 0s ━━'));
 
       await tester.sendKeyEvent(ctrl(LogicalKey.keyD));
 
       expect(tester.terminalState, containsText('saving…'));
     });
   });
-  test('the input is bare, as in pi; Working shows only while a turn runs (#68, #23)', () async {
+  test('the input is bare, as in pi; the rule above it tells when a turn runs (#68, #23)', () async {
     final h = Harness.create()
       ..script([
         {'text': 'Hello from echo.'},
@@ -1457,18 +1535,17 @@ void main() {
       await pumpTui(tester, core);
       final lines = tester.terminalState.getText().split('\n');
       // Rule, empty input, rule, the footer: no prompt sign, no placeholder.
-      expect(lines[lines.length - 4], startsWith('─'));
+      expect(lines[lines.length - 4], '━' * 80);
       expect(lines[lines.length - 3].trim(), '');
       expect(lines[lines.length - 2], startsWith('─'));
 
       final end = core.messages.firstWhere((m) => m['type'] == 'turn_end');
       await tester.enterText('hi there');
       await tester.sendEnter();
-      final working = tester.terminalState.findText('Working').single;
-      expect(working.x, 3, reason: 'left-aligned: space, spinner, space');
+      expect(tester.terminalState, containsText(' working · 0s ━━'));
       await end;
       await tester.pump();
-      expect(tester.terminalState, isNot(containsText('Working')));
+      expect(tester.terminalState, containsText(' ✓ done · 0s ━━'));
       expect(tester.terminalState, containsText('Hello from echo.'));
     });
   });

@@ -147,7 +147,7 @@ class Preferences {
         loaded().settings = Settings.read(_options.dataDir);
         text = 'Saved the settings.';
         // As after a reload: the file can have another theme by now.
-        send({'type': 'theme', 'theme': theme});
+        send({'type': 'theme', ...look});
       }
     } catch (e) {
       onError('/settings: $e');
@@ -155,8 +155,10 @@ class Preferences {
     send({'type': 'command_end', 'name': 'settings', 'text': text});
   }
 
-  /// The name of the theme.
-  Object? get theme => loaded().option('theme');
+  /// The options that a client draws with: the name of the theme, and how much the screen moves.
+  Map<String, Object?> get look => {
+    for (final key in const ['theme', 'motion']) key: loaded().option(key),
+  };
 
   /// The order and visibility of the widgets, as JSON.
   List<Map<String, Object?>> get places => widgetPlacesJson(loaded().settings.widgets);

@@ -145,6 +145,7 @@ Done when Matteo uses den instead of pi for one full working day, with no switch
 den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md), [ADR 0026](docs/adr/0026-a-lively-look.md)). `tool/look-demo.sh` shows it on a scripted session.
 
 - **Sidebar**, from 120 columns: 40 columns at the right, as high as the screen. The **info** is at its top: the session name, the place and the branch, the model and the thinking level, the context, then the widgets. The **statuses** are at its bottom and always show. It has no background. Ctrl+P hides it.
+- **Motion**: while the agent works, a light runs along the rule above the input, and it flashes at the end of a turn. Bars slide to a new value. At rest nothing moves. The option `motion` is `full` (the default), `calm` or `off`; `/widgets` has it too.
 - **Items**: each fact of the sidebar is one. `/widgets` shows, hides and orders them, also those of den. An item stays in its part, info or status.
 - **Themes** ([ADR 0019](docs/adr/0019-themes.md)): `/theme` lists them and shows the marked one at once. A file `~/.den/themes/<name>.json` adds one. The background of the screen and the text of replies stay those of the terminal.
 - **Line under the input**, on a narrower screen or with the sidebar hidden: the items in short, such as `folder · branch`, `model • level`, the context (a bar, orange from 50%, red from 70%) and the summary of each widget. The first item is at the left, the others at the right end. Items that do not fit are left out from the end; a status that tells of a problem goes first.
@@ -163,7 +164,7 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md), [AD
   - Ctrl+O opens or closes all groups and calls.
   - A failed call always shows its line, also in a closed group.
   - The sign `▸` shows only on a block that hides something.
-- The input sits between two rules, next to the sidebar: no sides, no prompt sign, no placeholder. Its text is in line with the replies. While a turn runs, a spinner line `⠋ Working` shows above the rule; Esc cancels.
+- The input sits between two rules, next to the sidebar: no sides, no prompt sign, no placeholder. Its text is in line with the replies. The rule above it tells what the agent does: `bash $ dart test · 12s`, then `✓ done · 14s` or `✗ stopped · 14s`. Esc cancels.
 - **Widgets** ([ADR 0017](docs/adr/0017-widgets.md)): the sidebar shows them. On a narrower screen, a click on the line under the input or Ctrl+P opens all items in a panel above the input, and Esc closes it. A click on a title folds a widget. A widget can replace its status item while it shows.
 - Nocterm bugs, such as #23, get a workaround in den code. An upstream report or a fork is the last resort.
 

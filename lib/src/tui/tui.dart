@@ -7,14 +7,15 @@ import '../release_notes.dart';
 import 'block_view.dart';
 import 'copy_area.dart';
 import 'items.dart';
+import 'glow_rule.dart';
 import 'keymap.dart';
 import 'look.dart';
 import 'menus.dart';
+import 'motion.dart';
 import 'prompt_draft.dart';
 import 'prompt_editor.dart';
 import 'prompt_history.dart';
 import 'scroll_thumb.dart';
-import 'spinner.dart';
 import 'status.dart';
 import 'theme.dart';
 import 'transcript.dart';
@@ -106,6 +107,7 @@ class _DenTuiState extends State<DenTui> {
     keymap: _keymap,
     board: _board,
     items: _items,
+    options: _options,
     themes: _themes,
     theme: () => _theme,
     note: _transcript.note,
@@ -121,6 +123,10 @@ class _DenTuiState extends State<DenTui> {
 
   /// The name of the theme, from each `session` and `theme` message.
   String _theme = defaultTheme;
+
+  /// The options of den that change how the screen looks and moves, from each `session` and `theme` message.
+  /// `/widgets` changes them before it saves them.
+  final _options = <String, Object?>{};
 
   /// A theme that is gone gives the default one.
   Palette get _palette => _themes[_menus.previewedTheme ?? _theme] ?? builtInThemes[defaultTheme]!;
@@ -189,6 +195,7 @@ class _DenTuiState extends State<DenTui> {
     _board.start(info);
     _setLook(info['style']);
     _theme = '${info['theme'] ?? defaultTheme}';
+    _setOptions(info);
     _setKeys(info['keys']);
     _transcript.start(info);
   }
@@ -207,6 +214,7 @@ class _DenTuiState extends State<DenTui> {
         _setLook(m['style']);
       case 'theme':
         _theme = '${m['theme']}';
+        _setOptions(m);
       case 'keys':
         // After `/reload`, which reads the files of the user again too.
         _keymap.load();
@@ -245,6 +253,8 @@ class _DenTuiState extends State<DenTui> {
     _look = Look(style);
     _transcript.stamps = _look['reply']?['time'] != false;
   }
+
+  void _setOptions(Map<String, Object?> m) => _options['motion'] = m['motion'];
 
   void _setKeys(Object? keys) {
     final all = [for (final k in (keys as List?) ?? const []) (k as Map).cast<String, Object?>()];
@@ -391,18 +401,21 @@ class _DenTuiState extends State<DenTui> {
   @override
   Component build(BuildContext context) => PaletteScope(
     palette: _palette,
-    child: LayoutBuilder(builder: _screen),
+    child: MotionScope(
+      motion: Motion.named(_options['motion']),
+      child: LayoutBuilder(builder: _screen),
+    ),
   );
 
   Component _screen(BuildContext context, BoxConstraints constraints) {
-    // Nocterm unmounts what a LayoutBuilder dropped only in the next frame. Until then the timer of a dropped
-    // spinner still ticks, on an element that must not rebuild. So this unmounts it at the end of this frame.
+    // Nocterm unmounts what a LayoutBuilder dropped only in the next frame. Until then a timer of a dropped
+    // part still ticks, on an element that must not rebuild. So this unmounts it at the end of this frame.
     SchedulerBinding.instance.addPostFrameCallback((_) => NoctermBinding.instance.buildOwner.finalizeTree());
     final width = constraints.maxWidth.toInt();
     final height = constraints.maxHeight;
     final items = shownItems(_items(), _board.places);
     _wide = width >= wideScreen;
-    final beside = _wide && _sidebar && items.isNotEmpty;
+    final beside = _wide && _sidebar && items.any((i) => ScreenItem.partOf(i.id) != ItemPart.rule);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -435,9 +448,23 @@ class _DenTuiState extends State<DenTui> {
         if (!_wide && _panel && menu == null)
           ConstrainedBox(
             constraints: BoxConstraints(maxHeight: panelHeight(height).toDouble()),
-            child: _copyable(_itemList(items, width, columns: max(1, width ~/ sidebarWidth))),
+            child: _copyable(
+              _itemList(
+                items.where((i) => ScreenItem.partOf(i.id) != ItemPart.rule),
+                width,
+                columns: max(1, width ~/ sidebarWidth),
+              ),
+            ),
           ),
-        Divider(color: _palette.dim),
+        GlowRule(
+          work: Work(
+            action: _quitting ? 'saving…' : _transcript.action,
+            since: _quitting ? null : _transcript.turnStart,
+            last: _transcript.lastTurn,
+          ),
+          width: beside ? width - sidebarWidth : width,
+          showText: _quitting || items.any((i) => i.id == actionItem),
+        ),
         // In line with the replies.
         Padding(padding: const EdgeInsets.only(left: 1), child: menu ?? _editor.field(_onKey)),
         Divider(color: _palette.dim),
@@ -468,18 +495,9 @@ class _DenTuiState extends State<DenTui> {
     onFold: (id) => setState(() => _board.fold(id)),
   );
 
-  /// The transcript, or the page of a menu in its place; under it the work that runs and the prompts that wait.
+  /// The transcript, or the page of a menu in its place; under it the prompts that wait.
   Component _conversation() {
     final page = _menus.page;
-    // While work runs, its state shows here, as in pi, not in the input (#23).
-    final work = _quitting
-        ? const Spinner(label: 'saving…')
-        : _transcript.busy
-        ? const Spinner()
-        : switch (_transcript.progress) {
-            final label? => Spinner(label: label),
-            null => null,
-          };
     return Column(
       children: [
         Expanded(
@@ -498,8 +516,6 @@ class _DenTuiState extends State<DenTui> {
             ],
           ),
         ),
-        // Left-aligned: the outer column centres a line narrower than the screen.
-        if (work != null) _copyable(Align(alignment: Alignment.centerLeft, child: work)),
         if (_queue() case final rows when rows.isNotEmpty) _copyable(Column(children: rows)),
       ],
     );

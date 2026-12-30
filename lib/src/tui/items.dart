@@ -7,7 +7,16 @@ import 'status.dart';
 import 'theme.dart';
 
 /// The parts of the sidebar. An item stays in its part.
-enum ItemPart { info, status }
+enum ItemPart {
+  info,
+  status,
+
+  /// The rule above the input. Only [actionItem] is there.
+  rule,
+}
+
+/// The id of what the agent does now.
+const actionItem = 'den/action';
 
 /// One fact around the conversation: of den itself, a widget of an extension, or a status item. `/widgets` orders
 /// and hides them, for the sidebar and for the line of a narrow screen.
@@ -18,6 +27,7 @@ class ScreenItem {
     required this.detail,
     this.short = const [],
     this.widget,
+    this.share,
     this.empty = false,
     this.urgent = false,
   });
@@ -34,6 +44,9 @@ class ScreenItem {
   /// The block in the sidebar, as `den.ui.widget` gives it; null shows [short].
   final Map<String, Object?>? widget;
 
+  /// How full the bar in [short] is, its second part; null without a bar.
+  final double? share;
+
   /// Whether it has nothing to show now. `/widgets` still lists it.
   final bool empty;
 
@@ -42,7 +55,11 @@ class ScreenItem {
 
   static const _status = 'status:';
 
-  static ItemPart partOf(String id) => id.startsWith(_status) ? ItemPart.status : ItemPart.info;
+  static ItemPart partOf(String id) => id == actionItem
+      ? ItemPart.rule
+      : id.startsWith(_status)
+      ? ItemPart.status
+      : ItemPart.info;
 
   /// [id] as a name, for an item that is not there now.
   static String nameOf(String id) => id.startsWith(_status) ? id.substring(_status.length) : id;
@@ -113,6 +130,7 @@ List<ScreenItem> screenItems({
         short: short(item.text, item.color),
         urgent: item.color == 'bad',
       ),
+    const ScreenItem(actionItem, 'Current action', detail: 'in the line above the input'),
   ];
 }
 
@@ -134,7 +152,12 @@ ScreenItem _contextItem(Map<String, Object?>? meter, Palette palette) {
     id,
     title,
     detail: detail,
-    short: contextParts(share, percent, palette.colorOf(color), palette),
+    share: share,
+    short: [
+      ('ctx ', TextStyle(color: palette.dim)),
+      (meterBar(share), TextStyle(color: palette.colorOf(color), backgroundColor: palette.toolBackground)),
+      (' $percent', TextStyle(color: palette.colorOf(color))),
+    ],
     widget: {
       'title': title,
       'count': percent,
@@ -152,16 +175,12 @@ ScreenItem _contextItem(Map<String, Object?>? meter, Palette palette) {
   );
 }
 
-/// The context for a line: `ctx █▌       16%`.
-List<LinePart> contextParts(double share, String percent, Color? color, Palette palette) {
+/// The context for a line: `█▌      `.
+String meterBar(double share) {
   const cells = 8;
   final eighths = (share * cells * 8).round();
   final bar = '█' * (eighths ~/ 8) + const ['', '▏', '▎', '▍', '▌', '▋', '▊', '▉'][eighths % 8];
-  return [
-    ('ctx ', TextStyle(color: palette.dim)),
-    (bar.padRight(cells), TextStyle(color: color, backgroundColor: palette.toolBackground)),
-    (' $percent', TextStyle(color: color)),
-  ];
+  return bar.padRight(cells);
 }
 
 /// A place for each of [items] and for each item in [saved], the info before the statuses. An item of den that the

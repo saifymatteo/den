@@ -9,6 +9,7 @@ import '../core/widgets.dart' show WidgetPlace, widgetPlacesJson;
 import 'format.dart';
 import 'items.dart';
 import 'keymap.dart';
+import 'motion.dart';
 import 'picker.dart';
 import 'theme.dart';
 import 'tree.dart';
@@ -24,7 +25,7 @@ List<Command> commandsOf(Map<String, Object?> message) => [
     (name: '${c['name']}', description: c['description'] as String?, inline: c['inline'] == true),
 ]..sort((a, b) => a.name.compareTo(b.name));
 
-/// The commands that take a while, with the text of the spinner.
+/// The commands that take a while, with the text for the rule above the input.
 const slowCommands = {'compact': 'Compacting the context', 'reload': 'Reloading the extensions'};
 
 /// An option in `/settings`: the extension that has it, and its saved value.
@@ -45,6 +46,7 @@ class Menus {
     required this.keymap,
     required this.board,
     required this.items,
+    required this.options,
     required this.themes,
     required this.theme,
     required this.note,
@@ -63,6 +65,9 @@ class Menus {
 
   /// All items of the screen.
   final List<ScreenItem> Function() items;
+
+  /// The options of den that `/widgets` changes too, by key.
+  final Map<String, Object?> options;
   final Themes themes;
 
   /// The name of the theme that the user chose.
@@ -71,7 +76,7 @@ class Menus {
   /// Adds a line to the transcript.
   final void Function(String text, String color) note;
 
-  /// Called when a menu starts work of the core that takes a while, with the text of the spinner.
+  /// Called when a menu starts work of the core that takes a while, with the text for the rule above the input.
   final void Function(String label) onSlow;
 
   /// The open [Picker], [LineInput] or [KeyInput]; null when none shows.
@@ -310,12 +315,14 @@ class Menus {
   }
 
   /// Opens the picker of the items of the screen. Enter shows or hides the marked one, Alt+Up and Alt+Down move it in
-  /// its part; the screen follows at once, and Esc saves.
-  void _pickItem(List<WidgetPlace> places) {
+  /// its part; the screen follows at once, and Esc saves. The last row has the motion. [before]: the options as they
+  /// were when it opened.
+  void _pickItem(List<WidgetPlace> places, [Map<String, Object?>? before]) {
+    final saved = before ?? {...options};
     final byId = {for (final item in items()) item.id: item};
     void change(List<WidgetPlace> next) => update(() {
       board.places = next;
-      _pickItem(next);
+      _pickItem(next, saved);
     });
     String title(String id) => byId[id]?.title ?? ScreenItem.nameOf(id);
     String detail(String id) {
@@ -331,6 +338,7 @@ class Menus {
       ].join(' · ');
     }
 
+    final motion = Motion.named(options['motion']);
     final longest = places.fold(0, (longest, place) => max(longest, title(place.id).length));
     _current = Picker(
       title: 'widgets',
@@ -339,11 +347,15 @@ class Menus {
       items: [
         for (final place in places)
           (id: place.id, label: '${place.visible ? '[x]' : '[ ]'} ${title(place.id)}', detail: detail(place.id)),
+        (id: 'motion', label: '    Motion', detail: '${motion.name} · enter changes it'),
       ],
-      onSelect: (id) =>
-          change([for (final place in places) place.id == id ? (id: id, visible: !place.visible) : place]),
+      onSelect: (id) {
+        if (id == 'motion') options['motion'] = Motion.values[(motion.index + 1) % Motion.values.length].name;
+        change([for (final place in places) place.id == id ? (id: id, visible: !place.visible) : place]);
+      },
       onMove: (id, step) {
         final at = places.indexWhere((place) => place.id == id);
+        if (at < 0 || at + step >= places.length) return false;
         if (ScreenItem.partOf(places[at + step].id) != ScreenItem.partOf(id)) return false;
         change(
           [...places]
@@ -355,6 +367,11 @@ class Menus {
       onClose: () {
         _close();
         send({'type': 'widgets', 'set': widgetPlacesJson(places)});
+        final changed = [
+          for (final MapEntry(:key, :value) in options.entries)
+            if (value != saved[key]) {'extension': 'den', 'key': key, 'value': value},
+        ];
+        if (changed.isNotEmpty) send({'type': 'settings', 'set': changed});
       },
     );
   }

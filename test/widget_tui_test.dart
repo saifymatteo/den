@@ -110,7 +110,7 @@ void main() {
         expect(tester.terminalState.getCellAt(100, 3)?.style.backgroundColor, isNull);
         // The input stands next to the sidebar.
         expect(lines.last, startsWith('${'─' * 80}│'));
-        expect(lines[lines.length - 3], startsWith('${'─' * 80}│'));
+        expect(lines[lines.length - 3], startsWith('${'━' * 80}│'));
 
         await tester.sendKeyEvent(_ctrl(LogicalKey.keyP));
         expect(tester.terminalState, isNot(containsText('Changed files')));
@@ -153,7 +153,7 @@ void main() {
       expect(_lines(tester).last, ' w · main         ▾ ');
       await tester.sendKeyEvent(_ctrl(LogicalKey.keyP));
       expect(tester.terminalState, containsText('new session'));
-      expect(_lines(tester).where((l) => l.startsWith('──')), hasLength(2));
+      expect(_lines(tester).where((l) => l.startsWith(RegExp('━━|──'))), hasLength(2));
     });
   });
 
@@ -230,10 +230,10 @@ void main() {
       // The popup of the commands takes the first Enter when it is open.
       await tester.sendKeyEvent(const KeyboardEvent(logicalKey: LogicalKey.escape));
       await tester.sendEnter();
-      expect(tester.terminalState, containsText('› [x] Session        info   · folder, branch and name'));
-      expect(tester.terminalState, containsText('  [x] Changed files  info   · x'));
-      expect(tester.terminalState, containsText('  [x] Jobs           info   · bash · nothing to show now'));
-      expect(tester.terminalState, containsText('  [x] bash           status · job 1 runs'));
+      expect(tester.terminalState, containsText('› [x] Session         info   · folder, branch and name'));
+      expect(tester.terminalState, containsText('  [x] Changed files   info   · x'));
+      expect(tester.terminalState, containsText('  [x] Jobs            info   · bash · nothing to show now'));
+      expect(tester.terminalState, containsText('  [x] bash            status · job 1 runs'));
 
       Future<void> down(int times) async {
         for (var i = 0; i < times; i++) {
@@ -276,9 +276,39 @@ void main() {
             {'id': 'bash/jobs', 'visible': true},
             {'id': 'status:bash', 'visible': false},
             {'id': 'status:memo', 'visible': true},
+            {'id': 'den/action', 'visible': true},
           ],
         },
       ]);
+    });
+  });
+
+  test('/widgets hides the current action and changes the motion', () async {
+    await _tui(100, _info(), (tester, receive, sent) async {
+      await receive({'type': 'prompt', 'text': 'go'});
+      expect(tester.terminalState, containsText(' working · 0s ━━'));
+      await tester.enterText('/widgets');
+      await tester.sendKeyEvent(const KeyboardEvent(logicalKey: LogicalKey.escape));
+      await tester.sendEnter();
+      // Up from the end: the motion, then the current action.
+      await tester.sendKeyEvent(const KeyboardEvent(logicalKey: LogicalKey.pageDown));
+      expect(tester.terminalState, containsText('›     Motion'));
+      await tester.sendEnter();
+      expect(tester.terminalState, containsText('calm · enter changes it'));
+      await tester.sendArrowUp();
+      await tester.sendEnter();
+      expect(tester.terminalState, containsText('› [ ] Current action'));
+      expect(tester.terminalState, isNot(containsText('working ·')));
+
+      sent.clear();
+      await tester.sendKeyEvent(const KeyboardEvent(logicalKey: LogicalKey.escape));
+      expect((sent.first['set'] as List).last, {'id': 'den/action', 'visible': false});
+      expect(sent.last, {
+        'type': 'settings',
+        'set': [
+          {'extension': 'den', 'key': 'motion', 'value': 'calm'},
+        ],
+      });
     });
   });
 

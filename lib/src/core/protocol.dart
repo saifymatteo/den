@@ -78,6 +78,7 @@ final coreMessages = <String, Fields>{
     'widgets': _mapOf(_widget),
     'widget_places': _places,
     'theme': _string,
+    'motion': _string,
     'keys': _keys,
     'meter': _closed(_meter),
     // The entries of the active branch, as in the event log, without records and the messages of `before_turn`.
@@ -232,8 +233,9 @@ final coreMessages = <String, Fields>{
   'widget_places': {'places': _places},
   // All sections of `den.ui.style` set so far.
   'style': {'style': _style},
-  // The name of the theme, after a change of the options and after `/reload`.
-  'theme': {'theme': _string},
+  // The options that a client draws with, after a change of the options and after `/reload`. motion: `full`, `calm` or
+  // `off`.
+  'theme': {'theme': _string, 'motion': _string},
   // After `/reload`.
   'keys': {'keys': _keys},
   // Text to put into the input at the cursor.

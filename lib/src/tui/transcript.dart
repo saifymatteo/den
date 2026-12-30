@@ -1,5 +1,6 @@
 import 'package:nocterm/nocterm.dart' show Component;
 
+import 'format.dart';
 import 'menus.dart' show slowCommands;
 
 /// A rendered part of a block, kept until its key changes. Nocterm skips a component that is the same object, so
@@ -159,6 +160,9 @@ class _Sent {
   Prompt? block;
 }
 
+/// How a turn ended. [failed] is also true for a cancelled one.
+typedef TurnEnd = ({DateTime at, Duration took, bool failed});
+
 /// What the conversation shows: its [blocks], what waits for the core, and
 /// whether work runs. It follows the messages of the core and draws nothing.
 class Transcript {
@@ -178,10 +182,32 @@ class Transcript {
   bool _begun = false;
 
   /// When the running turn started; null when no turn runs.
+  DateTime? get turnStart => _turnStart;
   DateTime? _turnStart;
 
-  /// What a slow command does, for the spinner; null when none runs.
+  /// The last turn since the session opened here.
+  TurnEnd? get lastTurn => _lastTurn;
+  TurnEnd? _lastTurn;
+
+  /// What a slow command does; null when none runs.
   String? progress;
+
+  /// What the agent does now, in a few words; null when nothing runs.
+  String? get action {
+    if (!_busy) return progress;
+    return switch (blocks.lastOrNull) {
+      Thinking() => 'thinking',
+      Reply() => 'writing',
+      ToolGroup(:final tools) => switch (tools.where((t) => t.result == null).lastOrNull) {
+        final tool? => '${tool.name} ${callArgument(tool.name, tool.input)}'.replaceAll(
+          RegExp(r'[\x00-\x1f\x7f]'),
+          ' ',
+        ),
+        null => 'working',
+      },
+      _ => 'working',
+    };
+  }
 
   /// Whether each turn ends with a [Stamp].
   bool stamps = true;
@@ -201,6 +227,7 @@ class Transcript {
     }
     _tools.clear();
     _expanded = _thinkingOpen = false;
+    _lastTurn = null;
     for (final warning in (info['warnings'] as List?) ?? const []) {
       note('warning: $warning', 'warning');
     }
@@ -303,9 +330,12 @@ class Transcript {
         _begun = _busy = false;
         final start = _turnStart;
         _turnStart = null;
-        if (start == null || !stamps) return;
+        if (start == null) return;
         final now = DateTime.now();
-        blocks.add(Stamp(now, now.difference(start)));
+        final took = now.difference(start);
+        // A turn that failed has no text.
+        _lastTurn = (at: now, took: took, failed: m['text'] == null);
+        if (stamps) blocks.add(Stamp(now, took));
     }
   }
 

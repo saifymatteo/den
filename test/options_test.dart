@@ -105,6 +105,17 @@ void main() {
     expect(themes, ['nord'], reason: 'the reload failed, so the old theme stays');
   });
 
+  test('the motion is full, and a change reaches the clients with the theme', () async {
+    final h = Harness.create();
+    final core = await h.core();
+    expect(core.info['motion'], 'full');
+    final told = core.messages.firstWhere((m) => m['type'] == 'theme');
+    await _send(core, _set('den', 'motion', 'calm'));
+    expect(await told, {'type': 'theme', 'theme': 'den', 'motion': 'calm'});
+    expect((await h.core()).info['motion'], 'calm');
+    expect((await _send(core, _set('den', 'motion', 'wild'))).$2.single, endsWith('"wild" does not fit Motion'));
+  });
+
   test('a theme that someone wrote into the file shows after a save and after a reload', () async {
     final h = Harness.create();
     final core = await h.core(extensions: [_tuned(h)]);
