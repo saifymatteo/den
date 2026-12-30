@@ -89,7 +89,7 @@ void main() {
   });
 
   test('den compacts before a provider call when the meter passes 80 % of the context window', () async {
-    final h = Harness.create()
+    final h = Harness.create(context: false)
       ..script([
         {
           'text': 'One.',
@@ -138,7 +138,7 @@ void main() {
   });
 
   test('/compact summarizes all but the last turn and keeps every earlier log byte', () async {
-    final h = Harness.create();
+    final h = Harness.create(context: false);
     final core = await Core.start(
       CoreOptions(
         dataDir: h.dataDir,
@@ -210,7 +210,34 @@ void historyTable() {
     _e('a3', 'u3', EntryType.assistant, {'text': 'Three.'}),
   ];
 
+  Entry message(String id, String parent, String extension) =>
+      _e(id, parent, EntryType.message, {'extension': extension, 'text': 'from $extension'});
+  Map<String, Object?> block(String extension) => {'type': 'text', 'text': 'from $extension', 'extension': extension};
+
   final cases = <String, (List<Entry>, List<Object?>)>{
+    'the messages of extensions join the prompt of their turn': (
+      [
+        turn1[0],
+        turn1[1],
+        message('m1', 'u1', 'a'),
+        message('m2', 'm1', 'b'),
+        _e('a1', 'm2', EntryType.assistant, {'text': 'One.'}),
+        ...turn2,
+      ],
+      [
+        {
+          'role': 'user',
+          'content': [
+            {'type': 'text', 'text': 'one'},
+            block('a'),
+            block('b'),
+          ],
+        },
+        _text('assistant', 'One.'),
+        _text('user', 'two'),
+        _text('assistant', 'Two.'),
+      ],
+    ),
     'the summary takes the place of the range; the kept turns follow': (
       [...turn1, ...turn2, compact1],
       [_summary('S1'), _text('user', 'two'), _text('assistant', 'Two.')],

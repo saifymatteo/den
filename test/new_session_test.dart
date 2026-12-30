@@ -28,7 +28,7 @@ List<String> types(File log) => [for (final line in log.readAsLinesSync()) (json
 
 void main() {
   test('/new opens a second log; the next prompt goes there and the old log stays unchanged', () async {
-    final h = Harness.create()
+    final h = Harness.create(context: false)
       ..script([
         {'text': 'One.'},
         {'text': 'Two.'},

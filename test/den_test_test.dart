@@ -74,6 +74,7 @@ void main() {
       den.on("prompt", function(event) return event.text .. "?" end)
       den.on("before_turn", function(event) return "Be " .. event.prompt end)
       den.on("before_turn", function() return "Go." end)
+      den.on("before_turn", function() return { message = "It is late." } end)
       den.on("tool_call", function(event) if event.name == "bash" then return { block = "no bash" } end end)
       den.on("tool_output", function(event) return (event.text:gsub("a", "b")) end)
       den.on("tool_result", function(event) if event.name == "read" then return { content = event.content .. "+" } end end)
@@ -83,7 +84,8 @@ void main() {
       '''
       test("answers", function()
         test.equal(test.event("prompt", { text = "hi" }), { text = "hi!?", notes = { "loud" }, received = false })
-        test.equal(test.event("before_turn", { prompt = "kind" }), "Be kind\\n\\nGo.")
+        test.equal(test.event("before_turn", { prompt = "kind" }),
+          { system = "Be kind\\n\\nGo.", messages = { "It is late." } })
         test.equal(test.event("tool_call", { id = "1", name = "bash", input = {} }), "no bash")
         test.equal(test.event("tool_call", { id = "1", name = "read", input = {} }), nil)
         test.equal(test.event("tool_output", { id = "1", text = "aha" }), "bhb")
@@ -92,7 +94,7 @@ void main() {
         test.equal(test.event("compact", { summary = " in all", messages = { {}, {} } }), "2 in all")
         test.equal(test.event("stop", { text = "bye" }), nil)
         test.fails(function() test.event("stop", { error = "x" }) end, "oh no")
-        test.equal(test.fails(function() test.event("lunch") end), 'mine/test/mine_test.lua:13: unknown event "lunch"')
+        test.equal(test.fails(function() test.event("lunch") end), 'mine/test/mine_test.lua:14: unknown event "lunch"')
       end)
       ''',
     );

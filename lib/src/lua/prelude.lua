@@ -281,9 +281,11 @@ end
 --- prompt gets {text} of each prompt before the model does; a string it returns replaces the text, and clients
 --- go on showing what the user sent. It may return {text, note} too: clients show the note, such as "skill grilling".
 --- With `received = true` clients show the text as a message that the extension received, not as one of the user.
---- before_turn gets {prompt, name, first_prompt}: the session name, and the first prompt that the user typed in
---- this session (each can be nil). A string it returns joins the system prompt. steer gets {prompt}: a prompt that
---- joined the running turn, for which before_turn does not run.
+--- before_turn gets {prompt, name, first_prompt, sent}: the session name, and the first prompt that the user typed in
+--- this session (each can be nil). A string it returns joins the system prompt: only for text that stays the same, or
+--- the prompt cache is lost. {message = text} goes to the model after this prompt and stays there in later turns.
+--- `sent` lists the messages of this extension that the model still has: a compaction takes them away.
+--- steer gets {prompt}: a prompt that joined the running turn, for which before_turn does not run.
 --- branch gets {session_id, history, records} after /tree went to another point of the session.
 --- session_start and branch have `records`: what the extension wrote with den.record, oldest first.
 --- A model handler gets {provider, model, level} after a change of any of them (model nil: the default).

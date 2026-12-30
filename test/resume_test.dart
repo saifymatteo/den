@@ -55,7 +55,7 @@ void main() {
   });
 
   test('--continue sends the full derived history and appends to the same log', () async {
-    final h = Harness.create();
+    final h = Harness.create(context: false);
     final ext = h.extension('mirror', _mirror);
     final args = ['--provider', 'mirror', '-e', ext];
 
@@ -78,7 +78,7 @@ void main() {
   });
 
   test('--resume skips a truncated last line with a warning and keeps the log readable', () async {
-    final h = Harness.create();
+    final h = Harness.create(context: false);
     final ext = h.extension('mirror', _mirror);
     final args = ['--provider', 'mirror', '-e', ext];
     await h.cli([...args, '-p', 'first']);

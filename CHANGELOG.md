@@ -42,6 +42,9 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - ⚠ For extension authors: the status position `bar`, the style sections `bar` and `footer`, and the borders in styles are gone.
 - ⚠ For extension authors: an extension with an unknown capability in `extension.json` does not load, also with `--extension`. den names the capability.
 - den has one look of its own, around the sidebar.
+- The system prompt stays the same in a session, so the prompt cache holds and costs less. The date now stands in the conversation, and again when it changes. `/context` shows such text of extensions at its place, as `message · <extension>`.
+- ⚠ `hindsight` 1.0.0 still changes the system prompt. Run `den update hindsight` to get the version that does not.
+- For extension authors: a `before_turn` handler can return `{message = text}` for text that changes, and gets `sent`, its messages that the model still has. `test.event("before_turn")` returns `{system, messages}`.
 - An open skill, report or other message of an extension shows its Markdown rendered.
 - An open `read` shows the file in the colors of its language, for 55 languages.
 - `claude-code`: `/model` lists full model ids. Opus 5.6, Sonnet 5.6 and Fable 5.2 take a change of the tools without a new cache.

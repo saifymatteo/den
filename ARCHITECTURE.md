@@ -28,7 +28,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
    read         tool: reads lines of a text file, or shows an image
    edit         tool: exact text replacement
    write        tool: creates or replaces a file
-   context      before_turn: cwd, platform, date, global, parent and project AGENTS.md or CLAUDE.md
+   context      before_turn: the date as a message; cwd, platform, global, parent and project AGENTS.md or CLAUDE.md
    skills       before_turn: the list of Agent Skills; a /skill:<name> command for each
    clipboard    Alt+V: puts the image on the clipboard into the prompt
    echo         provider: plays a scripted reply list (tests, smoke runs)
@@ -120,7 +120,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 
 1. The client sends `{type: prompt, text}`.
 2. The core appends a `user` entry to the event log and sends a `prompt` message.
-3. The core fires `before_turn` with the prompt, the session name and the first prompt that the user typed in the session. Each string a handler returns joins the system prompt.
+3. The core fires `before_turn` with the prompt, the session name and the first prompt that the user typed in the session. Each string a handler returns joins the system prompt. Each `{message = text}` becomes a `message` entry after the `user` entry; see "The system prompt and messages".
 4. The core checks the meter. At the option `compact_at` (80 % of the context window by default) it compacts first (see step 11).
 5. The core derives the history from the event log and calls the provider's `stream` handler. The request holds `system`, `messages`, `tools`, `purpose`, `model` and the thinking `level` (`off` to `xhigh`, default `medium`).
 6. The provider emits `text`, `thinking`, `tool_call`, `usage` and `stop` events. The core sends deltas to the client. A `usage` event may name the `model` that answered; when the session has no model, the core pins that one after the `assistant` entry (a `model` entry and message), so the bar names it and the next start uses it. `claude-code` reports its default (`modelUsage`) and, for a pinned default, still launches without `--model`.
@@ -136,7 +136,17 @@ The other extensions of den are in the collection [den-extensions](https://githu
 
 A `cancel` message kills the processes and closes the HTTP streams that the running turn started. A cancelled turn asks the provider no more and runs no further tool. The text that a reply had so far becomes an `assistant` entry (stop reason `cancelled`) without its thinking and tool calls, and a compaction that was running leaves no entry. The client gets the error `cancelled` and `turn_end`.
 
-[`runHandlers`](lib/src/core/hooks.dart) calls the handlers of every event, one after another in load order. A handler error becomes an `error` message; the other handlers still run. The enum `Event` in the same file holds the rule of each event: collect (`before_turn`), first block wins (`tool_call`), last text wins (`compact`), replace (`prompt`, `tool_output`, `tool_result`: the next handler gets the changed value), or no answer. A new event is one entry there.
+[`runHandlers`](lib/src/core/hooks.dart) calls the handlers of every event, one after another in load order. A handler error becomes an `error` message; the other handlers still run. The enum `Event` in the same file holds the rule of each event: collect (`before_turn`: texts and messages apart), first block wins (`tool_call`), last text wins (`compact`), replace (`prompt`, `tool_output`, `tool_result`: the next handler gets the changed value), or no answer. A new event is one entry there.
+
+## The system prompt and messages
+
+The system prompt stays the same bytes in a session, or the prompt cache is lost ([ADR 0024](docs/adr/0024-stable-system-prompt.md)). So text that changes goes into the conversation:
+
+- A `message` entry `{extension, text}` is what a `before_turn` handler gave as `{message = text}`. It follows the `user` entry of its turn.
+- The derived history adds it to that user message as a block `{type: text, text, extension}`. The same log gives the same bytes on each later call.
+- The payload of `before_turn` has `sent`: the texts of the messages of this extension on the compacted path, so those that the model still has. `context` sends the date when it is not the last one there.
+- Neither the `transcript` nor a client message has these entries. The meter counts them.
+- A steered prompt gets none, because `before_turn` does not run for it.
 
 ## Signals
 
@@ -213,7 +223,7 @@ Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, 
 - `--session-dir` (`CoreOptions.sessionDir`) names the directory of the event logs; the default is `<data-dir>/sessions`. The sessions of subagents are in `sessions/agents`, those that `session-rename` starts in `sessions/session-rename`. den lists only the files right in its session directory, so `--continue`, `/resume` and the last model never pick one of those.
 - One session is one file: `<data-dir>/sessions/<UTC start time>-<random id>.jsonl`. The default data dir is `~/.den`.
 - Each line is one entry: `{id, parent, type, ts, data}`. `ts` is UTC ISO 8601.
-- Entry types: `session_start`, `user`, `assistant`, `tool_call`, `tool_result`, `compact`, `branch`, `error`, `name`, `model`, `record`.
+- Entry types: `session_start`, `user`, `assistant`, `tool_call`, `tool_result`, `compact`, `branch`, `error`, `name`, `model`, `record`, `message`.
 - **Records** ([ADR 0014](docs/adr/0014-records-of-extensions.md)): `den.record(data)` appends a `record` entry `{extension, data}`. The extension gets its own records of the active branch as `records` in `session_start` and `branch`. The derived history, the meter and the `transcript` leave them out. `claude-code` and `http-providers` keep there what the start of the next request depends on, so the prompt cache holds after a restart, `/reload`, `/fork` and `/tree`.
 - The `level` client message sets the thinking level from the next provider call. The core appends a `model` entry `{provider, model, level, context_window}` and sends a `model` client message. A resumed session continues on the provider, model and level of its last `model` entry; the derived history ignores it. A provider that is not loaded gives a warning, and the chosen provider stays. `--model` keeps the chosen provider. A new session without `--provider` starts on the model that `/settings` names, else on the last model of the newest session in the data dir, any working directory ([`EventLog.lastModel`](lib/src/core/event_log.dart)); with no session, den asks for `--provider`. A new session on a known model appends a `model` entry at its start, so the next start finds it.
 - The `models` client message asks for the models of every provider. The core answers `models` `{models: [{provider, model, name, context_window}]}`. A provider registers an optional `models` function; it runs once per core, and its list is kept. A provider without a list shows once with model null.
@@ -227,7 +237,7 @@ Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, 
 - `/fork` is a core command: it copies the active branch into a new file, names it `<name> (fork)`, and goes on there. The copy has the records too, so the prompt cache of the old session serves the new one.
 - The `tree` client message asks for the entries of all branches; the core answers `tree` `{nodes: [{id, parent, kind, text, tool}], leaf}`, without the entries that no user cares for. With `go: <id>` it moves: a `branch` entry `{from, summary}` whose `parent` is the target becomes the last entry, so the log is still only appended to, and a resume finds the place. A prompt of the user moves to its parent and comes back as `draft`. With `summarize` the provider first sums up what is left, and the summary stands in the derived history as a user message. The `branch` event gives extensions the new history and their records there. [tree.dart](lib/src/tui/tree.dart) makes the rows.
 - Everything that the model gets, the meter and the transcript come from `EventLog.path`, the active branch. The name and the prompt list of `/resume` come from the whole file.
-- The `context` client message asks for what the model gets; `/context` shows it. The core answers `context` `{parts: [{title, text, tokens}], sent, meter}`: the system prompt by extension, the tools by extension, and the derived conversation by kind. The system parts are those of the running or last turn. Before the first turn (`sent: false`) the core runs only `before_turn` handlers registered with `{preview = true}`, because the others may change something, such as a memory recall. A provider can still change the form: `claude-code` adds cache breakpoints and tool changes.
+- The `context` client message asks for what the model gets; `/context` shows it. The core answers `context` `{parts: [{title, text, tokens}], sent, meter}`: the system prompt by extension, the tools by extension, and the derived conversation by kind. A `message` entry is a part `message · <extension>` of its own at its place, and the kinds start again after it. The system parts are those of the running or last turn. Before the first turn (`sent: false`) the core runs only `before_turn` handlers registered with `{preview = true}`, because the others may change something, such as a memory recall. A provider can still change the form: `claude-code` adds cache breakpoints and tool changes.
 - `/resume <id>` is a core command: it closes the log, opens session `<id>`, continues on its last `model` entry, appends `session_start` (`resumed: true`) and fires the `session_start` hooks. Its `session` message (`Core.info`) also holds `transcript`: the entries of the log, which the TUI replays. A start with `--continue` or `--resume` gives the same. An unknown id is an `error`; the session stays.
 - The `sessions` client message asks for the sessions of the working directory. The core answers `sessions` `{sessions: [{id, label, ts}]}`, the one used last first, without the current session. The label is the session name, else the first prompt; a session with neither is left out. The TUI `/resume` shows them in a [Picker](lib/src/tui/picker.dart). The TUI `/model` sends `models` and shows `provider/model` items in a Picker; a selection sends `model`.
 - The `commands` client message asks for the commands. The core answers `commands` `{commands: [{name, description, inline}]}`: the core commands and the `den.command` ones, sorted by name, without the `/`; a command with no description has no such field. The TUI sends it when the word at the cursor starts with `/` and shows the matches in a popup under the input. Inside a text it shows only commands registered with `inline = true`, because the others work only at the start.
@@ -360,6 +370,7 @@ A change must keep all of these true.
 - `fs:cwd` paths resolve inside the working directory, symlinks included.
 - The event log is append-only; compaction appends, it never deletes.
 - `deriveHistory` and `meter` are pure: same entries in, same result out.
+- Text that changes during a session never goes into the system prompt. Earlier messages keep their bytes until a compaction.
 - Clients know the core only through the client protocol. A new message or field is defined in `protocol.dart`.
 - A wrong client message, or queued work that fails, gives an `error`; the work after it still runs.
 - `den.http.serve` binds only to 127.0.0.1 and uses a random path prefix.

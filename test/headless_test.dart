@@ -42,7 +42,7 @@ void main() {
   });
 
   test('a read tool call logs tool_call and tool_result with the file content', () async {
-    final h = Harness.create()
+    final h = Harness.create(context: false)
       ..file('notes.txt', 'line 1\nline 2\nline 3\n')
       ..script([
         {

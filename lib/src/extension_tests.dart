@@ -11,7 +11,7 @@ import 'core/extension_set.dart';
 import 'core/extensions.dart';
 import 'core/hooks.dart';
 import 'core/modules.dart';
-import 'core/session_views.dart' show Contribution;
+import 'core/session_views.dart' show noContext;
 import 'core/settings.dart';
 import 'lua/host.dart';
 
@@ -276,8 +276,11 @@ class _Calls {
         final (:text, :notes, :receiver) = await send(Event.prompt, start);
         answer = {'text': text, 'notes': notes, 'received': receiver != null};
       case Event.beforeTurn:
-        final texts = await send<List<Contribution>>(Event.beforeTurn, const []);
-        answer = texts.isEmpty ? null : [for (final t in texts) t.text].join('\n\n');
+        final (:system, :messages) = await send(Event.beforeTurn, noContext);
+        answer = {
+          if (system.isNotEmpty) 'system': [for (final part in system) part.text].join('\n\n'),
+          'messages': [for (final message in messages) message.text],
+        };
       case Event.toolCall:
         answer = await send<String?>(Event.toolCall, null);
       case Event.toolOutput:

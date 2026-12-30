@@ -31,7 +31,7 @@ Future<List<Object?>> _models(Core core) async {
 
 void main() {
   test('a streamed reply reaches den with its usage; the request has the key, headers and history', () async {
-    final h = Harness.create();
+    final h = Harness.create(context: false);
     final up = await FakeOpenAI.start([
       ChatReply([textChunk('Hello '), textChunk('there!'), finishChunk('stop'), usageChunk(120, 7, cached: 100)]),
     ]);
@@ -70,6 +70,10 @@ void main() {
     providersFile(h, {'local': _entry(up, models: _oneModel)});
 
     final (code, out, err) = await h.cli(['--provider', 'local', '-p', 'Read notes.txt.']);
+
+    // A message of an extension joins the prompt, with a blank line between them.
+    final asked = ((up.chats.first.body as Map)['messages'] as List).last as Map;
+    expect(asked['content'], startsWith("Read notes.txt.\n\nToday's date: "));
 
     expect(code, 0, reason: err);
     expect(out, 'It says PAPAYA.\n');

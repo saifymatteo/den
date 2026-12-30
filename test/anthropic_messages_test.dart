@@ -6,6 +6,7 @@ import 'package:test/test.dart';
 import 'support/fake_anthropic.dart';
 import 'support/fake_openai.dart' show FakeOpenAI, textChunk, finishChunk;
 import 'support/harness.dart';
+import 'support/long_session.dart';
 
 /// One anthropic-messages entry for [up].
 Map<String, Object?> _entry(FakeAnthropic up, {Object? models, String apiKey = r'$LOCAL_KEY'}) => {
@@ -27,7 +28,7 @@ Future<String?> _ask(Core core, String text) async {
 
 void main() {
   test('a streamed reply reaches den with its usage and cache fields; the request has the key and caching', () async {
-    final h = Harness.create();
+    final h = Harness.create(context: false);
     final up = await FakeAnthropic.start([
       ChatReply([
         messageStart(input: 20, cacheRead: 100, cacheWrite: 30),
@@ -70,6 +71,23 @@ void main() {
     ]);
     expect((body['tools'] as List).map((t) => (t as Map)['name']), containsAll(['read', 'bash']));
     expect((body['tools'] as List).first, contains('input_schema'));
+  });
+
+  test('a new day, a memory, a reminder and a reload keep the start of each request', () async {
+    final h = Harness.create();
+    final up = await FakeAnthropic.start([
+      for (var i = 0; i < 4; i++)
+        ChatReply([
+          messageStart(),
+          ...textBlock(0, ['Reply $i.']),
+          ...messageEnd('end_turn'),
+        ]),
+    ]);
+    providersFile(h, {'claude': _entry(up, models: _oneModel)});
+
+    await longSession(h, provider: 'claude');
+
+    expectStable([for (final call in up.calls) call.body! as Map<String, Object?>]);
   });
 
   test('thinking streams to den, and its signed block returns on the next call of the same provider', () async {

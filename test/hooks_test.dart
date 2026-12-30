@@ -84,6 +84,7 @@ void main() {
         '''
       den.on("prompt", function(e) return { text = e.text .. " $name", note = "note $name" } end)
       den.on("before_turn", function() return "system $name" end)
+      den.on("before_turn", function(e) if #e.sent == 0 then return { message = "message $name" } end end)
       den.on("tool_call", function(e)
         den.ui.status("saw " .. e.name, "$name")
         if e.name == "danger" then return { block = "$name" } end
@@ -132,6 +133,11 @@ void main() {
         if ('${(part as Map)['text']}'.startsWith('system ')) part['text'],
     ];
     expect(system, ['system first', 'system last']);
+    final messages = [
+      for (final part in context['parts'] as List)
+        if ('${(part as Map)['text']}'.startsWith('message ')) (part['title'], part['text']),
+    ];
+    expect(messages, [('message · first', 'message first'), ('message · last', 'message last')]);
     // The first block wins (above), and the later handlers still see the call.
     expect(
       [

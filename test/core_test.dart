@@ -35,7 +35,7 @@ void main() {
 
     expect(after.startsWith(before), isTrue, reason: 'earlier bytes must not change');
     final entries = h.entries;
-    expect(entries.map((e) => e['type']), ['session_start', 'user', 'assistant', 'user', 'assistant']);
+    expect(entries.map((e) => e['type']), ['session_start', 'user', 'message', 'assistant', 'user', 'assistant']);
     for (final (i, e) in entries.indexed) {
       expect(e['id'], isA<String>());
       expect(e['parent'], i == 0 ? isNull : entries[i - 1]['id']);
@@ -58,7 +58,7 @@ void main() {
 
   test('the derived history from the log matches what the provider received', () async {
     // A provider that answers with the messages it received, after one tool call.
-    final mirror = Harness.create();
+    final mirror = Harness.create(context: false);
     final ext = mirror.extension('mirror', r'''
       den.provider({ name = "mirror", context_window = 1000, stream = function(request, emit)
         if #request.messages == 1 then

@@ -1,12 +1,14 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:den/den.dart';
 import 'package:test/test.dart';
 
 import 'core_test.dart' show prompt;
 import 'support/harness.dart';
 
 const _systemMirror = r'''
-  den.provider({ name = "system", context_window = 1000, stream = function(request, emit)
+  den.provider({ name = "system", context_window = 100000, stream = function(request, emit)
     emit({ type = "text", text = request.system })
   end })
 ''';
@@ -21,7 +23,7 @@ void main() {
   void expectBasics(String system, Harness h) {
     expect(system, contains('Working directory: ${h.workDir}'));
     expect(system, contains('Platform: ${Platform.operatingSystem}'));
-    expect(system, contains("Today's date: ${DateTime.now().toIso8601String().substring(0, 10)}"));
+    expect(system, isNot(contains("Today's date")));
   }
 
   test('AGENTS.md is added to the system prompt, and wins over CLAUDE.md', () async {
@@ -97,5 +99,63 @@ void main() {
 
     expect('Nearest rule.'.allMatches(system), hasLength(1));
     expect(system, isNot(contains('Rule of another project.')));
+  });
+
+  group('the date', () {
+    Future<void> send(Core core, Map<String, Object?> message) async {
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      core.send(message);
+      await done;
+    }
+
+    test(
+      'comes once, also after a reload, a restart and a fork; again when a compaction or /tree took it away',
+      () async {
+        final h = Harness.create();
+        final mirror = h.extension('system', _systemMirror);
+        var core = await h.core(extensions: [mirror], provider: 'system');
+        int dates() => jsonEncode(deriveHistory(core.log.path)).split("Today's date: ").length - 1;
+
+        final seen = await prompt(core, 'one');
+        expect(dates(), 1);
+        expect(jsonEncode(seen), isNot(contains("Today's date")), reason: 'the user does not see it');
+        await send(core, {'type': 'command', 'name': 'reload'});
+        await prompt(core, 'two');
+        final id = core.log.sessionId;
+        await core.close();
+        core = await h.core(extensions: [mirror], provider: 'system', resume: id);
+        expect(jsonEncode(core.info), isNot(contains("Today's date")));
+        await prompt(core, 'three');
+        await send(core, {'type': 'command', 'name': 'fork'});
+        await prompt(core, 'four');
+        expect(dates(), 1);
+
+        await send(core, {'type': 'command', 'name': 'compact', 'args': ''});
+        expect(dates(), 0);
+        await prompt(core, 'five');
+        await prompt(core, 'six');
+        expect(dates(), 1);
+
+        await send(core, {'type': 'tree', 'go': core.log.path.firstWhere((e) => e['type'] == 'user')['id']});
+        expect(dates(), 0);
+        await prompt(core, 'another way');
+        expect(dates(), 1);
+      },
+    );
+
+    test('a compaction that keeps the turn of the date does not repeat it', () async {
+      final h = Harness.create();
+      final core = await h.core(extensions: [h.extension('system', _systemMirror)], provider: 'system');
+      await prompt(core, 'one');
+      // As if the first turn was on another day: the second one gets the date.
+      final first = core.log.entries.firstWhere((e) => e['type'] == 'message');
+      (first['data']! as Map)['text'] = "Today's date: 2020-01-01";
+      await prompt(core, 'two');
+      await send(core, {'type': 'command', 'name': 'compact', 'args': ''});
+      await prompt(core, 'three');
+
+      final prompts = deriveHistory(core.log.path).where((m) => m['role'] == 'user').toList();
+      expect([for (final m in prompts) (m['content'] as List).length], [1, 2, 1], reason: 'summary, two, three');
+    });
   });
 }

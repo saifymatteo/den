@@ -37,7 +37,7 @@ Future<List<Map<String, Object?>>> _during(Core core, List<Map<String, Object?>>
 
 void main() {
   test('a prompt sent while a tool runs reaches the model in the same turn', () async {
-    final h = Harness.create()
+    final h = Harness.create(context: false)
       ..script([
         _call,
         {'text': 'Changed course.'},
@@ -57,7 +57,7 @@ void main() {
   });
 
   test('a prompt sent after a command waits for the command', () async {
-    final h = Harness.create()
+    final h = Harness.create(context: false)
       ..script([
         _call,
         {'text': 'One.'},
