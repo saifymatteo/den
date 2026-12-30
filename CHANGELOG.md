@@ -35,6 +35,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - ⚠ den no longer has `redact`, `web`, `hindsight` and `herdr` built in. They are in the collection [den-extensions](https://github.com/saifymatteo/den-extensions), with the new ones named above: `den install git:github.com/saifymatteo/den-extensions redact web`. Your options and keys stay. den shows the command for those that you had on, until you install them or turn them off in `/extensions`. `den -p` prints it on stderr.
 - ⚠ Without `redact`, den masks no secrets in tool output.
 - ⚠ den no longer reads the global instructions of pi. Copy `~/.pi/agent/AGENTS.md` to `~/.den/AGENTS.md`, or to `~/.agents/AGENTS.md`, which other tools can share.
+- ⚠ den no longer reads the skills of pi, or its list of skills that are off. Copy the skills in `~/.pi/agent/skills` to `~/.den/skills` or `~/.agents/skills`. In `/settings`, under `skills`, enter the names of those that are off, such as `tdd, pdf`.
 - ⚠ `web` has its own service and key, and reads nothing of 9router or pi. Choose the service in `/settings` and enter the key there, or set `WEB_API_KEY`.
 - ⚠ For extension authors: the status position `bar`, the style sections `bar` and `footer`, and the borders in styles are gone.
 - ⚠ For extension authors: an extension with an unknown capability in `extension.json` does not load, also with `--extension`. den names the capability.
