@@ -118,6 +118,7 @@ class Harness {
   /// Starts a core with the echo provider. [env] adds to [Harness.env];
   /// [cwd] replaces [workDir]. A null [provider] lets den pick one. [disabled] bundled extensions do not load;
   /// the others are on, also those that are off by default, unless the test wrote its own settings.
+  /// Each message of the core must fit the client protocol.
   Future<Core> core({
     String? cwd,
     List<String> extensions = const [],
@@ -142,6 +143,7 @@ class Harness {
       ),
     );
     addTearDown(core.close);
+    core.messages.listen((m) => expect(coreMessageProblem(m), isNull, reason: 'the client protocol'));
     return core;
   }
 

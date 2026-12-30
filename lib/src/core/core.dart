@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import '../lua/host.dart';
-import 'client_messages.dart';
 import 'confine.dart';
 import 'core_options.dart';
 import 'event_log.dart';
@@ -17,6 +16,7 @@ import 'http.dart';
 import 'meter.dart';
 import 'preferences.dart';
 import 'proc.dart';
+import 'protocol.dart';
 import 'session_views.dart';
 import 'settings.dart';
 
@@ -43,57 +43,7 @@ const shutdownTimeout = Duration(seconds: 3);
 
 /// The core: runs the agent loop and talks to clients through the client
 /// protocol. Clients send messages with [send] and read [messages].
-///
-/// Client to core: `{type: prompt, text}`, `{type: command, name, args}`
-/// (`/compact`, `/new`, `/fork`, `/name`, `/reload` and `/resume <id>` are core commands; extensions add others with
-/// `den.command`), `{type: cancel}` (stops the running turn and kills its processes),
-/// `{type: key, key}` (runs the handler of a key from the `keys` list, whatever key the user pressed for it),
-/// `{type: level, level}` (sets the thinking level from the next provider call),
-/// `{type: model, provider, model}` (switches both from the next turn; model null:
-/// the provider's default), `{type: sessions}` (asks for the sessions to resume),
-/// `{type: models}` (asks for the models of every provider), `{type: commands}`
-/// (asks for the command names), `{type: extensions}` (asks for the extensions), `{type: extensions, set: {name: bool}}`
-/// (turns extensions on or off in the settings and reloads; answers with `command_end`),
-/// `{type: context}` (asks for what the model gets), `{type: tree}` (asks for the entries of all branches),
-/// `{type: tree, go: id, summarize: bool}` (goes to an entry; answers with `session` and `command_end`), `{type: settings}` (asks for the options), `{type: settings, set: [{extension, key, value}]}` (saves options,
-/// and reloads when one of an extension changed; answers with `command_end`, and with `theme` {theme} when that changed),
-/// `{type: widgets, set: [{id, visible}]}` (saves the order and visibility of the widgets; answers with `widget_places`).
-/// Core to client: `session` {id, log, provider (null: none selected yet), model, level, name, cwd, branch,
-/// status, status_positions, status_colors, style, widgets, widget_places, theme, keys, meter, warnings} (model, name and branch can be null;
-/// also after `/new`; after `/resume`, `/fork` and `/tree` with `transcript`, the entries of the
-/// active branch; after `/tree` to a prompt with `draft`, its text), `sessions` {sessions: [{id, label, ts}]} (last used first), `models` {models: [{provider, model, name,
-/// context_window}]} (model null: a provider without a list, at its default; name and context_window only when
-/// known), `model` {provider, model, level, context_window} after a change of the provider, model or thinking
-/// level (context_window only when the model list gave one), `name` {name} after `/name`,
-/// `status` {id, text, position, color} (text null removes the item and has no position;
-/// color is `#rrggbb` when the extension gave one),
-/// `widget` {id, widget} (id: `<extension>/<id>`; widget: see `checkWidget`, null removes it; `session` has all
-/// as `widgets` {id: widget}), `widget_places` {places: [{id, visible}]} (the choice of the user, in order),
-/// `style` {style: {section: {field: value}}} (all sections set so far; `session` has `style` too),
-/// `keys` {keys: [{key, action, description}]} after `/reload`: the keys that extensions take, such as `alt+v`
-/// (`session` has them too; action: the name for `keybindings.json`),
-/// `insert` {text} (text to put into the input at the cursor),
-/// `prompt` {text, label, from, notes, request, steered} when a prompt enters the history (label: what to show for
-/// a long text; notes: what extensions added to it; request: the part of an extension's prompt that the user typed;
-/// from: the extension that sent it; received: a client sent it, but it is a message that `from` received; steered: the running turn took it, so it has no `turn_end` of its own),
-/// `text_delta` {text}, `thinking_delta` {text},
-/// `tool_call` {id, name, input}, `tool_output` {id, text} (partial output of
-/// a running tool), `tool_result` {id, content, is_error, images} (images: references
-/// `{id, media_type}` to files in `<data dir>/images`, when the result has any),
-/// `meter` {used, limit} after each provider reply, `turn_end` {text} (text null: the turn failed),
-/// `compact` {from, to, summary, before, after, prompts, tool_calls} after a compaction (the used tokens before
-/// and after it, and what the summary replaces), `command_end` {name, text, prompted, failed} (prompted: the
-/// command sent a prompt, so a turn follows; failed: a `command` message failed, and an `error` says why),
-/// `commands` {commands: [name]} (core and extension commands, sorted, without `/`),
-/// `extensions` {extensions: [{name, origin, enabled, flag, problem}]} (flag: the command-line flag that decides
-/// `enabled`; problem: why an enabled one does not load; both can be null),
-/// `tree` {nodes: [{id, parent, kind, text, tool}], leaf} (kind: `prompt`, `note` (a prompt of an extension),
-/// `reply`, `tool`, `compact` or `branch`; leaf: the node the session is at),
-/// `context` {parts: [{title, text, tokens}], sent, meter} (tokens: an estimate; sent false: no turn ran yet, so
-/// what some extensions add is not known),
-/// `settings` {settings: [{extension, key, type, label, description, default, choices, min, max, value}]}
-/// (extension `den`: the core; value of a `secret`: whether it is set; see [Option]),
-/// `error` {message} (also a problem that ends nothing, such as a handler that failed).
+/// `protocol.dart` defines the messages of both.
 class Core {
   final CoreOptions options;
 
@@ -462,6 +412,8 @@ class Core {
         });
       case 'model':
         _enqueue(() => _switch(message['provider'] as String, message['model'] as String?));
+      case 'session':
+        _out.add(info);
       case 'sessions':
         _out.add({'type': 'sessions', 'sessions': sessions});
       case 'models':
@@ -658,7 +610,7 @@ class Core {
     return data;
   }
 
-  /// Info a client shows at start.
+  /// The `session` message: what a client shows at start. A client asks for it with a message.
   Map<String, Object?> get info => {
     'type': 'session',
     'id': log.sessionId,

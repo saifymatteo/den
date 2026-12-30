@@ -21,6 +21,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - Skills work inside a prompt: type `/` in the text.
 - Copy buttons for each part of the transcript. The mouse also copies text outside the transcript.
 - The unsent prompt survives a quit and a crash.
+- For client authors: the message `{type: session}` asks for the session, and `lib/src/core/protocol.dart` defines every message.
 
 ### Changed
 
