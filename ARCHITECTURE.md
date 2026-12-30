@@ -8,7 +8,8 @@ This file is a map of the code as it is today. It does not describe plans. For t
  bin/den.dart ─► lib/src/cli.dart
                    │  TUI client (lib/src/tui/tui.dart)  or  headless client (-p)
                    ▼
-           client protocol: Core.send(map) / Core.messages (stream of maps)
+           client protocol (lib/src/core/protocol.dart):
+           Core.send(map) / Core.messages (stream of maps)
                    │
                    ▼
  ┌──────────────── core (lib/src/core/) ─────────────────────────────┐
@@ -81,8 +82,8 @@ This file is a map of the code as it is today. It does not describe plans. For t
 | [lib/src/tui/copy_area.dart](lib/src/tui/copy_area.dart) | Reads the text that a mouse drag or a double click selects, in the transcript or in one other part of the screen (sidebar, popup, last line); the TUI copies it through OSC 52. |
 | [lib/src/tui/backend.dart](lib/src/tui/backend.dart) | Nocterm stdio backend for the TUI: turns off `icrnl` so Ctrl+J differs from Enter, gives each Enter outside a bracketed paste a read of its own (Nocterm reads one read as one paste), translates Ctrl+End and old-style Alt+Backspace (Nocterm reads neither), drops sideways wheel reports and the modifiers of the others (Nocterm reads both as a held button), and restores the saved tty settings on exit. |
 | [lib/src/tui/program_status.dart](lib/src/tui/program_status.dart) | Window title, state (OSC 7501) and resume command (OSC 7577) for the terminal. See "Program status". |
-| [lib/src/core/core.dart](lib/src/core/core.dart) | Agent loop, client protocol, sessions, choice of the model, and the host functions that need a running core. |
-| [lib/src/core/client_messages.dart](lib/src/core/client_messages.dart) | Checks the fields of each client message. A wrong one gives an `error` that names the field. Pure functions. |
+| [lib/src/core/core.dart](lib/src/core/core.dart) | Agent loop, sessions, choice of the model, and the host functions that need a running core. |
+| [lib/src/core/protocol.dart](lib/src/core/protocol.dart) | The client protocol: every message in both directions with its fields, and the checks. The core checks what a client sends: a wrong field gives an `error` that names it. The test harness checks what the core sends. Pure functions. |
 | [lib/src/core/core_options.dart](lib/src/core/core_options.dart) | How den was started: flags, directories, environment. |
 | [lib/src/core/extension_set.dart](lib/src/core/extension_set.dart) | One loaded set of extensions with its processes, streams and temp files; serves the other host functions. `/reload` replaces it. |
 | [lib/src/core/capabilities.dart](lib/src/core/capabilities.dart) | The capability gate before each host function. |
@@ -353,7 +354,7 @@ A change must keep all of these true.
 - `fs:cwd` paths resolve inside the working directory, symlinks included.
 - The event log is append-only; compaction appends, it never deletes.
 - `deriveHistory` and `meter` are pure: same entries in, same result out.
-- Clients know the core only through the client protocol.
+- Clients know the core only through the client protocol. A new message or field is defined in `protocol.dart`.
 - A wrong client message, or queued work that fails, gives an `error`; the work after it still runs.
 - `den.http.serve` binds only to 127.0.0.1 and uses a random path prefix.
 - Tokens and auth headers never reach the event log, a status item, an error, a message to a client or a file, except `<data dir>/auth.json`, which only the user can read ([ADR 0012](docs/adr/0012-secrets-in-auth-json.md)).
