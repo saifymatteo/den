@@ -11,12 +11,14 @@ class PromptHistory {
   /// A history kept in memory only.
   PromptHistory.memory() : this._(null, []);
 
-  /// The history of [cwd] in [dataDir]: `<dataDir>/prompts/<historyKey>.jsonl`,
+  /// The history of [cwd] in [dataDir]: `<dataDir>/history/<historyKey>.jsonl`,
   /// one JSON string per line. A missing file is an empty history; a bad line
   /// is skipped.
   factory PromptHistory.open(String dataDir, String cwd) {
     final key = historyKey(absolutePath(cwd), windows: Platform.isWindows);
-    final file = File('$dataDir${Platform.pathSeparator}prompts${Platform.pathSeparator}$key.jsonl');
+    final directory = Directory('$dataDir${Platform.pathSeparator}history');
+    _moveOld(Directory('$dataDir${Platform.pathSeparator}prompts'), directory);
+    final file = File('${directory.path}${Platform.pathSeparator}$key.jsonl');
     final prompts = <String>[];
     if (file.existsSync()) {
       for (final line in file.readAsLinesSync()) {
@@ -24,6 +26,16 @@ class PromptHistory {
       }
     }
     return PromptHistory._(file, prompts);
+  }
+
+  /// Up to 0.3.0 the directory was `prompts`, which other agents use for prompt templates.
+  static void _moveOld(Directory old, Directory directory) {
+    if (directory.existsSync() || !old.existsSync()) return;
+    try {
+      old.renameSync(directory.path);
+    } on FileSystemException {
+      // Another den moved it, or holds a file open: den starts without the old history.
+    }
   }
 
   final File? _file;

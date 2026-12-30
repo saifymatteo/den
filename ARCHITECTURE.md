@@ -67,7 +67,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/tui/format.dart](lib/src/tui/format.dart) | Short texts for token counts, tool groups and call arguments. |
 | [lib/src/tui/picker.dart](lib/src/tui/picker.dart) | Picker: a filtered list of items `(id, label, detail)` to choose one from. `/resume`, `/model` and `/extensions` use it. |
 | [lib/src/tui/widgets.dart](lib/src/tui/widgets.dart) | Holds the widgets of extensions with their places, and draws them: the sidebar with the session above them, the panel, and the summary row. |
-| [lib/src/tui/prompt_history.dart](lib/src/tui/prompt_history.dart) | Prompt history of the TUI: `<data-dir>/prompts/<key>.jsonl` per working directory, one JSON string per line. The key is a 64-bit FNV-1a hash of the absolute path (on Windows with `/` and in lower case). Not part of the event log. |
+| [lib/src/tui/prompt_history.dart](lib/src/tui/prompt_history.dart) | Prompt history of the TUI: `<data-dir>/history/<key>.jsonl` per working directory, one JSON string per line. The key is a 64-bit FNV-1a hash of the absolute path (on Windows with `/` and in lower case). Not part of the event log. |
 | [lib/src/tui/markdown.dart](lib/src/tui/markdown.dart) | Markdown of replies and of messages of extensions, on the `markdown` package. `splitBlocks` finds the source of each block, for the copy buttons. |
 | [lib/src/tui/source_text.dart](lib/src/tui/source_text.dart) | A file in the colors of its language, on the `val_highlight` package. It keeps each sign and line. |
 | [lib/src/tui/long_column.dart](lib/src/tui/long_column.dart) | A column that draws only the rows on the screen, so long output stays fast. |

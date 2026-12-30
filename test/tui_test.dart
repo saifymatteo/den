@@ -2078,6 +2078,13 @@ void main() {
         expect(sent.last, {'type': 'prompt', 'text': 'topX\nmiddle\nbottom'});
       });
     });
+    test('the history of den 0.3.0, in prompts, moves to history', () {
+      final h = Harness.create();
+      PromptHistory.open(h.dataDir, h.workDir).add('remember me');
+      Directory('${h.dataDir}/history').renameSync('${h.dataDir}/prompts');
+      expect(PromptHistory.open(h.dataDir, h.workDir).prompts, ['remember me']);
+      expect(Directory('${h.dataDir}/prompts').existsSync(), isFalse);
+    });
     test('the history survives a restart in the same directory and is separate per directory', () async {
       final h = Harness.create()
         ..script([
