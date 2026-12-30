@@ -32,198 +32,11 @@ local claude = require("claude_messages")
 local billing = require("billing")
 local cli = require("cli")
 local rewrite = require("rewrite")
+local session = require("session")
+local tools = require("tools")
 local usage_view = require("usage")
 local wire = require("wire")
-local prefix, strip_prefix, clone, canonical_json = wire.prefix, wire.strip_prefix, wire.clone, wire.canonical_json
-local breakpoint, text_block = wire.breakpoint, wire.text_block
-
--- Tool schemas (transcript.ts withoutNullVariant, normalizeInputSchema, prepareTools).
-
-local function without_null_variant(schema)
-  if type(schema) ~= "table" or schema == json.null then return schema end
-  local out = {}
-  for k, v in pairs(schema) do out[k] = without_null_variant(v) end
-  setmetatable(out, getmetatable(schema))
-  if #schema > 0 then return out end
-  if type(out.type) == "table" and #out.type > 0 then
-    local remaining = {}
-    for _, t in ipairs(out.type) do
-      if t ~= "null" then remaining[#remaining + 1] = t end
-    end
-    if #remaining ~= #out.type then out.type = #remaining == 1 and remaining[1] or remaining end
-  end
-  if type(out.anyOf) == "table" and #out.anyOf > 0 then
-    local non_null = {}
-    for _, branch in ipairs(out.anyOf) do
-      if not (type(branch) == "table" and branch.type == "null") then non_null[#non_null + 1] = branch end
-    end
-    if #non_null == 1 and #non_null ~= #out.anyOf then
-      local replacement = non_null[1]
-      out.anyOf = nil
-      if type(replacement) == "table" then
-        for k, v in pairs(replacement) do out[k] = v end
-      end
-    end
-  end
-  return out
-end
-
-local function normalize_schema(schema)
-  local out = without_null_variant(type(schema) == "table" and schema or {})
-  for _, key in ipairs({ "oneOf", "allOf", "anyOf" }) do out[key] = nil end
-  if not out.type then out.type = "object" end
-  if out.type == "object" and type(out.properties) ~= "table" then out.properties = {} end
-  return out
-end
-
--- Normalised copies of den's tools, and the same as native tools for the extra
--- body. Refuses names that are not unique ASCII identifiers.
-local function prepare_tools(tools)
-  -- Decoded lists stay lists when empty: a summary call has no tools, and Claude Code rejects `{}`.
-  local seen, prepared, native = {}, json.decode("[]"), json.decode("[]")
-  for _, tool in ipairs(tools or {}) do
-    if type(tool.name) ~= "string" or not tool.name:match("^[A-Za-z0-9_%-]+$") or #tool.name > 50 or seen[tool.name] then
-      error("claude-code: Claude Code tool names must be unique ASCII identifiers of at most 50 characters"
-        .. " (" .. tostring(tool.name):sub(1, 60) .. ")", 0)
-    end
-    seen[tool.name] = true
-    local schema = normalize_schema(tool.parameters)
-    prepared[#prepared + 1] = { name = tool.name, description = tool.description, parameters = schema }
-    native[#native + 1] = { name = prefix .. tool.name, description = tool.description, input_schema = schema }
-  end
-  return prepared, native
-end
-
--- Thinking support by model (model-catalog.ts supportsAdaptiveThinking,
--- supportsDisabledThinking): Haiku has no adaptive thinking and accepts
--- `disabled`; any other model is assumed adaptive and rejects `disabled`.
-local function supports_adaptive(model)
-  return not (model or ""):lower():find("haiku", 1, true)
-end
-
--- Thinking level to effort (transcript.ts buildExtraBody). `off` takes pi's no-reasoning
--- branch, which hides the thinking. `medium` (the default) has the effort of that branch,
--- but shows the thinking.
-local efforts = { minimal = "low", low = "low", medium = "low", high = "high", xhigh = "xhigh" }
-
--- transcript.ts buildExtraBody. A model without adaptive thinking (Haiku) keeps
--- thinking disabled at every level: it accepts no effort.
-local function extra_body(model, native_tools, level)
-  local body = { tools = native_tools }
-  local effort = efforts[level]
-  if effort and supports_adaptive(model) then
-    body.thinking = { type = "adaptive", display = "summarized" }
-    body.output_config = { effort = effort }
-  elseif supports_adaptive(model) then
-    body.thinking = { type = "adaptive" }
-    body.output_config = { effort = "low" }
-  else
-    body.thinking = { type = "disabled" }
-    body.context_management = json.decode('{"edits":[]}')
-  end
-  return body
-end
-
--- Native tool changes (transcript.ts NATIVE_TOOL_CHANGES_BETA, model-catalog.ts
--- supportsNativeToolChanges). pi reads the support from pi-ai's model data; den keeps
--- a table of the models that accept the beta (those with supportsMidConvoToolChanges).
-local native_beta = "mid-conversation-tool-changes-2026-07-01"
--- Aliases as the installed Claude Code resolves them (checked with `claude -p --model <alias>`, 2026-12-28).
-local model_aliases = { sonnet = "claude-sonnet-5-6", haiku = "claude-haiku-5-5",
-  ["claude-haiku-4-5"] = "claude-haiku-4-5-20251001", opus = "claude-opus-5-6", fable = "claude-fable-5-2" }
-local native_tool_change_models = { ["claude-fable-5"] = true, ["claude-fable-5-1"] = true, ["claude-fable-5-2"] = true,
-  ["claude-haiku-5-5"] = true, ["claude-opus-4-8"] = true, ["claude-opus-5"] = true, ["claude-opus-5-5"] = true,
-  ["claude-opus-5-6"] = true, ["claude-sonnet-5-5"] = true, ["claude-sonnet-5-6"] = true }
-
-local function supports_native_tool_changes(model)
-  -- Without --model the model is unknown: stay on today's behaviour.
-  if not model then return false end
-  local id = model:gsub("%[1m%]$", "")
-  if id == "default" then id = model_aliases.opus end
-  return native_tool_change_models[model_aliases[id] or id] == true
-end
-
--- transcript.ts DEFERRED_TOOL_PLACEHOLDER. Decoded, so the keys keep their order.
-local function deferred_placeholder()
-  return json.decode('{"name":"__den_deferred_placeholder__","description":"Reserved placeholder. Never available. '
-    .. 'Never call this.","input_schema":{"type":"object","properties":{},"required":[]},"defer_loading":true}')
-end
-
-local function native_tool_id(id)
-  return (tostring(id):gsub("[^%w_%-]", "_"):sub(1, 64))
-end
-
--- Signed thinking (transcript.ts assistantProjection, replayCarrier, assistantContent).
--- The relay's captured message is the native assistant content. It is kept as a
--- carrier with a projection: the joined text and the tool calls, as den sees
--- them. den's own message replays the native content only while its
--- projection is the same; otherwise it replays den's content, without thinking.
--- Carriers are in a list for each projection. The session file has them too (record_call), so a
--- resumed session replays its thinking.
--- A switch to another provider drops them (ADR 0005).
-local carriers = {}
-
-local function projection_key(blocks, tool_name)
-  local text, calls = {}, {}
-  for _, b in ipairs(blocks) do
-    if b.type == "text" then
-      text[#text + 1] = b.text or ""
-    elseif b.type == "tool_call" or b.type == "tool_use" then
-      calls[#calls + 1] = { id = b.id, name = tool_name(b.name), input = b.input or {} }
-    end
-  end
-  return canonical_json({ text = (table.concat(text):gsub("^%s+", ""):gsub("%s+$", "")), tool_calls = calls })
-end
-
-local function den_projection(content) return projection_key(content, function(n) return n end) end
-local function native_projection(content) return projection_key(content, strip_prefix) end
-
--- The captured blocks as the wire carries them (transcript.ts nativeContent shapes).
--- Blocks come from decoded templates, so their keys keep the order of the API.
-local function native_content(blocks)
-  local out = {}
-  for _, b in ipairs(blocks) do
-    local block
-    if b.type == "text" then
-      block = json.decode('{"type":"text","text":""}')
-      block.text = b.text or ""
-    elseif b.type == "thinking" then
-      block = json.decode('{"type":"thinking","thinking":"","signature":""}')
-      block.thinking, block.signature = b.thinking or "", b.signature or ""
-    elseif b.type == "redacted_thinking" then
-      block = json.decode('{"type":"redacted_thinking","data":""}')
-      block.data = b.data or ""
-    elseif b.type == "tool_use" then
-      block = json.decode('{"type":"tool_use","id":"","name":"","input":{}}')
-      block.id, block.name, block.input = b.id, b.name, b.input or {}
-    end
-    if block then out[#out + 1] = block end
-  end
-  return out
-end
-
-local function record_carrier(session, model, content)
-  local list = carriers[session]
-  if not list then
-    list = {}
-    carriers[session] = list
-  end
-  local key = native_projection(content)
-  list[key] = list[key] or {}
-  table.insert(list[key], { model = model or json.null, content = content })
-end
-
--- The content of a tool result: its text, or its text and image blocks. The data of an image is a
--- marker that den.http.open replaces with the bytes, so they never pass through Lua.
-local function tool_result_content(block)
-  if not block.images then return block.content end
-  local content = { { type = "text", text = block.content } }
-  for _, image in ipairs(block.images) do
-    content[#content + 1] = { type = "image",
-      source = { type = "base64", media_type = image.media_type, data = "den-image:" .. image.id } }
-  end
-  return content
-end
+local prefix, clone, canonical_json = wire.prefix, wire.clone, wire.canonical_json
 
 -- The line as Claude Code gets it: without images, whose marker it could not decode. The relay
 -- puts den's own content, with the images, into the request (restore_user_content).
@@ -234,51 +47,6 @@ local function without_images(line)
     if block.type == "tool_result" and type(block.content) == "table" then block.content = block.content[1].text end
   end
   return copy
-end
-
--- den messages to stdin lines: adjacent user and tool messages merge into one
--- user line; tool names get the MCP prefix. The second result maps an assistant
--- line to the native content of its carrier, where one matches.
-local function history_lines(messages, session, model)
-  local lines, natives = {}, {}
-  local pools, taken = carriers[session] or {}, {}
-  for _, message in ipairs(messages) do
-    local content = {}
-    local native
-    if message.role == "assistant" and #message.content > 0 then
-      local key = den_projection(message.content)
-      local pool = pools[key]
-      local at = (taken[key] or 0) + 1
-      if pool and pool[at] and pool[at].model == (model or json.null) then
-        taken[key] = at
-        native = pool[at].content
-      end
-    end
-    for _, block in ipairs(message.content) do
-      if block.type == "text" then
-        content[#content + 1] = { type = "text", text = block.text }
-      elseif block.type == "tool_call" then
-        content[#content + 1] = { type = "tool_use", id = native_tool_id(block.id), name = prefix .. block.name, input = block.input or {} }
-      elseif block.type == "tool_result" then
-        content[#content + 1] = { type = "tool_result", tool_use_id = native_tool_id(block.id), content = tool_result_content(block),
-          is_error = block.is_error or nil }
-      end
-    end
-    local role = message.role == "assistant" and "assistant" or "user"
-    local last = lines[#lines]
-    if native then
-      local line = { type = role, message = { role = role, content = clone(native) } }
-      natives[line] = native
-      lines[#lines + 1] = line
-    elseif #content == 0 then
-      -- An empty reply has nothing to replay.
-    elseif last and role == "user" and last.type == "user" then
-      for _, block in ipairs(content) do table.insert(last.message.content, block) end
-    else
-      lines[#lines + 1] = { type = role, message = { role = role, content = content } }
-    end
-  end
-  return lines, natives
 end
 
 -- The JSON-RPC reply of the inert MCP server to one message from Claude Code.
@@ -332,94 +100,6 @@ local stripped_request = { host = true, connection = true, ["content-length"] = 
 local stripped_response = { connection = true, ["transfer-encoding"] = true, server = true, date = true,
   ["content-length"] = true }
 
--- The recorded system messages for each den session.
-local session_id = ""
-local snapshots = {}
-
--- Tool and system prompt changes (transcript.ts prepareNativeTranscript). den has
--- no system messages in its history, so the extension tracks the prompt and the
--- tool list of each call for each session. A change first seen in a call that
--- holds N assistant messages sits before assistant N: it is the system message
--- that comes after assistant N-1. The result is a plan, or nil when this call
--- falls back to the current prompt and tools (no support for the beta, no tools
--- in the first call, a redefined tool). A fallback stays for the session.
-local tracks = {}
-
--- What the session file has already, and the function that adds the rest (at the end of this file).
-local recorded_track, recorded_snapshot, recorded_default
-local record_call
-
-local function reference_block(kind, name)
-  local block = json.decode('{"type":"tool_addition","tool":{"type":"tool_reference","name":""}}')
-  block.type, block.tool.name = kind, prefix .. name
-  return block
-end
-
-local function native_plan(session, request, prepared, native_tools, assistants)
-  if request.purpose == "compact" then return nil end
-  if not supports_native_tool_changes(request.model) then
-    tracks[session] = nil
-    return nil
-  end
-  local t = tracks[session]
-  if t and assistants < t.assistants then t = nil end -- the history shrank: a branch or a compaction
-  local system = request.system or ""
-  if not t then
-    t = { fallback = #prepared == 0, initial_system = system, system = system, initial = prepared, initial_set = {},
-      declared = {}, defs = {}, native = {}, current = {}, deltas = {} }
-    for i, tool in ipairs(prepared) do
-      t.initial_set[tool.name], t.current[tool.name] = true, true
-      t.declared[i], t.defs[tool.name], t.native[tool.name] = tool.name, canonical_json(tool), native_tools[i]
-    end
-    t.names = {}
-    for i, tool in ipairs(prepared) do t.names[i] = tool.name end
-    tracks[session] = t
-  elseif not t.fallback then
-    local blocks, now, names = {}, {}, {}
-    if system ~= t.system then
-      blocks[1] = text_block("The system prompt changed. The new system prompt:\n\n" .. system)
-    end
-    for i, tool in ipairs(prepared) do
-      now[tool.name], names[i] = true, tool.name
-      local def = canonical_json(tool)
-      if t.defs[tool.name] == nil then
-        t.declared[#t.declared + 1], t.defs[tool.name], t.native[tool.name] = tool.name, def, native_tools[i]
-      elseif t.defs[tool.name] ~= def then
-        t.fallback = true
-      end
-    end
-    if not t.fallback then
-      for _, name in ipairs(t.names) do
-        if not now[name] then blocks[#blocks + 1] = reference_block("tool_removal", name) end
-      end
-      for _, name in ipairs(names) do
-        if not t.current[name] then blocks[#blocks + 1] = reference_block("tool_addition", name) end
-      end
-      if #blocks > 0 then t.deltas[#t.deltas + 1] = { before = assistants, blocks = blocks } end
-      t.system, t.current, t.names = system, now, names
-    end
-  end
-  t.assistants = assistants
-  if t.fallback then return nil end
-
-  local tools = {}
-  for _, tool in ipairs(t.initial) do tools[#tools + 1] = clone(t.native[tool.name]) end
-  tools[#tools].cache_control = breakpoint()
-  tools[#tools + 1] = deferred_placeholder()
-  for _, name in ipairs(t.declared) do
-    if not t.initial_set[name] then
-      local tool = clone(t.native[name])
-      tool.defer_loading = true
-      tools[#tools + 1] = tool
-    end
-  end
-  local injections = {}
-  for i, delta in ipairs(t.deltas) do
-    injections[i] = { before = delta.before < assistants and delta.before or nil, blocks = delta.blocks }
-  end
-  return { system = t.initial_system, tools = t.initial, native_tools = tools, injections = injections }
-end
-
 -- Starts the loopback relay of one worker (turn-relay.ts TurnRelay). It stays up
 -- between turns; begin_turn arms it for one turn. Each turn it forwards one
 -- POST /v1/messages and streams the reply back.
@@ -459,7 +139,7 @@ local function start_relay(upstream)
           local beta = item:gsub("^%s+", ""):gsub("%s+$", "")
           if beta ~= "" and not seen[beta] then seen[beta], merged[#merged + 1] = true, beta end
         end
-        if not seen[native_beta] then merged[#merged + 1] = native_beta end
+        if not seen[tools.change_beta] then merged[#merged + 1] = tools.change_beta end
         headers["anthropic-beta"] = table.concat(merged, ",")
       end
       local url = upstream .. "/v1/messages" .. (req.query ~= "" and "?" .. req.query or "")
@@ -694,24 +374,14 @@ local function acquire(session, request, upstream, fingerprint, hashes, last_use
   return w, false, retain
 end
 
--- Another provider hides the item; a switch back shows the last usage again.
 den.on("model", function(e)
   if e.provider ~= "claude-code" then
-    -- ADR 0005: signed thinking from before a switch is not replayed; the
-    -- tool and prompt tracking starts again too.
-    if carriers[session_id] or tracks[session_id] then den.record({ dropped = true }) end
-    carriers[session_id], tracks[session_id] = nil, nil
-    recorded_track = nil
+    session.leave()
     usage_view.hide()
   else
     usage_view.show_last()
   end
 end)
-
--- The model that answers with no --model. The core pins it as the session
--- model after the first reply; a request for it then counts as no model, so
--- the warm process and the tool handling stay as they were.
-local default_model
 
 -- Runs one request on a worker. Returns { tool_calls, text } for the commit.
 local function run_turn(w, request, lines, natives, last_user, continuation, emit, plan)
@@ -733,8 +403,8 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
   end
   local function rewrite_body(body)
     local changed, system_messages = rewrite.request(body,
-      { lines = lines, natives = natives, plan = plan, system_messages = snapshots[session_id] })
-    snapshots[session_id] = system_messages
+      { lines = lines, natives = natives, plan = plan, system_messages = session.system_messages() })
+    session.keep_system_messages(system_messages)
     return changed
   end
   relay:begin_turn(on_stream, rewrite_body, plan, w.pulse)
@@ -888,8 +558,7 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
     end
     stop = cap.stop_reason
     relay_usage = cap.usage
-    native = native_content(content)
-    record_carrier(session_id, request.model, native)
+    native = session.keep(request.model, content)
   end
 
   usage_view.update(rate_limit)
@@ -910,32 +579,32 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
   end
   usage.context_window, usage.model = window, answered
   emit(usage)
-  if not request.model and answered then default_model = answered end
-  if native then record_call(request.purpose, request.model, native) end
+  if not request.model and answered then session.set_default_model(answered) end
+  if native then session.record(request.purpose, request.model, native) end
   stop = stop or (tool_calls > 0 and "tool_use" or "end_turn")
   emit({ type = "stop", reason = stop })
   return { tool_calls = tool_calls, stop = stop, text = reply_text, native = native }
 end
 
 local function stream_turn(request, emit)
-  if request.model and request.model == default_model then request.model = nil end
+  request.model = session.model_to_ask(request.model)
   billing.check()
   local upstream = upstream_url()
-  local prepared, native_tools = prepare_tools(request.tools)
-  local lines, natives = history_lines(request.messages, session_id, request.model)
+  local prepared, native_tools = tools.prepare(request.tools)
+  local lines, natives = session.lines(request.messages, request.model)
   local assistants = 0
   for _, line in ipairs(lines) do
     if line.type == "assistant" then assistants = assistants + 1 end
   end
   -- With a plan the launch holds only the first prompt and tools, so the
   -- fingerprint (and the worker) survive later changes.
-  local plan = native_plan(session_id, request, prepared, native_tools, assistants)
+  local plan = session.plan(request, prepared, native_tools, assistants)
   if plan then
     request.system, request.tools = plan.system, plan.tools
-    request.extra_body = extra_body(request.model, plan.native_tools, request.level)
+    request.extra_body = tools.extra_body(request.model, plan.native_tools, request.level)
   else
     request.tools = prepared
-    request.extra_body = extra_body(request.model, native_tools, request.level)
+    request.extra_body = tools.extra_body(request.model, native_tools, request.level)
   end
   local last_user = 0
   for i, line in ipairs(lines) do
@@ -944,10 +613,9 @@ local function stream_turn(request, emit)
   if last_user == 0 then error("claude-code: the history has no user message", 0) end
   local hashes = history_hashes(lines)
   local fingerprint = launch_fingerprint(request, upstream)
-  local session = session_id
 
   for attempt = 1, 2 do
-    local w, continuation, retained = acquire(session, request, upstream, fingerprint, hashes, last_user)
+    local w, continuation, retained = acquire(session.id(), request, upstream, fingerprint, hashes, last_user)
     local ok, result = pcall(run_turn, w, request, lines, natives, last_user, continuation, emit, plan)
     w.pulse.over = true
     if not ok and w.pulse.hung then
@@ -957,7 +625,7 @@ local function stream_turn(request, emit)
     if ok then
       -- A reply with a tool_use is never a stable tip: Claude Code holds its
       -- inert result, den will append the real one.
-      if retained and result.tool_calls == 0 and result.stop ~= "tool_use" and workers[session] == w then
+      if retained and result.tool_calls == 0 and result.stop ~= "tool_use" and workers[session.id()] == w then
         local count, h = last_user, hashes[last_user]
         -- The next request replays the carrier's native content, so hash that.
         local content = result.native
@@ -981,54 +649,11 @@ local function stream_turn(request, emit)
   end
 end
 
--- What the prompt cache depends on: the signed thinking, the tool and prompt changes, the system messages of
--- Claude Code and whether the model is its default. Without them the next request has other bytes, and the
--- whole context is written to the cache again. So each call records what is new, as pi does (ADR 0014).
-function record_call(purpose, model, content)
-  if purpose == "compact" then return end
-  local t = tracks[session_id]
-  local state = t and #t.deltas .. tostring(t.fallback)
-  local data = { model = model, content = content }
-  if state ~= recorded_track then data.track, data.no_track = t, t == nil or nil end
-  if snapshots[session_id] ~= recorded_snapshot then data.snapshot = snapshots[session_id] end
-  if default_model ~= recorded_default then data.default_model = default_model end
-  recorded_track, recorded_snapshot, recorded_default = state, snapshots[session_id], default_model
-  den.record(data)
-end
-
--- Forgets the tools and prompts so far; the next call starts from those it has.
-local function drop_track()
-  if not tracks[session_id] then return end
-  tracks[session_id] = nil
-  if recorded_track then den.record({ no_track = true }) end
-  recorded_track = nil
-end
-
-local function restore(event)
-  session_id = event.session_id or ""
-  carriers[session_id], tracks[session_id], snapshots[session_id] = nil, nil, nil
-  local track
-  for _, r in ipairs(event.records or {}) do
-    if r.dropped then carriers[session_id] = nil end
-    if r.dropped or r.no_track then track = nil end
-    if r.content then record_carrier(session_id, r.model, r.content) end
-    track = r.track or track
-    snapshots[session_id] = r.snapshot or snapshots[session_id]
-    default_model = r.default_model or default_model
-  end
-  -- An empty list decodes as an empty object, which cannot grow as a list.
-  if track and #track.deltas == 0 then track.deltas = {} end
-  if track and #track.initial == 0 then track = nil end
-  tracks[session_id] = track
-  recorded_track = track and #track.deltas .. tostring(track.fallback)
-  recorded_snapshot, recorded_default = snapshots[session_id], default_model
-end
 den.command("claude-code-status", cli.status, { description = "Show if Claude Code is installed and logged in" })
 den.on("session_start", usage_view.start)
-den.on("session_start", restore)
-den.on("branch", restore)
--- The places of the changes count the replies, and a compaction takes replies away.
-den.on("compact", function() drop_track() end)
+den.on("session_start", session.restore)
+den.on("branch", session.restore)
+den.on("compact", session.drop_track)
 
 den.provider({
   name = "claude-code",
