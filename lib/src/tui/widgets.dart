@@ -228,7 +228,7 @@ class ItemLine extends StatelessComponent {
   @override
   Component build(BuildContext context) {
     final fitting = _fitting(width - ' '.length - _gap.length - '▾ '.length);
-    final [first, ...others] = fitting.isEmpty ? [items.first] : fitting;
+    final [first, ...others] = fitting;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
@@ -253,12 +253,12 @@ class ItemLine extends StatelessComponent {
   };
 
   /// The items that fit into [room] columns, in their order: those that tell of a problem before the others, and
-  /// then up to the first one that does not fit.
+  /// then up to the first one that does not fit. The most important one is always there, and the line cuts it.
   List<ScreenItem> _fitting(int room) {
     final chosen = <ScreenItem>{};
     for (final item in [...items.where((i) => i.urgent), ...items.where((i) => !i.urgent)]) {
       final needed = widthOf(item.short) + (chosen.isEmpty ? 0 : _gap.length);
-      if (needed > room) break;
+      if (needed > room && chosen.isNotEmpty) break;
       room -= needed;
       chosen.add(item);
     }

@@ -438,6 +438,26 @@ void main() {
     },
   );
 
+  test('a narrow line cuts a long problem and does not drop it', () async {
+    final info = {
+      ..._info(),
+      'status': {'mcp': 'the server does not answer any more'},
+      'status_colors': {'mcp': 'bad'},
+    };
+    await _tui(30, info, (tester, receive, sent) async {
+      expect(_lines(tester).last, matches(RegExp(r'^ the server does not a\S*… +▾ $')));
+    });
+  });
+
+  test('a full context still has its bar', () async {
+    await _tui(120, _info(widgets: const {}), (tester, receive, sent) async {
+      await receive({'type': 'meter', 'used': 200000, 'limit': 200000});
+      await Future<void>.delayed(const Duration(seconds: 1));
+      await tester.pump();
+      expect(tester.terminalState.getText(), matches(RegExp(r'━+ 200k of 200k')));
+    });
+  });
+
   test('the time of a row', () {
     expect(passedTime(const Duration(seconds: 31)), '31s');
     expect(passedTime(const Duration(seconds: 124)), '2m04s');

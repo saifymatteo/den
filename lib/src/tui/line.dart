@@ -15,8 +15,8 @@ Component partLine(int width, List<LinePart> left, List<LinePart> right, {bool k
   final room = width - widthOf(end) - (end.isEmpty ? 0 : 1);
   final before = widthOf(left.sublist(0, left.length - 1));
   final (text, style) = left.last;
-  // With no room for the last part, nothing at the left shows.
-  final start = room > before
+  // With no room for the last part, nothing at the left shows. An empty one, as in a full bar, needs none.
+  final start = room > before || room == before && text.isEmpty
       ? [...left.take(left.length - 1), (cutText(text, room - before, keepEnd: keepEnd), style)]
       : <LinePart>[];
   final gap = max(0, width - widthOf(start) - widthOf(end));
