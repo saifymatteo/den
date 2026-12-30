@@ -30,7 +30,10 @@ local json = den.json
 local sse = require("den.sse")
 local cut = require("den.text")
 local claude = require("claude_messages")
-local prefix = "mcp__den__"
+local rewrite = require("rewrite")
+local wire = require("wire")
+local prefix, strip_prefix, clone, canonical_json = wire.prefix, wire.strip_prefix, wire.clone, wire.canonical_json
+local breakpoint, text_block = wire.breakpoint, wire.text_block
 
 -- Variables that switch Claude Code away from the subscription billing.
 -- The first group refuses any value; the second are flags ("0/false/no/off" = off).
@@ -63,12 +66,6 @@ local child_env = {
 }
 
 -- Tool schemas (transcript.ts withoutNullVariant, normalizeInputSchema, prepareTools).
-local function clone(value)
-  if type(value) ~= "table" or value == json.null then return value end
-  local copy = {}
-  for k, v in pairs(value) do copy[k] = clone(v) end
-  return setmetatable(copy, getmetatable(value))
-end
 
 local function without_null_variant(schema)
   if type(schema) ~= "table" or schema == json.null then return schema end
@@ -184,22 +181,6 @@ local function native_tool_id(id)
   return (tostring(id):gsub("[^%w_%-]", "_"):sub(1, 64))
 end
 
-local function canonical_json(value)
-  if value == json.null then return "null" end
-  if type(value) ~= "table" then return json.encode(value) end
-  if #value > 0 or next(value) == nil then
-    local parts = {}
-    for i, item in ipairs(value) do parts[i] = canonical_json(item) end
-    return "[" .. table.concat(parts, ",") .. "]"
-  end
-  local keys = {}
-  for k in pairs(value) do keys[#keys + 1] = tostring(k) end
-  table.sort(keys)
-  local parts = {}
-  for i, k in ipairs(keys) do parts[i] = json.encode(k) .. ":" .. canonical_json(value[k]) end
-  return "{" .. table.concat(parts, ",") .. "}"
-end
-
 -- Signed thinking (transcript.ts assistantProjection, replayCarrier, assistantContent).
 -- The relay's captured message is the native assistant content. It is kept as a
 -- carrier with a projection: the joined text and the tool calls, as den sees
@@ -220,10 +201,6 @@ local function projection_key(blocks, tool_name)
     end
   end
   return canonical_json({ text = (table.concat(text):gsub("^%s+", ""):gsub("%s+$", "")), tool_calls = calls })
-end
-
-local function strip_prefix(name)
-  return name:sub(1, #prefix) == prefix and name:sub(#prefix + 1) or name
 end
 
 local function den_projection(content) return projection_key(content, function(n) return n end) end
@@ -410,235 +387,9 @@ local stripped_request = { host = true, connection = true, ["content-length"] = 
 local stripped_response = { connection = true, ["transfer-encoding"] = true, server = true, date = true,
   ["content-length"] = true }
 
--- Decoded, so the keys keep the order Claude Code writes: type, then ttl.
-local function breakpoint() return json.decode('{"type":"ephemeral","ttl":"1h"}') end
-
--- Removes every cache_control below a value (claude-cli.ts withoutCacheControl).
-local function without_cache_control(value)
-  if type(value) ~= "table" or value == json.null then return end
-  value.cache_control = nil
-  for _, child in pairs(value) do without_cache_control(child) end
-end
-
--- One 1h breakpoint on the last block of a message; string content becomes one
--- text block (claude-cli.ts setCacheBreakpoint).
-local function set_cache_breakpoint(message)
-  local content = message.content
-  if type(content) == "string" then
-    local block = json.decode('{"type":"text","text":""}')
-    block.text = content
-    block.cache_control = breakpoint()
-    message.content = { block }
-  elseif type(content) == "table" and #content > 0 then
-    for _, block in ipairs(content) do
-      if type(block) == "table" then block.cache_control = nil end
-    end
-    if type(content[#content]) == "table" then content[#content].cache_control = breakpoint() end
-  end
-end
-
--- claude-cli.ts setReplayCacheBreakpoints: den's marks replace those of Claude Code, or a request
--- with an injected system message has 5 and the API refuses it (4 at most). Only the environment
--- message, the second one, keeps its mark. With 3 or more user messages, the
--- native system messages lose their markers and the previous queried user
--- message gets one; the final message always gets one.
-local function set_message_breakpoints(messages)
-  for i, message in ipairs(messages) do
-    local environment = message.role == "system" and i == 2 and i < #messages
-    if not environment and type(message.content) == "table" then
-      for _, block in ipairs(message.content) do
-        if type(block) == "table" then block.cache_control = nil end
-      end
-    end
-  end
-  local users = {}
-  for i, message in ipairs(messages) do
-    if message.role == "user" then users[#users + 1] = i end
-  end
-  if #users >= 3 then
-    for _, message in ipairs(messages) do
-      if message.role == "system" then without_cache_control(message.content) end
-    end
-    set_cache_breakpoint(messages[users[#users - 1]])
-  end
-  if #messages > 0 then set_cache_breakpoint(messages[#messages]) end
-end
-
--- claude-cli.ts normalizeLeadingSystemCache: one breakpoint, on the last system block.
-local function normalize_system_cache(system)
-  if type(system) ~= "table" or #system == 0 then return end
-  for _, block in ipairs(system) do
-    if type(block) == "table" then block.cache_control = nil end
-  end
-  if type(system[#system]) == "table" then system[#system].cache_control = breakpoint() end
-end
-
--- Blocks are built from decoded templates, so their keys keep the order Claude
--- Code writes (type first): the encoder sorts only keys it has not seen.
-local function text_block(text)
-  local block = json.decode('{"type":"text","text":""}')
-  block.text = text
-  return block
-end
-
-local function is_block(value) return type(value) == "table" and value ~= json.null end
-
--- Claude Code's note after an image it downscaled (claude-cli.ts isImageScaleNote).
-local function is_image_scale_note(block)
-  return is_block(block) and block.type == "text" and type(block.text) == "string"
-    and block.text:find("^%[Image: original %d+x%d+") ~= nil
-end
-
--- A den block in the shape of the wire (transcript.ts userContent, toolResultContent).
-local function canonical_block(block)
-  if block.type == "text" then return text_block(block.text) end
-  if block.type == "tool_result" then
-    local out = json.decode('{"type":"tool_result","tool_use_id":"","content":""}')
-    out.tool_use_id, out.content, out.is_error = block.tool_use_id, block.content, block.is_error
-    return out
-  end
-  return json.decode(json.encode(block))
-end
-
--- Rebuilds one native user message from den's blocks (claude-cli.ts
--- alignCanonicalContent): den's blocks are matched in order, by type (and
--- tool_use_id), to Claude Code's, and whatever Claude Code added is dropped.
--- Its copies of images stay, with the scale note after them.
-local function align_content(canonical, wire, where)
-  local output, cursor = {}, 1
-  for _, block in ipairs(canonical) do
-    local index
-    for i = cursor, #wire do
-      local c = wire[i]
-      if is_block(c) and c.type == block.type and (block.type ~= "tool_result" or c.tool_use_id == block.tool_use_id) then
-        index = i
-        break
-      end
-    end
-    if not index then
-      error("Claude Code request lost a " .. tostring(block.type) .. " block in " .. where, 0)
-    end
-    cursor = index + 1
-    if block.type == "image" then
-      output[#output + 1] = wire[index]
-      without_cache_control(wire[index])
-      if is_image_scale_note(wire[cursor]) then
-        without_cache_control(wire[cursor])
-        output[#output + 1] = wire[cursor]
-        cursor = cursor + 1
-      end
-    else
-      output[#output + 1] = canonical_block(block)
-    end
-  end
-  return output
-end
-
--- Replaces the content of every native user message with den's (claude-cli.ts
--- restoreCanonicalUserContent). A count mismatch fails the turn.
-local function restore_user_content(messages, lines)
-  local canonical, native = {}, {}
-  for _, line in ipairs(lines) do
-    if line.type == "user" then canonical[#canonical + 1] = line end
-  end
-  for _, message in ipairs(messages) do
-    if type(message) == "table" and message.role == "user" then native[#native + 1] = message end
-  end
-  if #native ~= #canonical then
-    error("Claude Code request has " .. #native .. " user messages where den's history has " .. #canonical, 0)
-  end
-  for i, message in ipairs(native) do
-    local wire = message.content
-    if type(wire) == "string" then wire = { text_block(wire) } elseif type(wire) ~= "table" then wire = {} end
-    -- Keep Claude Code's breakpoint on the message even if it marked a dropped block.
-    local marker
-    for j = #wire, 1, -1 do
-      if is_block(wire[j]) and wire[j].cache_control then
-        marker = wire[j].cache_control
-        break
-      end
-    end
-    local content = align_content(canonical[i].message.content, wire, "user message " .. (i - 1))
-    if marker and #content > 0 then content[#content].cache_control = marker end
-    message.content = content
-  end
-end
-
-local function content_text(content)
-  if type(content) == "string" then return content end
-  if type(content) ~= "table" then return "" end
-  local parts = {}
-  for _, block in ipairs(content) do
-    parts[#parts + 1] = is_block(block) and type(block.text) == "string" and block.text or ""
-  end
-  return table.concat(parts)
-end
-
--- The initial native system messages (environment, date) of a request: those
--- after the first user message, and a trailing date reminder (claude-cli.ts
--- deriveInitialSystemMessages). Kept as JSON text; nil when there are none.
-local function derive_system_messages(messages)
-  if not (messages[1] and messages[1].role == "user") then return nil end
-  local stop = 2
-  while messages[stop] and messages[stop].role == "system" do stop = stop + 1 end
-  local systems = {}
-  for i = 2, stop - 1 do systems[#systems + 1] = messages[i] end
-  local tail = #messages + 1
-  while tail > stop and messages[tail - 1].role == "system" do tail = tail - 1 end
-  for i = tail, #messages do systems[#systems + 1] = messages[i] end
-  if #systems == 0 then return nil end
-  return json.encode(systems)
-end
-
--- Puts the recorded system messages back after the first user message and
--- drops trailing system messages whose text they already hold.
-local function restore_system_messages(messages, snapshot)
-  local stop = 2
-  while messages[stop] and messages[stop].role == "system" do stop = stop + 1 end
-  for _ = 2, stop - 1 do table.remove(messages, 2) end
-  local initial = json.decode(snapshot)
-  local texts = {}
-  for i, message in ipairs(initial) do
-    table.insert(messages, 1 + i, message)
-    texts[i] = content_text(message.content)
-  end
-  local initial_text = table.concat(texts, "\n")
-  while #messages > 0 and messages[#messages].role == "system" do
-    local text = content_text(messages[#messages].content)
-    if text == "" or not initial_text:find(text, 1, true) then break end
-    table.remove(messages)
-  end
-end
-
 -- The recorded system messages for each den session.
 local session_id = ""
 local snapshots = {}
-
--- Rewrites a request body: den's own user content (claude-cli.ts
--- rewriteInitialRequest), the stable native system messages, and the cache
--- breakpoints. A body that is not a Messages request goes through unchanged;
--- a request that no longer lines up with den's history raises.
--- Puts the native content of each carrier back into the assistant messages,
--- matched by position (like the user messages). Claude Code may drop a signed
--- thinking block from a stdin line; the request must still hold it.
-local function restore_assistant_content(messages, lines, natives)
-  local canonical, native = {}, {}
-  for _, line in ipairs(lines) do
-    if line.type == "assistant" then canonical[#canonical + 1] = line end
-  end
-  for _, message in ipairs(messages) do
-    if type(message) == "table" and message.role == "assistant" then native[#native + 1] = message end
-  end
-  if #native ~= #canonical then return end
-  for i, line in ipairs(canonical) do
-    if natives[line] then
-      local content = clone(natives[line])
-      local last = type(native[i].content) == "table" and native[i].content[#native[i].content]
-      if is_block(last) and last.cache_control and #content > 0 then content[#content].cache_control = last.cache_control end
-      native[i].content = content
-    end
-  end
-end
 
 -- Tool and system prompt changes (transcript.ts prepareNativeTranscript). den has
 -- no system messages in its history, so the extension tracks the prompt and the
@@ -724,57 +475,6 @@ local function native_plan(session, request, prepared, native_tools, assistants)
   return { system = t.initial_system, tools = t.initial, native_tools = tools, injections = injections }
 end
 
--- claude-cli.ts injectNativeSystemMessages: each injection becomes a system
--- message before its assistant message; the others go to the tail.
-local function inject_system_messages(messages, injections)
-  local before, trailing = {}, {}
-  for _, injection in ipairs(injections) do
-    local message = json.decode('{"role":"system","content":[]}')
-    message.content = clone(injection.blocks)
-    if injection.before == nil then
-      trailing[#trailing + 1] = message
-    else
-      before[injection.before] = before[injection.before] or {}
-      table.insert(before[injection.before], message)
-    end
-  end
-  local output, ordinal = {}, 0
-  for _, message in ipairs(messages) do
-    if type(message) == "table" and message.role == "assistant" then
-      for _, injected in ipairs(before[ordinal] or {}) do output[#output + 1] = injected end
-      before[ordinal] = nil
-      ordinal = ordinal + 1
-    end
-    output[#output + 1] = message
-  end
-  if next(before) ~= nil then error("Claude Code request lost an assistant boundary needed by system history", 0) end
-  for _, message in ipairs(trailing) do output[#output + 1] = message end
-  return output
-end
-
-local function rewrite_request(body, lines, natives, plan)
-  local ok, payload = pcall(json.decode, body)
-  if not ok or type(payload) ~= "table" or type(payload.messages) ~= "table" then return body end
-  local messages = payload.messages
-  local first = messages[1]
-  if type(first) ~= "table" or first.role ~= "user" then
-    error("Claude Code request is missing its initial user message", 0)
-  end
-  local recorded = snapshots[session_id]
-  if not recorded then snapshots[session_id] = derive_system_messages(messages) end
-  restore_user_content(messages, lines)
-  restore_assistant_content(messages, lines, natives)
-  if recorded then restore_system_messages(messages, recorded) end
-  if plan then
-    messages = inject_system_messages(messages, plan.injections)
-    payload.messages = messages
-    payload.tools = clone(plan.native_tools)
-  end
-  normalize_system_cache(payload.system)
-  set_message_breakpoints(messages)
-  return json.encode(payload)
-end
-
 -- Starts the loopback relay of one worker (turn-relay.ts TurnRelay). It stays up
 -- between turns; begin_turn arms it for one turn. Each turn it forwards one
 -- POST /v1/messages and streams the reply back.
@@ -796,7 +496,7 @@ local function start_relay(upstream)
     relay.active = relay.active + 1
     local res
     local ok, err = pcall(function()
-      local rewrote, rewritten = pcall(rewrite_request, req.body, relay.lines, relay.natives, relay.plan)
+      local rewrote, rewritten = pcall(relay.rewrite, req.body)
       if not rewrote then
         relay.rewrite_error = tostring(rewritten)
         req:respond({ status = 502 })
@@ -861,13 +561,13 @@ local function start_relay(upstream)
     return type(message) == "string" and message or ""
   end
   -- Arms the relay for one turn (turn-relay.ts beginTurn).
-  function relay:begin_turn(on_event, lines, natives, plan, pulse)
+  function relay:begin_turn(on_event, rewrite_body, plan, pulse)
     self.pulse = pulse
     self.used, self.denied, self.error_body = false, 0, ""
     self.status, self.failure, self.rewrite_error, self.upstream_failed = nil, nil, nil, nil
     self.read_events, self.capture = sse.reader(), claude.capture()
     self.on_event = on_event
-    self.lines, self.natives, self.plan = lines, natives, plan
+    self.rewrite, self.plan = rewrite_body, plan
   end
   function relay:close()
     pcall(self.server.close, self.server)
@@ -1393,7 +1093,13 @@ local function run_turn(w, request, lines, natives, last_user, continuation, emi
     local delta = claude.delta(event)
     if delta then out(delta) end
   end
-  relay:begin_turn(on_stream, lines, natives, plan, w.pulse)
+  local function rewrite_body(body)
+    local changed, system_messages = rewrite.request(body,
+      { lines = lines, natives = natives, plan = plan, system_messages = snapshots[session_id] })
+    snapshots[session_id] = system_messages
+    return changed
+  end
+  relay:begin_turn(on_stream, rewrite_body, plan, w.pulse)
   local proc, stderr = w.proc, w.stderr
   local function send(value) proc:write(json.encode(value) .. "\n") end
   local function fail(message)
