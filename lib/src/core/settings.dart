@@ -208,13 +208,8 @@ class Settings {
     }
   }
 
-  /// Turns the extension [name] on or off. Only a choice against its default
-  /// is kept, so any other follows a later den that changes the default.
-  void turn(String name, {required bool on, required bool byDefault}) {
-    disabled.remove(name);
-    enabled.remove(name);
-    if (on != byDefault) (on ? enabled : disabled).add(name);
-  }
+  /// Turns the extension [name] on or off. Only an extension that is off is kept.
+  void turn(String name, {required bool on}) => on ? disabled.remove(name) : disabled.add(name);
 
   /// The value of [option] of the extension [owner] (`den`: the core). The
   /// default stands in for a value that the option does not accept.

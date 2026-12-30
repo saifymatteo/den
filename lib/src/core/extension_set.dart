@@ -53,7 +53,12 @@ class ExtensionSet {
     final dotenv = readDotEnv(options.dataDir, options.env);
     final settings = Settings.read(options.dataDir);
     final loaded = ExtensionSet._(options, dotenv, ImageStore(options.dataDir), settings);
-    final known = {for (final src in ExtensionSource.bundled()) src.manifest.name, ...settings.installed.keys};
+    final known = {
+      for (final src in ExtensionSource.bundled()) src.manifest.name,
+      ...settings.installed.keys,
+      // An old resume command and `session-rename` turn these off, installed or not.
+      ...movedExtensions,
+    };
     final unknown = options.disabled.difference(known);
     if (unknown.isNotEmpty) throw StateError('cannot disable "${unknown.join('", "')}": no such extension');
     final extensions = findExtensions(

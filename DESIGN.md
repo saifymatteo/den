@@ -80,20 +80,13 @@ Both transports use the same extension API.
 
 ### Bundled extensions
 
-A new den has a minimal set on. `"default": false` in `extension.json` keeps a bundled extension off until `/extensions` turns it on: `agents`, `web`, `hindsight`, `herdr` and `session-rename`.
+den bundles what a new den needs to work without the network, and all of it is on. The hidden `echo` plays a script, for the tests of den and of extensions. The other extensions of den are in the collection [den-extensions](https://github.com/saifymatteo/den-extensions) ([ADR 0022](docs/adr/0022-den-extensions-repository.md)).
 
 - `bash`, `read`, `edit`, `write`: Lua scripts on top of the host functions. If `edit` is hard to write in Lua, the API is wrong. `bash` also runs background jobs: the footer shows them, `/jobs` lists them, and a prompt tells the model when one ends. `read` also shows images.
 - `context`: adds the working directory, platform, date and the instructions to the system prompt before each turn: the global `AGENTS.md` (or `CLAUDE.md`) of `~/.den`, else of pi, then those of the parent directories and of the working directory.
-- `changes` and `meter`: the widgets Changed files and Context (ADR 0017). `agents`, `bash` and `claude-code` have a widget too.
 - `skills`: lists [Agent Skills](https://agentskills.io) in the system prompt and adds `/skill:<name>` for each, which also works inside a prompt. It reads the places pi reads.
-- `web`: the `fetch` and `search` tools, through Exa or a server of the user. `/settings` chooses it ([ADR 0010](docs/adr/0010-settings-screen.md)).
 - `mcp`: the tools of MCP servers, from `mcp.json` of den and of pi ([ADR 0009](docs/adr/0009-mcp-servers.md)). `/mcp` turns a server on or off.
-- `agents`: the `delegate` tool gives a task to a subagent, a den process with its own context. It reads pi's agent files ([ADR 0011](docs/adr/0011-subagents.md)).
-- `session-rename`: names a session from its first prompt, with a model that `/settings` chooses. A name from `/name` always stays ([ADR 0016](docs/adr/0016-automatic-session-names.md)).
 - `clipboard`: Alt+V puts the image on the clipboard into the prompt as `[Image #1]`, as often as needed.
-- `herdr`: inside a [herdr](https://herdr.dev) pane, reports den's state (`idle`, `working`), its resume command and its exit, so herdr shows den in its sidebar and reopens the session after a restart. In a tab of the Herdr GUI, records the session on the terminal, so the shell profile reopens it after a restart, as for pi.
-- `agent-messages`: in a terminal of the Herdr GUI, the tool `message_agent` messages the agents in other terminals: den, pi, Claude Code and others ([ADR 0013](docs/adr/0013-messages-between-agents.md)). Elsewhere it does nothing.
-- `redact`: masks secrets in tool output (the secrets in `auth.json`, secret-named variables, the data dir's `.env`, known token formats) before the model, the log and the screen get it. It is a safety net, not a sandbox.
 
 ## Sessions
 

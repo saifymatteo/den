@@ -44,10 +44,12 @@
 - **Summary row**: the row above the input of a narrow screen with the summary of each widget. It opens a panel with the widgets.
 - **Subagent**: a den process that works on one task for the main session and sends back a report. Its **agent file** gives its name, tools, model and instructions.
 - **Option**: a value that `/settings` changes, of den or of an extension.
-- **herdr**: a terminal workspace manager for coding agents. The bundled `herdr` extension reports den's state to the pane den runs in.
+- **herdr**: a terminal workspace manager for coding agents. The extension `herdr` of den-extensions reports den's state to the pane den runs in.
 - **Herdr GUI**: a desktop app for terminals and agents (`herdr-app` with `herdr-core`), separate from herdr. It reads the program status of den.
 - **Program status**: the title, state and resume command the TUI sends to the terminal as escape sequences (OSC 2, 7501 and 7577).
-- **redact**: the bundled extension that masks secrets in tool output with `[redacted:<variable or format>]`. It holds streamed output until a line ends, so a secret split across two reads never shows.
-- **Disabled extension**: an extension that does not load, because `/extensions` turned it off, because it is off by default, or because `--disable <name>` keeps it out of one run.
+- **den-extensions**: the collection of den's own extensions that den does not bundle, in a repository of its own (ADR 0022).
+- **Moved extension**: one of den-extensions that den bundled before.
+- **redact**: the extension of den-extensions that masks secrets in tool output with `[redacted:<variable or format>]`. It holds streamed output until a line ends, so a secret split across two reads never shows.
+- **Disabled extension**: an extension that does not load, because `/extensions` turned it off, or because `--disable <name>` keeps it out of one run.
 - **Installed extension**: a third-party extension that `den install` added from a git repository or a directory. It gets only the capabilities the user approved.
 - **Relay**: the loopback HTTP server of the `claude-code` provider. Claude Code sends its model request to it; the relay rewrites the request and forwards it upstream (ADR 0003).
