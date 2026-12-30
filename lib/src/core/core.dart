@@ -336,6 +336,7 @@ class Core {
     _lists.clear();
     _ui.clear();
     _out.add({'type': 'keys', 'keys': registry.keyInfo});
+    _out.add({'type': 'theme', 'theme': _preferences.theme});
     await _fireSessionStart(resumed: true);
     return ['Reloaded ${next.registry.count} extensions.', ...next.warnings].join('\n');
   }

@@ -105,6 +105,21 @@ void main() {
     expect(themes, ['nord'], reason: 'the reload failed, so the old theme stays');
   });
 
+  test('a theme that someone wrote into the file shows after a save and after a reload', () async {
+    final h = Harness.create();
+    final core = await h.core(extensions: [_tuned(h)]);
+    final themes = <Object?>[];
+    core.messages.where((m) => m['type'] == 'theme').listen((m) => themes.add(m['theme']));
+    void write(String theme) =>
+        File('${h.dataDir}/settings.json').writeAsStringSync('{"options": {"den": {"theme": "$theme"}}}');
+    write('nord');
+    await _send(core, _set('den', 'level', 'high'));
+    expect(themes, ['nord']);
+    write('dracula');
+    await _send(core, {'type': 'command', 'name': 'reload'});
+    expect(themes, ['nord', 'dracula']);
+  });
+
   test('a value that does not fit, or that the extension cannot load with, is not saved', () async {
     final h = Harness.create();
     final core = await h.core(extensions: [_tuned(h)]);
