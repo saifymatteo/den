@@ -84,7 +84,8 @@ This file is a map of the code as it is today. It does not describe plans. For t
 | [lib/src/core/core.dart](lib/src/core/core.dart) | Agent loop, client protocol, sessions, choice of the model, and the host functions that need a running core. |
 | [lib/src/core/client_messages.dart](lib/src/core/client_messages.dart) | Checks the fields of each client message. A wrong one gives an `error` that names the field. Pure functions. |
 | [lib/src/core/core_options.dart](lib/src/core/core_options.dart) | How den was started: flags, directories, environment. |
-| [lib/src/core/extension_set.dart](lib/src/core/extension_set.dart) | One loaded set of extensions with its processes, streams and temp files; serves the other host functions. `/reload` replaces it. |
+| [lib/src/core/extension_set.dart](lib/src/core/extension_set.dart) | One loaded set of extensions with its processes, streams and temp files; calls the gate and then the host function. `/reload` replaces it. |
+| [lib/src/core/host_functions.dart](lib/src/core/host_functions.dart) | The table of the host functions: capability, whether each works while an extension loads, and what serves it. |
 | [lib/src/core/capabilities.dart](lib/src/core/capabilities.dart) | The capability gate before each host function. |
 | [lib/src/core/files.dart](lib/src/core/files.dart) | `den.fs.read`, `write`, `list` and `temp`. |
 | [lib/src/core/extension_ui.dart](lib/src/core/extension_ui.dart) | `den.ui`: checks and keeps the status items, the look and the widgets, and sends each change. |
@@ -181,7 +182,7 @@ A `cancel` message kills the processes and closes the HTTP streams that the runn
 
 ## Capabilities
 
-Each extension declares capabilities in `extension.json`. The gate in [capabilities.dart](lib/src/core/capabilities.dart) (`checkedArgs`) refuses any host function the manifest does not grant.
+Each extension declares capabilities in `extension.json`. The table `hostFunctions` in [host_functions.dart](lib/src/core/host_functions.dart) declares each host function once: its capability, whether it works while an extension loads, and what serves it. The gate in [capabilities.dart](lib/src/core/capabilities.dart) (`checkedCall`) reads it before each call. It refuses a function that the manifest does not grant, and one that the table does not declare. A new host function needs a line in the table and one in `test/host_functions_test.dart`. An extension whose manifest names a capability that den does not know does not load, wherever it comes from.
 
 | Capability | Host functions |
 |---|---|
@@ -334,7 +335,7 @@ The TUI has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md))
 - `den.ui.widget(id, widget)` ([ADR 0017](docs/adr/0017-widgets.md)): the core checks the table, removes control characters and sends `widget` `{id, widget}`, with the id as `<extension>/<id>`; the `session` message has all as `widgets`. `/reload` removes them. The client message `widgets` `{set: [{id, visible}]}` saves their order and visibility under `widgets` in `settings.json`; the core answers `widget_places`, and the `session` message has it too.
 - The TUI builds its screen in a `LayoutBuilder`, because the width decides between the sidebar and the summary row. Nocterm unmounts what a `LayoutBuilder` drops only in the next frame, so the TUI calls `finalizeTree` after each frame; without it, the timer of a dropped spinner hits an inactive element.
 - The `meter` event gives extensions `{used, limit}` after `session_start` and `branch`, and with each `meter` message.
-- While an extension loads, only `den.env`, `den.fs`, `den.http`, `den.proc`, `den.http.open`, `den.setting`, `den.platform`, `den.cwd`, `den.date` and `den.now` serve it (capabilities still apply); the others wait for the core, so a look extension calls `den.ui.style` in `session_start`. The `session_start` payload has `provider`, `model` and `level`.
+- While an extension loads, only `den.env`, `den.fs`, `den.http`, `den.proc`, `den.http.open`, `den.http.serve`, `den.setting`, `den.platform`, `den.executable`, `den.cwd`, `den.date`, `den.now` and the registrations (`den.tool`, `den.on` and so on) serve it (capabilities still apply); the others wait for the core, so a look extension calls `den.ui.style` in `session_start`. The `session_start` payload has `provider`, `model` and `level`.
 - `den -p` prints the status items to stderr.
 
 ## Build and bundling
@@ -352,7 +353,7 @@ A change must keep all of these true.
 - Lua errors never cross Dart frames; Lua never calls into Dart.
 - Each extension has its own Lua state; one failing extension does not stop the others.
 - The memory cap and the instruction budget apply to every resume.
-- A host function runs only when the manifest grants its capability.
+- A host function runs only when the table `hostFunctions` declares it and the manifest grants its capability.
 - `fs:cwd` paths resolve inside the working directory, symlinks included.
 - The event log is append-only; compaction appends, it never deletes.
 - `deriveHistory` and `meter` are pure: same entries in, same result out.

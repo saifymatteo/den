@@ -45,6 +45,12 @@ class Manifest {
     this.options = const [],
   });
 
+  /// The [capabilities] that this den does not know: a typo, or those of a newer den.
+  List<String> get unknownCapabilities => [
+    for (final c in capabilities)
+      if (!capabilityMeaning.containsKey(c)) c,
+  ];
+
   factory Manifest.fromJson(Map<String, Object?> json) => Manifest(
     json['name'] as String,
     {...(json['capabilities'] as List? ?? []).cast<String>()},
