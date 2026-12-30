@@ -43,7 +43,6 @@ void main() {
 
   void installDen(String version) {
     File('${root.path}/den-version').writeAsStringSync('$version\n');
-    File('${root.path}/CHANGELOG.md').writeAsStringSync(changelog);
   }
 
   void setVersion(Object version) => File(
@@ -51,7 +50,7 @@ void main() {
   ).writeAsStringSync(jsonEncode({'name': 'mine', 'version': version, 'capabilities': <String>[]}));
 
   ReleaseNotes start({Set<String> disabled = const {}}) =>
-      ReleaseNotes.open(h.dataDir, root, extraDirs: [extension], disabled: disabled);
+      ReleaseNotes.open(h.dataDir, root, extraDirs: [extension], disabled: disabled, changelog: changelog);
 
   test('the changelog of den has its releases once each, the newest first', () {
     final versions = [for (final r in parseChangelog(File('CHANGELOG.md').readAsStringSync())) r.version];
@@ -84,6 +83,13 @@ void main() {
     final text = start().news.single.text!;
     expect(text.indexOf('second thing'), lessThan(text.indexOf('third thing')), reason: 'the newest is last');
     expect(text, isNot(contains('not out yet')));
+  });
+
+  test('a den that is not installed shows all releases of its own changelog, and no news', () {
+    final notes = ReleaseNotes.open(h.dataDir, root);
+    expect(notes.news, isEmpty);
+    expect(notes.of(''), contains('## [0.3.0]'));
+    expect(notes.of(''), isNot(contains('Unreleased')));
   });
 
   test('collapse_changelog gives one line for each', () {

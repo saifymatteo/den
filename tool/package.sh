@@ -16,7 +16,7 @@ name=den-${platform/_/-}
 rm -rf dist
 mkdir -p dist/den
 cp -R "${bundles[0]}/." dist/den
-cp LICENSE THIRD_PARTY.md CHANGELOG.md dist/den
+cp LICENSE THIRD_PARTY.md dist/den
 # `den update` and `den --version` read this. A build between releases gets a name such as v0.2.1-3-gabc1234.
 echo "${DEN_VERSION:-$(git describe --tags --always --dirty)}" >dist/den/den-version
 cd dist

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'bundled.g.dart' show denChangelog;
 import 'core/extensions.dart';
 import 'core/settings.dart';
 import 'update.dart' show installedVersion;
@@ -50,18 +51,22 @@ List<Release> parseChangelog(String markdown) {
   return releases;
 }
 
-/// Something with a version and a `CHANGELOG.md` in [dir]: den, or an extension that is not bundled.
+/// Something with a version and a changelog: den, or an extension that is not bundled.
 class _Package {
-  _Package(this.name, this.dir, this.version);
+  _Package(this.name, this.version, this._read);
   final String name;
-  final String dir;
+
+  /// Null when it has none: then all [releases] count.
   final Version? version;
+
+  /// Gives the text of the changelog, and throws [FileSystemException] when there is no file.
+  final String Function() _read;
 
   /// The releases up to [version], the newest last: the end of the transcript is what the user sees first.
   List<Release> get releases {
     final String markdown;
     try {
-      markdown = File('$dir${Platform.pathSeparator}CHANGELOG.md').readAsStringSync();
+      markdown = _read();
     } on FileSystemException {
       return const [];
     }
@@ -77,7 +82,7 @@ class _Package {
 class ReleaseNotes {
   ReleaseNotes._(this._den, this._extensions);
 
-  /// Null when den runs without a package, as with `dart run`.
+  /// Null in [ReleaseNotes.none].
   final _Package? _den;
   final List<_Package> _extensions;
 
@@ -88,19 +93,25 @@ class ReleaseNotes {
   factory ReleaseNotes.none() => ReleaseNotes._(null, const []);
 
   /// Finds the [news] since the last call and saves the versions as seen, in `<data dir>/changelog.json`.
-  /// [root] is the directory of the installed den; [disabled] and [extraDirs] are as in [findExtensions].
+  /// [root] is the directory of the installed den. A den that is not installed, as with `dart run`, has no version, and
+  /// so no news. [changelog] is that of den, which the binary has. [disabled] and [extraDirs] are as in [findExtensions].
   factory ReleaseNotes.open(
     String dataDir,
     Directory root, {
     Set<String> disabled = const {},
     List<String> extraDirs = const [],
+    String changelog = denChangelog,
   }) {
     final settings = Settings.read(dataDir);
     final den = versionOf(installedVersion(root) ?? '');
-    final notes = ReleaseNotes._(den == null ? null : _Package('den', root.path, den), [
+    final notes = ReleaseNotes._(_Package('den', den, () => changelog), [
       for (final e in findExtensions(dataDir, settings, disabled: disabled, extraDirs: extraDirs))
         if (e.source case ExtensionSource(:final dir?, :final manifest) when e.loads)
-          _Package(e.name, dir, versionOf(manifest.version ?? '')),
+          _Package(
+            e.name,
+            versionOf(manifest.version ?? ''),
+            () => File('$dir${Platform.pathSeparator}CHANGELOG.md').readAsStringSync(),
+          ),
     ]);
     final collapse = settings.valueOf('den', denOptions.firstWhere((o) => o.key == 'collapse_changelog')) == true;
     notes._findNews(File('$dataDir${Platform.pathSeparator}changelog.json'), collapse: collapse);

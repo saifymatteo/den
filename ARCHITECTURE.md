@@ -78,7 +78,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/tui/keymap.dart](lib/src/tui/keymap.dart) | The actions with their default keys, and `keybindings.json`, which `/keys` writes and `/reload` reads again. TUI state, not core state. |
 | [lib/src/tui/copy_button.dart](lib/src/tui/copy_button.dart) | The copy buttons in their line, and the line above a code block. |
 | [lib/src/tui/copy_cell.dart](lib/src/tui/copy_cell.dart) | A part of the transcript that shows its copy buttons under the mouse. |
-| [lib/src/tui/scroll_thumb.dart](lib/src/tui/scroll_thumb.dart) | The thumb at the right edge of the transcript. |
+| [lib/src/tui/scroll_thumb.dart](lib/src/tui/scroll_thumb.dart) | The thumb at the right edge of the transcript, the sidebar and the panel. |
 | [lib/src/tui/motion.dart](lib/src/tui/motion.dart) | The option `motion`, and the parts that draw themselves again: `Live` while work runs, `Slide` for a bar. Each has its own state, so a frame does not rebuild the transcript, and no timer is left at rest. |
 | [lib/src/tui/room.dart](lib/src/tui/room.dart) | The picture of the room in the sidebar, in half blocks. |
 | [lib/src/tui/glow_rule.dart](lib/src/tui/glow_rule.dart) | The rule above the input: what the agent does, its light, and how the last turn ended. |
@@ -358,7 +358,7 @@ A test fails with an error, or after 30 s (its option `timeout`). den exits with
 ## Build and bundling
 
 - [hook/build.dart](hook/build.dart) compiles `vendor/lua-5.4.9/src` and [native/den_shim.c](native/den_shim.c) into one library, `den_lua`. `dart test`, `dart run` and `dart build cli` run the hook. No system Lua is used.
-- [tool/bundle.dart](tool/bundle.dart) embeds `prelude.lua`, `test.lua`, the den modules, the types for editors (`types/`) and the collection of bundled extensions, `extensions/`, into [lib/src/bundled.g.dart](lib/src/bundled.g.dart). It takes the extensions that `extensions/collection.json` names, their modules, and the modules that they share in `extensions/lib/`. The binary is self-contained. The tool formats its output.
+- [tool/bundle.dart](tool/bundle.dart) embeds `prelude.lua`, `test.lua`, the den modules, the types for editors (`types/`), the collection of bundled extensions, `extensions/`, and `CHANGELOG.md` into [lib/src/bundled.g.dart](lib/src/bundled.g.dart). It takes the extensions that `extensions/collection.json` names, their modules, and the modules that they share in `extensions/lib/`. The binary is self-contained. The tool formats its output.
 - `test/bundle_test.dart` fails when `bundled.g.dart` is out of date.
 
 ## Invariants

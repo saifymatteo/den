@@ -6,8 +6,8 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ### Added
 
-- Release notes: after an update, den shows what changed. `/changelog` shows all releases, `/changelog <extension>` those of an installed extension.
-- A sidebar of full height. The session, the model, the context and the widgets of extensions, such as Claude usage and jobs, are at its top, and the status items at its bottom. On a narrow terminal, one line under the input has them in short, and Ctrl+P opens a panel with all. `changes` of den-extensions adds the changed files. Extensions add their own with `den.ui.widget`.
+- Release notes: after an update, den shows what changed. `/changelog` shows all releases, `/changelog <extension>` those of an installed extension. The changelog of den is in the binary, so it needs no file.
+- A sidebar of full height. The session, the model, the context and the widgets of extensions, such as Claude usage and jobs, are at its top, and the status items at its bottom. On a narrow terminal, one line under the input has them in short, and Ctrl+P opens a panel with all. A thumb at the right shows when there is more to scroll to. `changes` of den-extensions adds the changed files. Extensions add their own with `den.ui.widget`.
 - `/widgets` shows, hides and orders everything in the sidebar, also the parts of den itself.
 - The line above the input tells what the agent does and for how long, then `✓ done` or `✗ stopped`. A light runs along it while the agent works. `/widgets` and `/settings` change the motion: `full`, `calm` or `off`.
 - A room at the top of the sidebar, whose lamp goes on while the agent works. `/widgets` hides it.
