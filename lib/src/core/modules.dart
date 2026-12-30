@@ -1,8 +1,11 @@
 import 'dart:io';
 
+import 'confine.dart';
+
 /// The text of each Lua module under [dir], by the name that `require` takes: `text/cut.lua` is `text.cut`.
-/// Leaves out the `init.lua` of [dir], names with a further dot (such as `.git`), and links to directories,
-/// which could lead anywhere. tool/bundle.dart uses it too, so this file must not import bundled.g.dart.
+/// Leaves out the `init.lua` of [dir], names with a further dot (such as `.git`), links to directories, and links
+/// to files outside of [dir]: an extension of someone else must not make den read another file.
+/// tool/bundle.dart uses it too, so this file must not import bundled.g.dart.
 Map<String, String> readModules(String dir) {
   final modules = <String, String>{};
   void add(Directory at, String prefix) {
@@ -11,6 +14,7 @@ Map<String, String> readModules(String dir) {
       if (entry is Directory) {
         if (!name.contains('.')) add(entry, '$prefix$name.');
       } else if (name.endsWith('.lua') && FileSystemEntity.isFileSync(entry.path)) {
+        if (entry is Link && confine(entry.absolute.path, dir) == null) continue;
         final module = name.substring(0, name.length - '.lua'.length);
         if (!module.contains('.')) modules['$prefix$module'] = File(entry.path).readAsStringSync();
       }
