@@ -19,6 +19,7 @@
 -- A new API adds one table; loading, keys, model lists, SSE and errors are shared.
 
 local json = den.json
+local claude = require("claude_messages")
 local mask = require("den.mask")
 local paths = require("den.paths")
 local sse = require("den.sse")
@@ -482,77 +483,30 @@ function anthropic.stream(entry, model, request, emit)
     if request.level ~= "off" then body.thinking = { type = "adaptive", display = "summarized" } end
   end
 
-  local blocks, usage, stop, done = {}, {}, nil, false
-  local function add_usage(u)
-    if type(u) ~= "table" then return end
-    for k, v in pairs(u) do
-      if math.type(v) == "integer" then usage[k] = v end
-    end
-  end
+  local reply = claude.capture()
   post_sse(entry, "/v1/messages", body, function(text)
     local ok, event = pcall(json.decode, text)
     if not ok or type(event) ~= "table" then fail("bad stream event") end
-    local kind = event.type
-    if kind == "error" then
-      fail("upstream error: " .. tostring(type(event.error) == "table" and event.error.message or event.error))
-    elseif kind == "message_start" then
-      add_usage(type(event.message) == "table" and event.message.usage)
-    elseif kind == "content_block_start" then
-      local b = event.content_block or {}
-      local block = { type = b.type }
-      if b.type == "text" then
-        block.text = ""
-      elseif b.type == "thinking" then
-        block.thinking, block.signature = "", ""
-      elseif b.type == "redacted_thinking" then
-        block.data = b.data
-      elseif b.type == "tool_use" then
-        block.id, block.name, block.json = b.id, b.name, {}
-      end
-      blocks[(event.index or #blocks) + 1] = block
-    elseif kind == "content_block_delta" then
-      local block, d = blocks[(event.index or 0) + 1], event.delta or {}
-      if not block then return end
-      if d.type == "text_delta" and block.type == "text" then
-        block.text = block.text .. d.text
-        emit({ type = "text", text = d.text })
-      elseif d.type == "thinking_delta" and block.type == "thinking" then
-        block.thinking = block.thinking .. d.thinking
-        emit({ type = "thinking", text = d.thinking })
-      elseif d.type == "signature_delta" and block.type == "thinking" then
-        block.signature = block.signature .. d.signature
-      elseif d.type == "input_json_delta" and block.type == "tool_use" then
-        block.json[#block.json + 1] = d.partial_json
-      end
-    elseif kind == "message_delta" then
-      add_usage(event.usage)
-      if type(event.delta) == "table" and type(event.delta.stop_reason) == "string" then
-        stop = event.delta.stop_reason
-      end
-    elseif kind == "message_stop" then
-      done = true
+    reply.apply(event)
+    if reply.error then
+      fail("upstream error: " .. tostring(type(reply.error) == "table" and reply.error.message or reply.error))
     end
+    local delta = claude.delta(event)
+    if delta then emit(delta) end
   end)
-  if not done then fail("the stream ended before message_stop") end
+  if not reply.stopped then fail("the stream ended before message_stop") end
 
-  local content = {}
-  for i = 1, #blocks do
-    local b = blocks[i]
-    if b.type == "tool_use" then
-      local args = table.concat(b.json)
-      local ok, input = pcall(json.decode, args == "" and "{}" or args)
-      b.input, b.json = ok and type(input) == "table" and input or {}, nil
-      emit({ type = "tool_call", id = b.id, name = b.name, input = b.input })
-    end
-    if b.type == "text" or b.type == "thinking" or b.type == "redacted_thinking" or b.type == "tool_use" then
-      content[#content + 1] = b
+  local content = reply.content()
+  for _, block in ipairs(content) do
+    if block.type == "tool_use" then
+      emit({ type = "tool_call", id = block.id, name = block.name, input = block.input })
     end
   end
   keep_signed(entry, model, content)
-  emit({ type = "usage", input = usage.input_tokens or 0, output = usage.output_tokens or 0,
-    cache_read = usage.cache_read_input_tokens or 0, cache_write = usage.cache_creation_input_tokens or 0,
-    context_window = model.context_window })
-  emit({ type = "stop", reason = stop or "end_turn" })
+  local usage = claude.usage_event(reply.usage)
+  usage.context_window = model.context_window
+  emit(usage)
+  emit({ type = "stop", reason = reply.stop_reason or "end_turn" })
 end
 
 local apis = { ["openai-completions"] = openai, ["anthropic-messages"] = anthropic }
