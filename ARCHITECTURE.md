@@ -322,7 +322,7 @@ The TUI has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md))
 - `den.ui.widget(id, widget)` ([ADR 0017](docs/adr/0017-widgets.md)): the core checks the table, removes control characters and sends `widget` `{id, widget}`, with the id as `<extension>/<id>`; the `session` message has all as `widgets`. `/reload` removes them. The client message `widgets` `{set: [{id, visible}]}` saves their order and visibility under `widgets` in `settings.json`; the core answers `widget_places`, and the `session` message has it too.
 - The TUI builds its screen in a `LayoutBuilder`, because the width decides between the sidebar and the summary row. Nocterm unmounts what a `LayoutBuilder` drops only in the next frame, so the TUI calls `finalizeTree` after each frame; without it, the timer of a dropped spinner hits an inactive element.
 - The `meter` event gives extensions `{used, limit}` after `session_start` and `branch`, and with each `meter` message.
-- While an extension loads, only `den.env`, `den.fs`, `den.http`, `den.proc`, `den.http.open`, `den.http.serve`, `den.setting`, `den.platform`, `den.executable`, `den.cwd`, `den.date`, `den.now` and the registrations (`den.tool`, `den.on` and so on) serve it (capabilities still apply); the others wait for the core, so a look extension calls `den.ui.style` in `session_start`. The `session_start` payload has `provider`, `model` and `level`.
+- While an extension loads, only `den.env`, `den.secrets`, `den.fs`, `den.http`, `den.proc`, `den.http.open`, `den.http.serve`, `den.setting`, `den.platform`, `den.executable`, `den.cwd`, `den.date`, `den.now` and the registrations (`den.tool`, `den.on` and so on) serve it (capabilities still apply); the others wait for the core, so a look extension calls `den.ui.style` in `session_start`. The `session_start` payload has `provider`, `model` and `level`.
 - `den -p` prints the status items to stderr.
 
 ## Tests of extensions
@@ -342,7 +342,7 @@ A test fails with an error, or after 30 s (its option `timeout`). den exits with
 ## Build and bundling
 
 - [hook/build.dart](hook/build.dart) compiles `vendor/lua-5.4.9/src` and [native/den_shim.c](native/den_shim.c) into one library, `den_lua`. `dart test`, `dart run` and `dart build cli` run the hook. No system Lua is used.
-- [tool/bundle.dart](tool/bundle.dart) embeds `prelude.lua`, `test.lua`, the den modules and the collection of bundled extensions, `extensions/`, into [lib/src/bundled.g.dart](lib/src/bundled.g.dart). It takes the extensions that `extensions/collection.json` names, their modules, and the modules that they share in `extensions/lib/`. The binary is self-contained. The tool formats its output.
+- [tool/bundle.dart](tool/bundle.dart) embeds `prelude.lua`, `test.lua`, the den modules, the types for editors (`types/`) and the collection of bundled extensions, `extensions/`, into [lib/src/bundled.g.dart](lib/src/bundled.g.dart). It takes the extensions that `extensions/collection.json` names, their modules, and the modules that they share in `extensions/lib/`. The binary is self-contained. The tool formats its output.
 - `test/bundle_test.dart` fails when `bundled.g.dart` is out of date.
 
 ## Invariants
@@ -366,5 +366,5 @@ A change must keep all of these true.
 - No child process gets `OSC7577_TOKEN`; with it, a command could register what the terminal runs after a restart.
 - A cancel kills every process the turn started, with its children, except `background` ones. The exit of den kills all.
 - Image bytes never enter a Lua state, the event log or a client message.
-- `lib/src/bundled.g.dart` matches `prelude.lua`, `lib/src/lua/den/` and `extensions/`.
+- `lib/src/bundled.g.dart` matches `prelude.lua`, `test.lua`, `den/` and `types/` in `lib/src/lua/`, and `extensions/`.
 - Linux, macOS and Windows all work.
