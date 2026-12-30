@@ -66,6 +66,89 @@ void main() {
     expect(watch.elapsed, lessThan(shutdownTimeout + const Duration(seconds: 2)));
   });
 
+  test('answers of several handlers combine by the rule of the event, and a failed one stops none', () async {
+    final h = Harness.create()
+      ..script([
+        {
+          'text': 'Looking.',
+          'tool_calls': [
+            {'id': 'c1', 'name': 'speak', 'input': <String, Object?>{}},
+            {'id': 'c2', 'name': 'danger', 'input': <String, Object?>{}},
+          ],
+        },
+        {'text': 'Done.'},
+        {'text': 'Bye.'},
+      ]);
+    // Each answer names its extension, so an answer shows which ones ran before it.
+    String answers(String name) =>
+        '''
+      den.on("prompt", function(e) return { text = e.text .. " $name", note = "note $name" } end)
+      den.on("before_turn", function() return "system $name" end)
+      den.on("tool_call", function(e)
+        den.ui.status("saw " .. e.name, "$name")
+        if e.name == "danger" then return { block = "$name" } end
+      end)
+      den.on("tool_output", function(e) return e.text .. " $name" end)
+      den.on("tool_result", function(e) return { content = e.content .. " $name", is_error = e.is_error } end)
+      den.on("compact", function(e) return "$name after " .. e.summary end)
+    ''';
+    const combining = ['prompt', 'before_turn', 'tool_call', 'tool_output', 'tool_result', 'compact'];
+    final core = await h.core(
+      extensions: [
+        h.extension('first', '''
+          ${answers('first')}
+          den.tool({ name = "speak", description = "Speaks.", parameters = { type = "object" },
+            run = function(_, call) call.output("out\\n") return "result" end })
+        '''),
+        h.extension(
+          'broken',
+          [for (final event in combining) 'den.on("$event", function() error("no") end)'].join('\n'),
+        ),
+        h.extension('last', answers('last')),
+      ],
+    );
+    final seen = <Map<String, Object?>>[];
+    core.messages.listen(seen.add);
+    Iterable<Map<String, Object?>> sent(String type) => seen.where((m) => m['type'] == type);
+
+    await prompt(core, 'hi');
+    final answer = core.messages.firstWhere((m) => m['type'] == 'context');
+    core.send({'type': 'context'});
+    final context = await answer;
+    await prompt(core, 'more');
+    final compacted = core.messages.firstWhere((m) => m['type'] == 'command_end');
+    core.send({'type': 'command', 'name': 'compact', 'args': ''});
+    await compacted;
+
+    // Replace: the next handler gets the changed text or result.
+    expect(sent('prompt').first, containsPair('text', 'hi first last'));
+    expect(sent('prompt').first, containsPair('notes', ['note first', 'note last']));
+    expect([for (final m in sent('tool_result')) m['content']], ['result first last', 'blocked: first first last']);
+    // The handlers of the extension that has the tool do not see its output.
+    expect([for (final m in sent('tool_output')) m['text']], ['out\n last']);
+    // Collect: all answers, in load order.
+    final system = [
+      for (final part in context['parts'] as List)
+        if ('${(part as Map)['text']}'.startsWith('system ')) part['text'],
+    ];
+    expect(system, ['system first', 'system last']);
+    // The first block wins (above), and the later handlers still see the call.
+    expect(
+      [
+        for (final m in sent('status'))
+          if (m['id'] == 'saw danger') m['text'],
+      ],
+      ['first', 'last'],
+    );
+    // The last text wins, and each handler gets the summary of the provider.
+    final summary = '${sent('compact').single['summary']}';
+    expect(summary, startsWith('last after '));
+    expect(summary, isNot(contains('first after')));
+    // Each failed handler gives one error for each time that its event came.
+    final failed = [for (final m in sent('error')) '${m['message']}'.split(' handler failed').first];
+    expect(failed.toSet(), {for (final event in combining) 'broken: $event'});
+  });
+
   test('session_start says whether a person drives the session', () async {
     for (final interactive in [false, true]) {
       final h = Harness.create();
