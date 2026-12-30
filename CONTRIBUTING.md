@@ -29,11 +29,21 @@ On Windows, run the script in Git Bash. Without Bash, push the branch and read t
 
 ## Bundled extensions
 
-The binary embeds `lib/src/lua/prelude.lua`, `lib/src/lua/test.lua`, the den modules in `lib/src/lua/den/` and `extensions/`. After you change a `.lua` file, an `extension.json` file or `extensions/collection.json`, run `dart run tool/bundle.dart`. It writes and formats the file.
+The binary embeds `lib/src/lua/prelude.lua`, `lib/src/lua/test.lua`, the den modules in `lib/src/lua/den/`, the types in `lib/src/lua/types/` and `extensions/`. After you change a `.lua` file, an `extension.json` file or `extensions/collection.json`, run `dart run tool/bundle.dart`. It writes and formats the file.
 
 The bundled extensions are a collection: a new one needs its directory in `extensions/collection.json`. A module that several of them share, and no other extension should use, goes into `extensions/lib/`.
 
 `test/bundle_test.dart` fails if you forget it.
+
+## Guide and types for extension authors
+
+[docs/extensions.md](docs/extensions.md) describes all that an extension can use, and `lib/src/lua/types/` has the types for editors. A den module is its own type, so it has `---@param` and `---@return` lines.
+
+A new `den.*` function, event, capability or den module needs both. `test/guide_test.dart` fails without them. It also runs each example of the guide, with the tests that the guide does not show in `test/guide/`.
+
+After a change of the types, check them with the [Lua language server](https://luals.github.io) on your PATH: run `dart test test/guide_test.dart`. Without it, one test is skipped, as in CI.
+
+To take away a function, deprecate it first: keep it, give a notice, add `---@deprecated` to its type, and name its replacement in the changelog.
 
 ## Rules for a change
 

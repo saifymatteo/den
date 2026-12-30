@@ -125,13 +125,16 @@ const denOptions = [
 ];
 
 /// The settings in the data dir. `auth.json` holds the values of `secret`
-/// options, `{extension: {key: value}}`. `settings.json`: `options`, the values of `/settings` by extension and key; `disabled` and `enabled`, the names of the
-/// extensions the user turned off or on against their default, `extensions`, the installed ones by name, and `widgets`, the choice of `/widgets`. Keys that den does
+/// options, `{extension: {key: value}}`. `settings.json`: `options`, the values of `/settings` by extension and key; `disabled`, the names of the
+/// extensions the user turned off, `enabled` and `moved`, see [enabled] and [movedNoted], `extensions`, the installed ones by name, and `widgets`, the choice of `/widgets`. Keys that den does
 /// not know stay in the file.
 class Settings {
   final File _file;
   final Map<String, Object?> _json;
   final Set<String> disabled;
+
+  /// The extensions that were on when den still bundled them (ADR 0022). Older dens kept here those that were off by
+  /// default, and that the user turned on.
   final Set<String> enabled;
   final Map<String, Installed> installed;
   final Map<String, Map<String, Object?>> _options;
@@ -153,6 +156,10 @@ class Settings {
     this._secrets,
     this.widgets,
   );
+
+  /// Whether [enabled] has the moved extensions that were on by default. False in the settings of an older den.
+  bool get movedNoted => _json['moved'] == true;
+  set movedNoted(bool noted) => _json['moved'] = noted;
 
   /// The values of all `secret` options, by `<extension>.<key>`.
   Map<String, Object?> get secrets => {
@@ -208,13 +215,8 @@ class Settings {
     }
   }
 
-  /// Turns the extension [name] on or off. Only a choice against its default
-  /// is kept, so any other follows a later den that changes the default.
-  void turn(String name, {required bool on, required bool byDefault}) {
-    disabled.remove(name);
-    enabled.remove(name);
-    if (on != byDefault) (on ? enabled : disabled).add(name);
-  }
+  /// Turns the extension [name] on or off. Only an extension that is off is kept.
+  void turn(String name, {required bool on}) => on ? disabled.remove(name) : disabled.add(name);
 
   /// The value of [option] of the extension [owner] (`den`: the core). The
   /// default stands in for a value that the option does not accept.

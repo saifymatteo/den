@@ -1,24 +1,15 @@
 {
   "extensions": [
-    "agent-messages",
-    "agents",
     "bash",
-    "changes",
     "claude-code",
     "clipboard",
     "context",
     "echo",
     "edit",
-    "herdr",
-    "hindsight",
     "http-providers",
     "mcp",
-    "meter",
     "read",
-    "redact",
-    "session-rename",
     "skills",
-    "web",
     "write"
   ]
 }

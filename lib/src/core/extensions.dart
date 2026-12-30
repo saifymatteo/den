@@ -29,9 +29,6 @@ class Manifest {
   /// that the model gives. An extension with files of its own leaves this out. See ADR 0015.
   final bool confinable;
 
-  /// Whether a bundled extension is on until the user chooses.
-  final bool onByDefault;
-
   /// Whether the lists of extensions leave it out: it is there for tests, not for users.
   final bool hidden;
 
@@ -44,7 +41,6 @@ class Manifest {
     this.description,
     this.version,
     this.confinable = false,
-    this.onByDefault = true,
     this.hidden = false,
     this.options = const [],
   });
@@ -65,7 +61,6 @@ class Manifest {
       _ => null,
     },
     confinable: json['confinable'] == true,
-    onByDefault: json['default'] != false,
     hidden: json['hidden'] == true,
     options: [
       for (final MapEntry(:key, :value) in (json['settings'] as Map? ?? const {}).entries)
@@ -109,6 +104,22 @@ class ExtensionSource {
   ];
 }
 
+/// The extensions that den bundled before they moved to a repository of their own (ADR 0022).
+const movedExtensions = {
+  'agent-messages',
+  'agents',
+  'changes',
+  'herdr',
+  'hindsight',
+  'meter',
+  'redact',
+  'session-rename',
+  'web',
+};
+
+/// The source of the [movedExtensions].
+const movedTo = 'git:github.com/saifymatteo/den-extensions';
+
 /// What each capability lets an extension do, as `den install` says it.
 const capabilityMeaning = {
   'env': 'read environment variables, secrets included',
@@ -132,24 +143,17 @@ class Extension {
   final ExtensionSource? source;
   final bool enabled;
 
-  /// Whether it is on until the user chooses; true for every extension that is not bundled.
-  final bool onByDefault;
-
   /// The flag that decides [enabled] for this run, so the settings cannot.
   final String? flag;
 
   /// Why an enabled extension does not load.
   final String? problem;
 
-  Extension(
-    this.name,
-    this.origin, {
-    this.source,
-    this.enabled = true,
-    this.onByDefault = true,
-    this.flag,
-    this.problem,
-  });
+  /// Whether den bundled it before, and the user had it on and has not installed it. The client tells the user at its
+  /// start, so the load gives no warning.
+  final bool moved;
+
+  Extension(this.name, this.origin, {this.source, this.enabled = true, this.flag, this.problem, this.moved = false});
 
   bool get loads => enabled && problem == null;
 
@@ -176,7 +180,8 @@ bool isGitSource(String source) => RegExp(r'^(git:|https://|ssh://|file://|[\w.-
 /// Every extension den knows, in load order: bundled, installed, then
 /// [extraDirs]. An installed one replaces a bundled one of the same name; if
 /// it cannot load, the bundled one stays. One of [extraDirs] replaces both.
-/// [disabled] adds to the names that [settings] turns off.
+/// [disabled] adds to the names that [settings] turns off. One of the
+/// [movedExtensions] that was on is there too, until the user installs it or turns it off.
 List<Extension> findExtensions(
   String dataDir,
   Settings settings, {
@@ -188,8 +193,7 @@ List<Extension> findExtensions(
       if (ExtensionSource.fromDir(dir) case final source)
         Extension(source.manifest.name, dir, source: source, flag: '--extension'),
   ];
-  bool enabled(String name, {bool byDefault = true}) =>
-      !disabled.contains(name) && !settings.disabled.contains(name) && (byDefault || settings.enabled.contains(name));
+  bool enabled(String name) => !disabled.contains(name) && !settings.disabled.contains(name);
   String? flag(String name) => disabled.contains(name) ? '--disable' : null;
 
   final installed = <Extension>[];
@@ -227,16 +231,19 @@ List<Extension> findExtensions(
   return [
     for (final source in ExtensionSource.bundled())
       if (source.manifest.name case final name when !replaced.contains(name))
-        Extension(
-          name,
-          'bundled',
-          source: source,
-          enabled: enabled(name, byDefault: source.manifest.onByDefault),
-          onByDefault: source.manifest.onByDefault,
-          flag: flag(name),
-        ),
+        Extension(name, 'bundled', source: source, enabled: enabled(name), flag: flag(name)),
     for (final e in installed)
       if (!extraNames.contains(e.name)) e,
+    for (final name in movedExtensions.where(settings.enabled.contains))
+      if (!settings.disabled.contains(name) && !settings.installed.containsKey(name) && !extraNames.contains(name))
+        Extension(
+          name,
+          movedTo,
+          enabled: enabled(name),
+          flag: flag(name),
+          problem: 'not built in any more; run den install $movedTo $name',
+          moved: true,
+        ),
     ...extra,
   ];
 }

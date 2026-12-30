@@ -4,9 +4,6 @@ import 'dart:io';
 import 'package:den/den.dart';
 import 'package:test/test.dart';
 
-/// The bundled extensions that are off by default.
-const optionalExtensions = ['agents', 'herdr', 'hindsight', 'session-rename', 'web'];
-
 /// Deletes [dir]. On Windows a child process that just ended can still hold a file for a moment, so a failed
 /// delete runs again for about 5 s; then its error counts.
 Future<void> deleteTemp(Directory dir) async {
@@ -89,17 +86,6 @@ class Harness {
     ...vars,
   };
 
-  /// Turns on the extensions that are off by default, unless the data dir has
-  /// settings. [core] does it itself; [cli] runs with the defaults of a new user.
-  /// `session-rename` stays off: it would start a den in each interactive test.
-  void enableOptional([String? dataDir]) {
-    final settings = File('${dataDir ?? this.dataDir}/settings.json');
-    if (settings.existsSync()) return;
-    settings
-      ..createSync(recursive: true)
-      ..writeAsStringSync(jsonEncode({'enabled': optionalExtensions.where((e) => e != 'session-rename').toList()}));
-  }
-
   /// Runs the CLI in process and returns (exit code, stdout, stderr).
   /// [answer] is the answer to every question; null: there is no terminal.
   Future<(int, String, String)> cli(List<String> args, {bool? answer}) async {
@@ -116,8 +102,7 @@ class Harness {
   }
 
   /// Starts a core with the echo provider. [env] adds to [Harness.env];
-  /// [cwd] replaces [workDir]. A null [provider] lets den pick one. [disabled] bundled extensions do not load;
-  /// the others are on, also those that are off by default, unless the test wrote its own settings.
+  /// [cwd] replaces [workDir]. A null [provider] lets den pick one. [disabled] extensions do not load.
   /// Each message of the core must fit the client protocol.
   Future<Core> core({
     String? cwd,
@@ -129,7 +114,6 @@ class Harness {
     bool interactive = false,
     String? dataDir,
   }) async {
-    enableOptional(dataDir);
     final core = await Core.start(
       CoreOptions(
         dataDir: dataDir ?? this.dataDir,

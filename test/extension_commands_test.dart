@@ -186,8 +186,8 @@ void main() {
 
   test('install warns when it replaces a bundled extension', () async {
     final h = Harness.create();
-    final dir = h.extension('redact', '');
-    expect((await h.cli(['install', dir], answer: false)).$2, contains('replaces the bundled "redact"'));
+    final dir = h.extension('skills', '');
+    expect((await h.cli(['install', dir], answer: false)).$2, contains('replaces the bundled "skills"'));
   });
 
   test('install refuses a bad name, an unknown capability and a missing extension', () async {

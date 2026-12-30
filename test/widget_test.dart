@@ -157,6 +157,7 @@ void main() {
 
   test('the places of the widgets are saved for every den and keep the other settings', () async {
     final h = Harness.create();
+    File('${h.dataDir}/settings.json').writeAsStringSync('{"disabled": ["skills"]}');
     final core = await h.core();
     expect(core.info['widget_places'], isEmpty);
     const places = [
@@ -171,7 +172,7 @@ void main() {
     expect(core.info['widget_places'], places);
     final saved = jsonDecode(File('${h.dataDir}/settings.json').readAsStringSync()) as Map;
     expect(saved['widgets'], places);
-    expect(saved['enabled'], contains('hindsight'));
+    expect(saved['disabled'], ['skills']);
     final other = await h.core();
     expect(other.info['widget_places'], places);
   });

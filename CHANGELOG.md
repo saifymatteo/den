@@ -7,15 +7,15 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 ### Added
 
 - Release notes: after an update, den shows what changed. `/changelog` shows all releases, `/changelog <extension>` those of an installed extension.
-- A sidebar with the session, the model and the widgets of extensions: changed files, context, Claude usage, subagents and jobs. `/widgets` orders and hides them. Extensions add their own with `den.ui.widget`.
+- A sidebar with the session, the model and the widgets of extensions, such as Claude usage and jobs. `changes` and `meter` of den-extensions add the changed files and the context. `/widgets` orders and hides them. Extensions add their own with `den.ui.widget`.
 - `/theme` chooses the colors: seven built-in themes, or your own in `~/.den/themes`.
 - `/settings` changes the options of den and of its extensions. It keeps keys and tokens in `~/.den/auth.json`.
 - `/tree` goes to another point of the session, and `/fork` goes on in a copy of it.
 - `/context` shows all that the model gets, `/thinking` sets the thinking level, and `/jobs` lists the background jobs.
 - `/keys` and `~/.den/keybindings.json` change the keys, in pi's format.
-- `agents` (off by default): the model delegates a task to a subagent with its own context.
-- `session-rename` (off by default): names a session from its first prompt.
-- `agent-messages`: the tool `message_agent` messages other agents in the terminals of the Herdr GUI.
+- `agents`, in den-extensions: the model delegates a task to a subagent with its own context.
+- `session-rename`, in den-extensions: names a session from its first prompt.
+- `agent-messages`, in den-extensions: the tool `message_agent` messages other agents in the terminals of the Herdr GUI.
 - `hindsight`: `/hindsight` shows the state of the memory and refreshes pages, the status item counts paused pages, and `requireGitRepo` keeps memory off outside a git repository.
 - An option keeps `read`, `write` and `edit` in the working directory. It does not confine `bash`.
 - Skills work inside a prompt: type `/` in the text.
@@ -24,12 +24,16 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - `den install <source>` installs all extensions of a collection after one question, and `den install <source> <name>...` only some. They update together. `/extensions` and `den remove` work on each one.
 - For extension authors: an extension can have several Lua files. `require("text.cut")` loads `text/cut.lua`. `require("den.paths")` finds the home, den and pi directories and joins paths.
 - For extension authors: `require("den.sse")` reads a stream of server-sent events, and `require("den.frontmatter")` the fields at the top of a Markdown file. `require("den.text")` cuts text at a whole character, and `require("den.mask")` hides secrets in a text.
+- For extension authors: `den new <name>` makes an extension that works, with a tool, a test and the types for your editor.
 - For extension authors: `den test <directory>` runs the tests of an extension, written in Lua, without a model and without your data. It loads each `test/<name>_test.lua`.
 - For extension authors: a directory can hold several extensions that share modules. `collection.json` names their directories, `{"extensions": ["one", "two"]}`, and the shared modules are in `lib/` beside it. `--extension <collection>/one` finds them too.
+- For extension authors: [a guide](https://github.com/saifymatteo/den/blob/main/docs/extensions.md) leads from an empty directory to a working tool, and describes every function and event. Types for the Lua language server let an editor complete `den.` and mark mistakes.
 - For client authors: the message `{type: session}` asks for the session, and `lib/src/core/protocol.dart` defines every message.
 
 ### Changed
 
+- ⚠ den no longer has `redact`, `web`, `hindsight` and `herdr` built in. They are in the collection [den-extensions](https://github.com/saifymatteo/den-extensions), with the new ones named above: `den install git:github.com/saifymatteo/den-extensions redact web`. Your options and keys stay. den shows the command for those that you had on, until you install them or turn them off in `/extensions`.
+- ⚠ Without `redact`, den masks no secrets in tool output.
 - ⚠ `web` has its own service and key, and reads nothing of 9router or pi. Choose the service in `/settings` and enter the key there, or set `WEB_API_KEY`.
 - ⚠ For extension authors: the status position `bar`, the style sections `bar` and `footer`, and the borders in styles are gone.
 - ⚠ For extension authors: an extension with an unknown capability in `extension.json` does not load, also with `--extension`. den names the capability.
@@ -41,7 +45,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 ### Removed
 
 - `den-look`: its look is replaced by the new one.
-- `herdr-gui`: `herdr` now serves both herdr and the Herdr GUI. Turn on `herdr` if you used `herdr-gui`.
+- `herdr-gui`: `herdr` now serves both herdr and the Herdr GUI. Install `herdr` from den-extensions if you used `herdr-gui`.
 
 ### Fixed
 

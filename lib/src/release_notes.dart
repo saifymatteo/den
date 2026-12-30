@@ -10,7 +10,7 @@ typedef Version = (int major, int minor, int patch);
 /// One release in a changelog; [text] starts with its heading.
 typedef Release = ({Version version, String text});
 
-/// The release notes to show for one package. With a null [text], only the [title] shows.
+/// What the TUI shows at its start, such as the release notes of one package. With a null [text], only the [title] shows.
 typedef News = ({String title, String? text});
 
 /// The version at the start of [text], such as `v1.2.3` or `1.2.3-4-gabc1234`; null when there is none.

@@ -48,26 +48,18 @@ void main() {
     expect((await commands(next)).keys, contains('claude-code-status'));
   });
 
-  test('a new user gets the minimal set, and turns the others on', () async {
+  test('a new user has these extensions, and all of them are on', () async {
     final h = Harness.create();
     final states = {
       for (final line in (await h.cli(['list'])).$2.trim().split('\n'))
         line.split(RegExp(' +'))[0]: line.split(RegExp(' +'))[1],
     };
-    expect([
-      for (final MapEntry(:key, :value) in states.entries)
-        if (value == 'off') key,
-    ], optionalExtensions);
-
-    file(h).writeAsStringSync('{}');
-    final core = await h.core();
-    expect(core.registry.tools, isNot(contains('fetch')));
-    await set(core, {'web': true});
-    expect(core.registry.tools, contains('fetch'));
-    expect((jsonDecode(file(h).readAsStringSync()) as Map)['enabled'], ['web']);
-    await set(core, {'web': false});
-    expect(core.registry.tools, isNot(contains('fetch')));
-    expect(disabled(h), isEmpty, reason: 'off is the default, so there is nothing to keep');
+    expect(states, {
+      for (final name in [
+        'bash', 'claude-code', 'clipboard', 'context', 'edit', 'http-providers', 'mcp', 'read', 'skills', 'write', //
+      ])
+        name: 'on',
+    });
   });
 
   test('every bundled extension says what it does', () {
@@ -91,19 +83,19 @@ void main() {
 
   test('a change that cannot load is not saved', () async {
     final h = Harness.create();
-    final core = await h.core(disabled: const {'web'});
+    final core = await h.core(disabled: const {'skills'});
     final (_, errors) = await set(core, {'echo': false});
     expect(errors.single, contains('provider "echo" is gone'));
     expect(disabled(h), isEmpty);
 
-    expect((await set(core, {'web': true})).$2.single, contains('--disable decides'));
+    expect((await set(core, {'skills': true})).$2.single, contains('--disable decides'));
     expect((await set(core, {'nope': false})).$2.single, contains('no extension "nope"'));
   });
 
   test('a link to a file that does not exist yet stays a link', () async {
     final h = Harness.create();
     Link(file(h).path).createSync('../dotfiles.json');
-    await set(await h.core(), {'web': false});
+    await set(await h.core(), {'skills': false});
     expect(FileSystemEntity.isLinkSync(file(h).path), isTrue);
     expect(File('${h.root.path}/dotfiles.json').existsSync(), isTrue);
   }, testOn: '!windows');
@@ -153,15 +145,12 @@ void main() {
       await tester.pump();
       expect(tester.terminalState, matchesDescription('bash', 'Tool: runs shell commands'));
 
-      await tester.sendArrowDown(); // past agent-messages
-      await tester.sendArrowDown(); // past agents
       await tester.sendEnter();
       expect(tester.terminalState, containsText('› [ ] bash'));
-      await tester.sendArrowDown(); // past changes
       await tester.sendArrowDown();
       await tester.sendEnter();
       expect(tester.terminalState, containsText('› [ ] claude-code'));
-      expect(file(h).readAsStringSync(), isNot(contains('disabled')), reason: 'nothing is saved before esc');
+      expect(file(h).existsSync(), isFalse, reason: 'nothing is saved before esc');
 
       final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
       await tester.sendEscape();

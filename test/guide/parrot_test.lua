@@ -1,0 +1,15 @@
+local test = require("den.test")
+
+test("repeats, with the thinking level of the session", { provider = "parrot" }, function()
+  test.equal(test.prompt("Hello"), "Hello")
+  test.equal(test.messages("thinking_delta")[1].text, "Level medium")
+  test.equal(test.messages("meter")[1], { type = "meter", used = 110, limit = 8000 })
+  test.equal(test.messages("model")[1].model, "small")
+end)
+
+test("answers a request for a summary", { provider = "parrot" }, function()
+  test.prompt("One")
+  test.prompt("Two")
+  test.command("compact")
+  test.equal(test.messages("compact")[1].summary, "The user talked to a parrot.")
+end)
