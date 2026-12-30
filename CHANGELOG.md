@@ -4,6 +4,8 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-30
+
 ### Added
 
 - Release notes: after an update, den shows what changed. `/changelog` shows all releases, `/changelog <extension>` those of an installed extension. The changelog of den is in the binary, so it needs no file.
