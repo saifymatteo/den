@@ -12,7 +12,10 @@
 -- Not supported: OAuth, the old SSE transport, resources, prompts, and images in results.
 
 local json = den.json
+local mask = require("den.mask")
 local paths = require("den.paths")
+local sse = require("den.sse")
+local cut = require("den.text")
 local MODERN = "2026-07-28"
 local LEGACY = "2025-11-25"
 local legacy_versions = { ["2025-11-25"] = true, ["2025-06-18"] = true, ["2025-03-26"] = true, ["2024-11-05"] = true }
@@ -60,21 +63,17 @@ local function resolve(value)
   end
 end
 
--- An error text for the user: without the place in this file, and without a header value.
+-- An error text for the user: without the place in this file, and without a header value or its part after a
+-- word such as "Bearer". A value under 6 bytes is hardly a secret, and would hide parts of other words.
 local function clean(s, err)
   local text = tostring(err):gsub("^mcp:%d+: ", "")
+  local secrets = {}
   for _, value in pairs(s.headers or {}) do
     for _, secret in ipairs({ value, value:match("^%S+%s+(.+)$") }) do
-      local at = 1
-      while #secret >= 6 do
-        local i, j = text:find(secret, at, true)
-        if not i then break end
-        text = text:sub(1, i - 1) .. "[redacted]" .. text:sub(j + 1)
-        at = i + 10
-      end
+      if #secret >= 6 then secrets[#secrets + 1] = secret end
     end
   end
-  return text
+  return mask.hide(text, secrets)
 end
 
 ---------------------------------------------------------------- messages
@@ -192,29 +191,17 @@ end
 
 -- Reads an SSE stream up to the answer to `id`.
 local function read_events(s, response, id)
-  local buffer, data = "", {}
+  local read = sse.reader()
   while true do
     local chunk = response:read()
     if not chunk then return nil end
-    buffer = buffer .. chunk
-    local from = 1
-    while true do
-      local i, j = buffer:find("\r?\n", from)
-      if not i then break end
-      local line = buffer:sub(from, i - 1)
-      from = j + 1
-      if line == "" then
-        local ok, message = pcall(json.decode, table.concat(data, "\n"))
-        data = {}
-        if ok and type(message) == "table" then
-          if message.method == nil and message.id == id then return message end
-          on_message(s, message)
-        end
-      else
-        data[#data + 1] = line:match("^data: ?(.*)$")
+    for _, data in ipairs(read(chunk)) do
+      local ok, message = pcall(json.decode, data)
+      if ok and type(message) == "table" then
+        if message.method == nil and message.id == id then return message end
+        on_message(s, message)
       end
     end
-    buffer = buffer:sub(from)
   end
 end
 
@@ -407,9 +394,8 @@ local function result_text(result)
   if #parts == 0 and result.structuredContent ~= nil then parts[1] = json.encode(result.structuredContent) end
   local text = table.concat(parts, "\n")
   if #text <= MAX_RESULT then return text end
-  -- utf8.offset finds the start of the character at the cut.
-  local cut = utf8.offset(text, 0, MAX_RESULT) - 1
-  return text:sub(1, cut) .. "\n[cut: the first " .. cut .. " of " .. #text .. " bytes]"
+  local start = cut.head(text, MAX_RESULT)
+  return start .. "\n[cut: the first " .. #start .. " of " .. #text .. " bytes]"
 end
 
 local connect

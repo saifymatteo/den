@@ -52,6 +52,7 @@ class Core {
   EventLog _log;
 
   /// The loaded extensions. `/reload` replaces them.
+  ExtensionSet get loaded => _loaded;
   ExtensionSet _loaded;
   Registry get registry => _loaded.registry;
   Processes get _procs => _loaded.procs;
@@ -115,7 +116,8 @@ class Core {
   /// session, or continues [CoreOptions.resume]. Throws [StateError] when the
   /// session is missing, or the provider: the one the caller names, or any in a
   /// headless run. An interactive session starts without one, with a warning.
-  static Future<Core> start(CoreOptions options) async {
+  /// [onMessage] gets every core message, also those that come before this returns.
+  static Future<Core> start(CoreOptions options, {void Function(Map<String, Object?> message)? onMessage}) async {
     final loaded = await ExtensionSet.load(options, skipBroken: true);
     final registry = loaded.registry;
     final Core core;
@@ -161,6 +163,7 @@ class Core {
       await loaded.close();
       rethrow;
     }
+    if (onMessage != null) core.messages.listen(onMessage);
     await core._startSession(resumed: options.resume != null);
     return core;
   }
@@ -949,11 +952,7 @@ class Core {
     } else if (tool == null) {
       result = {'content': 'unknown tool "${call['name']}"', 'is_error': true};
     } else {
-      try {
-        result = toolResult(await tool.run.call([call['input'], call['id']]));
-      } on LuaError catch (e) {
-        result = {'content': e.message, 'is_error': true};
-      }
+      result = await callTool(tool, call['input'], call['id']);
     }
     result = await _handle(Event.toolResult, {'id': call['id'], ...result}, (_) => {'name': call['name']});
     log.append(EntryType.toolResult, result);

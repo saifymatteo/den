@@ -6,6 +6,7 @@
 - **Bundled extension**: an extension in `extensions/` that the binary embeds through `lib/src/bundled.g.dart`. It loads before any `--extension` directory; a directory extension of the same name replaces it.
 - **Module**: a Lua file that an extension loads with `require`. It has the capabilities of that extension.
 - **den module**: a module that den ships for every extension, such as `den.sse`. The prefix `den.` is reserved for them.
+- **Test file**: a Lua file `test/<name>_test.lua` of an extension. `den test` runs it; a normal den never loads it.
 - **Collection**: one repository or directory that holds several extensions and the modules they share. The user installs all of its extensions or some of them. The bundled extensions are one too.
 - **Provider**: an extension handler, registered with `den.provider`, that sends the derived history to a model and emits text, tool calls and usage.
 - **Prelude**: the Lua file `lib/src/lua/prelude.lua` that runs first in each extension state. It defines the `den` API and `den.json`.

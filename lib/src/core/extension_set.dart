@@ -87,7 +87,7 @@ class ExtensionSet {
       }
       final ext = await LuaExtension.load(source.manifest.name, source.source, source.modules, (e, op, args) {
         partial = e;
-        return _serve(source.manifest, e, op, args);
+        return serve(source.manifest, e, op, args);
       }, shared: source.shared);
       registry.track(ext);
     } catch (e) {
@@ -102,8 +102,9 @@ class ExtensionSet {
     }
   }
 
-  /// Serves the host function [op] for [ext], after the check of its capabilities.
-  Future<Object?> _serve(Manifest manifest, LuaExtension ext, String op, Map<String, Object?> given) async {
+  /// Serves the host function [op] for [ext], after the check of its capabilities. [ext] can be a state that is not
+  /// in this set, such as that of a test.
+  Future<Object?> serve(Manifest manifest, LuaExtension ext, String op, Map<String, Object?> given) async {
     final (function, args) = checkedCall(
       manifest,
       op,

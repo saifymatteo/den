@@ -14,6 +14,8 @@
 -- bar) comes, so a secret split across two reads never shows. The part of a line that never ends
 -- shows only in the result.
 
+local hide = require("den.mask").hide
+
 local MIN_VALUE = 8
 
 -- The longest a line is held. Past it, all but the last HOLD_TAIL bytes go on.
@@ -69,15 +71,7 @@ local FORMATS = {
 }
 
 local function mask(text)
-  for _, v in ipairs(values) do
-    local at = 1
-    while true do
-      local i, j = text:find(v.value, at, true)
-      if not i then break end
-      text = text:sub(1, i - 1) .. v.mark .. text:sub(j + 1)
-      at = i + #v.mark
-    end
-  end
+  for _, v in ipairs(values) do text = hide(text, { v.value }, v.mark) end
   for _, f in ipairs(FORMATS) do
     local pattern, mark, min = f[1], "[redacted:" .. f[2] .. "]", f[3]
     -- The position captures give the length of the match; a label capture sits between them.

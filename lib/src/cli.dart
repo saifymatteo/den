@@ -9,6 +9,7 @@ import 'core/core_options.dart';
 import 'core/event_log.dart';
 import 'core/proc.dart' show resumeTokenVariable;
 import 'extension_commands.dart';
+import 'extension_tests.dart';
 import 'release_notes.dart';
 import 'signals.dart';
 import 'tui/backend.dart';
@@ -52,6 +53,7 @@ final _parser = ArgParser()
   ..addCommand('list')
   ..addCommand('install', ArgParser()..addFlag('yes', abbr: 'y', negatable: false))
   ..addCommand('remove')
+  ..addCommand('test')
   ..addCommand(
     'update',
     ArgParser()
@@ -68,6 +70,8 @@ Usage: den [-p "<prompt>"] [--provider <name>]
        den install <source> <name>...
                                  Add only these extensions of a collection.
        den remove <name>         Remove an installed extension.
+       den test <directory>      Run the tests of an extension, or of all in a
+                                 collection: test/<name>_test.lua.
        den update                Update den itself.
        den update --extensions   Update the installed extensions.
        den update <name>         Update one installed extension, with the others of its collection.
@@ -180,7 +184,7 @@ Future<int> runCli(
   return _headless(core, prompt, out, err, showMeter: opts.flag('meter'), watchSignal: watchSignal);
 }
 
-/// Runs `den list`, `install`, `remove` or `update`.
+/// Runs `den list`, `install`, `remove`, `test` or `update`.
 Future<int> _runCommand(
   ArgResults command,
   String dataDir, {
@@ -197,6 +201,8 @@ Future<int> _runCommand(
       return extensions.install(source, names);
     case ('remove', [final name]):
       return extensions.remove(name);
+    case ('test', [final dir]):
+      return testExtensions(dir, out: out, err: err);
     case ('update', [final name]) when !flag('extensions') && !flag('all'):
       return extensions.update(name);
     case ('update', []) when flag('all'):

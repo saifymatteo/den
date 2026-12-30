@@ -27,6 +27,8 @@
 -- /claude-code-status.
 
 local json = den.json
+local sse = require("den.sse")
+local cut = require("den.text")
 local prefix = "mcp__den__"
 
 -- Variables that switch Claude Code away from the subscription billing.
@@ -396,7 +398,8 @@ end
 
 -- Collects the message of an Anthropic SSE stream (turn-relay.ts AnthropicCapture).
 local function new_capture(on_event)
-  local c = { complete = false, blocks = {}, args = {}, pending = "" }
+  local c = { complete = false, blocks = {}, args = {} }
+  local read = sse.reader()
   local function apply(e)
     if e.type == "message_start" then
       c.message = { usage = e.message and e.message.usage or {}, stop_reason = e.message and e.message.stop_reason }
@@ -433,19 +436,9 @@ local function new_capture(on_event)
     end
   end
   function c:feed(chunk)
-    self.pending = self.pending .. chunk:gsub("\r", "")
-    while true do
-      local i, j = self.pending:find("\n\n", 1, true)
-      if not i then return end
-      local frame = self.pending:sub(1, i - 1)
-      self.pending = self.pending:sub(j + 1)
-      local data = {}
-      for line in (frame .. "\n"):gmatch("([^\n]*)\n") do
-        if line:sub(1, 5) == "data:" then data[#data + 1] = line:sub(6):gsub("^%s+", "") end
-      end
-      local text = table.concat(data, "\n")
-      if text ~= "" and text ~= "[DONE]" then
-        local event = json.decode(text)
+    for _, data in ipairs(read(chunk)) do
+      if data ~= "[DONE]" then
+        local event = json.decode(data)
         apply(event)
         if on_event then on_event(event) end
       end
@@ -1075,8 +1068,7 @@ local function tail(output)
   end
   local text = table.concat(lines, "\n"):gsub("^%s+", ""):gsub("%s+$", "")
   if #text <= 500 then return text end
-  -- Starts on a whole UTF-8 character.
-  return "..." .. text:sub(-500):gsub("^[\128-\191]+", "")
+  return "..." .. cut.tail(text, 500)
 end
 
 -- Parses the `claude auth status` payload, tolerating leading noise (claude-cli.ts:201-218).

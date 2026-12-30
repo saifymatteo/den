@@ -29,6 +29,9 @@ String generate([String root = 'extensions']) {
 
 const prelude = ${literal(File('lib/src/lua/prelude.lua').readAsStringSync())};
 
+/// What runs a test file of `den test`.
+const testRunner = ${literal(File('lib/src/lua/test.lua').readAsStringSync())};
+
 /// The modules that den ships for every extension, by the name that `require` takes.
 const denModules = <String, String>${literal(denModules)};
 

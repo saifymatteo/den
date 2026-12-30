@@ -82,6 +82,18 @@ den update --all                          # update den and the extensions
 den remove <name>
 ```
 
+To test your own extension, put Lua files such as `test/shout_test.lua` into it and run `den test ./my-extension`:
+
+```lua
+local test = require("den.test")
+
+test("shouts the text", function()
+  test.equal(test.tool("shout", { text = "hi" }).content, "HI")
+end)
+```
+
+[test.lua](lib/src/lua/test.lua) describes every function of `den.test`.
+
 den shows what an extension can access and asks before it installs it. It asks again when an update wants more. Use `/reload` in a running den after a change.
 
 A collection is one repository or directory with several extensions. `den install <source>` shows what each of them can access, and installs all after one yes. `/extensions` turns each one on or off, and `den remove <name>` removes one.

@@ -6,6 +6,8 @@
 -- The key comes from /settings, else from $WEB_API_KEY. When the service fails, `fetch` reads the page directly.
 
 local json = den.json
+local cut = require("den.text")
+local mask = require("den.mask")
 local TIMEOUT = 30000
 -- The most a page may send, and the most a result holds.
 local MAX_BODY, MAX_RESULT = 5 * 1024 * 1024, 50 * 1024
@@ -24,18 +26,6 @@ if service == "custom" and not base:match("^https?://") then missing = "set the 
 local ready = service ~= "off" and not missing
 if missing then
   den.on("session_start", function() den.ui.status("web", "web: " .. missing, { color = "warning" }) end)
-end
-
--- `text` without the key: a server may echo it in an error.
-local function without_key(text)
-  local at = 1
-  while key do
-    local i, j = text:find(key, at, true)
-    if not i then break end
-    text = text:sub(1, i - 1) .. "[redacted]" .. text:sub(j + 1)
-    at = i + 10
-  end
-  return text
 end
 
 -- Sends a request and reads the whole body. Uses den.http.open, which a cancel closes.
@@ -61,17 +51,18 @@ local function ask(path, body)
   if key then headers.authorization = "Bearer " .. key end
   local response, text = send({ method = "POST", url = base .. path, headers = headers, body = json.encode(body) })
   if response.status ~= 200 then
-    error("status " .. response.status .. ": " .. without_key(text):sub(1, 300), 0)
+    -- A server may echo the key in an error.
+    error("status " .. response.status .. ": " .. mask.hide(text, { key }):sub(1, 300), 0)
   end
   local ok, value = pcall(json.decode, text)
   if not ok or type(value) ~= "table" then error("the answer is not JSON", 0) end
   return value
 end
 
--- At most `limit` bytes, cut at a whole UTF-8 character.
+-- At most `limit` bytes of `text`, with a note when it is longer.
 local function clip(text, limit)
   if #text <= limit then return text end
-  return text:sub(1, limit):gsub("[\192-\255][\128-\191]*$", "") .. "\n\n[cut: " .. #text .. " bytes in all]"
+  return cut.head(text, limit) .. "\n\n[cut: " .. #text .. " bytes in all]"
 end
 
 local ENTITIES = { amp = "&", lt = "<", gt = ">", quot = '"', apos = "'", nbsp = " " }

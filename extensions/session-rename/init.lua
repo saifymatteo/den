@@ -5,6 +5,7 @@
 -- $DEN_BIN replaces the den binary.
 
 local paths = require("den.paths")
+local cut = require("den.text")
 local max_prompt = 4000 -- bytes
 local max_name = 40 -- characters
 local timeout = 60000
@@ -37,9 +38,7 @@ local function argv(prompt)
   local provider, model = den.setting("model"):match("^([^/]+)/(.+)$")
   flag("--provider", provider or current.provider)
   flag("--model", model or current.model)
-  -- The cut can leave a part of a character at the end.
-  local start = #prompt > max_prompt and prompt:sub(1, max_prompt):gsub("[\192-\255][\128-\191]*$", "") or prompt
-  flag("--print", instructions .. start .. "\n</message>")
+  flag("--print", instructions .. cut.head(prompt, max_prompt) .. "\n</message>")
   return args
 end
 
@@ -47,8 +46,7 @@ end
 local function clean(answer)
   local line = answer:match("[^\r\n]*%S[^\r\n]*") or ""
   line = line:gsub("^[%s\"'`*]+", ""):gsub("[%s\"'`*.]+$", "")
-  local cut = utf8.len(line) and utf8.offset(line, max_name + 1)
-  return cut and line:sub(1, cut - 1):gsub("%s+$", "") or line
+  return (cut.chars(line, max_name):gsub("%s+$", ""))
 end
 
 local function ask(prompt)
