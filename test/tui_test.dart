@@ -1324,6 +1324,16 @@ void main() {
         });
       });
 
+      test('a reply of only code blocks offers the whole reply too', () async {
+        await testNocterm('only code', (tester) async {
+          const text = '```sh\nls\n```\n\n```sh\npwd\n```';
+          await drag(tester, text, 'ls', 'ls');
+          await hover(tester, 'pwd');
+          expect(lines(tester), [endsWith(' copy code ──'), '── copy reply ──', endsWith(' copy code ──')]);
+          await copies(tester, 'copy reply', text);
+        });
+      });
+
       test('a prompt, a message of an extension and tool calls copy; a click on a button folds nothing', () async {
         final core = await Harness.create().core();
         final messages = StreamController<Map<String, Object?>>.broadcast(sync: true);

@@ -45,19 +45,26 @@ class Markdown extends StatelessComponent {
         ],
       ]);
     }
+    bool hasButtons(List<md.Node> nodes) => switch (nodes) {
+      [md.Element(tag: 'pre' || 'table')] => true,
+      _ => false,
+    };
+    final reply = (label: 'copy reply', text: data);
+    // Without any text, code blocks and tables offer the whole reply.
+    final onlyButtons = sources.length > 1 && sources.every((s) => hasButtons(s.$2));
     return _column([
       for (final (source, nodes) in sources)
         if (_column([
               for (final block in blocksOf(source, nodes)) ...[_blank, block],
             ])
             case final part)
-          if (nodes case [md.Element(tag: 'pre' || 'table')])
+          if (hasButtons(nodes) && !onlyButtons)
             part
           else
             CopyCell(
               actions: () => [
-                (label: 'copy ${_kindOf(nodes)}', text: source),
-                if (sources.length > 1) (label: 'copy reply', text: data),
+                if (!hasButtons(nodes)) (label: 'copy ${_kindOf(nodes)}', text: source),
+                if (sources.length > 1) reply,
               ],
               onCopy: onCopy,
               child: part,
