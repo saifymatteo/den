@@ -228,7 +228,7 @@ class BlockView extends StatelessComponent {
 
   /// A call line, `▸ ✓ read a.txt`; under it the output: all of it when the
   /// call is open, else its [ToolCall.closedLines]. A click on any of it opens or closes the call, and `▸` shows,
-  /// only when there is more to see.
+  /// only when there is more to see. A call that runs opens too, because its line can be cut.
   /// With [signs] a call without one keeps its room, in line with the others.
   Component _tool(ToolCall tool, bool signs) {
     final result = tool.result;
@@ -242,7 +242,7 @@ class BlockView extends StatelessComponent {
     };
     final output = tool.isError ? palette.bad : palette.dim;
     return GestureDetector(
-      onTap: folds ? () => _flip(tool) : null,
+      onTap: folds || result == null ? () => _flip(tool) : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

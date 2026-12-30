@@ -597,6 +597,25 @@ void main() {
       expect(tester.terminalState.getText(), isNot(contains('gone')));
     });
   });
+  test('a click on a call that runs shows its whole line, also without output', () async {
+    final core = await Harness.create().core();
+    final messages = StreamController<Map<String, Object?>>.broadcast(sync: true);
+    await testNocterm('long call', (tester) async {
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info));
+      messages.add({
+        'type': 'tool_call',
+        'id': 'c1',
+        'name': 'bash',
+        'input': {'command': 'sleep 1 ${'word ' * 20}end'},
+      });
+      await tester.pump();
+      expect(tester.terminalState, isNot(containsText('word end')));
+      final at = tester.terminalState.findText('bash \$ sleep').single;
+      await tester.tap(at.x, at.y);
+      await tester.pump();
+      expect(tester.terminalState, containsText('word end'));
+    });
+  });
   test('partial output of a running tool shows inside its block', () async {
     final h = Harness.create()
       ..script([
