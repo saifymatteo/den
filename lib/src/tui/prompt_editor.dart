@@ -1,5 +1,8 @@
+import 'dart:math' show max;
+
 import 'package:nocterm/nocterm.dart';
 
+import 'line.dart';
 import 'menus.dart' show Command, commandsOf;
 import 'picker.dart' show Picker;
 import 'prompt_draft.dart';
@@ -246,8 +249,14 @@ class PromptEditor {
     final first = (_marked - Picker.rows ~/ 2).clamp(0, last);
     final grey = TextStyle(color: palette.dim);
     final accent = TextStyle(color: palette.accent);
-    // The description column of pi.
-    const nameWidth = 32;
+    // The descriptions start in one column. A name that is too long for it is cut.
+    final longest = matches.fold(0, (longest, command) => max(longest, textWidth(command.name)));
+    final nameWidth = (longest + 2).clamp(32, 40);
+    String nameOf(Command command) {
+      final name = cutText(command.name, nameWidth - 2);
+      return name + ' ' * (nameWidth - textWidth(name));
+    }
+
     return [
       for (final (i, command) in matches.indexed.skip(first).take(Picker.rows))
         Row(
@@ -258,7 +267,7 @@ class PromptEditor {
                 text: TextSpan(
                   children: [
                     TextSpan(
-                      text: ' ${i == _marked ? '→' : ' '} ${command.name.padRight(nameWidth)}',
+                      text: ' ${i == _marked ? '→' : ' '} ${nameOf(command)}',
                       style: i == _marked ? accent : null,
                     ),
                     TextSpan(text: command.description ?? '', style: i == _marked ? accent : grey),

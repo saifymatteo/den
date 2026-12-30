@@ -2213,6 +2213,26 @@ void main() {
       });
     });
 
+    test('the descriptions stand in one column, also beside a long name', () async {
+      final h = Harness.create();
+      final ext = h.extension('long', '''
+        local function none() end
+        den.command("skill:tdd", none, { description = "Short one" })
+        den.command("skill:improve-codebase-architecture", none, { description = "Long one" })
+        den.command("skill:${'x' * 50}", none, { description = "Longer one" })
+      ''');
+      final core = await h.core(extensions: [ext]);
+
+      await testNocterm('column', (tester) async {
+        await pumpTui(tester, core);
+        await type(tester, core, '/skill');
+        final columns = ['Short one', 'Long one', 'Longer one'].map((d) => tester.terminalState.findText(d).single.x);
+        expect(columns.toSet(), hasLength(1));
+        expect(tester.terminalState, containsText('skill:improve-codebase-architecture   '));
+        expect(tester.terminalState, containsText('xx…'));
+      });
+    });
+
     test('Down marks the next match, Tab completes it, a space closes the popup', () async {
       final core = await Harness.create().core();
 
