@@ -111,7 +111,7 @@ void main() {
     expect(core.info['motion'], 'full');
     final told = core.messages.firstWhere((m) => m['type'] == 'theme');
     await _send(core, _set('den', 'motion', 'calm'));
-    expect(await told, {'type': 'theme', 'theme': 'den', 'motion': 'calm'});
+    expect(await told, {'type': 'theme', 'theme': 'den', 'motion': 'calm', 'icons': false});
     expect((await h.core()).info['motion'], 'calm');
     expect((await _send(core, _set('den', 'motion', 'wild'))).$2.single, endsWith('"wild" does not fit Motion'));
   });

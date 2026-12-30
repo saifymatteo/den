@@ -80,7 +80,10 @@ List<ScreenItem> screenItems({
   required String? home,
   required Palette palette,
   required Work work,
+  required bool icons,
 }) {
+  // Icons of a nerd font, all in its oldest part.
+  String icon(String sign, String text) => icons ? '$sign $text' : text;
   List<LinePart> short(String text, [Object? color]) => [
     (cutText(text, 40), TextStyle(color: palette.colorOf(color) ?? palette.dim)),
   ];
@@ -103,7 +106,7 @@ List<ScreenItem> screenItems({
       'den/session',
       'Session',
       detail: 'folder, branch and name',
-      short: short([folder, ?branch].join(' · ')),
+      short: short([icon('\uf07b', folder), if (branch != null) icon('\ue0a0', '$branch')].join(' · ')),
       widget: {
         'title': '${session['name'] ?? 'new session'}',
         'rows': [
@@ -116,7 +119,7 @@ List<ScreenItem> screenItems({
       'den/model',
       'Model',
       detail: 'model and thinking level',
-      short: short([model, ?level].join(' • ')),
+      short: short(icon('\uf2db', [model, ?level].join(' • '))),
       widget: {
         'title': model,
         if (level != null) 'count': [?gauge, level].join(' '),
@@ -125,7 +128,7 @@ List<ScreenItem> screenItems({
         ],
       },
     ),
-    _contextItem(meter, palette),
+    _contextItem(meter, palette, icons ? '\uf0e4' : 'ctx'),
     for (final MapEntry(key: id, value: widget) in widgets.entries)
       ScreenItem(
         id,
@@ -148,7 +151,7 @@ List<ScreenItem> screenItems({
 }
 
 /// How full the context is: orange from 50%, red from 70%. Empty with no limit.
-ScreenItem _contextItem(Map<String, Object?>? meter, Palette palette) {
+ScreenItem _contextItem(Map<String, Object?>? meter, Palette palette, String name) {
   const id = 'den/context';
   const title = 'Context';
   const detail = 'how full the context is';
@@ -167,7 +170,7 @@ ScreenItem _contextItem(Map<String, Object?>? meter, Palette palette) {
     detail: detail,
     share: share,
     short: [
-      ('ctx ', TextStyle(color: palette.dim)),
+      ('$name ', TextStyle(color: palette.dim)),
       (meterBar(share), TextStyle(color: palette.colorOf(color), backgroundColor: palette.toolBackground)),
       (' $percent', TextStyle(color: palette.colorOf(color))),
     ],

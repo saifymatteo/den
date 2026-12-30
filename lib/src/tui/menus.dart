@@ -315,7 +315,7 @@ class Menus {
   }
 
   /// Opens the picker of the items of the screen. Enter shows or hides the marked one, Alt+Up and Alt+Down move it in
-  /// its part; the screen follows at once, and Esc saves. The last row has the motion. [before]: the options as they
+  /// its part; the screen follows at once, and Esc saves. The last rows have the motion and the icons. [before]: the options as they
   /// were when it opened.
   void _pickItem(List<WidgetPlace> places, [Map<String, Object?>? before]) {
     final saved = before ?? {...options};
@@ -339,6 +339,7 @@ class Menus {
     }
 
     final motion = Motion.named(options['motion']);
+    final icons = options['icons'] == true;
     final longest = places.fold(0, (longest, place) => max(longest, title(place.id).length));
     _current = Picker(
       title: 'widgets',
@@ -348,8 +349,10 @@ class Menus {
         for (final place in places)
           (id: place.id, label: '${place.visible ? '[x]' : '[ ]'} ${title(place.id)}', detail: detail(place.id)),
         (id: 'motion', label: '    Motion', detail: '${motion.name} · enter changes it'),
+        (id: 'icons', label: '${icons ? '[x]' : '[ ]'} Icons', detail: 'needs a nerd font'),
       ],
       onSelect: (id) {
+        if (id == 'icons') options['icons'] = !icons;
         if (id == 'motion') options['motion'] = Motion.values[(motion.index + 1) % Motion.values.length].name;
         change([for (final place in places) place.id == id ? (id: id, visible: !place.visible) : place]);
       },

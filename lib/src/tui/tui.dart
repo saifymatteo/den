@@ -254,7 +254,7 @@ class _DenTuiState extends State<DenTui> {
     _transcript.stamps = _look['reply']?['time'] != false;
   }
 
-  void _setOptions(Map<String, Object?> m) => _options['motion'] = m['motion'];
+  void _setOptions(Map<String, Object?> m) => _options.addAll({'motion': m['motion'], 'icons': m['icons']});
 
   void _setKeys(Object? keys) {
     final all = [for (final k in (keys as List?) ?? const []) (k as Map).cast<String, Object?>()];
@@ -491,6 +491,7 @@ class _DenTuiState extends State<DenTui> {
     home: component.home,
     palette: _palette,
     work: _work,
+    icons: _options['icons'] == true,
   );
 
   ItemList _itemList(Iterable<ScreenItem> items, int width, {int columns = 1}) => ItemList(

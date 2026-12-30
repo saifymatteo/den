@@ -155,9 +155,9 @@ class Preferences {
     send({'type': 'command_end', 'name': 'settings', 'text': text});
   }
 
-  /// The options that a client draws with: the name of the theme, and how much the screen moves.
+  /// The options that a client draws with: the name of the theme, how much the screen moves, and icons.
   Map<String, Object?> get look => {
-    for (final key in const ['theme', 'motion']) key: loaded().option(key),
+    for (final key in const ['theme', 'motion', 'icons']) key: loaded().option(key),
   };
 
   /// The order and visibility of the widgets, as JSON.

@@ -316,15 +316,20 @@ void main() {
     });
   });
 
-  test('/widgets hides the current action and changes the motion', () async {
+  test('/widgets hides the current action and changes the motion and the icons', () async {
     await _tui(100, _info(), (tester, receive, sent) async {
       await receive({'type': 'prompt', 'text': 'go'});
       expect(tester.terminalState, containsText(' working · 0s ━━'));
       await tester.enterText('/widgets');
       await tester.sendKeyEvent(const KeyboardEvent(logicalKey: LogicalKey.escape));
       await tester.sendEnter();
-      // Up from the end: the motion, then the current action.
+      // Up from the end: the icons, the motion, then the current action.
       await tester.sendKeyEvent(const KeyboardEvent(logicalKey: LogicalKey.pageDown));
+      expect(_lines(tester).last, startsWith(' w · main '));
+      await tester.sendEnter();
+      expect(tester.terminalState, containsText('› [x] Icons'));
+      expect(_lines(tester).last, startsWith(' \uf07b w · \ue0a0 main '));
+      await tester.sendArrowUp();
       expect(tester.terminalState, containsText('›     Motion'));
       await tester.sendEnter();
       expect(tester.terminalState, containsText('calm · enter changes it'));
@@ -340,6 +345,7 @@ void main() {
         'type': 'settings',
         'set': [
           {'extension': 'den', 'key': 'motion', 'value': 'calm'},
+          {'extension': 'den', 'key': 'icons', 'value': true},
         ],
       });
     });
