@@ -8,6 +8,9 @@ import 'package:test/test.dart';
 /// A backend that only feeds input.
 class _Input implements TerminalBackend {
   final input = StreamController<List<int>>();
+  final written = <String>[];
+  @override
+  void writeRaw(String data) => written.add(data);
   @override
   Stream<List<int>> get inputStream => input.stream;
   @override
@@ -19,6 +22,14 @@ class _Input implements TerminalBackend {
 }
 
 void main() {
+  test('the terminal shows a frame only when it is complete; other output passes as it is', () {
+    final fake = _Input();
+    DenBackend(fake)
+      ..writeRaw('\x1b[2;15He\x1b[39;2H')
+      ..writeRaw('\x1b[?25l');
+    expect(fake.written, ['\x1b[?2026h\x1b[2;15He\x1b[39;2H\x1b[?2026l', '\x1b[?25l']);
+  });
+
   test('a lone line feed (ctrl+j without extended keys) reads as the ctrl+j key, not enter', () async {
     final fake = _Input();
     final reads = DenBackend(fake).inputStream!.map(utf8.decode).toList();

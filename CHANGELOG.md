@@ -66,6 +66,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - A restart, `/reload` or a changed set of extensions keeps the prompt cache.
 - The open output of a tool with thousands of lines no longer slows down den, and its long lines wrap under their start.
 - The popup of the commands keeps the descriptions in one column, also beside a long name such as `skill:improve-codebase-architecture`.
+- The cursor no longer jumps around while den draws, which showed with a cursor shader of Ghostty.
 - F1 to F4 work as keys in Ghostty, kitty and other terminals with the kitty keyboard protocol.
 - A cancel keeps the partial reply, and never asks the provider again.
 - No child process stays behind after a signal, a cancel or a quit.
