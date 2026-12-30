@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import '../lua/host.dart';
+import 'client_messages.dart';
 import 'confine.dart';
 import 'core_options.dart';
 import 'event_log.dart';
@@ -439,7 +440,9 @@ class Core {
   Stream<Map<String, Object?>> get messages => _out.stream;
 
   /// Sends a client message to the core. Commands run one after another; a prompt joins the running turn.
+  /// A message with a missing or wrong field gives an `error` and does nothing else.
   void send(Map<String, Object?> message) {
+    if (clientMessageProblem(message) case final problem?) return _error(problem);
     switch (message['type']) {
       case 'prompt':
         _prompt(_Prompt(message['text'] as String));
@@ -458,7 +461,7 @@ class Core {
           await _fire('model', _modelChanged());
         });
       case 'model':
-        _enqueue(() => _switch(message['provider'], message['model']));
+        _enqueue(() => _switch(message['provider'] as String, message['model'] as String?));
       case 'sessions':
         _out.add({'type': 'sessions', 'sessions': sessions});
       case 'models':
@@ -515,10 +518,15 @@ class Core {
   /// Runs [work] after everything sent before it. A prompt sent later waits for it too.
   void _enqueue(Future<void> Function() work) {
     _pending++;
-    _queue = _queue.then((_) {
+    _queueLast(() {
       _pending--;
       return work();
     });
+  }
+
+  /// Puts [work] at the end of the queue. A failure is reported and never stops the queue.
+  void _queueLast(Future<void> Function() work) {
+    _queue = _queue.then((_) => work()).catchError((Object e) => _error('$e'));
   }
 
   /// Runs [prompt] as a turn, or lets the running turn take it (see [_steer]).
@@ -526,7 +534,7 @@ class Core {
   void _prompt(_Prompt prompt) {
     if (_pending > 0) return _enqueue(() => _start(prompt));
     _waiting.add(prompt);
-    _queue = _queue.then((_) async {
+    _queueLast(() async {
       if (prompt.taken) return;
       _waiting.remove(prompt);
       await _start(prompt);
@@ -641,10 +649,9 @@ class Core {
   /// Switches to [name] and [model] (null: its default) from the next turn.
   /// The meter takes the window of the new model, from the model list if it
   /// has one; the next turn compacts first when the history no longer fits.
-  Future<void> _switch(Object? name, Object? model) async {
+  Future<void> _switch(String name, String? model) async {
     final next = registry.providers[name];
     if (next == null) return _error('unknown provider "$name"; known: ${registry.providers.keys.join(', ')}');
-    if (model is! String?) return _error('model must be a string');
     _provider = next;
     _model = model;
     _window = null;
@@ -1088,8 +1095,14 @@ class Core {
     _error(message);
   }
 
+  /// Tells the client, also when the log cannot be written, such as on a full disk.
   void _error(String message) {
-    log.append(EntryType.error, {'message': message});
+    if (_out.isClosed) return;
+    try {
+      log.append(EntryType.error, {'message': message});
+    } on FileSystemException {
+      // The write that matters failed too, and that is an error of its own.
+    }
     _out.add({'type': 'error', 'message': message});
   }
 }
