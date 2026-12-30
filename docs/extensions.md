@@ -948,7 +948,7 @@ This also gives types to an extension that has none: leave out the second line, 
 
    A tag, a branch or a commit can follow, as in `git:github.com/user/repo@v1`. For a collection, names can follow, to install only those.
 
-`den update <name>` gets the newest commit. When an update needs a new capability, den asks the user first. In a collection, all installed extensions update together, and a no keeps all of them as they are.
+`den update <name>` gets the newest commit. When an update needs a new capability, den asks the user first. The extensions that the user installed from the same source of a collection update together, and a no keeps all of them as they are.
 
 ## When den changes
 
