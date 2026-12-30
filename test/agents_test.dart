@@ -105,6 +105,19 @@ void main() {
     expect(_flag(args, '--print'), '\nYou are a scout.\n\n\n# Your task\n\nWhere is X?');
   });
 
+  test('the fields of an agent file can go on over several lines', () async {
+    final h =
+        _harness({
+          'scout': '---\ndescription: >\n  Looks\n  things up.\ntools:\n  - read\n  - my-tool\n---\nYou are a scout.',
+        })..script([
+          _call('d1', {'agent': 'scout', 'task': 'Where is X?'}),
+          {'text': 'Ok.'},
+        ]);
+    final (code, _, err) = await h.cli(['--provider', 'echo', '-p', 'go']);
+    expect(code, 0, reason: err);
+    expect(_flag(_calls(h).single, '--tools'), 'read,my-tool');
+  });
+
   test('without agent files there is a worker, which takes the model of the session', () async {
     final h = _harness()
       ..script([

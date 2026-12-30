@@ -50,4 +50,59 @@ void main() {
       );
     });
   });
+
+  group('den.frontmatter', () {
+    test('reads plain, quoted and block values, and the text after them', () async {
+      expect(
+        await lua(r'''
+          local text = [[
+---
+name: tdd  # by hand
+url: http://x/#top
+double: "say \"hi\" # now"
+single: 'it''s'
+long: one
+  two
+folded: >-
+  Issue # 1
+
+  and "more"
+block: |
+  a
+  b
+empty:
+my-key_2: true
+---
+Body.
+---
+End.
+]]
+          local out = {}
+          for _, source in ipairs({ text, (text:gsub("\n", "\r\n")) }) do
+            local fields, body = require("den.frontmatter").parse(source)
+            for _, key in ipairs({ "name", "url", "double", "single", "long", "folded", "block", "empty", "my-key_2" }) do
+              out[#out + 1] = key .. "=" .. fields[key]
+            end
+            out[#out + 1] = body
+          end
+          return table.concat(out, "\n")
+        '''),
+        List.filled(
+          2,
+          'name=tdd\nurl=http://x/#top\ndouble=say "hi" # now\nsingle=it\'s\nlong=one two\n'
+          'folded=Issue # 1 and "more"\nblock=a b\nempty=\nmy-key_2=true\nBody.\n---\nEnd.\n',
+        ).join('\n'),
+      );
+    });
+
+    test('gives nil for a text without it', () async {
+      expect(
+        await lua(r'''
+          local parse = require("den.frontmatter").parse
+          return tostring(parse("Body.")) .. tostring(parse("---\nname: x\n")) .. tostring(parse("\n---\na: b\n---\n"))
+        '''),
+        'nilnilnil',
+      );
+    });
+  });
 }

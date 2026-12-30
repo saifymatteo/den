@@ -7,6 +7,7 @@
 -- $DEN_BIN replaces the den binary.
 
 local paths = require("den.paths")
+local parse = require("den.frontmatter").parse
 local join = paths.join
 local max_report = 50 * 1024
 
@@ -16,24 +17,11 @@ local instead = { grep = "bash", find = "bash", ls = "bash" }
 
 ---------------------------------------------------------------- agent files
 
--- One-line fields only, as in pi's agent files.
-local function parse(text)
-  text = text:gsub("\r\n", "\n")
-  local head, body = text:match("^%-%-%-\n(.-)\n%-%-%-[ \t]*\n?(.*)$")
-  if not head then return nil end
-  local fields = {}
-  for line in (head .. "\n"):gmatch("(.-)\n") do
-    local name, value = line:match("^([%w_%-]+):%s*(.-)%s*$")
-    if name then fields[name] = value:match('^"(.*)"$') or value:match("^'(.*)'$") or value end
-  end
-  return fields, body
-end
-
--- The `tools` field as den names: no field, no limit.
+-- The `tools` field, "read, bash" or a list with "- read" lines, as den names: no field, no limit.
 local function tool_names(field)
   if not field then return nil end
   local names, seen = {}, {}
-  for name in field:gmatch("[%w_%-]+") do
+  for name in field:gmatch("[%w_][%w_%-]*") do
     name = instead[name] or name
     if not seen[name] then names[#names + 1], seen[name] = name, true end
   end
