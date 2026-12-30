@@ -1131,6 +1131,16 @@ void main() {
         await receive({'type': 'prompt', 'text': 'again'});
         await receive({'type': 'turn_end', 'text': null});
         expect(tester.terminalState, containsText(' ✗ stopped · 0s ━━'));
+
+        // Esc: the core reports it, then sends the part of the reply that arrived.
+        await receive({'type': 'prompt', 'text': 'more'});
+        await receive({'type': 'text_delta', 'text': 'Par'});
+        await receive({'type': 'error', 'message': 'cancelled'});
+        await receive({'type': 'turn_end', 'text': 'Par'});
+        expect(tester.terminalState, containsText(' ✗ stopped · 0s ━━'));
+        await receive({'type': 'prompt', 'text': 'last'});
+        await receive({'type': 'turn_end', 'text': 'Good.'});
+        expect(tester.terminalState, containsText(' ✓ done · 0s ━━'));
       });
     });
 

@@ -181,6 +181,9 @@ class Transcript {
   /// Whether the prompt of the running turn arrived.
   bool _begun = false;
 
+  /// Whether the user cancelled the running turn.
+  bool _cancelled = false;
+
   /// When the running turn started; null when no turn runs.
   DateTime? get turnStart => _turnStart;
   DateTime? _turnStart;
@@ -314,6 +317,8 @@ class Transcript {
           ..result = '${m['content'] ?? ''}'
           ..isError = m['is_error'] == true;
       case 'error':
+        // The core sends it right before the `turn_end`, which can have a part of the reply.
+        if (_busy && m['message'] == 'cancelled') _cancelled = true;
         note('error: ${m['message']}', 'bad');
       case 'compact':
         blocks.add(Compaction(m, open: _expanded));
@@ -326,15 +331,15 @@ class Transcript {
       case 'turn_end':
         // Without a provider the core takes the prompt with no `prompt` message.
         if (!_begun) _taken();
-        // A cancelled turn already reported `error: cancelled`.
-        _begun = _busy = false;
+        // A turn that failed has no text.
+        final failed = _cancelled || m['text'] == null;
+        _begun = _busy = _cancelled = false;
         final start = _turnStart;
         _turnStart = null;
         if (start == null) return;
         final now = DateTime.now();
         final took = now.difference(start);
-        // A turn that failed has no text.
-        _lastTurn = (at: now, took: took, failed: m['text'] == null);
+        _lastTurn = (at: now, took: took, failed: failed);
         if (stamps) blocks.add(Stamp(now, took));
     }
   }
