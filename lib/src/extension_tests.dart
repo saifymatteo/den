@@ -305,11 +305,15 @@ class _Calls {
   }
 
   Future<Object?> _prompt(Map<String, Object?> args) async {
+    await _pump(); // An error from before the prompt is not one of its turn.
     final from = _messages.length;
-    final end = _next('turn_end');
+    final next = _next('turn_end');
     _core.send({'type': 'prompt', 'text': args['text']});
-    final text = (await end)['text'];
-    return text ?? (throw HostError(await _errorsSince(from)));
+    final end = await next;
+    // A failed handler does not fail the turn: den shows an error and goes on. `stop` handlers run after the turn.
+    final errors = await _errorsSince(from, until: end);
+    if (errors.isNotEmpty) throw HostError(errors);
+    return end['text'];
   }
 
   Future<Object?> _addReplies(Map<String, Object?> args) async {
@@ -322,10 +326,11 @@ class _Calls {
   /// The next message of [type]. It can come never: then nobody waits for it.
   Future<Map<String, Object?>> _next(String type) => _core.messages.firstWhere((m) => m['type'] == type)..ignore();
 
-  Future<String> _errorsSince(int from) async {
+  /// The errors after the first [from] messages, up to the message [until] if given.
+  Future<String> _errorsSince(int from, {Map<String, Object?>? until}) async {
     await _pump();
     return [
-      for (final m in _messages.skip(from))
+      for (final m in _messages.skip(from).takeWhile((m) => !identical(m, until)))
         if (m['type'] == 'error') m['message'],
     ].join('\n');
   }

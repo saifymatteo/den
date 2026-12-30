@@ -148,6 +148,28 @@ void main() {
     ''');
   });
 
+  test('a prompt raises when a handler fails in its turn, and not because of an earlier error', () async {
+    await passes(
+      '''
+      den.on("before_turn", function(event) if event.prompt == "bad" then error("no context") end end)
+      den.on("tool_call", function() error("no guard") end)
+      den.command("break", function() error("broken") end)
+      ''',
+      '''
+      test("raises", function()
+        test.replies({ { text = "One." }, { text = "Two." }, { tool_calls = { { id = "a", name = "x", input = {} } } },
+          { text = "Three." } })
+        local problem = test.fails(function() test.prompt("bad") end, "before_turn handler failed: mine:1: no context")
+        test.contains(problem, "mine/test/mine_test.lua:5: ")
+        test.fails(function() test.command("break") end, "broken")
+        test.equal(test.prompt("good"), "Two.")
+        test.fails(function() test.prompt("tool") end, "tool_call handler failed: mine:2: no guard")
+        test.equal(#test.messages("turn_end"), 3)
+      end)
+      ''',
+    );
+  });
+
   test('a test file can bring a tool whose output the extension changes; a reload gives records back', () async {
     await passes(
       '''

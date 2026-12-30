@@ -65,7 +65,8 @@ function test.command(name, args) return ask("command", { name = name, args = ar
 function test.replies(replies) return ask("replies", { replies = replies }) end
 
 --- Sends a prompt as the user does, waits for the end of the turn and returns the last text of the model.
---- Raises when the turn fails, also when no reply is left.
+--- Raises when the turn fails, also when no reply is left, and for each other error of den during the turn, such as
+--- a before_turn handler that fails. `stop` handlers run after the turn: send them their event with test.event.
 function test.prompt(text) return ask("prompt", { text = text }) end
 
 --- The messages of one type that den sent to its client since the start, oldest first: "widget", "status",

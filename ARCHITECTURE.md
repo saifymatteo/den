@@ -333,7 +333,7 @@ The TUI has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md))
 2. For each test, den makes a temp directory with a home, a working directory and a data directory (`~/.den`), and writes the files and settings that the test names.
 3. It starts a core there with the extension and `echo`, and without the other bundled extensions. The environment has only `HOME`, `USERPROFILE`, `TMPDIR`, `DEN_ECHO_SCRIPT` and what the test sets. Child processes also get `PATH` and the few others that every process needs.
 4. It runs the file again in a Lua state of its own, with [test.lua](lib/src/lua/test.lua) as the main chunk, and then the test with that name. This state has the modules, the capabilities and the limits of the extension, but shares no data with it.
-5. `den.test` sends `test.*` requests. [extension_tests.dart](lib/src/extension_tests.dart) serves them with the registry and the client protocol of the core. Any other request goes through the usual gate. An extension in a normal den has no `test.*` functions.
+5. `den.test` sends `test.*` requests. [extension_tests.dart](lib/src/extension_tests.dart) serves them with the registry and the client protocol of the core. `test.prompt` raises for each `error` message of its turn, because a failed handler does not fail a turn. Any other request goes through the usual gate. An extension in a normal den has no `test.*` functions.
 
 What a test file registers itself, such as a tool with `den.tool`, stands beside the extension until `/reload`. So a test can bring the tool whose output a `tool_output` handler changes.
 

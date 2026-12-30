@@ -43,7 +43,8 @@ function test.command(name, args) end
 ---@param replies den.test.Reply[]
 function test.replies(replies) end
 
----Sends a prompt, waits for the end of the turn and returns the last text of the model.
+---Sends a prompt, waits for the end of the turn and returns the last text of the model. Raises when the turn or an
+---event handler in it fails.
 ---@param text string
 ---@return string
 function test.prompt(text) end
