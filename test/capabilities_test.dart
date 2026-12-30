@@ -169,6 +169,55 @@ void main() {
     expect(err, contains('env needs the "env" capability'));
   });
 
+  test('an unknown capability stops the load of that extension only, and names it', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Hello.'},
+      ]);
+    final typo = h.extension('typo', 'den.command("typo", function() end)', capabilities: ['env', 'http.sever']);
+    final good = h.extension('good', 'den.command("good", function() return "works" end)');
+    const problem = 'extension "typo" is not loaded: unknown capabilities ["http.sever"] in extension.json';
+
+    final flags = ['--provider', 'echo', '-e', typo, '-e', good];
+    final (code, out, err) = await h.cli([...flags, '-p', '/good']);
+    expect((code, out), (0, 'works\n'), reason: err);
+    expect(err, contains(problem));
+    // No such command, so the text goes to the model.
+    expect((await h.cli([...flags, '-p', '/typo'])).$2, 'Hello.\n');
+
+    // An installed one, whose capabilities the settings already allow.
+    File('${h.dataDir}/settings.json').writeAsStringSync(
+      jsonEncode({
+        'extensions': {
+          'typo': {
+            'source': typo,
+            'capabilities': ['env', 'http.sever'],
+          },
+        },
+      }),
+    );
+    final core = await h.core();
+    expect(core.info['warnings'], contains(startsWith(problem)));
+  });
+
+  test('/reload refuses an extension that got an unknown capability, and keeps the old one', () async {
+    final h = Harness.create();
+    final dir = h.extension('mine', 'den.command("mine", function() return "works" end)');
+    final core = await h.core(extensions: [dir]);
+    h.extension('mine', '', capabilities: ['root']);
+    final errors = <Object?>[];
+    core.messages.where((m) => m['type'] == 'error').listen((m) => errors.add(m['message']));
+    Future<Object?> textOf(String command) async {
+      final end = core.messages.firstWhere((m) => m['type'] == 'command_end' && m['name'] == command);
+      core.send({'type': 'command', 'name': command});
+      return (await end)['text'];
+    }
+
+    await textOf('reload');
+    expect(errors.single, contains('unknown capabilities ["root"] in extension.json'));
+    expect(await textOf('mine'), 'works');
+  });
+
   group('fs limited to the working directory', () {
     // File symlinks need extra rights on Windows; the other cases still run there.
     final links = !Platform.isWindows;

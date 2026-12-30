@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import '../lua/host.dart';
@@ -79,6 +80,11 @@ class ExtensionSet {
     final source = extension.source!;
     LuaExtension? partial;
     try {
+      final unknown = source.manifest.unknownCapabilities;
+      if (unknown.isNotEmpty) {
+        final known = capabilityMeaning.keys.join(', ');
+        throw LuaError('unknown capabilities ${jsonEncode(unknown)} in extension.json; known: $known');
+      }
       final ext = await LuaExtension.load(source.manifest.name, source.source, (e, op, args) {
         partial = e;
         return _serve(source.manifest, e, op, args);

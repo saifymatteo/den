@@ -178,7 +178,7 @@ A `cancel` message kills the processes and closes the HTTP streams that the runn
 
 ## Capabilities
 
-Each extension declares capabilities in `extension.json`. The table `hostFunctions` in [host_functions.dart](lib/src/core/host_functions.dart) declares each host function once: its capability, whether it works while an extension loads, and what serves it. The gate in [capabilities.dart](lib/src/core/capabilities.dart) (`checkedCall`) reads it before each call. It refuses a function that the manifest does not grant, and one that the table does not declare. A new host function needs a line in the table and one in `test/host_functions_test.dart`.
+Each extension declares capabilities in `extension.json`. The table `hostFunctions` in [host_functions.dart](lib/src/core/host_functions.dart) declares each host function once: its capability, whether it works while an extension loads, and what serves it. The gate in [capabilities.dart](lib/src/core/capabilities.dart) (`checkedCall`) reads it before each call. It refuses a function that the manifest does not grant, and one that the table does not declare. A new host function needs a line in the table and one in `test/host_functions_test.dart`. An extension whose manifest names a capability that den does not know does not load, wherever it comes from.
 
 | Capability | Host functions |
 |---|---|

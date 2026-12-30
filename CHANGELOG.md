@@ -26,6 +26,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 - ⚠ `web` has its own service and key, and reads nothing of 9router or pi. Choose the service in `/settings` and enter the key there, or set `WEB_API_KEY`.
 - ⚠ For extension authors: the status position `bar`, the style sections `bar` and `footer`, and the borders in styles are gone.
+- ⚠ For extension authors: an extension with an unknown capability in `extension.json` does not load, also with `--extension`. den names the capability.
 - den has one look of its own, around the sidebar.
 - `claude-code`: `/model` lists full model ids. Opus 5.6, Sonnet 5.6 and Fable 5.2 take a change of the tools without a new cache.
 - `den -c` and `/resume` go by the last use, and skip a session that was only opened.
