@@ -52,13 +52,11 @@ class ExtensionCommands {
       out.writeln('It can read and change the whole session: prompts, tool calls and their results.');
       _explain(manifest.capabilities);
       if (!_agreed('Install it?')) return 1;
-      // The settings go first: when they cannot be saved, the old files stay.
-      Settings.change(dataDir, (settings) {
+      _keep(files, manifest.name, (settings) {
         // Who installs an extension wants it on, also when the bundled one of that name was off.
         if (old == null) settings.disabled.remove(manifest.name);
         settings.installed[manifest.name] = (source: source, capabilities: manifest.capabilities);
       });
-      _keep(files, manifest.name);
       out.writeln('installed ${manifest.name}; use /reload in a running den');
       return 0;
     } finally {
@@ -106,12 +104,11 @@ class ExtensionCommands {
         if (!_agreed('Update it?')) return 1;
       }
       final old = files.commit == null ? null : await _commit(installedDir(dataDir, name));
-      // Access that an extension gave up needs a new approval later.
-      Settings.change(dataDir, (settings) {
+      // Also for the same commit: the installed files can be damaged.
+      _keep(files, name, (settings) {
+        // Access that an extension gave up needs a new approval later.
         settings.installed[name] = (source: source, capabilities: manifest.capabilities);
       });
-      // Also for the same commit: the installed files can be damaged.
-      if (files.commit != null) _keep(files, name);
       out.writeln(switch (files.commit) {
         null => '$name: loads from $source, nothing to download',
         final commit when commit == old => '$name: up to date (${_short(commit)})',
@@ -188,11 +185,22 @@ class ExtensionCommands {
     }
   }
 
-  /// Moves a checkout to its place. A directory source stays where it is.
-  void _keep(_Files files, String name) {
+  /// Saves [edit] in the settings and moves a checkout to its place. When one of the two fails, the old files
+  /// and the old settings stay. A directory source stays where it is.
+  void _keep(_Files files, String name, void Function(Settings settings) edit) {
     final place = Directory(installedDir(dataDir, name));
-    _delete(place);
-    if (files.commit != null) files.dir.renameSync(place.path);
+    final old = Directory('${files.dir.path}.old');
+    final isCheckout = files.commit != null;
+    if (isCheckout && place.existsSync()) place.renameSync(old.path);
+    try {
+      if (isCheckout) files.dir.renameSync(place.path);
+      Settings.change(dataDir, edit);
+    } catch (_) {
+      if (isCheckout && place.existsSync()) place.renameSync(files.dir.path);
+      if (isCheckout && old.existsSync()) old.renameSync(place.path);
+      rethrow;
+    }
+    _delete(isCheckout ? old : place);
   }
 
   Future<String?> _commit(String dir) async => Directory('$dir${Platform.pathSeparator}.git').existsSync()
