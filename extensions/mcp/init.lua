@@ -13,6 +13,7 @@
 
 local json = den.json
 local paths = require("den.paths")
+local sse = require("den.sse")
 local MODERN = "2026-07-28"
 local LEGACY = "2025-11-25"
 local legacy_versions = { ["2025-11-25"] = true, ["2025-06-18"] = true, ["2025-03-26"] = true, ["2024-11-05"] = true }
@@ -192,29 +193,17 @@ end
 
 -- Reads an SSE stream up to the answer to `id`.
 local function read_events(s, response, id)
-  local buffer, data = "", {}
+  local read = sse.reader()
   while true do
     local chunk = response:read()
     if not chunk then return nil end
-    buffer = buffer .. chunk
-    local from = 1
-    while true do
-      local i, j = buffer:find("\r?\n", from)
-      if not i then break end
-      local line = buffer:sub(from, i - 1)
-      from = j + 1
-      if line == "" then
-        local ok, message = pcall(json.decode, table.concat(data, "\n"))
-        data = {}
-        if ok and type(message) == "table" then
-          if message.method == nil and message.id == id then return message end
-          on_message(s, message)
-        end
-      else
-        data[#data + 1] = line:match("^data: ?(.*)$")
+    for _, data in ipairs(read(chunk)) do
+      local ok, message = pcall(json.decode, data)
+      if ok and type(message) == "table" then
+        if message.method == nil and message.id == id then return message end
+        on_message(s, message)
       end
     end
-    buffer = buffer:sub(from)
   end
 end
 

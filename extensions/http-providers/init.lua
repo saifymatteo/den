@@ -20,6 +20,7 @@
 
 local json = den.json
 local paths = require("den.paths")
+local sse = require("den.sse")
 local STREAM_TIMEOUT = 10 * 60 * 1000
 
 local function config_path()
@@ -161,22 +162,12 @@ local function post_sse(entry, path, body, on_data)
       end
       upstream_error(res.status, table.concat(parts))
     end
-    local pending = ""
+    local read = sse.reader()
     while true do
       local chunk = res:read()
       if not chunk then return end
-      pending = pending .. chunk:gsub("\r", "")
-      while true do
-        local i, j = pending:find("\n\n", 1, true)
-        if not i then break end
-        local frame = pending:sub(1, i - 1)
-        pending = pending:sub(j + 1)
-        local data = {}
-        for line in (frame .. "\n"):gmatch("([^\n]*)\n") do
-          if line:sub(1, 5) == "data:" then data[#data + 1] = line:sub(6):gsub("^%s+", "") end
-        end
-        local text = table.concat(data, "\n")
-        if text ~= "" and text ~= "[DONE]" then on_data(text) end
+      for _, data in ipairs(read(chunk)) do
+        if data ~= "[DONE]" then on_data(data) end
       end
     end
   end)
