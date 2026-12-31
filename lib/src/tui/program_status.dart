@@ -71,6 +71,8 @@ class ProgramStatus {
         _report('working', _name);
       case {'type': 'prompt', 'steered': true} when !m.containsKey('from'):
         if (_running > 1) _running--;
+      case {'type': 'taken_back', 'text': String _}:
+        if (_running > 0 && --_running == 0) _report('idle');
       case {'type': 'error'}:
         _lastError = '${m['message']}';
       case {'type': 'turn_end'}:
