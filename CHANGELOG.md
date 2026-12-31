@@ -12,6 +12,10 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 - Queued prompts stand under one title, such as `queued, after this step`. Each line no longer repeats it.
 
+### Fixed
+
+- The Herdr GUI no longer shows den as working after den has answered a message from another agent.
+
 ## [0.4.0] - 2026-12-30
 
 ### Added
