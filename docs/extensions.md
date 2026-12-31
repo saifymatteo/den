@@ -911,7 +911,7 @@ In the root of a collection, `den new <name>` makes one more extension. It does 
 | `test.command(name, args)` | Runs a command and returns its text. Those of den work too, such as `"reload"`. Raises when it fails. |
 | `test.replies(list)` | Adds replies of the model, one for each call: `{text, thinking, tool_calls, usage}` |
 | `test.prompt(text)` | Sends a prompt, waits for the end of the turn and returns the last text of the model. Raises when the turn fails, or a handler in it, such as `before_turn`. `stop` handlers run after the turn: use `test.event`. |
-| `test.messages(type)` | What den sent to its client, such as `"status"`, `"widget"`, `"prompt"` or `"error"`. [protocol.dart](../lib/src/core/protocol.dart) lists all. |
+| `test.messages(type)` | What den sent to its client, such as `"status"`, `"widget"`, `"prompt"` or `"error"`. [protocol.dart](https://github.com/saifymatteo/den/blob/main/lib/src/core/protocol.dart) lists all. |
 | `test.write(path, text)` | Writes a file |
 | `test.read(path)` | The text of a file, or nil |
 | `test.wait(check)` | Calls `check` until it returns a value, for at most 5 seconds |
@@ -993,7 +993,7 @@ This also gives types to an extension that has none: leave out the second line, 
 
 A function or a module that has to go is deprecated first:
 
-1. It still works, and gives a notice. The [changelog](../CHANGELOG.md) names it and what replaces it, in a line with the words "For extension authors".
+1. It still works, and gives a notice. The [changelog](https://github.com/saifymatteo/den/blob/main/CHANGELOG.md) names it and what replaces it, in a line with the words "For extension authors".
 2. A later release removes it. There is no fixed time.
 
 So read these lines when you update den, and run `den test` on your extension. Nothing is deprecated today.
