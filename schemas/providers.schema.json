@@ -29,7 +29,7 @@
           },
           "apiKey": {
             "type": "string",
-            "description": "$NAME: an environment variable, also from ~/.den/.env. !command: what it prints. Never the key.",
+            "description": "$NAME: an environment variable, also from ~/.den/.env. !command: what it prints. Never the key: set that in /settings, which wins.",
             "pattern": "^(\\$[A-Za-z0-9_]+|!.+)$"
           },
           "headers": {

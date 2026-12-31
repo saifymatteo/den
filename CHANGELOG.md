@@ -4,8 +4,14 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ## [Unreleased]
 
+### Added
+
+- `/settings` takes the API key of each provider in `providers.json`, under `http-providers`. The key stays in `~/.den/auth.json` and wins over `apiKey`. When a provider refuses a request without a key, the error says so.
+- For extension authors: `den.setting(key, declaration)` declares an option while the extension loads, for one that `extension.json` cannot know.
+
 ### Changed
 
+- `/model` opens at once and adds the models of each provider as they arrive, so a slow provider no longer holds up the others. The list of models in `/settings` does the same.
 - `/context` shows the text of each part as rendered Markdown. Enter again shows the exact text that the model gets, in the colors of Markdown and JSON. The output of tools stays plain.
 - Headings of level 3 and deeper show without their `#`, in replies too. They have the color of a heading, but are not bold.
 

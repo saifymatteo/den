@@ -232,6 +232,86 @@ void main() {
     });
   });
 
+  test('/settings lists the models as they come, on the model of now; esc goes back while they load', () async {
+    final h = Harness.create();
+    File('${h.dataDir}/settings.json').writeAsStringSync('{"options": {"den": {"model": "talk/b"}}}');
+    final talk = h.extension('talk', '''
+      local open = false
+      den.command("open", function() open = true end)
+      den.provider({ name = "talk", context_window = 1000, stream = function() end, models = function()
+        while not open do den.sleep(1) end
+        return { { id = "a" }, { id = "b" } }
+      end })
+    ''');
+    final core = await h.core(extensions: [talk]);
+    await testNocterm('model option', (tester) async {
+      await pumpTui(tester, core);
+      final listed = core.messages.firstWhere((m) => m['type'] == 'settings');
+      await tester.enterText('/settings');
+      await tester.sendEnter();
+      await listed;
+      await tester.pump();
+      await tester.enterText('model of a new den');
+      await tester.sendEnter();
+      expect(tester.terminalState, containsText('› talk/b'));
+      expect(tester.terminalState, containsText('loading '));
+      await tester.sendEscape();
+      expect(tester.terminalState, containsText('settings · den'));
+
+      await tester.sendEnter();
+      final all = core.messages.firstWhere((m) => m['type'] == 'models' && m['loading'] == null);
+      core.send({'type': 'command', 'name': 'open'});
+      await all;
+      await tester.pump();
+      expect(tester.terminalState, containsText('› talk/b'));
+      expect(tester.terminalState, containsText('talk/a'));
+      expect(tester.terminalState, isNot(containsText('loading ')));
+    });
+  });
+
+  group('an option that the extension declares while it loads', () {
+    test('is in /settings, and the extension gets its saved value', () async {
+      final h = Harness.create();
+      final dir = h.extension('late', '''
+        local size = den.setting("size", { type = "number", label = "Size", default = 5, max = 9 })
+        den.command("show", function() return size .. " " .. den.setting("size") end)
+        den.command("more", function() den.setting("other", { type = "text", default = "" }) end)
+      ''');
+      final core = await h.core(extensions: [dir]);
+      final listed = core.messages.firstWhere((m) => m['type'] == 'settings');
+      core.send({'type': 'settings'});
+      final option = ((await listed)['settings'] as List).cast<Map>().singleWhere((s) => s['extension'] == 'late');
+      expect(option, allOf(containsPair('label', 'Size'), containsPair('value', 5)));
+
+      expect((await _send(core, _set('late', 'size', 10))).$2.single, contains('"10" does not fit Size'));
+      await _send(core, _set('late', 'size', 7));
+      expect(await _show(core), '7 7');
+      expect(
+        (await _send(core, {'type': 'command', 'name': 'more'})).$2.single,
+        contains('declare "other" while the extension loads'),
+      );
+    });
+
+    test('must be new and right', () async {
+      final h = Harness.create();
+      final dir = h.extension('late', '''
+        local function try(key, declaration) return select(2, pcall(den.setting, key, declaration)) end
+        local text = { type = "text", default = "" }
+        den.setting("twice", text)
+        local errors = { try("twice", text), try("odd", { type = "odd" }), try("label", { type = "secret", label = 1 }) }
+        den.command("show", function() return table.concat(errors, "|") end)
+      ''');
+      expect(
+        await _show(await h.core(extensions: [dir])),
+        allOf(
+          contains('"twice" is there already'),
+          contains('unknown type: odd'),
+          contains('"label" has the wrong type'),
+        ),
+      );
+    });
+  });
+
   group('secrets', () {
     const secret = 'plain-value-123';
     String keyed(Harness h) {

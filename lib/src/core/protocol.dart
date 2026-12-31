@@ -99,7 +99,9 @@ final coreMessages = <String, Fields>{
     'sessions': _listOf(_closed({'id': _string, 'label': _string, 'ts': _optional(_string)})),
   },
   // The models of every provider. A provider without a list has one item without a model: its default.
+  // loading: the providers that did not answer yet. Another message follows for each; the last one has no `loading`.
   'models': {
+    'loading': _optional(_listOf(_string)),
     'models': _listOf(
       _closed({
         'provider': _string,

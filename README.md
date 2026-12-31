@@ -38,7 +38,7 @@ The installer compares the SHA-256 of the download. It needs no admin rights.
 ⚠ den does not ask before it runs a tool. The model can run any command and change any file that your user can. Use a container or a separate user for work you do not trust.
 
 - With a Claude subscription: install [Claude Code](https://code.claude.com/docs), log in, then run `den --provider claude-code`.
-- With an API key or a local model: copy [providers.json](docs/examples/providers.json) to `~/.den/providers.json` and keep the providers you use. Put the key in `~/.den/.env`, for example `OPENAI_API_KEY=...`. Then run `den --provider <name>`, for example `den --provider openai`.
+- With an API key or a local model: copy [providers.json](docs/examples/providers.json) to `~/.den/providers.json` and keep the providers you use. Start `den`, type `/settings`, and set the key of each under `http-providers`. Or put it in `~/.den/.env`, for example `OPENAI_API_KEY=...`. Then run `den --provider <name>`, for example `den --provider openai`.
 
 den also opens without a provider. Use `/model` to choose one; after a change of `providers.json` or `.env`, use `/reload` first. The next `den` starts on the last provider you used. Type `/` for the commands. `den -p "<prompt>"` runs one prompt without the TUI.
 

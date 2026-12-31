@@ -63,7 +63,7 @@ class HostFunction {
 final hostFunctions = <String, HostFunction>{
   'register': HostFunction((call) => call.set.registry.register(call.ext, call.args)),
   'unregister': HostFunction((call) => call.set.registry.unregister(call.ext, call.args)),
-  'setting': HostFunction((call) => call.set.setting(call.manifest, call.args['key'])),
+  'setting': HostFunction((call) => call.set.setting(call.manifest, call.args['key'], call.args['declare'])),
   'platform': HostFunction((_) => Platform.operatingSystem),
   'executable': HostFunction((_) => Platform.resolvedExecutable),
   'cwd': HostFunction((call) => call.set.cwd),

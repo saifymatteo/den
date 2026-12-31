@@ -25,6 +25,7 @@ class Picker extends StatefulComponent {
     this.deeper = const [],
     this.onMove,
     this.onMark,
+    this.loading,
   });
 
   final String title;
@@ -53,6 +54,10 @@ class Picker extends StatefulComponent {
 
   /// Gets the id of the marked item after each key that can move the mark.
   final void Function(String id)? onMark;
+
+  /// What the list still waits for, under its rows; null when it is complete. New items must come after the others, so
+  /// the mark stays on its item.
+  final String? loading;
 
   /// Rows of items that show at once.
   static const rows = 10;
@@ -148,7 +153,7 @@ class _PickerState extends State<Picker> {
             ),
           ],
         ),
-        if (shown.isEmpty) Text('  no match', style: grey),
+        if (shown.isEmpty && component.loading == null) Text('  no match', style: grey),
         for (final (i, item) in shown.indexed.skip(first).take(Picker.rows))
           Row(
             children: [
@@ -169,6 +174,7 @@ class _PickerState extends State<Picker> {
               if (labelWidth == null && item.detail != null) Text(' ${item.detail}', style: grey),
             ],
           ),
+        if (component.loading case final loading?) Text('  loading $loading …', style: grey, maxLines: 1),
       ],
     );
   }

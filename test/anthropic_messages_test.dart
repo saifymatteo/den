@@ -308,7 +308,7 @@ void main() {
     providersFile(h, {'claude': _entry(up)});
     final core = await h.core();
 
-    final reply = core.messages.firstWhere((m) => m['type'] == 'models');
+    final reply = core.messages.firstWhere((m) => m['type'] == 'models' && m['loading'] == null);
     core.send({'type': 'models'});
     final models = (await reply)['models'] as List;
 

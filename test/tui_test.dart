@@ -2024,7 +2024,7 @@ void main() {
 
     await testNocterm('model', (tester) async {
       await pumpTui(tester, core);
-      final listed = core.messages.firstWhere((m) => m['type'] == 'models');
+      final listed = core.messages.firstWhere((m) => m['type'] == 'models' && m['loading'] == null);
       await tester.enterText('/model');
       await tester.sendEnter();
       await listed;
@@ -2049,6 +2049,45 @@ void main() {
       expect(core.info['provider'], 'beta');
     });
   });
+
+  test(
+    '/model opens at once and adds each list as it comes; the filter and the mark stay; esc keeps it closed',
+    () async {
+      final core = await Harness.create().core();
+      final messages = StreamController<Map<String, Object?>>.broadcast(sync: true);
+      void answer(List<String> models, [List<String>? loading]) => messages.add({
+        'type': 'models',
+        'models': [
+          for (final m in models) {'provider': m.split('/').first, 'model': m.split('/').last},
+        ],
+        'loading': ?loading,
+      });
+      await testNocterm('loading models', (tester) async {
+        await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info));
+        await tester.enterText('/model');
+        await tester.sendEnter();
+        expect(tester.terminalState, containsText('loading the models …'));
+        expect(tester.terminalState, isNot(containsText('no match')));
+
+        await tester.enterText('t');
+        answer(['fast/tone', 'fast/two'], ['slow', 'slower']);
+        await tester.pump();
+        expect(tester.terminalState, containsText('loading slow, slower …'));
+        await tester.sendArrowDown();
+        expect(tester.terminalState, containsText('› fast/two'));
+        answer(['fast/tone', 'fast/two', 'slow/other', 'slow/big'], ['slower']);
+        await tester.pump();
+        expect(tester.terminalState, containsText('› fast/two'));
+        expect(tester.terminalState, containsText('slow/other'));
+        expect(tester.terminalState, isNot(containsText('slow/big')));
+
+        await tester.sendEscape();
+        answer(['fast/tone', 'fast/two', 'slow/other', 'slow/big']);
+        await tester.pump();
+        expect(tester.terminalState, isNot(containsText('switch the model')));
+      });
+    },
+  );
 
   test('/thinking opens a picker on the current level; /thinking <level> sets it at once', () async {
     final core = await Harness.create().core();

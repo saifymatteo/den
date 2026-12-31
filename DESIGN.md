@@ -239,7 +239,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 - A new bundled extension, `http-providers`, reads `~/.den/providers.json`:
   - Each `providers.<name>` has `api`, `baseUrl`, `apiKey`, `headers` and `models`. den reads no other file for providers ([ADR 0023](docs/adr/0023-no-files-of-other-harnesses.md)).
   - Two APIs in milestone 2: `openai-completions` and `anthropic-messages`. Any other `api` gives a clear error.
-  - `apiKey` takes `$NAME` (an environment variable) or `!command` (the output of a command). It never takes a literal key.
+  - `apiKey` takes `$NAME` (an environment variable) or `!command` (the output of a command). It never takes a literal key. A key from `/settings` wins over it ([ADR 0029](docs/adr/0029-options-declared-at-load.md)).
   - The model list comes from `GET <baseUrl>/models`. A `models` list in the entry replaces it.
   - A model with `"type": "classifier"` (a decision model) loads and is skipped. It runs in a later milestone.
   - The sample is `docs/examples/providers.json`, with one entry for each API.

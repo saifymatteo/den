@@ -1,6 +1,6 @@
 # 0012: Secrets of den live in auth.json
 
-Status: accepted (2026-12-28). Replaces the point "a secret is no option" of [ADR 0010](0010-settings-screen.md). Since [ADR 0023](0023-no-files-of-other-harnesses.md), `http-providers` takes no keys of pi.
+Status: accepted (2026-12-28). Replaces the point "a secret is no option" of [ADR 0010](0010-settings-screen.md). Since [ADR 0023](0023-no-files-of-other-harnesses.md), `http-providers` takes no keys of pi. Since [ADR 0029](0029-options-declared-at-load.md), it has a secret for each endpoint.
 
 ## Context
 

@@ -105,7 +105,7 @@ class Core {
   bool _resumed = false;
 
   /// The model list of each provider, once it was asked for.
-  final _lists = <String, List<Map<String, Object?>>>{};
+  final _lists = <String, Future<List<Map<String, Object?>>>>{};
 
   /// Collects the events of the provider call that is running.
   void Function(Map<String, Object?> event)? _emit;
@@ -293,9 +293,10 @@ class Core {
     final old = _loaded;
     _loaded = next..core = _CoreFunctions(this);
     _provider = nextProvider;
+    // Before the wait: a `models` message must not get a list that an old provider still loads.
+    _lists.clear();
     await old.close();
     // What the old extensions showed goes; `session_start` shows the new.
-    _lists.clear();
     _ui.clear();
     _out.add({'type': 'keys', 'keys': registry.keyInfo});
     _out.add({'type': 'theme', ..._preferences.look});
@@ -563,39 +564,63 @@ class Core {
     _out.add({'type': 'prompt', ...data, 'steered': steered, if (prompt.received) 'received': true});
   }
 
-  /// Sends the `models` message: the models of every provider, in load order.
-  /// A provider whose list fails shows at its default, after an `error`.
-  Future<void> _sendModels() async {
+  /// Sends a `models` message at once, and one more after each provider answered. They ask at the same time, and a
+  /// later message only adds models at the end. A provider whose list fails shows at its default, after an `error`.
+  void _sendModels() {
     final models = <Map<String, Object?>>[];
-    for (final p in registry.providers.values) {
+    final loading = registry.providers.keys.toSet();
+    void tell() => _out.add({
+      'type': 'models',
+      'models': [...models],
+      if (loading.isNotEmpty) 'loading': [...loading],
+    });
+    Future<void> ask(Provider p) async {
+      List<Map<String, Object?>>? list;
+      Object? failure;
       try {
-        models.addAll(
-          await _listOf(p) ??
-              [
-                {'provider': p.name, 'model': null},
-              ],
-        );
+        list = await _listOf(p);
       } on LuaError catch (e) {
-        _error('provider ${p.name}: cannot list its models: $e');
-        models.add({'provider': p.name, 'model': null});
+        failure = e;
       }
+      // den can exit while a provider still answers.
+      if (_out.isClosed) return;
+      if (failure != null) _error('provider ${p.name}: cannot list its models: $failure');
+      models.addAll(
+        list ??
+            [
+              {'provider': p.name, 'model': null},
+            ],
+      );
+      loading.remove(p.name);
+      tell();
     }
-    _out.add({'type': 'models', 'models': models});
+
+    tell();
+    registry.providers.values.toList().forEach(ask);
   }
 
   /// The models of [p] as `{provider, model, name, context_window}`, asked
-  /// once and kept. Null when [p] has no list. Throws [LuaError].
+  /// once and kept, unless it fails. Null when [p] has no list. Throws [LuaError].
   Future<List<Map<String, Object?>>?> _listOf(Provider p) async {
     final handler = p.models;
     if (handler == null) return null;
-    if (_lists[p.name] case final list?) return list;
+    final list = _lists[p.name] ??= _askList(p.name, handler);
+    try {
+      return await list;
+    } on LuaError {
+      if (identical(_lists[p.name], list)) _lists.remove(p.name);
+      rethrow;
+    }
+  }
+
+  Future<List<Map<String, Object?>>> _askList(String provider, Handler handler) async {
     final answer = await handler.call(const []);
     if (answer is! List) throw LuaError('models must return a list');
-    return _lists[p.name] = [
+    return [
       for (final m in answer)
         if (m is Map && m['id'] is String)
           {
-            'provider': p.name,
+            'provider': provider,
             'model': m['id'],
             if (m['name'] is String) 'name': m['name'],
             if (m['context_window'] case final int w when w > 0) 'context_window': w,
