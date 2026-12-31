@@ -41,7 +41,7 @@ import 'widgets.dart';
 /// then the draft. A click on a group line or a call line opens or
 /// closes it; a drag or a double click on any text copies it ([CopyArea]).
 /// A `/` opens a popup of the commands, inside a text one of the skills: Up and Down move the mark,
-/// Tab completes, Enter runs, Esc closes. `/keys` changes the keys ([Keymap]); the keys above are the defaults.
+/// Tab completes, Enter runs, Esc closes. An `@` opens one of the files. `/keys` changes the keys ([Keymap]); the keys above are the defaults.
 class DenTui extends StatefulComponent {
   const DenTui({
     super.key,
@@ -110,6 +110,8 @@ class _DenTuiState extends State<DenTui> {
     update: setState,
     onSubmit: _run,
     onCommandsNeeded: () => component.send({'type': 'commands'}),
+    onFilesNeeded: (directory) => component.send({'type': 'files', 'directory': ?directory}),
+    home: component.home,
   );
   late final _menus = Menus(
     send: component.send,
@@ -238,6 +240,8 @@ class _DenTuiState extends State<DenTui> {
         if (m['text'] case final String text) _editor.takeBack(text);
       case 'commands':
         _editor.takeCommands(m);
+      case 'files':
+        _editor.takeFiles(m);
     }
     // Each takes its own messages and ignores the others.
     _transcript.receive(m);

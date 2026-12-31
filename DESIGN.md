@@ -188,6 +188,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 | Shift+Enter, Ctrl+J | New line (Ctrl+J also works in tmux without `extended-keys`) |
 | Up, Down | Move by a line on the screen; on the top or bottom line, go to the start or end of the text. Up at the start shows the earlier prompts, and Down then goes back to the later ones |
 | `/` | Open a popup of the commands under the input: Up and Down move, Tab completes, Enter runs, Esc closes. Inside a text it offers the skills; Enter completes there |
+| `@` | Open a popup of the files and directories under the working directory: Enter and Tab complete the path, and Tab on a directory shows what is in it. `@~/`, `@../` and `@/` show one directory at a time; `~` becomes the full path. The matches and their order follow pi. The prompt gets only the path; the model reads the file when it needs it |
 | Esc | Cancel the running turn |
 | Mouse drag | Select text of the transcript, the sidebar or the line under the input; it is copied when the button is released, and `Copied` shows for 2 seconds |
 | Click on a copy button | Copy what its label names; the button then shows a `✓` |

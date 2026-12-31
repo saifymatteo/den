@@ -6,6 +6,7 @@ import 'package:nocterm/nocterm.dart';
 // ignore: implementation_imports
 import 'package:nocterm/src/text/text_layout_engine.dart' show TextLayoutConfig, TextLayoutEngine;
 
+import 'file_query.dart';
 import 'line.dart';
 import 'menus.dart' show Command, commandsOf;
 import 'picker.dart' show Picker;
@@ -13,10 +14,13 @@ import 'prompt_draft.dart';
 import 'prompt_history.dart';
 import 'theme.dart' show Palette;
 
+/// A row of the popup. [text] goes into the input in place of the typed word.
+typedef _Choice = ({String label, String? detail, String text});
+
 /// The input: its text and cursor, the prompts sent before, and the popup
-/// that completes a `/command`.
+/// that completes a `/command` or the path of an `@file`.
 ///
-/// Changes from a key go through [update]. [replace] and [takeCommands]
+/// Changes from a key go through [update]. [replace], [takeCommands] and [takeFiles]
 /// change the state at once: call them inside a `setState`.
 class PromptEditor {
   PromptEditor({
@@ -25,6 +29,8 @@ class PromptEditor {
     required this.update,
     required this.onSubmit,
     required this.onCommandsNeeded,
+    required this.onFilesNeeded,
+    this.home,
   }) {
     _input.addListener(() => draft.typed(text));
   }
@@ -40,21 +46,36 @@ class PromptEditor {
   /// Gets each sent prompt or command, trimmed and not empty.
   final void Function(String text) onSubmit;
 
-  /// Called when the popup opens: the answer goes to [takeCommands].
+  /// Called when the popup opens for a command: the answer goes to [takeCommands].
   final void Function() onCommandsNeeded;
+
+  /// Called when the popup needs the files under the working directory, or with a [directory] what is in that one:
+  /// the answer goes to [takeFiles].
+  final void Function(String? directory) onFilesNeeded;
+
+  /// The home directory, which a `~` in an `@file` stands for.
+  final String? home;
 
   final _input = TextEditingController();
 
-  /// The `/command` before the cursor that the popup matches; null while it is closed.
+  /// The `/command` or `@file` before the cursor that the popup matches; null while it is closed.
   String? _query;
 
   /// The commands of the last `commands` message.
   List<Command> _commands = const [];
 
+  /// The paths of the last `files` message, and those that match [_query]. The list can be long, so only a change
+  /// of either matches again.
+  List<String> _files = const [];
+
+  /// The directory that [_files] is for; null: the working directory.
+  String? _filesOf;
+  List<_Choice> _fileMatches = const [];
+
   /// The marked row of the popup.
   int _marked = 0;
 
-  /// Tab was pressed before the `commands` answer came; the answer completes.
+  /// Tab was pressed before the answer came; the answer completes.
   bool _tabDue = false;
 
   /// The input text of the last change, to tell an edit from a cursor move.
@@ -148,8 +169,8 @@ class PromptEditor {
     if (event.matches(LogicalKey.arrowUp, shift: false)) return _upOrDown(-1);
     if (event.matches(LogicalKey.arrowDown, shift: false)) return _upOrDown(1);
     if (!event.matches(LogicalKey.tab)) return null;
-    // Only a `/command` name completes, not its arguments.
-    if (_typedCommand case final typed?) {
+    // Only a `/command` name or an `@file` completes, not the arguments of a command.
+    if (_typedWord case final typed?) {
       _tabDue = true;
       update(() => _openPopup(typed));
     }
@@ -238,19 +259,36 @@ class PromptEditor {
   /// Takes the commands of a `commands` message.
   void takeCommands(Map<String, Object?> message) {
     _commands = commandsOf(message);
-    if (_tabDue && _matches.isNotEmpty) _complete(_matches.first);
+    if (!_forFile) _completeDue();
+  }
+
+  /// Takes the paths of a `files` message.
+  void takeFiles(Map<String, Object?> message) {
+    // A late answer, for a directory that the user left.
+    if (message['directory'] != _filesOf) return;
+    _files = (message['files'] as List).cast<String>();
+    if (!_forFile) return;
+    // The list can be shorter than the one before.
+    _marked = 0;
+    _matchFiles(FileQuery(_query!, home: home));
+    _completeDue();
+  }
+
+  /// Completes for a Tab that waited for the answer.
+  void _completeDue() {
+    if (_tabDue && _matches.isNotEmpty) _complete(_matches.first, enter: true);
     _tabDue = false;
   }
 
   /// Called on each change of the input. An edit that leaves the cursor at the
-  /// end of a `/command` name opens the popup, as in pi; any other closes it.
+  /// end of a `/command` name or an `@file` opens the popup, as in pi; any other closes it.
   void _onEdit(String text) {
     if (text == _lastText && !_cursorDue) return;
     _cursorDue = text != _lastText;
     // An edited old prompt is a draft of its own.
     if (_cursorDue) _shown = null;
     _lastText = text;
-    final typed = _typedCommand;
+    final typed = _typedWord;
     if (_query == null && typed == null) return;
     update(() => typed == null ? _query = null : _openPopup(typed));
   }
@@ -258,44 +296,84 @@ class PromptEditor {
   /// The text of the input before the cursor.
   String get _beforeCursor => _input.text.substring(0, _input.selection.extentOffset);
 
-  /// The word before the cursor when it starts with `/`, else null.
-  String? get _typedCommand => RegExp(r'(?:^|\s)(/\S*)$').firstMatch(_beforeCursor)?[1];
+  /// The word before the cursor when it starts with `/` or `@`, else null.
+  String? get _typedWord => FileQuery.wordIn(_beforeCursor) ?? RegExp(r'(?:^|\s)(/\S*)$').firstMatch(_beforeCursor)?[1];
+
+  /// Whether the popup is open for a file.
+  bool get _forFile => _query?.startsWith('@') ?? false;
 
   /// Whether [_query] starts the input, where every command works. Later in
   /// the text only the inline ones do.
   bool get _queryLeads => _beforeCursor.trimLeft() == _query;
 
   void _openPopup(String typed) {
-    if (_query == null) onCommandsNeeded();
+    final opens = _query?[0] != typed[0];
     _query = typed;
     _marked = 0;
+    if (!_forFile) {
+      if (opens) onCommandsNeeded();
+      return;
+    }
+    final query = FileQuery(typed, home: home);
+    final moved = query.directory != _filesOf;
+    if (moved) {
+      _filesOf = query.directory;
+      _files = const [];
+    }
+    _matchFiles(query);
+    if (opens || moved) onFilesNeeded(query.directory);
   }
 
-  /// Puts [command] in place of the `/` word at the cursor; the other text stays.
-  void _complete(Command command) {
+  void _matchFiles(FileQuery query) => _fileMatches = [
+    for (final (:name, :parent, :text) in query.choices(_files)) (label: name, detail: parent, text: text),
+  ];
+
+  /// Puts [choice] in place of the word at the cursor; the other text stays. With [enter], the popup stays open after
+  /// a directory and shows what is in it.
+  void _complete(_Choice choice, {bool enter = false}) {
     final (text, cursor) = (_input.text, _input.selection.extentOffset);
-    final start = cursor - _query!.length;
-    final rest = text.substring(cursor).replaceFirst(RegExp(r'^\S+'), '');
-    final head = '${text.substring(0, start)}/${command.name} ';
+    final before = text.substring(0, cursor - _query!.length);
+    // What is left of the typed word goes. That of a file ends before a closing bracket or quote, except its own quote.
+    final word = !_forFile
+        ? r'^\S+'
+        : _query!.startsWith('@"')
+        ? '^"'
+        : r'''^[^\s"'`)\]}>]+''';
+    final rest = text.substring(cursor).replaceFirst(RegExp(word), '');
+    if (enter && _forFile && choice.label.endsWith('/')) {
+      // The cursor stays before the closing quote.
+      final quote = choice.text.endsWith('"') ? '"' : '';
+      final typed = choice.text.substring(0, choice.text.length - quote.length);
+      replace('$before$typed$quote$rest');
+      _input.selection = TextSelection.collapsed(offset: before.length + typed.length);
+      // It is still the popup of a file: only another directory needs a new list.
+      _query = '@';
+      _openPopup(typed);
+      return;
+    }
+    final head = '$before${choice.text} ';
     replace(head + (rest.startsWith(' ') ? rest.substring(1) : rest));
     _input.selection = TextSelection.collapsed(offset: head.length);
   }
 
-  /// The commands that match [_query]: first the names that start with it,
-  /// then those that contain it.
-  List<Command> get _matches {
+  /// What matches [_query]. Of the commands, first the names that start with it, then those that contain it.
+  List<_Choice> get _matches {
+    if (_forFile) return _fileMatches;
     final typed = _query?.substring(1).toLowerCase();
     if (typed == null) return const [];
     final usable = _queryLeads ? _commands : _commands.where((c) => c.inline);
     return [
-      ...usable.where((c) => c.name.startsWith(typed)),
-      ...usable.where((c) => !c.name.startsWith(typed) && c.name.contains(typed)),
+      for (final c in [
+        ...usable.where((c) => c.name.startsWith(typed)),
+        ...usable.where((c) => !c.name.startsWith(typed) && c.name.contains(typed)),
+      ])
+        (label: c.name, detail: c.description, text: '/${c.name}'),
     ];
   }
 
   /// Handles [event] while the popup shows; false when it is closed or does not
   /// use the key. Enter completes and runs a command that stands alone, as in
-  /// pi; with other text around it, Enter only completes, and the next one sends.
+  /// pi; for a file or with other text around it, Enter only completes, and the next one sends.
   bool onPopupKey(KeyboardEvent event) {
     final matches = _matches;
     if (matches.isEmpty) return false;
@@ -307,12 +385,12 @@ class PromptEditor {
       case LogicalKey.escape:
         update(() => _query = null);
       case LogicalKey.tab when !event.isShiftPressed:
-        update(() => _complete(matches[_marked]));
+        update(() => _complete(matches[_marked], enter: true));
       case LogicalKey.enter when !event.isShiftPressed:
-        final command = '/${matches[_marked].name}';
-        if (_input.text.trim() == _query) {
-          _submit(command);
-        } else if (command == _query) {
+        final choice = matches[_marked].text;
+        if (!_forFile && _input.text.trim() == _query) {
+          _submit(choice);
+        } else if (choice == _query) {
           return false;
         } else {
           update(() => _complete(matches[_marked]));
@@ -324,7 +402,7 @@ class PromptEditor {
   }
 
   /// The rows of the popup, which shows under the input, as in pi: at most [Picker.rows]
-  /// commands around the marked one, then `(marked/all)` when more match.
+  /// choices around the marked one, then `(marked/all)` when more match.
   List<Component> popup(Palette palette) {
     final matches = _matches;
     if (matches.isEmpty) return const [];
@@ -332,16 +410,16 @@ class PromptEditor {
     final first = (_marked - Picker.rows ~/ 2).clamp(0, last);
     final grey = TextStyle(color: palette.dim);
     final accent = TextStyle(color: palette.accent);
-    // The descriptions start in one column. A name that is too long for it is cut.
-    final longest = matches.fold(0, (longest, command) => max(longest, textWidth(command.name)));
-    final nameWidth = (longest + 2).clamp(32, 40);
-    String nameOf(Command command) {
-      final name = cutText(command.name, nameWidth - 2);
-      return name + ' ' * (nameWidth - textWidth(name));
+    // The details start in one column. A label that is too long for it is cut.
+    final longest = matches.fold(0, (longest, choice) => max(longest, choice.label.length));
+    final labelWidth = (longest + 2).clamp(32, 40);
+    String labelOf(_Choice choice) {
+      final label = cutText(choice.label, labelWidth - 2);
+      return label + ' ' * (labelWidth - textWidth(label));
     }
 
     return [
-      for (final (i, command) in matches.indexed.skip(first).take(Picker.rows))
+      for (final (i, choice) in matches.indexed.skip(first).take(Picker.rows))
         Row(
           children: [
             Expanded(
@@ -350,10 +428,10 @@ class PromptEditor {
                 text: TextSpan(
                   children: [
                     TextSpan(
-                      text: ' ${i == _marked ? '→' : ' '} ${nameOf(command)}',
+                      text: ' ${i == _marked ? '→' : ' '} ${labelOf(choice)}',
                       style: i == _marked ? accent : null,
                     ),
-                    TextSpan(text: command.description ?? '', style: i == _marked ? accent : grey),
+                    TextSpan(text: choice.detail ?? '', style: i == _marked ? accent : grey),
                   ],
                 ),
               ),

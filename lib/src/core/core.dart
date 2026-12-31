@@ -8,6 +8,7 @@ import 'event_log.dart';
 import 'extension_set.dart';
 import 'extension_ui.dart';
 import 'extensions.dart';
+import 'file_list.dart';
 import 'git.dart';
 import 'history.dart';
 import 'hooks.dart';
@@ -463,6 +464,8 @@ class Core {
               },
           ],
         });
+      case 'files':
+        unawaited(_sendFiles(message['directory'] as String?));
       case 'cancel':
         if (_procs.turn == null) return;
         _cancelled = true;
@@ -471,6 +474,13 @@ class Core {
       default:
         _error('unknown client message ${message['type']}');
     }
+  }
+
+  Future<void> _sendFiles(String? directory) async {
+    final files = directory == null
+        ? await listFiles(_procs, options.cwd)
+        : await listDirectoryNames(resolvePath(directory, options.cwd));
+    if (_closing == null) _out.add({'type': 'files', 'directory': directory, 'files': files});
   }
 
   /// Runs the handler of [key] at once, also during a turn: the user is typing.
