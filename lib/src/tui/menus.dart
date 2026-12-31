@@ -10,6 +10,7 @@ import 'format.dart';
 import 'items.dart';
 import 'keymap.dart';
 import 'long_column.dart';
+import 'markdown.dart';
 import 'motion.dart';
 import 'picker.dart';
 import 'source_text.dart';
@@ -396,12 +397,15 @@ class Menus {
   }
 
   /// Opens the picker of the parts in a `context` message. Enter shows the
-  /// text of the marked one in place of the transcript.
+  /// text of the marked one in place of the transcript, rendered. Enter again shows it as the model gets it, because
+  /// rendered Markdown leaves out signs.
   void _showContext(Map<String, Object?> m) {
     final parts = (m['parts'] as List).cast<Map>();
     final meter = m['meter'] as Map;
     final all = parts.fold<int>(0, (sum, p) => sum + (p['tokens'] as int));
     final longest = parts.fold<int>(0, (longest, p) => max(longest, '${p['title']}'.length));
+    // The part that shows rendered.
+    String? rendered;
     _current = Picker(
       title: [
         'context',
@@ -410,7 +414,7 @@ class Menus {
         else
           'before the first turn; extensions such as memory can add more',
       ].join(' · '),
-      keys: 'enter shows · esc closes',
+      keys: 'enter shows, again: the exact text · esc closes',
       labelWidth: longest,
       items: [
         for (final (i, p) in parts.indexed)
@@ -425,12 +429,15 @@ class Menus {
       onSelect: (id) => update(() {
         final part = parts[int.parse(id)];
         final text = '${part['text']}';
+        rendered = rendered == id ? null : id;
         _page = LongColumn(
           children: [
             Text('${part['title']}', style: const TextStyle(fontWeight: FontWeight.bold)),
             const Text(''),
             if (part['plain'] == true)
               for (final line in text.split('\n')) Text(line)
+            else if (rendered != null && hasMarkdownBlocks(text))
+              Markdown(separateTags(text))
             else
               SourceText(text, language: markdownFile, onBand: false),
           ],

@@ -243,6 +243,24 @@ void main() {
     });
   });
 
+  test('headings of all levels show without their signs, also in a list', () async {
+    await testNocterm('headings', (tester) async {
+      await tester.pumpComponent(const Markdown('# One\n\n## Two\n\n### Three\n\n###### Six\n\n- item\n\n  ### Inner'));
+      expect(tester.terminalState, isNot(containsText('#')));
+      final accent = builtInThemes[defaultTheme]!.accent;
+      for (final (text, weight) in [
+        ('One', FontWeight.bold),
+        ('Two', FontWeight.bold),
+        ('Three', null),
+        ('Six', null),
+        ('Inner', null),
+      ]) {
+        final style = styleOf(tester, text);
+        expect((style.color, style.fontWeight), (accent, weight), reason: text);
+      }
+    });
+  });
+
   test('a long column draws only the rows on the screen', () async {
     await testNocterm('long', size: const Size(20, 5), (tester) async {
       final drawn = <int>[];

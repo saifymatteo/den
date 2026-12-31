@@ -6,7 +6,12 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ### Changed
 
-- `/context` shows the text of each part in the colors of Markdown, and the JSON of tools in those of JSON. It keeps every sign, so you still see what the model gets. The output of tools stays plain.
+- `/context` shows the text of each part as rendered Markdown. Enter again shows the exact text that the model gets, in the colors of Markdown and JSON. The output of tools stays plain.
+- Headings of level 3 and deeper show without their `#`, in replies too. They have the color of a heading, but are not bold.
+
+### Fixed
+
+- A heading inside a list has the style of a heading.
 
 ## [0.5.0] - 2026-12-31
 

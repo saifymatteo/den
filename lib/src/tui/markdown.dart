@@ -7,8 +7,7 @@ import 'long_column.dart';
 import 'table.dart';
 import 'theme.dart';
 
-/// A markdown reply: headings without their `#` (from h3
-/// on, with it), `- ` bullets, inline code in color, links underlined with
+/// A markdown reply: headings without their `#`, `- ` bullets, inline code in color, links underlined with
 /// the URL after them when it differs from the text, code blocks between two lines,
 /// tables in a grid ([TableView]), and one blank line between blocks. A code block has a button above that
 /// copies it, a table has its buttons in the border, and any other block is a [CopyCell].
@@ -219,19 +218,14 @@ class _Blocks {
     switch (node.tag) {
       case 'h1' || 'h2' || 'h3' || 'h4' || 'h5' || 'h6':
         final level = int.parse(node.tag.substring(1));
+        // Without the `#`, the style tells the levels apart: underlined and bold, bold, then neither.
         final style = TextStyle(
           color: palette.accent,
-          fontWeight: FontWeight.bold,
+          fontWeight: level <= 2 ? FontWeight.bold : null,
           decoration: level == 1 ? TextDecoration.underline : null,
         );
         return RichText(
-          text: TextSpan(
-            style: style,
-            children: [
-              if (level >= 3) TextSpan(text: '${'#' * level} '),
-              ...inline(node.children),
-            ],
-          ),
+          text: TextSpan(style: style, children: inline(node.children)),
         );
       case 'p':
         return text(inline(node.children));
@@ -303,6 +297,8 @@ class _Blocks {
     );
   }
 
+  static const _blocksInItem = {'p', 'pre', 'table', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'};
+
   /// The parts of a list item under each other: its text, and blocks such as a code block.
   List<Component> itemParts(List<md.Node> nodes) {
     final parts = <Component>[];
@@ -313,7 +309,7 @@ class _Blocks {
     }
 
     for (final node in nodes) {
-      if (node is md.Element && const {'p', 'pre', 'table', 'blockquote'}.contains(node.tag)) {
+      if (node is md.Element && _blocksInItem.contains(node.tag)) {
         endText();
         if (block(node, 0) case final part?) parts.add(part);
       } else {
