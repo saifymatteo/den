@@ -103,6 +103,20 @@ void main() {
     expect(_states(sequences), ['idle', 'working', 'working', 'working', 'idle']);
   });
 
+  test('a prompt that the user took back does not keep den working', () async {
+    final core = await Harness.create().core();
+    final (status, sequences) = _watch(core);
+
+    status
+      ..sent({'type': 'prompt', 'text': 'one'})
+      ..sent({'type': 'prompt', 'text': 'two'})
+      ..received({'type': 'taken_back', 'text': 'two'})
+      ..received({'type': 'taken_back', 'text': null})
+      ..received({'type': 'turn_end', 'text': 'ok'});
+
+    expect(_states(sequences).last, startsWith('done'));
+  });
+
   test('signs the resume command; /new replaces it and quit clears it', () async {
     final core = await Harness.create().core();
     final before = core.info['id'];

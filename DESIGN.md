@@ -199,6 +199,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 | Ctrl+U, Ctrl+K | Delete to the start or end of the line |
 | Alt+V | Put the image on the clipboard into the prompt (the `clipboard` extension) |
 | Shift+Tab | Next thinking level |
+| Alt+Up | Take the last queued prompt back into the input, to edit it; again for the one before |
 | Alt+S | Save the draft of the prompt now |
 | PageUp, PageDown | Scroll the transcript |
 | Ctrl+End | Go to the newest text; a label shows the key while the view is scrolled up |

@@ -99,10 +99,13 @@ void main() {
     });
   });
   group('what is no prompt of the user', () {
-    Future<StreamController<Map<String, Object?>>> pump(NoctermTester tester) async {
+    Future<StreamController<Map<String, Object?>>> pump(
+      NoctermTester tester, {
+      void Function(Map<String, Object?> message)? onSend,
+    }) async {
       final core = await Harness.create().core();
       final messages = StreamController<Map<String, Object?>>.broadcast();
-      await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info));
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: onSend ?? (_) {}, info: core.info));
       return messages;
     }
 
@@ -221,7 +224,7 @@ void main() {
         final lines = [for (final line in tester.terminalState.getText().split('\n')) line.trim()];
         final top = lines.indexWhere((line) => line.startsWith('queued'));
         expect(lines.sublist(top, top + 5), [
-          'queued, after this step',
+          'queued, after this step · alt+up to edit the last prompt',
           'second',
           'queued, after this turn',
           '/jobs',
@@ -238,6 +241,39 @@ void main() {
         expect(tester.terminalState, containsText('┃ third'));
         expect(tester.terminalState, isNot(containsText('queued')));
         expect(tester.terminalState.findText('┃ first'), hasLength(1));
+      });
+    });
+
+    test('Alt+Up takes the last queued prompt back into the input, above what is there', () async {
+      await testNocterm('take back', (tester) async {
+        final sent = <Map<String, Object?>>[];
+        final messages = await pump(tester, onSend: sent.add);
+        Future<void> altUp() => tester.sendKeyEvent(
+          KeyboardEvent(logicalKey: LogicalKey.arrowUp, modifiers: const ModifierKeys(alt: true)),
+        );
+        for (final text in ['first', 'second', 'third']) {
+          await tester.enterText(text);
+          await tester.sendEnter();
+        }
+        await send(tester, messages, {'type': 'prompt', 'text': 'first', 'steered': false});
+
+        await altUp();
+        expect(sent.last, {'type': 'take_back'});
+        await send(tester, messages, {'type': 'taken_back', 'text': 'third'});
+        expect(inputLine(tester), 'third');
+        expect(tester.terminalState.findText('third'), hasLength(1));
+        expect(tester.terminalState, containsText('queued, after this step'));
+
+        await altUp();
+        await send(tester, messages, {'type': 'taken_back', 'text': 'second'});
+        expect(tester.terminalState, isNot(containsText('queued')));
+        await tester.sendEnter();
+        expect(sent.last, {'type': 'prompt', 'text': 'second\n\nthird'});
+
+        await send(tester, messages, {'type': 'prompt', 'text': 'second\n\nthird', 'steered': true});
+        final before = sent.length;
+        await altUp();
+        expect(sent, hasLength(before), reason: 'nothing waits');
       });
     });
 

@@ -4,6 +4,10 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ## [Unreleased]
 
+### Added
+
+- Alt+Up takes the last queued prompt back into the input, so you can edit it or drop it. Press it again for the one before. `/keys` changes the key.
+
 ### Changed
 
 - Queued prompts stand under one title, such as `queued, after this step`. Each line no longer repeats it.

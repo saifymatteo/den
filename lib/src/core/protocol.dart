@@ -17,6 +17,8 @@ final clientMessages = <String, Fields>{
   'session': {},
   // Joins the running turn, or starts one that ends with `turn_end`.
   'prompt': {'text': _string},
+  // Takes back the newest prompt of a client that no turn took yet, to edit it. Gives `taken_back`.
+  'take_back': {},
   // Runs a command of `commands`, without the `/`. It ends with `command_end`.
   'command': {'name': _string, 'args': _optional(_string)},
   // Stops the running turn and kills its processes.
@@ -191,6 +193,8 @@ final coreMessages = <String, Fields>{
     // A client sent it, but it is a message that `from` received.
     'received': _optional(_bool),
   },
+  // The answer to `take_back`: the prompt that does not run any more. Null: none waited.
+  'taken_back': {'text': _optional(_string)},
   'text_delta': {'text': _string},
   'thinking_delta': {'text': _string},
   'tool_call': {'id': _string, 'name': _string, 'input': _any},

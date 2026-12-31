@@ -223,6 +223,8 @@ class _DenTuiState extends State<DenTui> {
         _showProblems();
       case 'insert':
         _editor.insert('${m['text']}');
+      case 'taken_back':
+        if (m['text'] case final String text) _editor.takeBack(text);
       case 'commands':
         _editor.takeCommands(m);
     }
@@ -372,6 +374,8 @@ class _DenTuiState extends State<DenTui> {
         setState(_transcript.toggleAll);
       case 'app.thinking.toggle':
         setState(_transcript.toggleThinking);
+      case 'app.message.dequeue':
+        if (_transcript.canTakeBack) component.send({'type': 'take_back'});
       case 'app.draft.save':
         _draft.save(force: true);
         if (_draft.problem != null) return;
@@ -565,6 +569,8 @@ class _DenTuiState extends State<DenTui> {
   /// The prompts and commands that wait, above the input: one row for each, under a title that says when they run.
   List<Component> _queue() {
     final queue = _transcript.queue;
+    final key = _keymap.keysOf('app.message.dequeue').firstOrNull;
+    final hint = key != null && _transcript.canTakeBack ? ' · $key to edit the last prompt' : '';
     final dim = TextStyle(color: _palette.dim);
     Component row(List<TextSpan> spans) => Row(
       children: [
@@ -581,6 +587,7 @@ class _DenTuiState extends State<DenTui> {
               text: ' queued, after this ${afterTurn ? 'turn' : 'step'}',
               style: TextStyle(color: _palette.warning),
             ),
+            if (i == 0) TextSpan(text: hint, style: dim),
           ]),
         row([TextSpan(text: '   ${text.split('\n').first}', style: dim)]),
       ],
