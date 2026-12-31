@@ -86,7 +86,7 @@ class Preferences {
       yield ('den', option);
     }
     for (final e in _extensions.where((e) => e.loads)) {
-      for (final option in e.source!.manifest.options) {
+      for (final option in [...e.source!.manifest.options, ...?loaded().declaredOptions[e.name]]) {
         yield (e.name, option);
       }
     }

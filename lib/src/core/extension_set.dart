@@ -32,6 +32,9 @@ class ExtensionSet {
   /// The extensions that loaded, without the hidden ones: the name, and `bundled` or the source.
   final loadedItems = <Map<String, Object?>>[];
 
+  /// The options that extensions declared while they loaded, by extension.
+  final declaredOptions = <String, List<Option>>{};
+
   /// Null while the extensions load.
   CoreFunctions? core;
 
@@ -141,11 +144,29 @@ class ExtensionSet {
     return images.add(resolvePath(path, cwd));
   }
 
-  /// The value of the option [key] that `extension.json` declares.
-  Object? setting(Manifest manifest, Object? key) {
-    final option = manifest.options.where((o) => o.key == key).firstOrNull;
+  /// The value of the option [key] that `extension.json` declares, or that [declaration] declares now.
+  Object? setting(Manifest manifest, Object? key, Object? declaration) {
+    if (declaration != null) _declare(manifest, key, declaration);
+    final options = [...manifest.options, ...?declaredOptions[manifest.name]];
+    final option = options.where((o) => o.key == key).firstOrNull;
     if (option == null) throw HostError('den.setting: extension.json has no setting "$key"');
     return _settingsAtLoad.valueOf(manifest.name, option);
+  }
+
+  void _declare(Manifest manifest, Object? key, Object? declaration) {
+    if (core != null) throw HostError('den.setting: declare "$key" while the extension loads');
+    if (key is! String || declaration is! Map) throw HostError('den.setting: expected a key and a table');
+    final declared = declaredOptions.putIfAbsent(manifest.name, () => []);
+    if ([...manifest.options, ...declared].any((o) => o.key == key)) {
+      throw HostError('den.setting: the setting "$key" is there already');
+    }
+    try {
+      declared.add(Option.fromJson(key, declaration));
+    } on FormatException catch (e) {
+      throw HostError('den.setting: ${e.message}');
+    } on TypeError {
+      throw HostError('den.setting: a field of "$key" has the wrong type');
+    }
   }
 
   /// Kills the processes, deletes the temp files they used, closes the streams and closes the Lua states.

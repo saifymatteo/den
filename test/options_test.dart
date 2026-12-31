@@ -232,6 +232,49 @@ void main() {
     });
   });
 
+  group('an option that the extension declares while it loads', () {
+    test('is in /settings, and the extension gets its saved value', () async {
+      final h = Harness.create();
+      final dir = h.extension('late', '''
+        local size = den.setting("size", { type = "number", label = "Size", default = 5, max = 9 })
+        den.command("show", function() return size .. " " .. den.setting("size") end)
+        den.command("more", function() den.setting("other", { type = "text", default = "" }) end)
+      ''');
+      final core = await h.core(extensions: [dir]);
+      final listed = core.messages.firstWhere((m) => m['type'] == 'settings');
+      core.send({'type': 'settings'});
+      final option = ((await listed)['settings'] as List).cast<Map>().singleWhere((s) => s['extension'] == 'late');
+      expect(option, allOf(containsPair('label', 'Size'), containsPair('value', 5)));
+
+      expect((await _send(core, _set('late', 'size', 10))).$2.single, contains('"10" does not fit Size'));
+      await _send(core, _set('late', 'size', 7));
+      expect(await _show(core), '7 7');
+      expect(
+        (await _send(core, {'type': 'command', 'name': 'more'})).$2.single,
+        contains('declare "other" while the extension loads'),
+      );
+    });
+
+    test('must be new and right', () async {
+      final h = Harness.create();
+      final dir = h.extension('late', '''
+        local function try(key, declaration) return select(2, pcall(den.setting, key, declaration)) end
+        local text = { type = "text", default = "" }
+        den.setting("twice", text)
+        local errors = { try("twice", text), try("odd", { type = "odd" }), try("label", { type = "secret", label = 1 }) }
+        den.command("show", function() return table.concat(errors, "|") end)
+      ''');
+      expect(
+        await _show(await h.core(extensions: [dir])),
+        allOf(
+          contains('"twice" is there already'),
+          contains('unknown type: odd'),
+          contains('"label" has the wrong type'),
+        ),
+      );
+    });
+  });
+
   group('secrets', () {
     const secret = 'plain-value-123';
     String keyed(Harness h) {

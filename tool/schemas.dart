@@ -231,7 +231,8 @@ final _providers = _object(
             },
             'apiKey': {
               ..._text(
-                r'$NAME: an environment variable, also from ~/.den/.env. !command: what it prints. Never the key.',
+                r'$NAME: an environment variable, also from ~/.den/.env. !command: what it prints. Never the key: '
+                'set that in /settings, which wins.',
               ),
               'pattern': r'^(\$[A-Za-z0-9_]+|!.+)$',
             },

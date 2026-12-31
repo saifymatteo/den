@@ -289,10 +289,21 @@ function den.record(data) end
 ---@return boolean
 function den.name(text, opts) end
 
----The value of an option that `settings` in extension.json declares.
+---@class den.SettingDeclaration
+---@field type "bool"|"text"|"number"|"choice"|"model"|"secret"
+---@field label? string
+---@field description? string
+---@field default? any Every type except "secret" needs it
+---@field choices? string[] For "choice"
+---@field min? integer For "number"
+---@field max? integer For "number"
+
+---The value of an option that `settings` in extension.json declares. With `declaration`, it declares the option
+---first, which works only while the extension loads.
 ---@param key string
+---@param declaration? den.SettingDeclaration
 ---@return any
-function den.setting(key) end
+function den.setting(key, declaration) end
 
 ---The secrets of every extension, by "<extension>.<key>". Needs `secrets`.
 ---@return table<string, string>

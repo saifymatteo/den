@@ -475,7 +475,9 @@ function den.env(name) return host("env", { name = name }) end
 --- default, choices, min, max}} with type "bool", "text", "number", "choice", "model" ("<provider>/<model>",
 --- or "last" for no choice) or "secret" (a key or a token: a text in auth.json, "" when not set). The user changes it in
 --- /settings, which reloads the extensions. Works while the extension loads. Needs no capability.
-function den.setting(key) return host("setting", { key = key }) end
+--- With `declaration`, a table of those fields, it declares the option first: for one that is known only at the
+--- load. That works only while the extension loads, once for each key.
+function den.setting(key, declaration) return host("setting", { key = key, declare = declaration }) end
 
 --- The secrets of every extension: {["<extension>.<key>"] = value}. Needs the `secrets` capability.
 function den.secrets() return host("secrets") end

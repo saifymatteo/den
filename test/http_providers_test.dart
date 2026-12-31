@@ -183,6 +183,43 @@ void main() {
     expect(up.received, isEmpty);
   });
 
+  test('a 401 without a key names /settings; the key from there works after the save and wins over apiKey', () async {
+    final h = Harness.create();
+    const saved = 'plain-key-from-settings';
+    const refused = '{"error":{"message":"API key required"}}';
+    final up = await FakeOpenAI.start([
+      ChatReply.error(401, refused),
+      ChatReply([textChunk('Hi.'), finishChunk('stop')]),
+      ChatReply.error(401, '{"error":{"message":"bad key $saved"}}'),
+    ]);
+    providersFile(h, {
+      'bare': _entry(up, models: _oneModel)..remove('apiKey'),
+      'both': _entry(up, models: _oneModel, apiKey: r'$NOT_SET'),
+    });
+    final (_, _, err) = await h.cli(['--provider', 'bare', '-p', 'hi']);
+    expect(err, contains('API key required (set its API key in /settings, under http-providers)'));
+
+    final core = await h.core();
+    final listed = core.messages.firstWhere((m) => m['type'] == 'settings');
+    core.send({'type': 'settings'});
+    final options = ((await listed)['settings'] as List).cast<Map>().where((s) => s['extension'] == 'http-providers');
+    expect(options.map((o) => (o['label'], o['value'])), [('API key of bare', false), ('API key of both', false)]);
+    final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+    core.send({
+      'type': 'settings',
+      'set': [
+        for (final name in ['bare', 'both']) {'extension': 'http-providers', 'key': name, 'value': saved},
+      ],
+    });
+    expect((await done)['text'], startsWith('Reloaded '));
+
+    final (code, out, _) = await h.cli(['--provider', 'bare', '-p', 'hi']);
+    expect((code, out), (0, 'Hi.\n'));
+    final (_, _, bad) = await h.cli(['--provider', 'both', '-p', 'hi']);
+    expect(bad, allOf(contains('bad key [redacted]'), isNot(contains(saved)), isNot(contains('/settings'))));
+    expect(up.chats.map((c) => c.headers['authorization']), [null, 'Bearer $saved', 'Bearer $saved']);
+  });
+
   test('an apiKey command with empty output gives a clear error and sends nothing', () async {
     final h = Harness.create();
     final up = await FakeOpenAI.start([ChatReply.error(401, 'no key')]);

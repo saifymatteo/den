@@ -1,8 +1,8 @@
 -- http-providers: each entry of ~/.den/providers.json becomes a provider.
 --   {"providers": {"<name>": {"api", "baseUrl", "apiKey", "headers", "models"}}}
--- apiKey is "$NAME" (an environment variable) or "!command" (its trimmed stdout); a literal key is
--- rejected. Header values may use the same forms or be literal. The model list is the entry's
--- `models`, else GET <baseUrl>/models. Models with "type": "classifier" are skipped.
+-- The key comes from /settings, which has a secret option for each entry, else from apiKey: "$NAME" (an
+-- environment variable) or "!command" (its trimmed stdout); a literal key is rejected. Header
+-- values may use the same forms or be literal. The model list is the entry's `models`, else GET <baseUrl>/models. Models with "type": "classifier" are skipped.
 --
 -- Each API is one table in `apis` with two functions:
 --   list(entry)                    -> {{id, name, context_window, reasoning}, ...} from the endpoint
@@ -78,8 +78,8 @@ local function prepare(entry)
   for k, v in pairs(entry.api.headers or {}) do
     if headers[k] == nil then headers[k] = v end
   end
-  local key
-  if raw.apiKey ~= nil then
+  local key = entry.key
+  if not key and raw.apiKey ~= nil then
     key = type(raw.apiKey) == "string" and resolve(raw.apiKey)
     if not key then fail("apiKey must be $NAME or !command; a literal key is rejected") end
   end
@@ -87,6 +87,7 @@ local function prepare(entry)
     secrets[#secrets + 1] = key
     for k, v in pairs(entry.api.auth and entry.api.auth(key) or { authorization = "Bearer " .. key }) do headers[k] = v end
   end
+  entry.has_key = key ~= nil
   entry.headers = headers
   return entry
 end
@@ -94,18 +95,19 @@ end
 ---------------------------------------------------------------- HTTP
 
 -- Reads the error body of a failed response and fails with its status and message.
-local function upstream_error(status, body)
+local function upstream_error(entry, status, body)
   local ok, decoded = pcall(json.decode, body)
   local message = ok and type(decoded) == "table" and type(decoded.error) == "table" and decoded.error.message
     or (ok and type(decoded) == "table" and type(decoded.error) == "string" and decoded.error)
     or cut.head(mask.hide(body, secrets), 500) -- Masked first: a cut inside a key would show its start.
-  fail("upstream status " .. status .. ": " .. tostring(message))
+  local hint = status == 401 and not entry.has_key and " (set its API key in /settings, under http-providers)" or ""
+  fail("upstream status " .. status .. ": " .. tostring(message) .. hint)
 end
 
 local function get_json(entry, path)
   local ok, res = pcall(den.http, { url = entry.base .. path, headers = entry.headers })
   if not ok then fail(res) end
-  if res.status ~= 200 then upstream_error(res.status, res.body) end
+  if res.status ~= 200 then upstream_error(entry, res.status, res.body) end
   local decoded_ok, decoded = pcall(json.decode, res.body)
   if not decoded_ok then fail("GET " .. path .. " did not return JSON") end
   return decoded
@@ -126,7 +128,7 @@ local function post_sse(entry, path, body, on_data)
         if not chunk then break end
         parts[#parts + 1] = chunk
       end
-      upstream_error(res.status, table.concat(parts))
+      upstream_error(entry, res.status, table.concat(parts))
     end
     local read = sse.reader()
     while true do
@@ -547,7 +549,10 @@ end
 
 local function register(name, raw)
   local base = type(raw.baseUrl) == "string" and raw.baseUrl:match("^https?://") and raw.baseUrl:gsub("/+$", "")
-  local entry = { name = name, raw = raw, api = apis[api_name(raw)], base = base or nil }
+  local key = den.setting(name, { type = "secret", label = "API key of " .. name,
+    description = "It wins over apiKey in providers.json" })
+  local entry = { name = name, raw = raw, api = apis[api_name(raw)], base = base or nil,
+    key = key ~= "" and key or nil }
   -- A static list gives the window of the default model before any call.
   local first = type(raw.models) == "table" and raw.models[1]
   den.provider({

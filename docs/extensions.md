@@ -163,6 +163,8 @@ Each name in `settings` is a key for `den.setting`. This is `greet/extension.jso
 
 Every type except `secret` needs a `default`. den keeps a secret in `auth.json`, which only the user can read. A change of a setting loads the extensions again, so read settings once, at the top of `init.lua`.
 
+Some options are known only when the extension runs, such as a key for each server in a file of the user. Declare such an option in `init.lua`, with the same fields: `den.setting("home", { type = "secret", label = "Key of home" })`. It gives the value too. This works only while the extension loads, once for each key.
+
 ## How den runs your code
 
 - den runs `init.lua` when it starts and at each `/reload`. There you register tools, commands and handlers. den calls them later.
@@ -209,7 +211,7 @@ Name each capability that you use in `extension.json`. The user sees the list be
 | `den.key(key, run, opts)` | | yes | Registers a [key](#commands-and-keys) |
 | `den.on(event, handler, opts)` | | yes | Registers a handler of an [event](#events) |
 | `den.provider(spec)` | | yes | Registers a [provider](#providers) |
-| `den.setting(key)` | | yes | The value of a [setting](#settings) |
+| `den.setting(key)` | | yes | The value of a [setting](#settings). With a table as second argument, it declares the setting first |
 | `den.platform()` | | yes | `"linux"`, `"macos"` or `"windows"` |
 | `den.executable()` | | yes | The path of the den that runs |
 | `den.cwd()` | | yes | The working directory of the session |
@@ -490,7 +492,7 @@ end)
 
 ## Providers
 
-A provider sends the conversation to a model and gives the answer to den, piece by piece. For an endpoint with the API of OpenAI or Anthropic you need no extension: add it to `~/.den/providers.json`.
+A provider sends the conversation to a model and gives the answer to den, piece by piece. For an endpoint with the API of OpenAI or Anthropic you need no extension: add it to `~/.den/providers.json`, and its key in `/settings`.
 
 `stream(request, emit)` runs for each call of the model and returns when the answer is complete. Raise an error when the call fails.
 
