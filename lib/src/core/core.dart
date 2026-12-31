@@ -293,9 +293,10 @@ class Core {
     final old = _loaded;
     _loaded = next..core = _CoreFunctions(this);
     _provider = nextProvider;
+    // Before the wait: a `models` message must not get a list that an old provider still loads.
+    _lists.clear();
     await old.close();
     // What the old extensions showed goes; `session_start` shows the new.
-    _lists.clear();
     _ui.clear();
     _out.add({'type': 'keys', 'keys': registry.keyInfo});
     _out.add({'type': 'theme', ..._preferences.look});
