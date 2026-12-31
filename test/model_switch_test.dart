@@ -39,7 +39,7 @@ const _listed = r'''
 
 /// Asks the core for the models of every provider.
 Future<List<Object?>> _models(Core core) async {
-  final reply = core.messages.firstWhere((m) => m['type'] == 'models');
+  final reply = core.messages.firstWhere((m) => m['type'] == 'models' && m['loading'] == null);
   core.send({'type': 'models'});
   return (await reply)['models'] as List<Object?>;
 }
@@ -103,6 +103,41 @@ void main() {
       {'provider': 'big', 'model': 'big-2'},
       {'provider': 'small', 'model': 'tiny', 'context_window': 60},
       {'provider': 'bare', 'model': null},
+    ]);
+  });
+
+  test('providers list their models at the same time; a slow one holds up no other, and is asked once', () async {
+    final h = Harness.create();
+    final ext = h.extension('lists', '''
+      local asked, open = 0, false
+      local function none() end
+      den.provider({ name = "slow", context_window = 1000, stream = none, models = function()
+        asked = asked + 1
+        while not open do den.sleep(1) end
+        return { { id = "s" .. asked } }
+      end })
+      den.provider({ name = "broken", context_window = 1000, stream = none, models = function() error("no list", 0) end })
+      den.provider({ name = "fast", context_window = 1000, stream = none, models = function() return { { id = "f" } } end })
+      den.command("open", function() open = true end)
+    ''');
+    final core = await h.core(extensions: [ext]);
+    final errors = <Object?>[];
+    core.messages.where((m) => m['type'] == 'error').listen((m) => errors.add(m['message']));
+    bool only(Map<String, Object?> m, String name) => m['type'] == 'models' && '${m['loading']}' == '[$name]';
+    final waiting = core.messages.firstWhere((m) => only(m, 'slow'));
+    final first = core.messages.firstWhere((m) => m['type'] == 'models');
+    core.send({'type': 'models'});
+    expect((await first)['loading'], containsAll(['slow', 'broken', 'fast']));
+    final early = (await waiting)['models'] as List;
+    expect(early, contains(equals({'provider': 'fast', 'model': 'f'})));
+    expect(early, contains(equals({'provider': 'broken', 'model': null})));
+    expect(errors, contains(contains('provider broken: cannot list its models: no list')));
+
+    // Asks a second time while the first request still runs.
+    final all = _models(core);
+    core.send({'type': 'command', 'name': 'open'});
+    expect((await all).where((m) => (m as Map)['provider'] == 'slow'), [
+      {'provider': 'slow', 'model': 's1'},
     ]);
   });
 

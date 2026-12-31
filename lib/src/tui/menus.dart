@@ -34,6 +34,9 @@ const slowCommands = {'compact': 'Compacting the context', 'reload': 'Reloading 
 /// An option in `/settings`: the extension that has it, and its saved value.
 typedef _Setting = ({String owner, Option option, Object? value});
 
+/// Opens a menu with [models]. [loading]: what it still waits for, or null.
+typedef _ShowModels = void Function(List<Map<Object?, Object?>> models, String? loading);
+
 /// The commands that open a menu: `/resume`, `/model`, `/thinking`, `/theme`, `/extensions`, `/keys`, `/tree`,
 /// `/context`, `/settings` and `/widgets`.
 ///
@@ -106,8 +109,9 @@ class Menus {
   /// Whether the next `commands` message opens `/keys`.
   bool _keysDue = false;
 
-  /// Gets the next `models` message in place of `/model`.
-  void Function(List<Object?> models)? _onModels;
+  /// The open menu that lists models, and what draws it again with those of a `models` message.
+  Component? _modelPicker;
+  _ShowModels? _showModels;
 
   void dispose() => pageScroll.dispose();
 
@@ -119,7 +123,7 @@ class Menus {
       case '/resume':
         send({'type': 'sessions'});
       case '/model':
-        send({'type': 'models'});
+        _openModels(_pickModel);
       case '/thinking':
         _pickLevel();
       case _ when text.startsWith('/thinking '):
@@ -152,10 +156,11 @@ class Menus {
     switch (m['type']) {
       case 'sessions':
         _pickSession(m['sessions'] as List? ?? const []);
-      case 'models':
-        final show = _onModels ?? _pickModel;
-        _onModels = null;
-        show(m['models'] as List? ?? const []);
+      // The user can have closed the menu while a provider still answers.
+      case 'models' when _modelPicker != null && identical(_current, _modelPicker):
+        final loading = (m['loading'] as List? ?? const []).join(', ');
+        _showModels!((m['models'] as List).cast<Map>(), loading.isEmpty ? null : loading);
+        _modelPicker = _current;
       case 'extensions':
         _pickExtensions(m['extensions'] as List? ?? const []);
       case 'tree':
@@ -191,13 +196,22 @@ class Menus {
     );
   }
 
-  /// Opens the picker of the models in a `models` message, as `provider/model`.
-  /// A selection switches from the next turn.
-  void _pickModel(List<Object?> models) {
+  /// Opens the menu of [show] at once, and asks for the models: each `models` message draws it again.
+  void _openModels(_ShowModels show) {
+    show(const [], 'the models');
+    _showModels = show;
+    _modelPicker = _current;
+    send({'type': 'models'});
+  }
+
+  /// Opens the picker of [models], as `provider/model`. A selection switches from the next turn.
+  void _pickModel(List<Map<Object?, Object?>> models, String? loading) {
     String label(Map m) => m['model'] == null ? '${m['provider']}' : '${m['provider']}/${m['model']}';
-    final byId = {for (final m in models.cast<Map>()) label(m): m};
+    final byId = {for (final m in models) label(m): m};
     _current = Picker(
+      key: const ValueKey('models'),
       title: 'switch the model',
+      loading: loading,
       items: [
         for (final MapEntry(key: id, value: m) in byId.entries)
           if ([?m['name'] as String?, if (m['context_window'] case final int w) '$w tokens'] case final detail)
@@ -545,12 +559,13 @@ class Menus {
         update(() => _pickSetting(settings, changes: next ?? changes, marked: i));
     void change(int i, Object? value) =>
         open(i, value == settings[i].value ? ({...changes}..remove(i)) : {...changes, i: value});
-    void choose(int i, List<PickerItem> items) => update(
+    void choose(int i, List<PickerItem> items, {String? loading}) => update(
       () => _current = Picker(
         key: const ValueKey('choice'),
         title: settings[i].option.label,
         keys: 'enter takes it · esc goes back',
         initial: '${now(i)}',
+        loading: loading,
         items: items,
         onSelect: (id) => change(i, id),
         onClose: () => open(i),
@@ -606,13 +621,16 @@ class Menus {
           case 'theme':
             choose(i, _themeItems);
           case 'model':
-            _onModels = (models) => choose(i, [
-              (id: lastUsed, label: lastUsed, detail: null),
-              for (final m in models.cast<Map>())
-                if (m['model'] != null)
-                  (id: '${m['provider']}/${m['model']}', label: '${m['provider']}/${m['model']}', detail: null),
-            ]);
-            send({'type': 'models'});
+            _openModels((models, loading) {
+              // The value of now comes before the lists, so the mark can start on it.
+              final ids = {
+                lastUsed,
+                '${now(i)}',
+                for (final m in models)
+                  if (m['model'] != null) '${m['provider']}/${m['model']}',
+              };
+              choose(i, [for (final id in ids) (id: id, label: id, detail: null)], loading: loading);
+            });
           default:
             final number = option.type == 'number';
             final secret = option.type == 'secret';
@@ -633,7 +651,6 @@ class Menus {
         }
       },
       onClose: () {
-        _onModels = null;
         if (owner != null) return update(() => _pickSetting(settings, changes: changes, from: owner));
         update(() {
           _current = null;

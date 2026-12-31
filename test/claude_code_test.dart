@@ -1876,7 +1876,7 @@ void main() {
         },
       );
       final core = await h.core(provider: 'claude-code');
-      final reply = core.messages.firstWhere((m) => m['type'] == 'models');
+      final reply = core.messages.firstWhere((m) => m['type'] == 'models' && m['loading'] == null);
       core.send({'type': 'models'});
       final models = (await reply)['models'] as List;
       expect(models.where((m) => (m as Map)['provider'] == 'claude-code'), [
@@ -1908,7 +1908,7 @@ void main() {
       Directory(h.dataDir).createSync(recursive: true);
       File('${h.dataDir}/.env').writeAsStringSync('DISABLE_TELEMETRY=1\nCLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1\n');
       final core = await h.core(provider: 'claude-code');
-      final reply = core.messages.firstWhere((m) => m['type'] == 'models');
+      final reply = core.messages.firstWhere((m) => m['type'] == 'models' && m['loading'] == null);
       core.send({'type': 'models'});
       await reply;
       final probe = jsonDecode(File('${calls.path.replaceFirst('.calls.jsonl', '')}.probe').readAsStringSync()) as Map;

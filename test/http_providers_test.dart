@@ -24,7 +24,7 @@ const _oneModel = [
 ];
 
 Future<List<Object?>> _models(Core core) async {
-  final reply = core.messages.firstWhere((m) => m['type'] == 'models');
+  final reply = core.messages.firstWhere((m) => m['type'] == 'models' && m['loading'] == null);
   core.send({'type': 'models'});
   return (await reply)['models'] as List<Object?>;
 }

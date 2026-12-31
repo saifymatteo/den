@@ -75,21 +75,21 @@ void main() {
   test('a menu that opens over /theme ends its preview', () async {
     final core = await Harness.create().core();
     final messages = StreamController<Map<String, Object?>>.broadcast(sync: true);
-    await testNocterm('late models', (tester) async {
+    await testNocterm('late sessions', (tester) async {
       await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info));
       messages.add({'type': 'text_delta', 'text': '# Plan'});
-      await run(tester, '/model');
+      await run(tester, '/resume');
       await run(tester, '/theme');
       await tester.sendKeyEvent(down);
       expect(colorOf(tester, 'Plan'), builtInThemes['catppuccin-latte']!.accent);
       messages.add({
-        'type': 'models',
-        'models': [
-          {'provider': 'echo', 'model': 'echo-1'},
+        'type': 'sessions',
+        'sessions': [
+          {'id': 's1', 'label': 'old work'},
         ],
       });
       await tester.pump();
-      expect(tester.terminalState, containsText('switch the model'));
+      expect(tester.terminalState, containsText('resume a session'));
       expect(colorOf(tester, 'Plan'), builtInThemes['den']!.accent);
     });
   });

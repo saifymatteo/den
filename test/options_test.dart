@@ -232,6 +232,43 @@ void main() {
     });
   });
 
+  test('/settings lists the models as they come, on the model of now; esc goes back while they load', () async {
+    final h = Harness.create();
+    File('${h.dataDir}/settings.json').writeAsStringSync('{"options": {"den": {"model": "talk/b"}}}');
+    final talk = h.extension('talk', '''
+      local open = false
+      den.command("open", function() open = true end)
+      den.provider({ name = "talk", context_window = 1000, stream = function() end, models = function()
+        while not open do den.sleep(1) end
+        return { { id = "a" }, { id = "b" } }
+      end })
+    ''');
+    final core = await h.core(extensions: [talk]);
+    await testNocterm('model option', (tester) async {
+      await pumpTui(tester, core);
+      final listed = core.messages.firstWhere((m) => m['type'] == 'settings');
+      await tester.enterText('/settings');
+      await tester.sendEnter();
+      await listed;
+      await tester.pump();
+      await tester.enterText('model of a new den');
+      await tester.sendEnter();
+      expect(tester.terminalState, containsText('› talk/b'));
+      expect(tester.terminalState, containsText('loading '));
+      await tester.sendEscape();
+      expect(tester.terminalState, containsText('settings · den'));
+
+      await tester.sendEnter();
+      final all = core.messages.firstWhere((m) => m['type'] == 'models' && m['loading'] == null);
+      core.send({'type': 'command', 'name': 'open'});
+      await all;
+      await tester.pump();
+      expect(tester.terminalState, containsText('› talk/b'));
+      expect(tester.terminalState, containsText('talk/a'));
+      expect(tester.terminalState, isNot(containsText('loading ')));
+    });
+  });
+
   group('an option that the extension declares while it loads', () {
     test('is in /settings, and the extension gets its saved value', () async {
       final h = Harness.create();

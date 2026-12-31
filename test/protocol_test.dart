@@ -63,6 +63,8 @@ void main() {
     await _ask(core, {'type': 'take_back'}, 'taken_back');
     await _ask(core, {'type': 'key', 'key': 'nope'}, 'error');
 
+    // `seen` gets one message at a time, so it can be behind the answers.
+    await Future<void>.delayed(Duration.zero);
     // The harness checks the fields of each message.
     expect(seen, coreMessages.keys.toSet());
   });
