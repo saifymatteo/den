@@ -16,10 +16,12 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - `/model` opens at once and adds the models of each provider as they arrive, so a slow provider no longer holds up the others. The list of models in `/settings` does the same.
 - `/context` shows the text of each part as rendered Markdown. Enter again shows the exact text that the model gets, in the colors of Markdown and JSON. The output of tools stays plain.
 - Headings of level 3 and deeper show without their `#`, in replies too. They have the color of a heading, but are not bold.
+- A link in a reply shows only its text, and a click of the terminal (Ctrl+click in most) opens it. In tmux, screen and terminals that den does not know, the URL still shows after the text.
 
 ### Fixed
 
 - A heading inside a list has the style of a heading.
+- A URL that wraps opens as a whole, not only the part on one line.
 - Text that you select with the mouse is marked while you drag, not only after you release the button.
 
 ## [0.5.0] - 2026-12-31

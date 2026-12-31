@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:nocterm/nocterm.dart';
 
 import '../lua/ffi.dart' show den_own_session;
+import 'link.dart' show closeLinks;
 
 /// The stdio backend, with input fixes, and frames that show at once ([writeRaw]).
 ///
@@ -138,9 +139,13 @@ class DenBackend implements TerminalBackend {
 
   /// A frame moves the cursor to each cell that changed, and then back to the input. Synchronized output (mode 2026)
   /// lets the terminal show it only when it is complete, so no cursor and no cursor shader jumps around. A terminal
-  /// without it ignores the mode.
+  /// without it ignores the mode. The links of a frame get their ends here ([closeLinks]).
   @override
-  void writeRaw(String data) => _inner.writeRaw(_cursorMove.hasMatch(data) ? '\x1b[?2026h$data\x1b[?2026l' : data);
+  void writeRaw(String data) {
+    final closed = closeLinks(data);
+    _inner.writeRaw(_cursorMove.hasMatch(closed) ? '\x1b[?2026h$closed\x1b[?2026l' : closed);
+  }
+
   @override
   Size getSize() => _inner.getSize();
   @override
