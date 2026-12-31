@@ -85,6 +85,33 @@ void main() {
     });
   });
 
+  test('Home on an empty line stays there, and Up then goes to the first column', () async {
+    await input((tester) async {
+      await type(tester, '\nx');
+      await press(tester, [up, home]);
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyU));
+      expect(await mark(tester), '|\nx');
+    });
+    await input((tester) async {
+      await type(tester, 'first\n\nthird');
+      await press(tester, [up, home, up]);
+      expect(await mark(tester), '|first\n\nthird');
+    });
+  });
+
+  test('Up and Down work in a text with a zero-width space at its start', () async {
+    await input((tester) async {
+      await type(tester, '\u200bhello\nx');
+      await press(tester, [up, up, down, down, up]);
+      expect(await mark(tester), contains('|'));
+    });
+    await input((tester) async {
+      await type(tester, '\u200bhello');
+      await press(tester, [up, down]);
+      expect(await mark(tester), endsWith('hello|'));
+    });
+  });
+
   test('Up and Down move by the rows of a wrapped line', () async {
     // Three rows of the 80 columns.
     final text = List.filled(40, 'abcd').join(' ');

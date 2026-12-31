@@ -176,7 +176,7 @@ class PromptEditor {
     }
     final column = _vertical?.cursor == cursor
         ? _vertical!.column
-        : textWidth(lines[line].text.substring(0, cursor - lines[line].start));
+        : textWidth(lines[line].text.substring(0, max(0, cursor - lines[line].start)));
     final target = lines[line + step];
     final at = target.start + _offsetAt(target.text, column, atLeastOne: target.wrapped);
     _moveTo(at);
@@ -192,11 +192,14 @@ class PromptEditor {
     final lines = <({int start, String text, bool wrapped})>[];
     var start = 0;
     for (final paragraph in _input.text.split('\n')) {
+      var at = 0;
       for (final (i, text) in TextLayoutEngine.layout(paragraph, config).lines.indexed) {
-        lines.add((start: start, text: text, wrapped: i > 0));
-        start += text.length;
+        // The layout can drop a zero-width space at the start of a row.
+        at = paragraph.indexOf(text, at);
+        lines.add((start: start + at, text: text, wrapped: i > 0));
+        at += text.length;
       }
-      start++;
+      start += paragraph.length + 1;
     }
     return lines;
   }
@@ -368,8 +371,9 @@ class PromptEditor {
 
   /// Runs the editor action [id]: moves or deletes by word or to an end of the line.
   void edit(String id) {
+    _vertical = null;
     final (text, at) = (_input.text, _input.selection.extentOffset);
-    final lineStart = text.lastIndexOf('\n', at == 0 ? 0 : at - 1) + 1;
+    final lineStart = at == 0 ? 0 : text.lastIndexOf('\n', at - 1) + 1;
     final lineEnd = text.indexOf('\n', at) < 0 ? text.length : text.indexOf('\n', at);
     final (start, end) = switch (id) {
       'tui.editor.cursorWordLeft' || 'tui.editor.deleteWordBackward' => (_wordStart(text, at), at),
