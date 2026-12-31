@@ -93,7 +93,40 @@
         "required": [
           "baseUrl"
         ],
-        "additionalProperties": {}
+        "additionalProperties": {},
+        "anyOf": [
+          {
+            "required": [
+              "api"
+            ]
+          },
+          {
+            "required": [
+              "models"
+            ],
+            "properties": {
+              "models": {
+                "minItems": 1,
+                "items": [
+                  {
+                    "required": [
+                      "api"
+                    ],
+                    "properties": {
+                      "api": {
+                        "description": "The format of the API of the endpoint",
+                        "enum": [
+                          "openai-completions",
+                          "anthropic-messages"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
       }
     }
   },

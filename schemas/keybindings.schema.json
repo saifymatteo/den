@@ -290,7 +290,7 @@
     "key": {
       "type": "string",
       "description": "Such as ctrl+n, alt+shift+x or f2. A letter needs ctrl, alt or super.",
-      "pattern": "^((ctrl|alt|shift|super)\\+)*(escape|enter|tab|space|backspace|delete|insert|home|end|pageup|pagedown|up|down|left|right|f1|f2|f3|f4|f5|f6|f7|f8|f9|f10|f11|f12|esc|return|pageUp|pageDown|[!-~])$"
+      "pattern": "^(([cC][tT][rR][lL]|[aA][lL][tT]|[sS][hH][iI][fF][tT]|[sS][uU][pP][eE][rR])\\+)*([eE][sS][cC][aA][pP][eE]|[eE][nN][tT][eE][rR]|[tT][aA][bB]|[sS][pP][aA][cC][eE]|[bB][aA][cC][kK][sS][pP][aA][cC][eE]|[dD][eE][lL][eE][tT][eE]|[iI][nN][sS][eE][rR][tT]|[hH][oO][mM][eE]|[eE][nN][dD]|[pP][aA][gG][eE][uU][pP]|[pP][aA][gG][eE][dD][oO][wW][nN]|[uU][pP]|[dD][oO][wW][nN]|[lL][eE][fF][tT]|[rR][iI][gG][hH][tT]|[fF]1|[fF]2|[fF]3|[fF]4|[fF]5|[fF]6|[fF]7|[fF]8|[fF]9|[fF]10|[fF]11|[fF]12|[eE][sS][cC]|[rR][eE][tT][uU][rR][nN]|[!-~])$"
     },
     "keys": {
       "anyOf": [

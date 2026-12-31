@@ -143,8 +143,12 @@ final _auth = _object(
   },
 );
 
-/// Names of keys that den takes besides those of [Keymap], which are in lower case.
-const _otherKeyNames = ['esc', 'return', 'pageUp', 'pageDown'];
+/// Names of keys that den takes besides those of [Keymap].
+const _otherKeyNames = ['esc', 'return'];
+
+/// A pattern for [text] in upper or lower case. JSON schemas have no flag for that.
+String _anyCase(String text) =>
+    text.replaceAllMapped(RegExp('[a-z]'), (letter) => '[${letter[0]}${letter[0]!.toUpperCase()}]');
 
 /// In `allOf`, because a `$ref` hides a description beside it.
 const _keys = {
@@ -177,7 +181,9 @@ final Json _keybindings = {
     'key': {
       'type': 'string',
       'description': 'Such as ctrl+n, alt+shift+x or f2. A letter needs ctrl, alt or super.',
-      'pattern': '^((ctrl|alt|shift|super)\\+)*(${[...Keymap.keyNames, ..._otherKeyNames].join('|')}|[!-~])\$',
+      'pattern':
+          '^((${_anyCase('ctrl|alt|shift|super')})\\+)*'
+          '(${_anyCase([...Keymap.keyNames, ..._otherKeyNames].join('|'))}|[!-~])\$',
     },
     'keys': {
       'anyOf': [
@@ -202,57 +208,82 @@ final _theme = _object('A theme of den: ~/.den/themes/<name>.json. It has only t
     name: {'type': 'string', 'description': 'A color, #rrggbb', 'pattern': r'^#[0-9a-fA-F]{6}$'},
 });
 
+/// The API of an endpoint, or of its first model.
+Json _api(String description) => {
+  'description': description,
+  'enum': ['openai-completions', 'anthropic-messages'],
+};
+
 final _providers = _object(
   'The endpoints of den: ~/.den/providers.json. After a change, use /reload.',
   {
     'providers': {
       'type': 'object',
       'description': 'Each endpoint, by the name that /model shows',
-      'additionalProperties': _part(
-        'An endpoint',
-        {
-          'api': {
-            'description': 'The format of its API. Default: that of its first model.',
-            'enum': ['openai-completions', 'anthropic-messages'],
-          },
-          'baseUrl': {
-            ..._text('The address. With /v1 for openai-completions, without it for anthropic-messages.'),
-            'pattern': '^https?://',
-          },
-          'apiKey': {
-            ..._text(
-              r'$NAME: an environment variable, also from ~/.den/.env. !command: what it prints. Never the key.',
+      'additionalProperties': {
+        ..._part(
+          'An endpoint',
+          {
+            'api': _api('The format of its API. Default: that of its first model.'),
+            'baseUrl': {
+              ..._text('The address. With /v1 for openai-completions, without it for anthropic-messages.'),
+              'pattern': '^https?://',
+            },
+            'apiKey': {
+              ..._text(
+                r'$NAME: an environment variable, also from ~/.den/.env. !command: what it prints. Never the key.',
+              ),
+              'pattern': r'^(\$[A-Za-z0-9_]+|!.+)$',
+            },
+            'headers': {
+              'type': 'object',
+              'description': r'More headers. A value can be $NAME or !command too.',
+              'additionalProperties': {'type': 'string'},
+            },
+            'models': _list(
+              _part(
+                'A model',
+                {
+                  'id': _text('The name that the endpoint knows'),
+                  'name': _text('The name that /model shows'),
+                  'contextWindow': {'type': 'integer', 'minimum': 1, 'description': 'In tokens'},
+                  'maxTokens': {'type': 'integer', 'minimum': 1, 'description': 'The longest reply, in tokens'},
+                  'reasoning': _bool('Whether it takes a thinking level'),
+                  'input': _list({
+                    'enum': ['text', 'image'],
+                  }, 'What it can read'),
+                  'type': _text('classifier: a model that does not chat. den skips it.'),
+                },
+                required: ['id'],
+                others: _anything,
+              ),
+              'The models. Without it, den asks the endpoint.',
             ),
-            'pattern': r'^(\$[A-Za-z0-9_]+|!.+)$',
           },
-          'headers': {
-            'type': 'object',
-            'description': r'More headers. A value can be $NAME or !command too.',
-            'additionalProperties': {'type': 'string'},
+          required: ['baseUrl'],
+          others: _anything,
+        ),
+        'anyOf': [
+          {
+            'required': ['api'],
           },
-          'models': _list(
-            _part(
-              'A model',
-              {
-                'id': _text('The name that the endpoint knows'),
-                'name': _text('The name that /model shows'),
-                'contextWindow': {'type': 'integer', 'minimum': 1, 'description': 'In tokens'},
-                'maxTokens': {'type': 'integer', 'minimum': 1, 'description': 'The longest reply, in tokens'},
-                'reasoning': _bool('Whether it takes a thinking level'),
-                'input': _list({
-                  'enum': ['text', 'image'],
-                }, 'What it can read'),
-                'type': _text('classifier: a model that does not chat. den skips it.'),
+          {
+            'required': ['models'],
+            'properties': {
+              'models': {
+                'minItems': 1,
+                // A list of schemas is for the items in order, so this is the first model.
+                'items': [
+                  {
+                    'required': ['api'],
+                    'properties': {'api': _api('The format of the API of the endpoint')},
+                  },
+                ],
               },
-              required: ['id'],
-              others: _anything,
-            ),
-            'The models. Without it, den asks the endpoint.',
-          ),
-        },
-        required: ['baseUrl'],
-        others: _anything,
-      ),
+            },
+          },
+        ],
+      },
     },
   },
   required: ['providers'],
@@ -301,6 +332,20 @@ final _mcp = _object(
   others: _anything,
 );
 
+/// That the default of an option of one of [types] is a [json] value.
+Json _defaultOf(List<String> types, String json) => {
+  'if': {
+    'properties': {
+      'type': {'enum': types},
+    },
+  },
+  'then': {
+    'properties': {
+      'default': {'type': json},
+    },
+  },
+};
+
 final _extension = _object(
   'The manifest of a den extension: extension.json',
   {
@@ -346,6 +391,11 @@ final _extension = _object(
         },
         'else': {
           'required': ['default'],
+          'allOf': [
+            _defaultOf(['bool'], 'boolean'),
+            _defaultOf(['number'], 'integer'),
+            _defaultOf(['text', 'choice', 'model', 'theme'], 'string'),
+          ],
         },
       },
     },
@@ -364,7 +414,7 @@ final _collection = _object(
       'items': {
         'type': 'string',
         'pattern': r'^[A-Za-z0-9_][A-Za-z0-9_-]*$',
-        'not': {'const': 'lib'},
+        'not': {'pattern': '^${_anyCase('lib')}\$'},
       },
     },
   },

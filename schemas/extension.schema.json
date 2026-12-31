@@ -129,6 +129,65 @@
         "else": {
           "required": [
             "default"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "bool"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "default": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "number"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "default": {
+                    "type": "integer"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "text",
+                      "choice",
+                      "model",
+                      "theme"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "default": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
           ]
         }
       }

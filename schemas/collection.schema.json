@@ -17,7 +17,7 @@
         "type": "string",
         "pattern": "^[A-Za-z0-9_][A-Za-z0-9_-]*$",
         "not": {
-          "const": "lib"
+          "pattern": "^[lL][iI][bB]$"
         }
       }
     }
