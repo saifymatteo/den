@@ -35,6 +35,8 @@ final clientMessages = <String, Fields>{
   'models': {},
   // Asks for `commands`.
   'commands': {},
+  // Asks for `files`. With `directory`, absolute or relative to the working directory: for what is right in it.
+  'files': {'directory': _optional(_string)},
   // Asks for `context`.
   'context': {},
   // Asks for `tree`. With `go`, the id of a node: goes there, and gives `session` and `command_end`.
@@ -115,6 +117,9 @@ final coreMessages = <String, Fields>{
   'commands': {
     'commands': _listOf(_closed({'name': _string, 'description': _optional(_string), 'inline': _optional(_bool)})),
   },
+  // The files under the working directory and their directories, sorted, relative to it, with `/` between the parts.
+  // A directory ends with `/`. With `directory`, the one that was asked for: only the names in it.
+  'files': {'directory': _optional(_string), 'files': _listOf(_string)},
   // origin: `bundled`, a directory or a git source. flag: the command-line flag that decides `enabled`.
   // problem: why an enabled one does not load.
   'extensions': {

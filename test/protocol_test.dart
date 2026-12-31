@@ -55,7 +55,17 @@ void main() {
       final [command, ...args] = name.split(' ');
       await _ask(core, {'type': 'command', 'name': command, 'args': args.join()}, 'command_end');
     }
-    for (final type in ['commands', 'context', 'extensions', 'models', 'session', 'sessions', 'settings', 'tree']) {
+    for (final type in [
+      'commands',
+      'context',
+      'extensions',
+      'files',
+      'models',
+      'session',
+      'sessions',
+      'settings',
+      'tree',
+    ]) {
       await _ask(core, {'type': type}, type);
     }
     await _ask(core, {'type': 'level', 'level': 'low'}, 'model');
@@ -112,7 +122,7 @@ void main() {
       return m['message'] == 'unknown client message nope';
     });
     final slow = [
-      for (final type in ['context', 'models']) core.messages.firstWhere((m) => m['type'] == type),
+      for (final type in ['context', 'files', 'models']) core.messages.firstWhere((m) => m['type'] == type),
     ];
 
     for (final type in clientMessages.keys) {
