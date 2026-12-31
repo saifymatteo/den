@@ -160,6 +160,16 @@ void main() {
       });
     });
 
+    test('a long kind leaves room for the names', () async {
+      final kind = 'kind' * 20;
+      final ext = h.extension('long', 'den.on("session_start", function() den.ui.loaded("$kind", { "seen" }) end)');
+      final core = await h.core(extensions: [ext]);
+      await testNocterm('long', size: const Size(60, 40), (tester) async {
+        await pump(tester, core);
+        expect(tester.terminalState, containsText('1: seen'));
+      });
+    });
+
     test('shows it once after /new and /reload, and not in a resumed session', () async {
       h.script([
         {'text': 'Hi.'},
