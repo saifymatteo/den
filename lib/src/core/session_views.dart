@@ -64,6 +64,7 @@ const TurnContext noContext = (system: [], messages: []);
 /// All that the model gets, as the `parts` of the `context` message: the [system] prompt and the [tools] by
 /// extension, then the conversation of [path], the active branch, by kind. A message of an extension is a part of its
 /// own, in its place: the kinds start again after it. [next] are the messages that the next turn will add.
+/// The texts are Markdown, with the JSON of tools in code blocks; only the output of tools is `plain`.
 List<Map<String, Object?>> contextParts({
   required List<Contribution> system,
   required Iterable<Tool> tools,
@@ -71,8 +72,9 @@ List<Map<String, Object?>> contextParts({
   List<Contribution> next = const [],
 }) {
   final parts = <Map<String, Object?>>[];
-  void add(String title, String text, {int? tokens}) {
-    if (text.isNotEmpty) parts.add({'title': title, 'text': text, 'tokens': tokens ?? estimateText(text)});
+  void add(String title, String text, {int? tokens, bool plain = false}) {
+    if (text.isEmpty) return;
+    parts.add({'title': title, 'text': text, 'tokens': tokens ?? estimateText(text), if (plain) 'plain': true});
   }
 
   for (final part in system) {
@@ -82,23 +84,24 @@ List<Map<String, Object?>> contextParts({
   for (final tool in tools) {
     byExtension.putIfAbsent(tool.run.extension.name, () => []).add(tool);
   }
-  const json = JsonEncoder.withIndent('  ');
+  String json(Object? value) => '```json\n${const JsonEncoder.withIndent('  ').convert(value)}\n```';
   for (final MapEntry(key: extension, value: list) in byExtension.entries) {
     add(
       'tools · $extension (${list.length})',
-      [for (final t in list) '${t.name}\n${t.description}\n${json.convert(t.parameters)}'].join('\n\n'),
+      [for (final t in list) '## ${t.name}\n\n${t.description}\n\n${json(t.parameters)}'].join('\n\n'),
       tokens: list.fold<int>(0, (sum, t) => sum + estimateText(jsonEncode(t.schema))),
     );
   }
 
   // The conversation as derived for the next call: the entries between two messages of extensions, by kind.
   var between = <Entry>[];
-  void addEntries(String title, String type, String Function(Map<Object?, Object?> data) text) {
+  void addEntries(String title, String type, String Function(Map<Object?, Object?> data) text, {bool plain = false}) {
     final entries = between.where((e) => e['type'] == type).toList();
     add(
       '$title (${entries.length})',
       [for (final e in entries) text(e['data'] as Map)].where((t) => t.isNotEmpty).join('\n\n───\n\n'),
       tokens: entries.fold<int>(0, (sum, e) => sum + estimateTokens(e)),
+      plain: plain,
     );
   }
 
@@ -107,11 +110,11 @@ List<Map<String, Object?>> contextParts({
     addEntries('summary of other branches', EntryType.branch, (d) => '${d['summary'] ?? ''}');
     addEntries('prompts', EntryType.user, (d) => '${d['text']}');
     addEntries('replies', EntryType.assistant, (d) => '${d['text']}');
-    addEntries('tool calls', EntryType.toolCall, (d) => '${d['name']} ${json.convert(d['input'])}');
+    addEntries('tool calls', EntryType.toolCall, (d) => '## ${d['name']}\n\n${json(d['input'])}');
     addEntries('tool results', EntryType.toolResult, (d) {
       final images = d['images'];
       return '${d['content']}${images is List ? '\n[${images.length} images]' : ''}';
-    });
+    }, plain: true);
     between = [];
   }
 

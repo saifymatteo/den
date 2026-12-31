@@ -31,10 +31,13 @@ Grammar? languageOf(String path) {
 /// The text of a file in the colors of its [language]. It keeps each sign and each line, also in Markdown,
 /// because the user compares it with the file.
 class SourceText extends StatelessComponent {
-  const SourceText(this.text, {super.key, required this.language});
+  const SourceText(this.text, {super.key, required this.language, this.onBand = true});
 
   final String text;
   final Grammar language;
+
+  /// Whether it stands on a band. If not, plain text keeps the color of the terminal, as in replies.
+  final bool onBand;
 
   /// A longer text or line, such as a minified script, has one color: Nocterm measures each colored part on each
   /// frame.
@@ -43,12 +46,12 @@ class SourceText extends StatelessComponent {
   @override
   Component build(BuildContext context) {
     final palette = Palette.of(context);
-    final plain = TextStyle(color: palette.bandText);
+    final plain = TextStyle(color: onBand ? palette.bandText : null);
     if (text.length > _maxText) return Text(text, style: plain);
     final result = Highlighter(registry: _languages).highlight(text, language: language);
     final styles = [
       for (var stack = 0; stack < result.scopes.stackCount; stack++)
-        _styleOf(result.scopes.scopeOf(stack), palette) ?? plain,
+        _styleOf(result.scopes.scopeOf(stack), palette, plain) ?? plain,
     ];
     final bullet = TextStyle(color: palette.accent);
 
@@ -69,8 +72,8 @@ class SourceText extends StatelessComponent {
 
   static final _bullet = RegExp(r'^\s*([-*+]|\d+[.)])$');
 
-  /// The style of a [scope] such as `string.escape`; null for plain text.
-  static TextStyle? _styleOf(String? scope, Palette palette) => switch (scope?.split('.').first) {
+  /// The style of a [scope] such as `string.escape`; null for [plain] text.
+  static TextStyle? _styleOf(String? scope, Palette palette, TextStyle plain) => switch (scope?.split('.').first) {
     'comment' || 'punctuation' => TextStyle(color: palette.dim),
     'quote' => TextStyle(color: palette.dim, fontStyle: FontStyle.italic),
     'string' || 'regexp' || 'addition' => TextStyle(color: palette.good),
@@ -81,8 +84,8 @@ class SourceText extends StatelessComponent {
     'meta' => TextStyle(color: palette.warning),
     'heading' => TextStyle(color: palette.accent, fontWeight: FontWeight.bold),
     'link' => TextStyle(color: palette.link, decoration: TextDecoration.underline),
-    'strong' => TextStyle(color: palette.bandText, fontWeight: FontWeight.bold),
-    'emphasis' => TextStyle(color: palette.bandText, fontStyle: FontStyle.italic),
+    'strong' => TextStyle(color: plain.color, fontWeight: FontWeight.bold),
+    'emphasis' => TextStyle(color: plain.color, fontStyle: FontStyle.italic),
     'deletion' => TextStyle(color: palette.bad),
     _ => null,
   };
