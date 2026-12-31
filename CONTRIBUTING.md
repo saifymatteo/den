@@ -37,7 +37,7 @@ The bundled extensions are a collection: a new one needs its directory in `exten
 
 ## JSON schemas
 
-`schemas/` describes the JSON files that people edit. After a change of an option, a key, a theme or a capability, run `dart run tool/schemas.dart`. For a new field of `mcp.json`, `providers.json`, `extension.json` or `collection.json`, change that file first. `test/schemas_test.dart` fails if you forget to run it.
+`schemas/` describes the JSON files that people edit. After a change of an option, a key, a theme or a capability, run `dart run tool/schemas.dart`. For a new field of `mcp.json`, `providers.json`, `extension.json` or `collection.json`, add it in `tool/schemas.dart` first. `test/schemas_test.dart` fails if you forget to run it.
 
 ## Guide and types for extension authors
 

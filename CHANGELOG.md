@@ -18,7 +18,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - A table has a line between all rows, not only when a cell wraps.
 - den reads the old form of `extensions` in `settings.json`, and writes the new list at the next change of a setting. ⚠ An older den does not start with that list. When machines share the file, run `den update` on all of them.
 - `settings.json` no longer has the `capabilities` of an extension. den still asks when an update from git wants more access, but not for a directory. On a new machine, `den update --extensions` asks once; a script needs `--yes`.
-- After `den install <source>` of a whole collection, `den update` adds its new extensions too, after a question.
+- After `den install <source>` of a whole collection, `den update --extensions` adds its new extensions too, after a question.
 - ⚠ An extension that is alone in its git repository needs `den update --extensions` once, because its files have a new place.
 - den reads `AGENTS.md` when it starts, no longer at the first prompt. After a later change of the file, use `/reload`.
 

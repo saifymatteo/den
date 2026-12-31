@@ -78,7 +78,7 @@ den list                                  # every extension and its state
 den install git:github.com/user/repo@v1   # a git repository; the tag, branch or commit is optional
 den install ./my-extension                # a directory, loaded in place
 den install <source> <name> <name>        # only these extensions of a collection
-den install <source>:<directory>          # the same for one, by its directory
+den install <git source>:<directory>      # the same for one, by its directory
 den update --extensions                   # update the installed extensions, not den
 den update --all                          # update den and the extensions
 den remove <name>
