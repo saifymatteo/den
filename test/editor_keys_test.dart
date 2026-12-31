@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:den/den.dart';
 import 'package:nocterm/nocterm_test.dart' hide isEmpty;
 import 'package:test/test.dart';
@@ -123,5 +125,33 @@ void main() {
       await press(tester, [down, down]);
       expect(await mark(tester), 'my old|');
     }, prompts: ['old']);
+  });
+
+  test('Ctrl+Up and Ctrl+Down go from prompt to prompt, Ctrl+Home to the oldest text', () async {
+    final core = await Harness.create().core();
+    final messages = StreamController<Map<String, Object?>>.broadcast(sync: true);
+    await testNocterm('prompts', (tester) async {
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info));
+      for (final name in ['first', 'second', 'third']) {
+        await tester.enterText('$name prompt');
+        await tester.sendEnter();
+        messages.add({'type': 'prompt', 'text': '$name prompt', 'steered': false});
+        messages.add({'type': 'text_delta', 'text': List.generate(40, (i) => '$name $i').join('\n\n')});
+        messages.add({'type': 'turn_end', 'text': ''});
+        await tester.pump();
+        await tester.pump();
+      }
+      Future<String> top(LogicalKey key) async {
+        await tester.sendKeyEvent(ctrl(key));
+        await tester.pump();
+        return tester.terminalState.getText().split('\n').take(3).join('\n');
+      }
+
+      expect(await top(up), contains('third prompt'));
+      expect(await top(up), contains('second prompt'));
+      expect(await top(down), contains('third prompt'));
+      expect(await top(home), isNot(contains('third')));
+      expect(tester.terminalState, containsText('first prompt'));
+    });
   });
 }

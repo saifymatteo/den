@@ -7,6 +7,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 ### Added
 
 - Alt+Up takes the last queued prompt back into the input, so you can edit it or drop it. Press it again for the one before. `/keys` changes the key.
+- Ctrl+Up and Ctrl+Down scroll to the prompt before or after, and Ctrl+Home to the oldest text, as in pi.
 
 ### Changed
 

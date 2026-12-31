@@ -202,6 +202,8 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 | Alt+Up | Take the last queued prompt back into the input, to edit it; again for the one before |
 | Alt+S | Save the draft of the prompt now |
 | PageUp, PageDown | Scroll the transcript |
+| Ctrl+Up, Ctrl+Down | Scroll to the prompt before or after |
+| Ctrl+Home | Go to the oldest text |
 | Ctrl+End | Go to the newest text; a label shows the key while the view is scrolled up |
 | Ctrl+O | Open or close all tool groups and calls |
 | Ctrl+T | Open or close only the thinking text |

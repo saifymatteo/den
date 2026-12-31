@@ -19,8 +19,9 @@ import '../lua/ffi.dart' show den_own_session;
 /// paste, Enter included, so `text` + Enter in one read added a line. Outside
 /// a bracketed paste, each carriage return becomes a read of its own.
 ///
-/// Ctrl+End (#70): Nocterm does not know its sequence, so this backend passes
-/// it on as the kitty sequence of the keypad End key ([ctrlEnd]).
+/// Ctrl+Home and Ctrl+End (#70): Nocterm does not know their sequences, so this
+/// backend passes them on as the kitty sequences of the keypad keys
+/// ([ctrlHome], [ctrlEnd]).
 ///
 /// Alt+Backspace: terminals without extended keys send ESC DEL, which
 /// Nocterm reads as Escape. This backend passes it on as the kitty sequence.
@@ -45,8 +46,10 @@ class DenBackend implements TerminalBackend {
   /// Ctrl+J as a kitty keyboard sequence: key 106 (`j`), modifier 5 (Ctrl).
   static const _ctrlJ = [0x1b, 0x5b, 0x31, 0x30, 0x36, 0x3b, 0x35, 0x75];
 
-  /// Ctrl+End as terminals send it, and as a kitty sequence: key 57424
-  /// (keypad End), modifier 5 (Ctrl).
+  /// Ctrl+Home and Ctrl+End as terminals send them, and as kitty sequences:
+  /// keys 57423 and 57424 (keypad Home and End), modifier 5 (Ctrl).
+  static final _ctrlHomeIn = ascii.encode('\x1b[1;5H');
+  static final _ctrlHomeOut = ascii.encode('\x1b[57423;5u');
   static final _ctrlEndIn = ascii.encode('\x1b[1;5F');
   static final _ctrlEndOut = ascii.encode('\x1b[57424;5u');
 
@@ -58,7 +61,8 @@ class DenBackend implements TerminalBackend {
   /// F1 to F4 as a terminal with the kitty keyboard protocol sends them, and in the only form that Nocterm reads.
   static const _functionKeys = {'\x1b[P': '\x1bOP', '\x1b[Q': '\x1bOQ', '\x1b[13~': '\x1bOR', '\x1b[S': '\x1bOS'};
 
-  /// The key Nocterm reports for Ctrl+End.
+  /// The keys Nocterm reports for Ctrl+Home and Ctrl+End.
+  static const ctrlHome = LogicalKey(57423, 'home');
   static const ctrlEnd = LogicalKey(57424, 'end');
 
   /// A read of exactly one line feed is a key press. A paste comes as one
@@ -67,6 +71,7 @@ class DenBackend implements TerminalBackend {
   Stream<List<int>>? get inputStream => _inner.inputStream?.map(_plainWheel).expand((bytes) {
     if (bytes.isEmpty) return const [];
     if (bytes.length == 1 && bytes[0] == 0x0a) return [_ctrlJ];
+    if (bytes.length == _ctrlHomeIn.length && _startsWith(bytes, 0, _ctrlHomeIn)) return [_ctrlHomeOut];
     if (bytes.length == _ctrlEndIn.length && _startsWith(bytes, 0, _ctrlEndIn)) return [_ctrlEndOut];
     if (bytes.length == 2 && _startsWith(bytes, 0, _altBackspaceIn)) return [_altBackspaceOut];
     if (_functionKeys[latin1.decode(bytes)] case final plain?) return [ascii.encode(plain)];
