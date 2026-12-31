@@ -186,7 +186,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 |---|---|
 | Enter | Send the prompt; during a turn, it reaches the model after the running tool calls |
 | Shift+Enter, Ctrl+J | New line (Ctrl+J also works in tmux without `extended-keys`) |
-| Up, Down | Earlier and later prompts, at the top and bottom line of the input |
+| Up, Down | Move by a line on the screen; on the top or bottom line, go to the start or end of the text. Up at the start shows the earlier prompts, and Down then goes back to the later ones |
 | `/` | Open a popup of the commands under the input: Up and Down move, Tab completes, Enter runs, Esc closes. Inside a text it offers the skills; Enter completes there |
 | Esc | Cancel the running turn |
 | Mouse drag | Select text of the transcript, the sidebar or the line under the input; it is copied when the button is released, and `Copied` shows for 2 seconds |
@@ -196,7 +196,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 | Ctrl+C | Copy the selected input text; with no selection, clear the input; a second Ctrl+C exits |
 | Ctrl+D | Exit, when the input is empty |
 | Ctrl+Left/Right, Alt+Left/Right, Alt+B/F | Move by word |
-| Ctrl+A, Ctrl+E | Go to the start and end of the line |
+| Home, End, Ctrl+A, Ctrl+E | Go to the start and end of the line |
 | Ctrl+W, Alt+Backspace, Ctrl+Backspace, Alt+D | Delete the word before or after the cursor |
 | Ctrl+U, Ctrl+K | Delete to the start or end of the line |
 | Alt+V | Put the image on the clipboard into the prompt (the `clipboard` extension) |
@@ -204,6 +204,8 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 | Alt+Up | Take the last queued prompt back into the input, to edit it; again for the one before |
 | Alt+S | Save the draft of the prompt now |
 | PageUp, PageDown | Scroll the transcript |
+| Ctrl+Up, Ctrl+Down | Scroll to the prompt before or after |
+| Ctrl+Home | Go to the oldest text |
 | Ctrl+End | Go to the newest text; a label shows the key while the view is scrolled up |
 | Ctrl+O | Open or close all tool groups and calls |
 | Ctrl+T | Open or close only the thinking text |

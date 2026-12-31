@@ -73,6 +73,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/tui/markdown.dart](lib/src/tui/markdown.dart) | Markdown of replies and of messages of extensions, on the `markdown` package. `splitBlocks` finds the source of each block, for the copy buttons. |
 | [lib/src/tui/source_text.dart](lib/src/tui/source_text.dart) | A file in the colors of its language, on the `val_highlight` package. It keeps each sign and line. |
 | [lib/src/tui/long_column.dart](lib/src/tui/long_column.dart) | A column that draws only the rows on the screen, so long output stays fast. |
+| [lib/src/tui/transcript_scroll.dart](lib/src/tui/transcript_scroll.dart) | Scrolls the transcript, also from prompt to prompt. |
 | [lib/src/tui/table.dart](lib/src/tui/table.dart) | A table in a grid, whose cells wrap on a narrow screen. |
 | [lib/src/tui/band.dart](lib/src/tui/band.dart) | The tinted band with a bar, for prompts, messages of extensions and tool groups. |
 | [lib/src/tui/keymap.dart](lib/src/tui/keymap.dart) | The actions with their default keys, and `keybindings.json`, which `/keys` writes and `/reload` reads again. TUI state, not core state. |

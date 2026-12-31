@@ -42,15 +42,16 @@ void main() {
     expect(await reads, ['\x1b[106;5u', '\r', 'pasted\nlines']);
   });
 
-  test('Ctrl+End reads as a key Nocterm can parse (#70)', () async {
+  test('Ctrl+Home and Ctrl+End read as keys Nocterm can parse (#70)', () async {
     final fake = _Input();
     final reads = DenBackend(fake).inputStream!.map(utf8.decode).toList();
     fake.input
+      ..add(utf8.encode('\x1b[1;5H'))
       ..add(utf8.encode('\x1b[1;5F'))
       ..add(utf8.encode('\x1b[F'));
     await fake.input.close();
 
-    expect(await reads, ['\x1b[57424;5u', '\x1b[F']);
+    expect(await reads, ['\x1b[57423;5u', '\x1b[57424;5u', '\x1b[F']);
   });
 
   test('Alt+Backspace without extended keys (ESC DEL) reads as a key Nocterm can parse', () async {

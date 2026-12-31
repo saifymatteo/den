@@ -143,6 +143,33 @@
       "description": "Scroll down by a page",
       "default": "pagedown"
     },
+    "tui.altScreen.previousPrompt": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Scroll to the prompt before",
+      "default": "ctrl+up"
+    },
+    "tui.altScreen.nextPrompt": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Scroll to the next prompt",
+      "default": "ctrl+down"
+    },
+    "tui.altScreen.top": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Go to the oldest text",
+      "default": "ctrl+home"
+    },
     "tui.altScreen.bottom": {
       "allOf": [
         {
@@ -185,7 +212,10 @@
         }
       ],
       "description": "Go to the start of the line",
-      "default": "ctrl+a"
+      "default": [
+        "home",
+        "ctrl+a"
+      ]
     },
     "tui.editor.cursorLineEnd": {
       "allOf": [
@@ -194,7 +224,10 @@
         }
       ],
       "description": "Go to the end of the line",
-      "default": "ctrl+e"
+      "default": [
+        "end",
+        "ctrl+e"
+      ]
     },
     "tui.editor.deleteWordBackward": {
       "allOf": [

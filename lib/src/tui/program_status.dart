@@ -65,11 +65,12 @@ class ProgramStatus {
         _name = m['name'] as String?;
         _title();
       // A prompt of an extension was not in [sent]; a steered one gets no turn_end.
-      case {'type': 'prompt', 'from': _, 'steered': false}:
+      // One with `received` has a `from` too, but a client sent it.
+      case {'type': 'prompt', 'from': _, 'steered': false} when m['received'] != true:
         _running++;
         _lastError = null;
         _report('working', _name);
-      case {'type': 'prompt', 'steered': true} when !m.containsKey('from'):
+      case {'type': 'prompt', 'steered': true} when !m.containsKey('from') || m['received'] == true:
         if (_running > 1) _running--;
       case {'type': 'taken_back', 'text': String _}:
         if (_running > 0 && --_running == 0) _report('idle');
