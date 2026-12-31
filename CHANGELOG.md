@@ -20,6 +20,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 ### Fixed
 
 - A heading inside a list has the style of a heading.
+- Text that you select with the mouse is marked while you drag, not only after you release the button.
 
 ## [0.5.0] - 2026-12-31
 

@@ -25,8 +25,15 @@ class _RenderLongColumn extends RenderFlex {
         verticalDirection: VerticalDirection.down,
       );
 
-  // The overridden method draws all children. What it does besides only clears a flag, and a change asks for a frame
-  // with or without that flag.
+  // [paint] cannot clear the flag of Nocterm that says "asked already", so without this only the first change would
+  // reach the root. Nocterm skips a frame while the root needs no paint: marked text showed only after the drag.
+  @override
+  void markNeedsPaint() {
+    super.markNeedsPaint();
+    parent?.markNeedsPaint();
+  }
+
+  // The overridden method draws all children, and clears that flag.
   @override
   // ignore: must_call_super
   void paint(TerminalCanvas canvas, Offset offset) {
