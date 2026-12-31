@@ -245,8 +245,8 @@ final coreMessages = <String, Fields>{
   'theme': {'theme': _string, 'motion': _string, 'icons': _bool},
   // After `/reload`.
   'keys': {'keys': _keys},
-  // What loaded, after `/reload`; not sent when the user turned it off.
-  'loaded': {'loaded': _loaded},
+  // What loaded, after `/reload`. Null: the user turned it off, so what a client shows of it goes.
+  'loaded': {'loaded': _optional(_loaded)},
   // Text to put into the input at the cursor.
   'insert': {'text': _string},
 };

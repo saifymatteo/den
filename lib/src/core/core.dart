@@ -300,7 +300,7 @@ class Core {
     _out.add({'type': 'keys', 'keys': registry.keyInfo});
     _out.add({'type': 'theme', ..._preferences.look});
     await _fireSessionStart(resumed: true);
-    if (_whatLoaded case final loaded?) _out.add({'type': 'loaded', 'loaded': loaded});
+    _out.add({'type': 'loaded', 'loaded': _whatLoaded});
     return ['Reloaded ${next.registry.count} extensions.', ...next.warnings].join('\n');
   }
 

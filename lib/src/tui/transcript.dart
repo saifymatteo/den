@@ -273,10 +273,10 @@ class Transcript {
     _tools.clear();
   }
 
-  /// Shows [loaded] of a `session` or `loaded` message, in place of what loaded before.
+  /// Shows [loaded] of a `session` or `loaded` message, in place of what loaded before. Null: shows nothing.
   void _showLoaded(Object? loaded) {
-    if (loaded is! List) return;
     blocks.removeWhere((block) => block is Loaded);
+    if (loaded is! List) return;
     final kinds = <LoadedKind>[];
     for (final {'kind': kind, 'items': items} in loaded.cast<Map<Object?, Object?>>()) {
       final places = <String?, List<String>>{};
