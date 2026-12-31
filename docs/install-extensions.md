@@ -19,7 +19,7 @@ den shows what an extension can access and asks before it installs it. It asks a
 
 The collection [den-extensions](https://github.com/saifymatteo/den-extensions) has `web`, `agents` (subagents), `hindsight` (memory), `redact` (masks secrets) and widgets for the sidebar.
 
-## Without an install
+## Load an extension without an install
 
 Put the directory of an extension, or a link to it, into `~/.den/extensions`. Or name it in `~/.den/settings.json`, where `den install` keeps its sources too:
 
@@ -44,10 +44,10 @@ An extension of yours with the name of a bundled one replaces it. So you can cha
 
 A collection is one repository or directory with several extensions. `den install <source>` shows what each of them can access, and installs all after one yes. `/extensions` turns each one on or off, and `den remove <name>` removes one.
 
-Extensions that you installed from the same source of a git collection have the same commit. So `den update <name>` updates the others from that source too, and a no to new access leaves all of them as they are. A source with a ref, such as `<source>@v1`, is a source of its own.
+Extensions that you installed from the same source of a git collection have the same commit. So `den update <name>` updates the others from that source too, and when you refuse new access, all of them stay as they are. A source with a ref, such as `<source>@v1`, is a source of its own.
 
 When you installed the whole collection, an update asks before it adds a new extension. When you installed only some, it names the new ones.
 
-## What changed
+## See what an update changed
 
 After an update of den or of an extension, the next start shows what changed. `/changelog` shows all releases of den, `/changelog <name>` those of an installed extension.

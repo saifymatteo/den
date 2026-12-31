@@ -1,8 +1,8 @@
 # Change den
 
-den is a room that you furnish. Each page here is for you and for your agent: den ships these pages, and tells the agent where they are.
+You can change how den looks, what the agent knows and what it can do. This page helps you choose the change and find its file.
 
-So the shortest way is to ask den. For example:
+The shortest way is to ask den, because its agent can read these guides. For example:
 
 - "Make a theme with the colors of my terminal."
 - "Add a command `/standup` that lists my commits of yesterday."
@@ -12,17 +12,17 @@ den writes the files. Then you type `/reload`, and the session goes on with the 
 
 ## Choose the smallest change
 
-Take the first row that fits. A row further down can do more, and costs more to keep.
+Take the first row that fits. A later row can do more, but is more work to maintain.
 
 | You want | Use | Page |
 |---|---|---|
 | Another option, color, key or sidebar | A setting | [Settings, themes and keys](settings.md) |
 | Rules that the agent always follows | `AGENTS.md` | [Instructions and skills](instructions.md#instructions) |
-| Steps for one kind of task, or a prompt that you repeat | A skill | [Instructions and skills](instructions.md#skills) |
+| Steps for one kind of task, or a prompt that you repeat with `/skill:<name>` | A skill | [Instructions and skills](instructions.md#skills) |
 | Another model or endpoint | `providers.json` | [Models and providers](models.md) |
 | The tools of a service that has an MCP server | `mcp.json` | [MCP servers](mcp.md) |
 | Something that another person made | An extension from git | [Install extensions](install-extensions.md) |
-| A new tool, command, key, widget or provider, or a check on what the agent does | Your own extension | [Write an extension](extensions.md) |
+| A new tool, a command with its own name such as `/standup`, a key, widget or provider, or a check on what the agent does | Your own extension | [Write an extension](extensions.md) |
 
 ## Where the files are
 
@@ -51,9 +51,13 @@ Each JSON file that you can edit has a [schema](settings.md#schemas). It names e
 
 ## For an agent that changes den
 
-- Read the page of the change in full before you write a file. The schema of a file has the exact names.
-- Read a file before you change it, and keep what you do not know. Some of these files can be links into a repository of the user: edit them in place.
-- Do not change the files of den itself, or a checkout with an `@` in its name in `~/.den/extensions`. An update replaces them.
-- Do not read `auth.json` or `.env`, and do not ask for a key in the conversation. Ask the user to put it into `/settings`.
-- You cannot type a command such as `/reload`. Ask the user to do it, and say what to look for after it.
-- Test an extension with `den test <directory>` before you ask for the `/reload`.
+1. Read the guide of the change in full, and the schema of each JSON file that you edit.
+2. Give `read`, `write` and `edit` the full path, because they do not expand `~`: `echo ~` prints the home directory.
+3. Edit the files of the user in place, and keep the fields that you do not know. A file can be a link into a repository.
+4. For an extension, start with `den new <name>`. Go on until `den test <directory>` passes.
+5. Ask the user to type `/reload`, because only the user can. Say what they will see when the change works.
+
+Two limits:
+
+- **Keys and tokens**: the user enters them, in `/settings`, or in `.env` for an MCP server. Leave `auth.json` and `.env` closed, and keep keys out of the conversation.
+- **Installed files**: an update replaces the files of den, and each directory in `~/.den/extensions` with an `@` in its name. To change such an extension, make your own one with the same name.

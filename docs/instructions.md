@@ -4,13 +4,13 @@ Instructions go to the model in every session. A skill goes to it only when a ta
 
 ## Instructions
 
-Write them into a file `AGENTS.md`. den gives the model these, in this order:
+Write your instructions into a file `AGENTS.md`. den gives the model the instructions from these places, in this order:
 
-1. Yours for every project: `~/.den/AGENTS.md`, or `~/.agents/AGENTS.md` when there is none. Other tools can share the second one.
-2. Those of the parent directories of the working directory, the outermost first.
-3. The one of the working directory.
+1. Your instructions for every project: `~/.den/AGENTS.md`, or `~/.agents/AGENTS.md` when there is none. Other tools can share the second file.
+2. The parent directories of the working directory, the outermost first.
+3. The working directory.
 
-In each directory, `CLAUDE.md` counts when there is no `AGENTS.md`.
+In each directory, den reads `CLAUDE.md` when there is no `AGENTS.md`. A short file is enough:
 
 ```markdown
 - Answer in short sentences.
@@ -27,7 +27,7 @@ A skill is a directory with a file `SKILL.md`, in the format of [Agent Skills](h
 2. `~/.den/skills`
 3. `~/.agents/skills`, which other tools can share
 
-To make one:
+To make a skill:
 
 1. Write `~/.den/skills/release-notes/SKILL.md`:
 
@@ -45,7 +45,7 @@ To make one:
 2. Type `/reload`.
 3. Ask for release notes, or type `/skill:release-notes`. Text after the command goes to the model too.
 
-The model sees only the name, the description and the path until it reads the file. So the description must say when to use the skill. Both fields matter: without a description, the skill does not load. The name has letters, digits, `-` and `_`.
+The model sees only the name, the description and the path until it reads the file. So the description must say when to use the skill. Without a description, the skill does not load. The name has letters, digits, `-` and `_`.
 
 A skill can have more files beside `SKILL.md`, such as scripts. Name them in the text; relative paths start at the directory of the skill.
 

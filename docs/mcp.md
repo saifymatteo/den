@@ -1,6 +1,6 @@
 # MCP servers
 
-An MCP server gives the model the tools of a service. Put the servers into `~/.den/mcp.json`, in the format that other clients use:
+A server of the Model Context Protocol (MCP) gives the model the tools of a service. Put the servers into `~/.den/mcp.json`, in the format that other clients use:
 
 ```json
 {
@@ -13,7 +13,7 @@ An MCP server gives the model the tools of a service. Put the servers into `~/.d
 ```
 
 1. Add the server: a `command` to start, or a `url`.
-2. When it needs a token, put it into `~/.den/.env`, such as `DOCS_TOKEN=...`. Name it in `env` or `headers` as `${DOCS_TOKEN}`. A value can also be `!command`, for what a command prints.
+2. When it needs a token, put it into `~/.den/.env`, such as `DOCS_TOKEN=your_token_here`. Name it in `env` or `headers` as `${DOCS_TOKEN}`. A value can also be `!command`, for what a command prints. ⚠ Every command that the agent runs can read the variables in `.env`.
 3. Type `/reload`.
 4. Type `/mcp`. It shows the state of each server.
 

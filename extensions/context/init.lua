@@ -52,12 +52,9 @@ local function docs_dir()
 end
 
 local function about_den(dir)
-  return "You run in den, an agent harness that its user can change. Its guides are in " .. dir .. ". Read them only when the "
-    .. "user asks about den itself or wants to change it: settings, themes, keys, models, skills, MCP servers, extensions "
-    .. "(tools, commands, widgets, events).\n"
-    .. "- Start with README.md there. It names the smallest change that fits, its guide and its file.\n"
-    .. "- Before you write an extension, read extensions.md. `den new <name>` makes one, `den test <directory>` tests it.\n"
-    .. "- A change works after /reload. Only the user can type it, so ask for it."
+  return "You run in den, an agent harness that its user can change. Before you answer a question about den, or change what it "
+    .. "does (a setting, theme, key, model, skill, MCP server or instruction, or a new tool, /command, widget or hook), read "
+    .. paths.join(dir, "README.md") .. ". It leads to the guide and the file of the smallest change."
 end
 
 local cached

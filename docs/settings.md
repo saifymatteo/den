@@ -30,7 +30,7 @@ The [schema](../schemas/settings.schema.json) lists all options of den with thei
 
 Type `/theme` to choose the colors: `den`, `catppuccin-latte`, `catppuccin-mocha`, `dracula`, `gruvbox-dark`, `nord` or `tokyo-night`. It shows the marked theme at once.
 
-To make your own:
+To make your own theme:
 
 1. Put the colors that differ from a built-in theme into `~/.den/themes/<name>.json`, such as `~/.den/themes/ember.json`:
 
@@ -61,7 +61,7 @@ Type `/keys` to change a key, or to give a command a key. The keys are in `~/.de
 }
 ```
 
-An empty list takes the key away. A letter needs `ctrl`, `alt` or `super`. Your key wins over a default one. The [schema](../schemas/keybindings.schema.json) lists all actions with their default keys.
+An empty list removes the key. A letter needs `ctrl`, `alt` or `super`. Your key wins over a default one. The [schema](../schemas/keybindings.schema.json) lists all actions with their default keys.
 
 ## Sidebar
 

@@ -12,14 +12,14 @@ pi solves this with a part of its system prompt: the paths of its installed docs
 
 - `docs/` has a guide for each way to change den. `docs/README.md` leads to the smallest one that fits. The same pages serve the user and the agent.
 - `tool/package.sh` puts the guides, their examples and `schemas/` into the package, so they fit the installed version and need no network.
-- The bundled extension `context` adds a short part to the system prompt: the path of the guides, when to read them, and that the user has to type `/reload`. The core does not change.
+- The bundled extension `context` adds a short part to the system prompt: the path of `docs/README.md` and when to read it. The rules for a change are only in that file. The core does not change.
 - `context` finds the guides beside the running den. Without them, as with `dart run`, it adds nothing. `DEN_DOCS_DIR` names another directory, for a checkout and for tests.
 
 ## Why
 
 - Files work with the tools that the agent has: it can search them, and read a part of a long one.
 - The path is the same in each session and after an update, so the prompt cache holds ([ADR 0024](0024-stable-system-prompt.md)).
-- The part costs about 200 tokens in each session (an estimate: 4 characters for a token). It says to read the guides only for a question about den, so other sessions pay no more than that.
+- The part costs about 100 tokens in each session (an estimate: 4 characters for a token). It names the cases that need the guides, so other sessions pay no more than that.
 
 ## Rejected options
 
