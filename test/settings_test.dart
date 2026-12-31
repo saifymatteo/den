@@ -117,7 +117,6 @@ void main() {
       'later': 1,
       'disabled': ['skills'],
       'enabled': <Object?>[],
-      'extensions': <String, Object?>{},
     });
   }, testOn: '!windows'); // Links need a special right there.
 

@@ -8,14 +8,18 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 - A new session starts with the version of den and what loaded: the context files, the skills, the MCP servers and the extensions. Ctrl+O or a click shows all names, and where each comes from. `/settings` turns it off.
 - den loads each extension that you put into `~/.den/extensions`, without `den install`. A link to a directory works too.
-- `"source": "~/code/my-extension"` under `extensions` in `settings.json` loads an extension from there. `den install <directory>` writes `~` too, so machines can share the file.
+- `extensions` in `settings.json` is a list of sources that you can write yourself, such as `"~/code/my-extension"`, `"git:github.com/user/repo"` or `"git:github.com/saifymatteo/den-extensions:web"`. `den install <directory>` writes `~` too, so machines can share the file.
+- `den install <source>:<directory>` installs one extension of a collection.
 - JSON schemas for all configuration files: your editor completes the names and marks mistakes. Add the line `$schema` from the [README](https://github.com/saifymatteo/den/blob/main/README.md#configuration-files). A new `settings.json` or `keybindings.json` has it already.
 - For extension authors: `den.ui.loaded(kind, names)` adds what your extension loaded to that list.
 
 ### Changed
 
 - A table has a line between all rows, not only when a cell wraps.
-- `settings.json` no longer has the `capabilities` of an extension. den still asks when an update from git wants more access, but not for a directory. ⚠ When machines share the file, update den on all of them. On a new machine, `den update --extensions` asks once; a script needs `--yes`.
+- den reads the old form of `extensions` in `settings.json`, and writes the new list at the next change of a setting. ⚠ An older den does not start with that list. When machines share the file, run `den update` on all of them.
+- `settings.json` no longer has the `capabilities` of an extension. den still asks when an update from git wants more access, but not for a directory. On a new machine, `den update --extensions` asks once; a script needs `--yes`.
+- After `den install <source>` of a whole collection, `den update` adds its new extensions too, after a question.
+- ⚠ An extension that is alone in its git repository needs `den update --extensions` once, because its files have a new place.
 - den reads `AGENTS.md` when it starts, no longer at the first prompt. After a later change of the file, use `/reload`.
 
 ### Fixed

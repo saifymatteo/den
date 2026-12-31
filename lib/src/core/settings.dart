@@ -1,12 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'sources.dart';
 import 'widgets.dart';
-
-/// An extension that `den install` or the user added. [source] is a git source, or a directory that is absolute or
-/// starts with `~`. [directory] is its place in the source when that is a collection, and null for a source with one
-/// extension.
-typedef Installed = ({String source, String? directory});
 
 /// An option that `/settings` shows. An extension declares its own ones in
 /// `extension.json`, the core has [denOptions]. See ADR 0010.
@@ -155,7 +151,9 @@ class Settings {
   /// The extensions that were on when den still bundled them (ADR 0022). Older dens kept here those that were off by
   /// default, and that the user turned on.
   final Set<String> enabled;
-  final Map<String, Installed> installed;
+
+  /// The items of `extensions`, in their order: later ones load later.
+  final List<Installed> installed;
   final Map<String, Map<String, Object?>> _options;
   final File _secretsFile;
   final Map<String, Map<String, Object?>> _secrets;
@@ -192,7 +190,7 @@ class Settings {
     final secretsFile = File('$dataDir${Platform.pathSeparator}auth.json');
     final secrets = _readSecrets(secretsFile);
     if (!file.existsSync()) {
-      return Settings._(file, {r'$schema': schemaUrl('settings')}, {}, {}, {}, {}, secretsFile, secrets, []);
+      return Settings._(file, {r'$schema': schemaUrl('settings')}, {}, {}, [], {}, secretsFile, secrets, []);
     }
     try {
       final json = (jsonDecode(file.readAsStringSync()) as Map).cast<String, Object?>();
@@ -201,10 +199,7 @@ class Settings {
         json,
         {...(json['disabled'] as List? ?? const []).cast<String>()},
         {...(json['enabled'] as List? ?? const []).cast<String>()},
-        {
-          for (final MapEntry(:key, :value) in (json['extensions'] as Map? ?? const {}).entries)
-            key as String: (source: (value as Map)['source'] as String, directory: value['directory'] as String?),
-        },
+        _readInstalled(json['extensions']),
         {
           for (final MapEntry(:key, :value) in (json['options'] as Map? ?? const {}).entries)
             key as String: {...(value as Map).cast<String, Object?>()},
@@ -217,6 +212,19 @@ class Settings {
       // A cast error is an Error, not an Exception; both mean a wrong file here.
       throw StateError('${file.path} is not valid: $e');
     }
+  }
+
+  static List<Installed> _readInstalled(Object? json) => switch (json) {
+    null => [],
+    Map() => json.values.cast<Map<Object?, Object?>>().map(_readOldInstalled).toList(),
+    _ => (json as List).cast<String>().map(parseInstalled).toList(),
+  };
+
+  /// Den 0.4 had an object for each extension, `{source, directory}`, by its name.
+  static Installed _readOldInstalled(Map<Object?, Object?> json) {
+    final (source, directory) = (json['source'] as String, json['directory'] as String?);
+    if (directory == null || isGitSource(source)) return (source: source, directory: directory);
+    return (source: '$source/$directory', directory: null);
   }
 
   static Map<String, Map<String, Object?>> _readSecrets(File file) {
@@ -269,10 +277,7 @@ class Settings {
     }
     _json['disabled'] = disabled.toList()..sort();
     _json['enabled'] = enabled.toList()..sort();
-    _json['extensions'] = {
-      for (final name in installed.keys.toList()..sort())
-        if (installed[name]! case (:final source, :final directory)) name: {'source': source, 'directory': ?directory},
-    };
+    installed.isEmpty ? _json.remove('extensions') : _json['extensions'] = installed.map(installedText).toList();
     _options.isEmpty ? _json.remove('options') : _json['options'] = _options;
     widgets.isEmpty ? _json.remove('widgets') : _json['widgets'] = widgetPlacesJson(widgets);
     replaceJson(_file, _json);

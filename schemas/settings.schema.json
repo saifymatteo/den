@@ -129,37 +129,17 @@
       }
     },
     "extensions": {
-      "type": "object",
-      "description": "Extensions from git or from a directory, by the name in their extension.json. One in ~/.den/extensions loads without an entry.",
-      "propertyNames": {
-        "pattern": "^[a-z0-9][a-z0-9_-]*$"
-      },
-      "additionalProperties": {
-        "description": "Where the extension comes from",
-        "type": "object",
-        "properties": {
-          "source": {
-            "type": "string",
-            "description": "A directory: an absolute path, or one that starts with ~/. It loads without a question. Or a git source; den update fetches its files.",
-            "pattern": "^(~[/\\\\]|/|[A-Za-z]:[/\\\\]|\\\\\\\\|git:|https://|ssh://|file://|[\\w.-]+@[\\w.-]+:)",
-            "examples": [
-              "~/code/my-extension",
-              "git:github.com/user/repo@v1"
-            ]
-          },
-          "directory": {
-            "type": "string",
-            "description": "The directory of the extension in the source, when the source is a collection"
-          },
-          "capabilities": {
-            "description": "Not used any more. Remove it.",
-            "deprecated": true
-          }
-        },
-        "required": [
-          "source"
-        ],
-        "additionalProperties": false
+      "type": "array",
+      "description": "Extensions from git or from a directory. When two have one name, the first one loads. One in ~/.den/extensions loads without an item here.",
+      "items": {
+        "type": "string",
+        "description": "A directory: an absolute path, or one that starts with ~/. It loads without a question. Or a git repository, <repository>@<ref>:<directory>. The ref and the directory are optional; without the directory, all extensions of a collection load. den update fetches the files.",
+        "pattern": "^(~[/\\\\]|/|[A-Za-z]:[/\\\\]|\\\\\\\\|git:|https://|ssh://|file://|[\\w.-]+@[\\w.-]+:)",
+        "examples": [
+          "~/code/my-extension",
+          "git:github.com/user/repo",
+          "git:github.com/user/repo@v1:web"
+        ]
       }
     },
     "widgets": {

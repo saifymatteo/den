@@ -67,7 +67,6 @@ class ExtensionSet {
       for (final src in ExtensionSource.bundled()) src.manifest.name,
       for (final extension in extensions)
         if (extension.flag != '--extension') extension.name,
-      ...settings.installed.keys,
       // An old resume command and `session-rename` turn these off, installed or not.
       ...movedExtensions,
     };

@@ -22,10 +22,14 @@ List<String> findMoved(
   List<String> extraDirs = const [],
 }) {
   final settings = Settings.read(dataDir);
+  final installed = {
+    for (final e in findExtensions(dataDir, settings, home: home))
+      if (e.entry != null) e.name,
+  };
   if (!settings.movedNoted) {
     final before = _onByDefault(dataDir);
     void note(Settings settings) => settings
-      ..enabled.addAll(before.where((name) => !settings.installed.containsKey(name)))
+      ..enabled.addAll(before.where((name) => !installed.contains(name)))
       ..movedNoted = true;
     note(settings);
     try {

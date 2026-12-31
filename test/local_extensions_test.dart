@@ -89,7 +89,6 @@ void main() {
       save({});
       expect(await loadedCommands(h), isNot(contains('one')));
 
-      Directory('$own/mine').deleteSync(recursive: true);
       runGit(h.root.path, ['clone', '--quiet', '${h.root.path}/repo', '$own/mine']);
       expect(await loadedCommands(h), contains('one'));
     });
@@ -99,9 +98,7 @@ void main() {
       write('$own/other/init.lua', 'den.command("ignored", function() end)');
       put('${h.root.path}/code/mine', 'mine');
       save({
-        'extensions': {
-          'mine': {'source': '${h.root.path}/code/mine'},
-        },
+        'extensions': ['${h.root.path}/code/mine'],
       });
       expect(await loadedCommands(h), allOf(contains('mine'), isNot(contains('ignored'))));
     });
@@ -112,9 +109,7 @@ void main() {
       h.vars['HOME'] = h.root.path;
       put('${h.root.path}/code/mine', 'mine', capabilities: ['proc']);
       save({
-        'extensions': {
-          'mine': {'source': '~/code/mine'},
-        },
+        'extensions': ['~/code/mine'],
       });
       final core = await h.core();
       expect(core.log.warnings, isEmpty);
@@ -125,9 +120,7 @@ void main() {
     test('that is relative does not load: a repository could bring its own code', () async {
       put('${h.workDir}/mine', 'mine');
       save({
-        'extensions': {
-          'mine': {'source': 'mine'},
-        },
+        'extensions': ['mine'],
       });
       final core = await h.core();
       expect(core.log.warnings, [contains('must be a git source, an absolute path or start with ~/')]);
@@ -138,9 +131,7 @@ void main() {
       h.vars['HOME'] = h.root.path;
       final dir = h.extension('local', '');
       expect((await h.cli(['install', dir, '--yes'])).$1, 0);
-      expect(settings(h)['extensions'], {
-        'local': {'source': '~/ext/local'},
-      });
+      expect(settings(h)['extensions'], ['~/ext/local']);
       expect((await h.core()).log.warnings, isEmpty);
     });
   });

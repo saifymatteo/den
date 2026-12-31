@@ -102,29 +102,19 @@ final _settings = _object('The settings of den: ~/.den/settings.json. After a ch
     'type': 'string',
     'examples': [for (final manifest in _bundled) manifest.name],
   }, 'The names of the extensions that are off. /extensions changes it.'),
-  'extensions': {
-    'type': 'object',
-    'description':
-        'Extensions from git or from a directory, by the name in their extension.json. '
-        'One in ~/.den/extensions loads without an entry.',
-    'propertyNames': {'pattern': extensionName.pattern},
-    'additionalProperties': _part(
-      'Where the extension comes from',
-      {
-        'source': {
-          ..._text(
-            'A directory: an absolute path, or one that starts with ~/. It loads without a question. '
-            'Or a git source; den update fetches its files.',
-          ),
-          'pattern': r'^(~[/\\]|/|[A-Za-z]:[/\\]|\\\\|git:|https://|ssh://|file://|[\w.-]+@[\w.-]+:)',
-          'examples': ['~/code/my-extension', 'git:github.com/user/repo@v1'],
-        },
-        'directory': _text('The directory of the extension in the source, when the source is a collection'),
-        'capabilities': {'description': 'Not used any more. Remove it.', 'deprecated': true},
-      },
-      required: ['source'],
-    ),
-  },
+  'extensions': _list(
+    {
+      ..._text(
+        'A directory: an absolute path, or one that starts with ~/. It loads without a question. '
+        'Or a git repository, <repository>@<ref>:<directory>. The ref and the directory are optional; without the '
+        'directory, all extensions of a collection load. den update fetches the files.',
+      ),
+      'pattern': r'^(~[/\\]|/|[A-Za-z]:[/\\]|\\\\|git:|https://|ssh://|file://|[\w.-]+@[\w.-]+:)',
+      'examples': ['~/code/my-extension', 'git:github.com/user/repo', 'git:github.com/user/repo@v1:web'],
+    },
+    'Extensions from git or from a directory. When two have one name, the first one loads. '
+    'One in ~/.den/extensions loads without an item here.',
+  ),
   'widgets': _list(
     _part(
       'An item of the sidebar',

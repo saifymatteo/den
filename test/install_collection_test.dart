@@ -45,7 +45,7 @@ String publish(
   return Uri.file(root.path).toString();
 }
 
-Map<Object?, Object?> installed(Harness h) => settings(h)['extensions'] as Map;
+List<Object?> installed(Harness h) => settings(h)['extensions'] as List;
 
 /// What is in the directory of the installed extensions.
 List<String> checkouts(Harness h) => [
@@ -78,9 +78,7 @@ void main() {
       expect((await h.cli(['install', source])).$3, contains('--yes'));
 
       expect((await h.cli(['install', source], answer: true)).$1, 0);
-      expect(installed(h), {
-        for (final name in ['a', 'b', 'c']) name: {'source': source, 'directory': name},
-      });
+      expect(installed(h), [source], reason: 'one item for the whole collection');
       expect(checkouts(h), hasLength(1));
       expect(await texts(['a', 'b', 'c']), ['one', 'one', 'one']);
       expect((await h.cli(['list'])).$2, matches(RegExp('^b +on +${RegExp.escape(source)}\$', multiLine: true)));
@@ -278,12 +276,9 @@ void main() {
       expect(await texts(['a', 'b']), ['two', 'two']);
     });
 
-    test('an extension that left the collection stops the update until the user removes it', () async {
-      await h.cli([
-        'install',
-        publish(h, {'a': [], 'b': []}),
-        '--yes',
-      ]);
+    test('an extension that left the collection stops the update when the settings name it', () async {
+      final source = publish(h, {'a': [], 'b': []});
+      await h.cli(['install', source, 'a', 'b', '--yes']);
       publish(h, {'b': []}, text: 'two');
       final (code, _, err) = await h.cli(['update', '--extensions', '--yes']);
       expect(code, 1);
@@ -291,8 +286,25 @@ void main() {
       expect(await texts(['a', 'b']), ['one', 'one']);
 
       await h.cli(['remove', 'a']);
+      expect(installed(h), ['$source:b']);
       expect((await h.cli(['update', '--extensions'])).$1, 0);
       expect(await texts(['a', 'b']), [null, 'two']);
+    });
+
+    test('of a whole collection asks about a new extension, and names one that left', () async {
+      final source = publish(h, {'a': [], 'b': []});
+      await h.cli(['install', source, '--yes']);
+      publish(h, {'b': [], 'c': []}, text: 'two');
+      final (noCode, question, _) = await h.cli(['update', 'b'], answer: false);
+      expect(noCode, 1);
+      expect(question, contains('c is new in the collection'));
+      expect(await texts(['a', 'b', 'c']), ['one', 'one', null]);
+
+      final (code, out, _) = await h.cli(['update', 'b'], answer: true);
+      expect(code, 0);
+      expect(out, contains('a: no longer in the collection'));
+      expect(await texts(['a', 'b', 'c']), [null, 'two', 'two']);
+      expect(installed(h), [source]);
     });
 
     test('that fails halfway keeps the old state of all', () async {
@@ -323,37 +335,62 @@ void main() {
       expect(await texts(['moved']), ['two']);
 
       Directory('${h.dataDir}/extensions').deleteSync(recursive: true);
-      expect((await h.core()).log.warnings, [contains('run den update a')]);
+      // Without the files, den knows only the name of the repository.
+      expect((await h.core()).log.warnings, [contains('run den update tools')]);
       expect((await h.cli(['update', '--extensions'])).$1, 0);
       expect(await texts(['moved']), ['two']);
     });
 
-    test('an extension from before collections still loads, updates, and follows its repository into one', () async {
+    test('takes a repository that became a collection, after a yes for what is new', () async {
       final source = publish(h, {'a': [], 'b': []});
       final root = '${h.root.path}/tools';
-      // As den wrote it before: one extension at the root, and no word of a collection.
       runGit(root, ['rm', '-r', '--quiet', '.']);
       modules(root, {'extension.json': '{"name": "a"}', 'init.lua': 'den.command("a", function() return "old" end)'});
       runGit(root, ['add', '-A']);
       runGit(root, ['commit', '--quiet', '-m', 'old']);
-      runGit(h.root.path, ['clone', '--quiet', root, '${h.dataDir}/extensions/a']);
-      File('${h.dataDir}/settings.json').writeAsStringSync(
-        jsonEncode({
-          'extensions': {
-            'a': {'source': source, 'capabilities': <String>[]},
-          },
-        }),
-      );
+      await h.cli(['install', source, '--yes']);
       expect(await texts(['a']), ['old']);
-      expect((await h.cli(['update', 'a'])).$2, contains('a: up to date'));
 
       publish(h, {'a': [], 'b': []}, text: 'new');
-      final (code, out, _) = await h.cli(['update', '--extensions']);
-      expect(code, 0);
-      expect(out, allOf(contains('a: updated'), contains('b')));
-      expect(await texts(['a', 'b']), ['new', null]);
+      expect((await h.cli(['update', 'a'], answer: false)).$2, contains('b is new in the collection'));
+      expect(await texts(['a']), ['old']);
+      expect((await h.cli(['update', 'a'], answer: true)).$1, 0);
+      expect(await texts(['a', 'b']), ['new', 'new']);
       expect(checkouts(h), hasLength(1));
     });
+  });
+
+  test('`<source>:<directory>` installs one extension, and a whole collection takes its place', () async {
+    final source = publish(h, {'a': [], 'b': [], 'c': []});
+    expect((await h.cli(['install', '$source:b', '--yes'])).$1, 0);
+    expect(installed(h), ['$source:b']);
+    expect(await texts(['a', 'b']), [null, 'one']);
+    expect((await h.cli(['install', '$source:nope', '--yes'])).$3, contains('no extension "nope"'));
+
+    await h.cli(['install', source, '--yes']);
+    expect(installed(h), [source]);
+    await h.cli(['install', '$source:a', '--yes']);
+    expect(installed(h), [source], reason: 'it has that one already');
+
+    // One of them goes: the others stay, each with an item of its own.
+    await h.cli(['remove', 'b']);
+    expect(installed(h), ['$source:a', '$source:c']);
+    expect(await texts(['a', 'b', 'c']), ['one', null, 'one']);
+  });
+
+  test('an item written by hand works after an update, and two of one name give a warning', () async {
+    final source = publish(h, {'a': [], 'b': []});
+    final other = h.extension('a', 'den.command("other", function() end)');
+    File('${h.dataDir}/settings.json').writeAsStringSync(
+      jsonEncode({
+        'extensions': ['$source:a', other],
+      }),
+    );
+    expect((await h.core()).log.warnings.first, contains('run den update a'));
+    expect((await h.cli(['update', 'a'])).$1, 0);
+    final core = await h.core();
+    expect(core.log.warnings, [contains('its name is taken by the one of $source')]);
+    expect(core.registry.commands.keys, allOf(contains('a'), isNot(contains('b')), isNot(contains('other'))));
   });
 
   test('/reload in a running den takes an update', () async {

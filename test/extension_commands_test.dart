@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:den/den.dart' show runCli;
-import 'package:den/src/extension_commands.dart' show parseGitSource;
+import 'package:den/src/core/sources.dart';
 import 'package:test/test.dart';
 
 import 'commands_test.dart' show commands;
@@ -25,6 +25,9 @@ String commit(Harness h, String command, {List<String> capabilities = const [], 
   if (tag != null) git(['tag', tag]);
   return Uri.file(dir.path).toString();
 }
+
+/// The only checkout of an installed extension.
+String checkout(Harness h) => Directory('${h.dataDir}/extensions').listSync().single.path;
 
 Map<String, Object?> settings(Harness h) =>
     jsonDecode(File('${h.dataDir}/settings.json').readAsStringSync()) as Map<String, Object?>;
@@ -89,9 +92,7 @@ void main() {
     // It has that access already, so the next update asks nothing. The settings do not repeat it.
     commit(h, 'four', capabilities: ['http']);
     expect((await h.cli(['update', 'mine'])).$1, 0);
-    expect(settings(h)['extensions'], {
-      'mine': {'source': source},
-    });
+    expect(settings(h)['extensions'], [source]);
   });
 
   test('a tag pins the version', () async {
@@ -103,13 +104,14 @@ void main() {
     expect(await loadedCommands(h), contains('one'));
   });
 
+  // Without its files, an extension has the name of the repository.
   test('update fetches files that are missing, as on a machine that shares the settings', () async {
     final h = Harness.create();
     await h.cli(['install', commit(h, 'one'), '--yes']);
     Directory('${h.dataDir}/extensions').deleteSync(recursive: true);
 
     final core = await h.core();
-    expect(core.log.warnings, [contains('run den update mine')]);
+    expect(core.log.warnings, [contains('run den update repo')]);
     expect((await h.cli(['update', '--extensions'])).$1, 0);
     expect(await loadedCommands(h), contains('one'));
   });
@@ -123,25 +125,26 @@ void main() {
     ]);
     Directory('${h.dataDir}/extensions').deleteSync(recursive: true);
 
-    final (code, out, _) = await h.cli(['update', 'mine'], answer: false);
+    final (code, out, _) = await h.cli(['update', 'repo'], answer: false);
     expect(code, 1);
     expect(out, allOf(contains('mine is new on this machine'), contains('(http)')));
-    expect((await h.cli(['update', 'mine'], answer: true)).$1, 0);
+    expect((await h.cli(['update', 'repo'], answer: true)).$1, 0);
     expect((await h.cli(['update', 'mine'])).$1, 0);
     expect(await loadedCommands(h), contains('one'));
   });
 
   test('update repairs damaged files, and keeps the old ones when it cannot save the settings', () async {
     final h = Harness.create();
-    await h.cli(['install', commit(h, 'one'), '--yes']);
-    File('${h.dataDir}/extensions/mine/init.lua').deleteSync();
-    await h.cli(['update', 'mine']);
+    final source = commit(h, 'one');
+    await h.cli(['install', source, '--yes']);
+    File('${checkout(h)}/init.lua').deleteSync();
+    await h.cli(['update', '--extensions']);
     expect(await loadedCommands(h), contains('one'));
 
     commit(h, 'two');
     // A directory in the place of the temporary file makes the write fail, for root too.
     final block = Directory('${h.dataDir}/settings.json.new-$pid')..createSync();
-    expect((await h.cli(['update', 'mine'])).$1, 1);
+    expect((await h.cli(['install', source, '--yes'])).$1, 1);
     block.deleteSync();
     expect(await loadedCommands(h), contains('one'));
   });
@@ -172,7 +175,7 @@ void main() {
     );
     expect(code, 0);
     expect(settings(h)['disabled'], ['web']);
-    expect(settings(h)['extensions'], contains('local'));
+    expect(settings(h)['extensions'], [endsWith('local')]);
   });
 
   test('one extension that fails does not stop the others', () async {
@@ -226,7 +229,7 @@ void main() {
     expect(await refused(Uri.file('${h.root.path}/nowhere').toString()), contains('git failed'));
 
     await h.cli(['install', commit(h, 'one'), '--yes']);
-    expect(await refused('${h.dataDir}/extensions/mine'), contains('belongs to den'));
+    expect(await refused(checkout(h)), contains('belongs to den'));
     final sibling = Directory('${h.dataDir}/extensions-src')..createSync();
     File('$bad/init.lua').copySync('${sibling.path}/init.lua');
     File('${sibling.path}/extension.json').writeAsStringSync('{"name": "sibling"}');
@@ -311,7 +314,48 @@ void main() {
     expect(parseGitSource('git@github.com:u/r'), (url: 'git@github.com:u/r', ref: null));
     expect(parseGitSource('git@github.com:u/r@feat/x'), (url: 'git@github.com:u/r', ref: 'feat/x'));
     expect(parseGitSource('ssh://git@host/r.git'), (url: 'ssh://git@host/r.git', ref: null));
+    expect(parseGitSource('file:///C:/u/r@v1'), (url: 'file:///C:/u/r', ref: 'v1'));
+    expect(() => parseGitSource('git:github.com/u/r:web@v1'), throwsStateError, reason: 'the ref goes first');
     expect(() => parseGitSource('https://token@github.com/u/r'), throwsStateError);
     expect(() => parseGitSource('git:github.com/u/r@--upload-pack=x'), throwsStateError);
+  });
+
+  test('an item of the settings is a source, and can name one extension of a git collection', () {
+    void both(String text, String source, String? directory) {
+      final entry = parseInstalled(text);
+      expect(entry, (source: source, directory: directory), reason: text);
+      expect(installedText(entry), text);
+    }
+
+    both('git:github.com/u/r:web', 'git:github.com/u/r', 'web');
+    both('git:github.com/u/r@v1:web', 'git:github.com/u/r@v1', 'web');
+    both('git@github.com:u/r:web', 'git@github.com:u/r', 'web');
+    both('https://host:8080/u/r:web', 'https://host:8080/u/r', 'web');
+    // No directory: a host, a port and a drive have a colon too.
+    for (final text in [
+      'git@github.com:r',
+      'git:host:22/r',
+      'https://host:8080/r',
+      'file:///C:/r',
+      r'C:\u\r',
+      '~/a:b',
+    ]) {
+      both(text, text, null);
+    }
+  });
+
+  test('den reads the extensions of den 0.4, and writes them as a list', () async {
+    final h = Harness.create();
+    String put(String name) => h.extension(name, 'den.command("$name", function() end)');
+    final old = {
+      'one': {'source': put('one'), 'capabilities': <String>[]},
+      'two': {'source': '${h.root.path}/ext', 'directory': 'two', 'capabilities': <String>[]},
+      'web': {'source': 'git:github.com/u/r', 'directory': 'web', 'capabilities': <String>[]},
+    };
+    put('two');
+    File('${h.dataDir}/settings.json').writeAsStringSync(jsonEncode({'extensions': old}));
+    expect(await loadedCommands(h), containsAll(['one', 'two']));
+    await h.cli(['remove', 'one']);
+    expect(settings(h)['extensions'], ['${h.root.path}/ext/two', 'git:github.com/u/r:web']);
   });
 }

@@ -49,7 +49,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 |---|---|
 | [bin/den.dart](bin/den.dart) | Entry point. Calls `runCli`. |
 | [lib/src/cli.dart](lib/src/cli.dart) | Parses flags. Starts the core, then the TUI or the headless client. |
-| [lib/src/extension_commands.dart](lib/src/extension_commands.dart) | `den list`, `install`, `remove` and `update` of extensions. A git source is fetched to `<data dir>/extensions/.new-*`, checked, then renamed to `<data dir>/extensions/<name>`. All extensions of a git collection share `<data dir>/extensions/collection@<hash of the source>`, and `directory` of each in `settings.json` is its place there. The rename and the write of `settings.json` succeed together, or the old files come back. A checkout goes when no installed extension uses it. |
+| [lib/src/extension_commands.dart](lib/src/extension_commands.dart) | `den list`, `install`, `remove` and `update` of extensions. A git source is fetched to `<data dir>/extensions/.new-*`, checked, then renamed to `<data dir>/extensions/collection@<hash of the source>`, which all extensions of the source share. The rename and the write of `settings.json` succeed together, or the old files come back. A checkout goes when no installed extension uses it. |
 | [lib/src/new_extension.dart](lib/src/new_extension.dart) | `den new`: writes a new extension from a template, and the types for editors. It never changes a file that exists. The guide shows the same files, and a test compares them. |
 | [lib/src/extension_tests.dart](lib/src/extension_tests.dart) | `den test`: runs the Lua tests of an extension, each beside a core of its own. See "Tests of extensions". |
 | [lib/src/moved.dart](lib/src/moved.dart) | The notice about the extensions that left the binary (ADR 0022). |
@@ -100,6 +100,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/core/extensions.dart](lib/src/core/extensions.dart) | Manifests, extension sources, registry. |
 | [lib/src/core/modules.dart](lib/src/core/modules.dart) | Reads the Lua modules of a directory, for den and for `tool/bundle.dart`, and the test files for `den test`. |
 | [lib/src/core/collection.dart](lib/src/core/collection.dart) | Reads and checks `collection.json`, and finds the collection of an extension. |
+| [lib/src/core/sources.dart](lib/src/core/sources.dart) | The items of `extensions` in `settings.json`: `<path>`, or `<git source>@<ref>:<directory>`. Pure functions. |
 | [lib/src/core/settings.dart](lib/src/core/settings.dart) | `<data dir>/settings.json`: the options of `/settings`, disabled and installed extensions. `<data dir>/auth.json` (mode 600): the options of type `secret`, `{extension: {key: value}}`. A write keeps unknown keys and a linked file. |
 | [lib/src/core/widgets.dart](lib/src/core/widgets.dart) | Checks the tables of `den.ui.widget`; the places of the widgets in `settings.json`. |
 | [lib/src/core/event_log.dart](lib/src/core/event_log.dart) | Append-only JSONL event log. |

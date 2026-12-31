@@ -78,6 +78,7 @@ den list                                  # every extension and its state
 den install git:github.com/user/repo@v1   # a git repository; the tag, branch or commit is optional
 den install ./my-extension                # a directory, loaded in place
 den install <source> <name> <name>        # only these extensions of a collection
+den install <source>:<directory>          # the same for one, by its directory
 den update --extensions                   # update the installed extensions, not den
 den update --all                          # update den and the extensions
 den remove <name>
@@ -97,19 +98,27 @@ end)
 
 The [guide](docs/extensions.md#tests) describes every function of `den.test`.
 
-You can also load your own extension without an install. Put its directory, or a link to it, into `~/.den/extensions`. Or name its directory in `~/.den/settings.json`; the path is absolute or starts with `~/`:
+You can also load your own extension without an install. Put its directory, or a link to it, into `~/.den/extensions`. Or name its directory in `~/.den/settings.json`, where `den install` keeps its sources too:
 
 ```json
-{ "extensions": { "my-extension": { "source": "~/code/my-extension" } } }
+{
+  "extensions": [
+    "~/code/my-extension",
+    "git:github.com/user/repo",
+    "git:github.com/saifymatteo/den-extensions:web"
+  ]
+}
 ```
 
-⚠ den loads both without a question, so put only code there that you trust.
+A path is absolute or starts with `~/`. `:web` is the directory of one extension in a collection; without it, all of them load. A tag, branch or commit goes before it: `git:github.com/user/repo@v1:web`. After you add a git source by hand, run `den update --extensions`.
+
+⚠ den loads a directory without a question, so name only code that you trust.
 
 den shows what an extension can access and asks before it installs it. It asks again when an update from git wants more. Use `/reload` in a running den after a change.
 
 A collection is one repository or directory with several extensions. `den install <source>` shows what each of them can access, and installs all after one yes. `/extensions` turns each one on or off, and `den remove <name>` removes one.
 
-Extensions that you installed from the same source of a git collection have the same commit. So `den update <name>` updates the others from that source too, and a no to new access leaves all of them as they are. A source with a ref, such as `<source>@v1`, is a source of its own. An update names new extensions of the collection, but does not install them.
+Extensions that you installed from the same source of a git collection have the same commit. So `den update <name>` updates the others from that source too, and a no to new access leaves all of them as they are. A source with a ref, such as `<source>@v1`, is a source of its own. When you installed the whole collection, an update asks before it adds a new extension. When you installed only some, it names the new ones.
 
 After an update of den or of an extension, the next start shows what changed. `/changelog` shows all releases of den, `/changelog <name>` those of an installed extension. For your own extension, put a `version` such as `"1.2.0"` into `extension.json` and a `CHANGELOG.md` beside it, with a heading `## [1.2.0]` for each release. Raise the version with each release.
 

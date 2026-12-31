@@ -54,6 +54,6 @@
 - **Moved extension**: one of den-extensions that den bundled before.
 - **redact**: the extension of den-extensions that masks secrets in tool output with `[redacted:<variable or format>]`. It holds streamed output until a line ends, so a secret split across two reads never shows.
 - **Disabled extension**: an extension that does not load, because `/extensions` turned it off, or because `--disable <name>` keeps it out of one run.
-- **Installed extension**: a third-party extension that `den install` added from a git repository or a directory. For one from git, the user approves its capabilities.
+- **Installed extension**: an extension from an item of `extensions` in `settings.json`: a git repository or a directory. `den install` adds the item, or the user writes it. For one from git, the user approves its capabilities.
 - **Local extension**: an extension that the user put into `~/.den/extensions`. It loads without an install.
 - **Relay**: the loopback HTTP server of the `claude-code` provider. Claude Code sends its model request to it; the relay rewrites the request and forwards it upstream (ADR 0003).

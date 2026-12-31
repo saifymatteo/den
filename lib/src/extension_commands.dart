@@ -5,6 +5,7 @@ import 'core/collection.dart';
 import 'core/confine.dart' show expandHome;
 import 'core/extensions.dart';
 import 'core/settings.dart';
+import 'core/sources.dart';
 
 /// Asks a yes-or-no question; null when nobody can answer.
 typedef Confirm = bool? Function(String question);
@@ -42,42 +43,69 @@ class ExtensionCommands {
     return 0;
   });
 
-  /// Installs the extension of [argument], or those of its collection: all of them, or only [names].
+  /// The extensions that come from an item of [settings].
+  List<Extension> _installed(Settings settings) => [
+    for (final e in findExtensions(dataDir, settings, home: home))
+      if (e.entry != null) e,
+  ];
+
+  /// Installs the extension of [argument], or those of its collection: all of them, or only [names]. A git source can
+  /// name one itself: `<source>:<directory>`.
   Future<int> install(String argument, [List<String> names = const []]) => _reportedAsync(() async {
     final settings = Settings.read(dataDir);
-    final source = isGitSource(argument) ? _asInstalled(settings, argument) : _directory(argument);
+    final asked = parseInstalled(argument);
+    final source = isGitSource(argument) ? _asInstalled(settings, asked.source) : _directory(argument);
     final files = await _open(source);
     try {
       final offer = _offer(files.dir);
-      final chosen = names.isEmpty ? offer.all : {for (final name in names) name: offer[name]};
+      final whole = names.isEmpty && asked.directory == null;
+      final chosen = whole
+          ? offer.all
+          : {
+              if (asked.directory case final directory?) ...offer.at(directory),
+              for (final name in names) name: offer[name],
+            };
       // They share one checkout with the chosen ones, so they move to its commit too.
-      final along = {
-        if (offer.isCollection && files.commit != null)
-          for (final name in _collectionOf(settings, source))
-            if (!chosen.containsKey(name)) name: _stillThere(offer, settings, name),
-      };
+      final along = files.commit == null ? <String, _Found>{} : _wanted(offer, settings, source)
+        ..removeWhere((name, _) => chosen.containsKey(name));
 
       final from = '$source${files.commit == null ? '' : ' (${_short(files.commit!)})'}';
       const access = 'can read and change the whole session: prompts, tool calls and their results.';
       if (offer.isCollection) out.writeln('From the collection $from. Each extension $access');
       final bundled = {for (final e in ExtensionSource.bundled()) e.manifest.name};
+      final others = {for (final e in _installed(settings).where((e) => !_isFrom(e, source))) e.name: e.origin};
       for (final MapEntry(key: name, value: (:manifest, directory: _)) in chosen.entries) {
-        final old = settings.installed[name];
-        final replaces = old != null && expandHome(old.source, home) != expandHome(source, home)
-            ? old.source
-            : (old == null && bundled.contains(name) ? 'the bundled "$name"' : null);
+        final replaces = others[name] ?? (bundled.contains(name) ? 'the bundled "$name"' : null);
         out.writeln(offer.isCollection ? name : '$name from $from');
         if (replaces != null) out.writeln('⚠ It replaces $replaces.');
         if (!offer.isCollection) out.writeln('It $access');
         _explain(manifest.capabilities);
       }
-      if (along.isNotEmpty && await _installedCommit(settings, along.keys.first) != files.commit) {
+      if (along.isNotEmpty && await _installedCommit(source) != files.commit) {
         out.writeln('It also updates ${along.keys.join(', ')}: the extensions of a collection share their files.');
-        await _explainMore(settings, along);
+        await _explainMore(source, along);
       }
       if (!_agreed(chosen.length == 1 ? 'Install it?' : 'Install them?')) return 1;
 
-      _keep(files, source, {...chosen, ...along});
+      _keep(files, source, (settings) {
+        final before = _installed(settings);
+        // Who installs an extension wants it on, also when the bundled one of that name was off.
+        settings.disabled.removeAll(chosen.keys.where((name) => !before.any((e) => e.name == name)));
+        for (final e in before) {
+          if (chosen.containsKey(e.name) && !_isFrom(e, source)) _drop(settings, e.name, e.entry!);
+        }
+        final entries = settings.installed;
+        final all = (source: source, directory: null);
+        if (whole) entries.removeWhere((entry) => entry.source == source);
+        if (entries.contains(all)) return;
+        entries.addAll([
+          if (whole || !offer.isCollection)
+            all
+          else
+            for (final (:directory, manifest: _) in chosen.values)
+              if (_part(source, directory!) case final entry when !entries.contains(entry)) entry,
+        ]);
+      });
       out.writeln('installed ${chosen.keys.join(', ')}; use /reload in a running den');
       return 0;
     } finally {
@@ -85,14 +113,38 @@ class ExtensionCommands {
     }
   });
 
+  /// Whether the installed extension [e] comes from [source], or from a directory in it.
+  bool _isFrom(Extension e, String source) {
+    final (own, other) = (expandHome(e.entry!.source, home), expandHome(source, home));
+    return own == other || !isGitSource(source) && own.startsWith('$other/');
+  }
+
+  /// The item for the extension in [directory] of the collection [source].
+  static Installed _part(String source, String directory) =>
+      isGitSource(source) ? (source: source, directory: directory) : (source: '$source/$directory', directory: null);
+
+  /// Takes the extension [name] out of [entry]. When that is a whole collection, the others stay, each with an item of
+  /// its own.
+  void _drop(Settings settings, String name, Installed entry) {
+    final at = settings.installed.indexOf(entry);
+    final others = [
+      for (final e in _installed(settings))
+        if (e.entry == entry && e.name != name)
+          _part(entry.source, e.source?.dir?.split(RegExp(r'[/\\]')).last ?? e.name),
+    ];
+    settings.installed.replaceRange(at, at + 1, others);
+  }
+
+  /// Removes the extension [name], or the item [name] of the settings.
   int remove(String name) => _reported(() {
-    if (!Settings.read(dataDir).installed.containsKey(name)) {
-      throw StateError('"$name" is not installed; to turn off another extension, use /extensions in den');
-    }
     var unused = const <String>{};
     Settings.change(dataDir, (settings) {
       final before = _checkouts(settings);
-      settings.installed.remove(name);
+      if (_installed(settings).where((e) => e.name == name).firstOrNull?.entry case final entry?) {
+        _drop(settings, name, entry);
+      } else if (!settings.installed.remove(parseInstalled(name))) {
+        throw StateError('"$name" is not installed; to turn off another extension, use /extensions in den');
+      }
       settings.disabled.remove(name);
       settings.enabled.remove(name); // Else a moved extension would ask for its install again.
       unused = before.difference(_checkouts(settings));
@@ -104,50 +156,62 @@ class ExtensionCommands {
     return 0;
   });
 
-  /// Updates the installed extension [name] with the others of its collection, or all extensions.
+  /// Updates the installed extension [name] with the others of its source, or all extensions.
   /// A source that fails does not stop the others.
   Future<int> update([String? name]) => _reportedAsync(() async {
-    final settings = Settings.read(dataDir);
-    if (name != null && !settings.installed.containsKey(name)) throw StateError('"$name" is not installed');
-    final names = name != null ? [name] : (settings.installed.keys.toList()..sort());
+    final installed = _installed(Settings.read(dataDir));
+    final names = <String, Set<String>>{};
+    for (final e in installed) {
+      names.putIfAbsent(e.entry!.source, () => {}).add(e.name);
+    }
+    if (name != null) {
+      names.removeWhere((_, group) => !group.contains(name));
+      if (names.isEmpty) throw StateError('"$name" is not installed');
+    }
     if (names.isEmpty) out.writeln('no extensions are installed');
     var code = 0;
-    final done = <String>{};
-    for (final name in names) {
-      if (done.contains(name)) continue;
-      final (:source, :directory) = settings.installed[name]!;
-      final group = directory == null ? [name] : _collectionOf(settings, source);
-      done.addAll(group);
-      final result = await _reportedAsync(() => _updateFrom(source, group), prefix: '${group.join(', ')}: ');
+    for (final MapEntry(key: source, value: group) in names.entries) {
+      final result = await _reportedAsync(() => _updateFrom(source), prefix: '${group.join(', ')}: ');
       if (result != 0) code = result;
     }
     return code;
   });
 
-  /// Updates the extensions [group] of [source] together: all of them, or none.
-  Future<int> _updateFrom(String source, List<String> group) async {
+  /// Updates the extensions of [source] together: all of them, or none.
+  Future<int> _updateFrom(String source) async {
     final settings = Settings.read(dataDir);
     final files = await _open(source);
     try {
       final offer = _offer(files.dir);
-      // A repository with one extension can become a collection that den has already.
-      final names = {...group, if (offer.isCollection) ..._collectionOf(settings, source)};
-      final found = {for (final name in names) name: _stillThere(offer, settings, name)};
-      if (await _explainMore(settings, found)) {
+      final found = _wanted(offer, settings, source);
+      final commit = files.commit;
+      if (commit == null) {
+        for (final name in found.keys) {
+          out.writeln('$name: loads from $source, nothing to download');
+        }
+        return 0;
+      }
+      if (await _explainMore(source, found)) {
         if (found.length > 1) out.writeln('They share their files: a no leaves ${found.keys.join(', ')} as they are.');
         if (!_agreed(found.length == 1 ? 'Update it?' : 'Update them?')) return 1;
       }
-      final old = {for (final name in names) name: await _installedCommit(settings, name)};
-      final fresh = offer.isCollection ? _newIn(offer, settings, group.first) : const <String>[];
+      final old = await _installedCommit(source);
+      final before = _before(source)?.extensions.keys ?? offer.extensions.keys;
+      final fresh = offer.extensions.keys.where((name) => !before.contains(name) && !found.containsKey(name));
+      final whole = settings.installed.contains((source: source, directory: null));
+      final gone = whole ? before.where((name) => !offer.extensions.containsKey(name)) : const <String>[];
 
       // Also for the same commit: the installed files can be damaged.
-      _keep(files, source, found);
-      for (final name in names) {
-        out.writeln(switch (files.commit) {
-          null => '$name: loads from $source, nothing to download',
-          final commit when commit == old[name] => '$name: up to date (${_short(commit)})',
-          final commit => '$name: updated ${old[name] == null ? '' : '${_short(old[name]!)} '}to ${_short(commit)}',
-        });
+      _keep(files, source);
+      for (final name in found.keys) {
+        out.writeln(
+          commit == old
+              ? '$name: up to date (${_short(commit)})'
+              : '$name: updated ${old == null ? '' : '${_short(old)} '}to ${_short(commit)}',
+        );
+      }
+      for (final name in gone) {
+        out.writeln('$name: no longer in the collection, so den does not have it any more');
       }
       if (fresh.isNotEmpty) {
         out.writeln('new in the collection: ${fresh.join(', ')}. To add: den install $source ${fresh.join(' ')}');
@@ -158,56 +222,51 @@ class ExtensionCommands {
     }
   }
 
-  /// The names that [offer] has and the installed checkout of the extension [name] has not. A machine without
-  /// that checkout cannot know what is new.
-  List<String> _newIn(_Offer offer, Settings settings, String name) {
-    final checkout = checkoutOf(dataDir, name, settings.installed[name]!);
-    if (checkout == null || !Directory(checkout).existsSync()) return const [];
-    final Set<String> before;
+  /// What the installed files of [source] have. Null when they are not on this machine, or damaged.
+  _Offer? _before(String source) {
+    final checkout = checkoutOf(dataDir, source);
+    if (checkout == null || !Directory(checkout).existsSync()) return null;
     try {
-      before = _offer(Directory(checkout)).extensions.keys.toSet();
+      return _offer(Directory(checkout));
     } on StateError {
-      return const []; // damaged; the update repairs it
+      return null;
     }
-    return offer.extensions.keys
-        .where((name) => !before.contains(name) && !settings.installed.containsKey(name))
-        .toList();
   }
 
-  /// The extension [name] in [offer], the new files of its source.
-  _Found _stillThere(_Offer offer, Settings settings, String name) {
-    if (offer.extensions[name] case final found?) return found;
-    if (offer.broken[settings.installed[name]!.directory] case final problem?) throw StateError('$name: $problem');
-    if (offer.isCollection) {
-      throw StateError('"$name" is no longer in the collection; run den remove $name, then try again');
-    }
-    throw StateError('it has a new name, "${offer.extensions.keys.single}"; install it again');
+  /// The extensions of [offer], the new files of [source], that [settings] name.
+  Map<String, _Found> _wanted(_Offer offer, Settings settings, String source) {
+    final directories = [
+      for (final entry in settings.installed)
+        if (entry.source == source) entry.directory,
+    ];
+    if (directories.contains(null)) return {...offer.all};
+    return {for (final directory in directories) ...offer.at(directory!)};
   }
-
-  /// The installed extensions of the collection [source], sorted.
-  List<String> _collectionOf(Settings settings, String source) => [
-    for (final MapEntry(key: name, value: entry) in settings.installed.entries)
-      if (entry.directory != null && entry.source == source) name,
-  ]..sort();
 
   /// [source] in the form that an installed extension has: `git:host/path` and `https://host/path` are one source.
   String _asInstalled(Settings settings, String source) {
     final wanted = parseGitSource(source);
-    final known = settings.installed.values.map((entry) => entry.source).where(isGitSource);
+    final known = settings.installed.map((entry) => entry.source).where(isGitSource);
     return known.where((known) => parseGitSource(known) == wanted).firstOrNull ?? source;
   }
 
-  /// Says which of [found] want more access than their installed files have, which the user approved. Returns whether
-  /// there is one. A directory needs no approval: the user chose it, and it can change at any time.
-  Future<bool> _explainMore(Settings settings, Map<String, _Found> found) async {
+  /// Says which of [found], the new files of the git source [source], want more access than their installed files have,
+  /// which the user approved. One that these files do not have is new. Returns whether there is one to ask about.
+  Future<bool> _explainMore(String source, Map<String, _Found> found) async {
+    final onMachine = await _installedCommit(source) != null;
+    final before = _before(source)?.extensions ?? const {};
     var any = false;
-    for (final MapEntry(key: name, value: (:manifest, directory: _)) in found.entries) {
-      if (!isGitSource(settings.installed[name]!.source)) continue;
-      final approved = await _installedCapabilities(settings, name);
+    for (final MapEntry(key: name, value: (:manifest, :directory)) in found.entries) {
+      // It can have moved to another directory.
+      final approved = await _installedCapabilities(source, before[name]?.directory ?? directory);
       final more = manifest.capabilities.difference(approved ?? const {});
-      if (more.isEmpty) continue;
+      if (more.isEmpty && (approved != null || !onMachine)) continue;
       any = true;
-      out.writeln(approved == null ? '$name is new on this machine.' : '$name wants more access.');
+      out.writeln(switch ((approved, onMachine)) {
+        (null, true) => '$name is new in the collection.',
+        (null, false) => '$name is new on this machine.',
+        _ => '$name wants more access.',
+      });
       _explain(more);
     }
     return any;
@@ -314,22 +373,20 @@ class ExtensionCommands {
     }
   }
 
-  /// Saves the extensions [found] of [source] in the settings, and moves a
-  /// checkout to its place. When one of the two fails, the old files and the old settings stay.
-  void _keep(_Files files, String source, Map<String, _Found> found) {
+  /// Moves a checkout of [source] to its place, and saves [edit] of the settings. When one of the two fails, the old
+  /// files and the old settings stay.
+  void _keep(_Files files, String source, [void Function(Settings settings)? edit]) {
     var unused = const <String>{};
-    void save() => Settings.change(dataDir, (settings) {
-      final before = _checkouts(settings);
-      for (final MapEntry(key: name, value: (:directory, manifest: _)) in found.entries) {
-        // Who installs an extension wants it on, also when the bundled one of that name was off.
-        if (!settings.installed.containsKey(name)) settings.disabled.remove(name);
-        settings.installed[name] = (source: source, directory: directory);
-      }
-      unused = before.difference(_checkouts(settings));
-    });
+    void save() {
+      if (edit == null) return;
+      Settings.change(dataDir, (settings) {
+        final before = _checkouts(settings);
+        edit(settings);
+        unused = before.difference(_checkouts(settings));
+      });
+    }
 
-    final MapEntry(key: name, value: (:directory, manifest: _)) = found.entries.first;
-    final place = checkoutOf(dataDir, name, (source: source, directory: directory));
+    final place = checkoutOf(dataDir, source);
     if (place == null) {
       save();
     } else {
@@ -357,29 +414,26 @@ class ExtensionCommands {
 
   /// The checkouts that the installed extensions use.
   Set<String> _checkouts(Settings settings) => {
-    for (final MapEntry(key: name, value: entry) in settings.installed.entries)
-      // den deletes these, so a name in a settings file that someone edited must not lead elsewhere.
-      if (extensionName.hasMatch(name)) ?checkoutOf(dataDir, name, entry),
+    for (final entry in settings.installed) ?checkoutOf(dataDir, entry.source),
   };
 
-  /// The commit of the installed extension [name]; null when it has no checkout.
-  Future<String?> _installedCommit(Settings settings, String name) async {
-    final checkout = checkoutOf(dataDir, name, settings.installed[name]!);
+  /// The commit of the installed files of [source]; null when den does not have them, as on another machine with the
+  /// same settings.
+  Future<String?> _installedCommit(String source) async {
+    final checkout = checkoutOf(dataDir, source);
     return checkout == null ? null : await _commit(checkout);
   }
 
-  /// The capabilities of the installed commit of the extension [name]. Null when den does not have it, as on another
-  /// machine with the same settings. An edit of the files does not count: git has the approved ones.
-  Future<Set<String>?> _installedCapabilities(Settings settings, String name) async {
-    final entry = settings.installed[name]!;
-    final checkout = checkoutOf(dataDir, name, entry);
-    if (checkout == null || await _commit(checkout) == null) return null;
-    final path = [?entry.directory, 'extension.json'].join('/');
+  /// The capabilities that the extension in [directory] has in the installed commit of [source]; null when it is not
+  /// there. An edit of the files does not count: git has the approved ones.
+  Future<Set<String>?> _installedCapabilities(String source, String? directory) async {
+    if (await _installedCommit(source) == null) return null;
+    final path = [?directory, 'extension.json'].join('/');
     try {
-      final json = jsonDecode(await _git(['-C', checkout, 'show', 'HEAD:$path'])) as Map<String, Object?>;
-      return Manifest.fromJson(json).capabilities;
+      final text = await _git(['-C', checkoutOf(dataDir, source)!, 'show', 'HEAD:$path']);
+      return Manifest.fromJson(jsonDecode(text) as Map<String, Object?>).capabilities;
     } catch (_) {
-      return null; // damaged; the user approves it again
+      return null;
     }
   }
 
@@ -429,6 +483,17 @@ class _Offer {
   /// Every extension. Throws when one of them is broken.
   Map<String, _Found> get all => broken.isEmpty ? extensions : throw StateError(_problems);
 
+  /// The extension in [directory] of the collection, by its name.
+  Map<String, _Found> at(String directory) {
+    if (broken[directory] case final problem?) throw StateError('$directory: $problem');
+    for (final MapEntry(key: name, value: found) in extensions.entries) {
+      if (found.directory == directory) return {name: found};
+    }
+    throw StateError(
+      'the source has no extension "$directory"; if you had it, run den remove $directory, then try again',
+    );
+  }
+
   _Found operator [](String name) =>
       extensions[name] ??
       (throw StateError(
@@ -454,24 +519,6 @@ void _delete(Directory dir) {
 }
 
 String _short(String commit) => commit.substring(0, 7);
-
-/// Splits a git source into the URL and the branch, tag or full commit id
-/// after its last `@`. `git:host/path` means `https://host/path`.
-({String url, String? ref}) parseGitSource(String source) {
-  final url = source.startsWith('git:') ? 'https://${source.substring(4)}' : source;
-  final scheme = url.indexOf('://');
-  // An `@` before the path is a user name, not a ref.
-  final path = scheme < 0 ? url.indexOf(':') : url.indexOf('/', scheme + 3);
-  if (path < 0) throw StateError('"$source" names no repository');
-  if (url.startsWith('https://') && url.substring(0, path).contains('@')) {
-    throw StateError('leave the user and password out of the URL; git asks its credential helper');
-  }
-  final at = url.indexOf('@', path);
-  if (at < 0) return (url: url, ref: null);
-  final ref = url.substring(at + 1);
-  if (ref.isEmpty || ref.startsWith('-')) throw StateError('bad ref in "$source"');
-  return (url: url.substring(0, at), ref: ref);
-}
 
 /// Runs git and returns its output. It never asks for a password: with no terminal that would hang.
 Future<String> _git(List<String> args) async {

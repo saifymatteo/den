@@ -10,6 +10,7 @@ import 'confine.dart' show expandHome;
 import 'hooks.dart';
 import 'modules.dart';
 import 'settings.dart';
+import 'sources.dart';
 
 /// What an extension declares in `extension.json`.
 class Manifest {
@@ -154,7 +155,19 @@ class Extension {
   /// start, so the load gives no warning.
   final bool moved;
 
-  Extension(this.name, this.origin, {this.source, this.enabled = true, this.flag, this.problem, this.moved = false});
+  /// The item of the settings that it comes from; null for one that is not installed.
+  final Installed? entry;
+
+  Extension(
+    this.name,
+    this.origin, {
+    this.source,
+    this.enabled = true,
+    this.flag,
+    this.problem,
+    this.moved = false,
+    this.entry,
+  });
 
   bool get loads => enabled && problem == null;
 
@@ -165,18 +178,75 @@ class Extension {
 /// The directory [name] among the installed git extensions.
 String installedDir(String dataDir, String name) => [dataDir, 'extensions', name].join(Platform.pathSeparator);
 
-/// The checkout of [entry], the installed extension [name]: its own one, or that of its collection, which all
-/// extensions from the same source share. Null for a source that is a directory: it loads in place.
-String? checkoutOf(String dataDir, String name, Installed entry) {
-  if (!isGitSource(entry.source)) return null;
-  if (entry.directory == null) return installedDir(dataDir, name);
-  // A long hash: another source must never get the same place. No extension can have a name with "@".
-  final id = sha256.convert(utf8.encode(entry.source)).toString().substring(0, 32);
+/// The checkout of [source], which all its extensions share. Null for a directory: it loads in place.
+String? checkoutOf(String dataDir, String source) {
+  if (!isGitSource(source)) return null;
+  // A long hash: another source must never get the same place.
+  final id = sha256.convert(utf8.encode(source)).toString().substring(0, 32);
   return installedDir(dataDir, 'collection@$id');
 }
 
-/// Whether [source] is a git source, not a directory.
-bool isGitSource(String source) => RegExp(r'^(git:|https://|ssh://|file://|[\w.-]+@[\w.-]+:)').hasMatch(source);
+String _lastName(String path) => path.split(RegExp(r'[/\\]')).lastWhere((part) => part.isNotEmpty, orElse: () => path);
+
+/// The extensions in [root]: the one that it is, or those of the collection there; only [directory] when it is given.
+/// [rootName] stands in for the name when [root] cannot tell it. [make] gets the name, the path, and what is there or why that does not load.
+List<Extension> _extensionsIn(
+  String root,
+  String rootName,
+  Extension Function(String name, String path, {ExtensionSource? source, String? problem}) make, {
+  String? directory,
+}) {
+  final List<String> paths;
+  try {
+    final collection = Collection.at(root);
+    if (directory != null && !(collection?.directories.contains(directory) ?? false)) {
+      return [make(directory, root, problem: 'the source has no extension "$directory" any more')];
+    }
+    paths = directory != null
+        ? [
+            [root, directory].join(Platform.pathSeparator),
+          ]
+        : collection?.paths ?? [root];
+  } on CollectionError catch (e) {
+    return [make(directory ?? rootName, root, problem: e.message)];
+  }
+  return [
+    for (final path in paths)
+      switch (_read(path)) {
+        (final source?, _) => make(source.manifest.name, path, source: source),
+        (_, final problem) => make(path == root ? rootName : _lastName(path), path, problem: problem),
+      },
+  ];
+}
+
+(ExtensionSource?, String?) _read(String path) {
+  try {
+    return (ExtensionSource.fromDir(path), null);
+  } catch (e) {
+    return (null, 'it cannot be read: $e');
+  }
+}
+
+/// The extensions of [entry], an item of the settings.
+List<Extension> _installedFrom(String dataDir, Installed entry, String? home) {
+  final checkout = checkoutOf(dataDir, entry.source);
+  final root = checkout ?? expandHome(entry.source, home);
+  Extension make(String name, String path, {ExtensionSource? source, String? problem}) =>
+      Extension(name, entry.source, source: source, problem: problem, entry: entry);
+
+  // Without the files, the settings are all that den knows.
+  final name =
+      entry.directory ?? _lastName(checkout == null ? entry.source : entry.source.split(RegExp(r'(?<=/.*)@')).first);
+  if (!Directory(root).isAbsolute && checkout == null) {
+    // Not from the working directory: a repository there could bring code that nobody chose.
+    return [make(name, root, problem: '"${entry.source}" must be a git source, an absolute path or start with ~/')];
+  }
+  if (!Directory(root).existsSync()) {
+    final problem = checkout == null ? 'there is no directory $root' : 'its files are missing; run den update $name';
+    return [make(name, root, problem: problem)];
+  }
+  return _extensionsIn(root, name, make, directory: entry.directory);
+}
 
 /// The extensions that the user put into the directory of the installed ones: each directory, or link to one, with an
 /// `extension.json` or a `collection.json`. The checkouts of den there are left out, also those that no installed
@@ -184,27 +254,17 @@ bool isGitSource(String source) => RegExp(r'^(git:|https://|ssh://|file://|[\w.-
 List<Extension> _localExtensions(String dataDir) {
   final root = Directory(installedDir(dataDir, ''));
   if (!root.existsSync()) return const [];
-  final found = <Extension>[];
   final dirs = root.listSync().whereType<Directory>().map((dir) => dir.path).toList()..sort();
-  for (final dir in dirs) {
-    final name = dir.split(RegExp(r'[/\\]')).last;
-    if (name.startsWith('.') || name.contains('@') || _isCheckout(dir)) continue;
-    var members = [if (File('$dir/extension.json').existsSync()) dir];
-    try {
-      if (members.isEmpty) members = Collection.at(dir)?.paths ?? const [];
-    } on CollectionError catch (e) {
-      found.add(Extension(name, dir, problem: e.message));
-    }
-    for (final member in members) {
-      try {
-        final source = ExtensionSource.fromDir(member);
-        found.add(Extension(source.manifest.name, member, source: source));
-      } catch (e) {
-        found.add(Extension(member.split(RegExp(r'[/\\]')).last, member, problem: 'it cannot be read: $e'));
-      }
-    }
-  }
-  return found;
+  return [
+    for (final dir in dirs)
+      if (_lastName(dir) case final name when !name.startsWith('.') && !name.contains('@') && !_isCheckout(dir))
+        if (File('$dir/extension.json').existsSync() || File('$dir/collection.json').existsSync())
+          ..._extensionsIn(
+            dir,
+            name,
+            (name, path, {source, problem}) => Extension(name, path, source: source, problem: problem),
+          ),
+  ];
 }
 
 /// Whether `den install` made the git checkout in [dir]: it is at a commit and not on a branch, and names no remote.
@@ -236,54 +296,57 @@ List<Extension> findExtensions(
   bool enabled(String name) => !disabled.contains(name) && !settings.disabled.contains(name);
   String? flag(String name) => disabled.contains(name) ? '--disable' : null;
 
-  final installed = <Extension>[];
-  for (final MapEntry(key: name, value: entry) in settings.installed.entries) {
-    ExtensionSource? source;
-    String? problem;
-    final checkout = checkoutOf(dataDir, name, entry);
-    final root = checkout ?? expandHome(entry.source, home);
-    final dir = [root, ?entry.directory].join(Platform.pathSeparator);
-    if (!Directory(root).isAbsolute && checkout == null) {
-      // Not from the working directory: a repository there could bring code that nobody chose.
-      problem = 'its source "${entry.source}" must be a git source, an absolute path or start with ~/';
-    } else if (!Directory(dir).existsSync()) {
-      problem = checkout == null ? 'there is no directory $dir' : 'its files are missing; run den update $name';
-    } else {
-      try {
-        source = ExtensionSource.fromDir(dir);
-        if (source.manifest.name != name) {
-          problem = checkout == null
-              ? 'its extension.json has the name "${source.manifest.name}"; use that name in settings.json'
-              : 'it has a new name, "${source.manifest.name}"; install it again';
-        }
-      } catch (e) {
-        problem = 'it cannot be read: $e';
+  final chosen = <String, Extension>{};
+  final own = <Extension>[];
+  void add(Extension e) => own.add(
+    chosen[e.name] = Extension(
+      e.name,
+      e.origin,
+      source: e.source,
+      enabled: enabled(e.name),
+      flag: flag(e.name),
+      problem: e.problem,
+      entry: e.entry,
+    ),
+  );
+  for (final entry in settings.installed) {
+    for (final e in _installedFrom(dataDir, entry, home)) {
+      final other = chosen[e.name];
+      if (other == null) {
+        add(e);
+      } else {
+        // The first one stays; this one only tells that it is there.
+        own.add(
+          Extension(
+            e.name,
+            e.origin,
+            enabled: enabled(e.name),
+            entry: entry,
+            problem: 'its name is taken by the one of ${other.origin}',
+          ),
+        );
       }
     }
-    installed.add(
-      Extension(name, entry.source, source: source, enabled: enabled(name), flag: flag(name), problem: problem),
-    );
+  }
+  final installedNames = chosen.keys.toSet();
+  for (final e in _localExtensions(dataDir)) {
+    if (!installedNames.contains(e.name)) add(e);
   }
 
   final extraNames = {for (final e in extra) e.name};
-  final local = [
-    for (final e in _localExtensions(dataDir))
-      if (!settings.installed.containsKey(e.name))
-        Extension(e.name, e.origin, source: e.source, enabled: enabled(e.name), flag: flag(e.name), problem: e.problem),
-  ];
   final replaced = {
     ...extraNames,
-    for (final e in [...installed, ...local])
+    for (final e in own)
       if (e.problem == null) e.name,
   };
   return [
     for (final source in ExtensionSource.bundled())
       if (source.manifest.name case final name when !replaced.contains(name))
         Extension(name, 'bundled', source: source, enabled: enabled(name), flag: flag(name)),
-    for (final e in [...installed, ...local])
+    for (final e in own)
       if (!extraNames.contains(e.name)) e,
     for (final name in movedExtensions.where(settings.enabled.contains))
-      if (!settings.disabled.contains(name) && !settings.installed.containsKey(name) && !replaced.contains(name))
+      if (!settings.disabled.contains(name) && !installedNames.contains(name) && !replaced.contains(name))
         Extension(
           name,
           movedTo,
