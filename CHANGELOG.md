@@ -11,10 +11,12 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 ### Changed
 
 - Queued prompts stand under one title, such as `queued, after this step`. Each line no longer repeats it.
+- Up on the top line goes to the start of the input first, and Up again shows the earlier prompts, as in pi. Down on the bottom line goes to the end.
 
 ### Fixed
 
 - The Herdr GUI no longer shows den as working after den has answered a message from another agent.
+- Up and Down move by the rows of a long line that wraps. Before, they left it for the earlier prompts.
 
 ## [0.4.0] - 2026-12-30
 

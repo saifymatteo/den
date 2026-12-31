@@ -1,0 +1,99 @@
+import 'package:den/den.dart';
+import 'package:nocterm/nocterm_test.dart' hide isEmpty;
+import 'package:test/test.dart';
+
+import 'support/harness.dart';
+import 'tui_test.dart' show ctrl, pumpTui;
+
+/// The cursor of the input moves as in pi.
+void main() {
+  Future<void> press(NoctermTester tester, List<LogicalKey> keys) async {
+    for (final key in keys) {
+      await tester.sendKeyEvent(KeyboardEvent(logicalKey: key));
+    }
+  }
+
+  Future<void> type(NoctermTester tester, String text) async {
+    for (final (i, line) in text.split('\n').indexed) {
+      if (i > 0) await tester.sendKeyEvent(ctrl(LogicalKey.keyJ));
+      if (line.isNotEmpty) await tester.enterText(line);
+    }
+  }
+
+  /// The rows of the input, with a `|` that this types at the cursor.
+  Future<String> mark(NoctermTester tester) async {
+    await tester.enterText('|');
+    final lines = tester.terminalState.getText().split('\n');
+    final end = lines.lastIndexWhere((l) => l.startsWith('─'));
+    final start = lines.lastIndexWhere((l) => l.startsWith('━'), end);
+    return lines.sublist(start + 1, end).map((l) => l.trim()).join('\n');
+  }
+
+  /// Runs [body] on a TUI whose history has [prompts].
+  Future<void> input(Future<void> Function(NoctermTester tester) body, {List<String> prompts = const []}) async {
+    final core = await Harness.create().core();
+    final history = PromptHistory.memory();
+    prompts.forEach(history.add);
+    await testNocterm('input', (tester) async {
+      await pumpTui(tester, core, history: history);
+      await body(tester);
+    });
+  }
+
+  final (up, down, home, end) = (LogicalKey.arrowUp, LogicalKey.arrowDown, LogicalKey.home, LogicalKey.end);
+
+  test('Up and Down keep the column over a short line, and Home forgets it', () async {
+    await input((tester) async {
+      await type(tester, 'first\nx\nthird');
+      await press(tester, [up, up]);
+      expect(await mark(tester), 'first|\nx\nthird');
+    });
+    await input((tester) async {
+      await type(tester, 'first\nx\nthird');
+      await press(tester, [up, home, up]);
+      expect(await mark(tester), '|first\nx\nthird');
+    });
+  });
+
+  test('Up and Down move by the rows of a wrapped line', () async {
+    // Three rows of the 80 columns.
+    final text = List.filled(40, 'abcd').join(' ');
+    await input((tester) async {
+      await type(tester, text);
+      await press(tester, [up]);
+      expect((await mark(tester)).split('\n')[1], contains('|'));
+    }, prompts: ['old']);
+    await input((tester) async {
+      await type(tester, text);
+      await press(tester, [home, down, down]);
+      expect((await mark(tester)).split('\n')[2], contains('|'), reason: 'no row holds the cursor');
+    });
+  });
+
+  test('Up goes to the start of the text first, then to the history; Down comes back to the draft', () async {
+    await input((tester) async {
+      await type(tester, 'draft');
+      await press(tester, [up]);
+      expect(await mark(tester), '|draft');
+    }, prompts: ['old']);
+    await input((tester) async {
+      await type(tester, 'draft');
+      await press(tester, [up, up]);
+      expect(await mark(tester), '|new', reason: 'the cursor is at the start, so the next Up goes on');
+    }, prompts: ['old', 'new']);
+    await input((tester) async {
+      await type(tester, 'draft');
+      await press(tester, [up, up, up, down, down]);
+      expect(await mark(tester), 'draft|');
+    }, prompts: ['old', 'new']);
+  });
+
+  test('an edited old prompt is a draft: Down does not replace it', () async {
+    await input((tester) async {
+      await press(tester, [up]);
+      await tester.enterText('my ');
+      await press(tester, [down, down]);
+      expect(await mark(tester), 'my old|');
+    }, prompts: ['old']);
+  });
+}

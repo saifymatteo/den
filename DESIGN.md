@@ -184,7 +184,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 |---|---|
 | Enter | Send the prompt; during a turn, it reaches the model after the running tool calls |
 | Shift+Enter, Ctrl+J | New line (Ctrl+J also works in tmux without `extended-keys`) |
-| Up, Down | Earlier and later prompts, at the top and bottom line of the input |
+| Up, Down | Move by a line on the screen; on the top or bottom line, go to the start or end of the text. Up at the start shows the earlier prompts, and Down then goes back to the later ones |
 | `/` | Open a popup of the commands under the input: Up and Down move, Tab completes, Enter runs, Esc closes. Inside a text it offers the skills; Enter completes there |
 | Esc | Cancel the running turn |
 | Mouse drag | Select text of the transcript, the sidebar or the line under the input; it is copied when the button is released, and `Copied` shows for 2 seconds |

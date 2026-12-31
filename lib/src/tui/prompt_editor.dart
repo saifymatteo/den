@@ -1,6 +1,10 @@
 import 'dart:math' show max;
 
+import 'package:characters/characters.dart';
 import 'package:nocterm/nocterm.dart';
+// Nocterm does not export how its text field wraps.
+// ignore: implementation_imports
+import 'package:nocterm/src/text/text_layout_engine.dart' show TextLayoutConfig, TextLayoutEngine;
 
 import 'line.dart';
 import 'menus.dart' show Command, commandsOf;
@@ -65,23 +69,33 @@ class PromptEditor {
   int? _shown;
   String _draft = '';
 
+  /// The columns of the text field at the last build.
+  int _width = 80;
+
+  /// Where Up or Down last put the cursor, and the column it came from. The
+  /// next one goes back to that column when a short line was between.
+  ({int cursor, int column})? _vertical;
+
   void dispose() => _input.dispose();
 
   String get text => _input.text;
 
-  /// The text field. [onKey] gets each key first; true when it took it.
-  Component field(bool Function(KeyboardEvent event) onKey) => TextField(
-    controller: _input,
-    focused: true,
-    // No line limit: the input grows to show every line.
-    maxLines: null,
-    onChanged: _onEdit,
-    onSubmitted: _submit,
-    onKeyEvent: (event) {
-      _cursorDue = false;
-      return onKey(event);
-    },
-  );
+  /// The text field, [width] columns wide. [onKey] gets each key first; true when it took it.
+  Component field(bool Function(KeyboardEvent event) onKey, {required int width}) {
+    _width = width;
+    return TextField(
+      controller: _input,
+      focused: true,
+      // No line limit: the input grows to show every line.
+      maxLines: null,
+      onChanged: _onEdit,
+      onSubmitted: _submit,
+      onKeyEvent: (event) {
+        _cursorDue = false;
+        return onKey(event);
+      },
+    );
+  }
 
   void _submit(String line) {
     final text = line.trim();
@@ -128,11 +142,11 @@ class PromptEditor {
     return _input.text.substring(selection.start, selection.end);
   }
 
-  /// Handles the keys that have no action: Up and Down browse [history], Tab completes. Null when [event] is
-  /// none of them; false when the text field must get it.
+  /// Handles the keys that have no action: Up and Down move the cursor or browse [history], Tab completes. Null
+  /// when [event] is none of them.
   bool? onKey(KeyboardEvent event) {
-    if (event.matches(LogicalKey.arrowUp, shift: false)) return _browse(-1);
-    if (event.matches(LogicalKey.arrowDown, shift: false)) return _browse(1);
+    if (event.matches(LogicalKey.arrowUp, shift: false)) return _upOrDown(-1);
+    if (event.matches(LogicalKey.arrowDown, shift: false)) return _upOrDown(1);
     if (!event.matches(LogicalKey.tab)) return null;
     // Only a `/command` name completes, not its arguments.
     if (_typedCommand case final typed?) {
@@ -142,21 +156,78 @@ class PromptEditor {
     return true;
   }
 
-  /// Up ([step] -1) on the top line of the input shows the previous prompt;
-  /// Down (1) on the bottom line shows the next one, and after the newest the
-  /// draft. On any other line the key moves the cursor: returns false.
-  bool _browse(int step) {
-    final (text, cursor) = (_input.text, _input.selection.extentOffset);
-    final onEdge = step < 0 ? !text.substring(0, cursor).contains('\n') : !text.substring(cursor).contains('\n');
+  /// Up ([step] -1) and Down (1), as in pi. They move by a line on the screen,
+  /// and from the top or bottom line to the start or end of the text. Up at the
+  /// start shows the previous prompt. While an old prompt shows, both browse
+  /// from the top and bottom line. Always true: the text field needs neither.
+  bool _upOrDown(int step) {
+    final cursor = _input.selection.extentOffset;
+    final lines = _screenLines();
+    // The text field draws a cursor between two parts of a wrapped line at the end of the first.
+    final line = lines.indexWhere((l) => cursor <= l.start + l.text.length);
+    final onEdge = line == (step < 0 ? 0 : lines.length - 1);
+    if (onEdge && (_shown != null || step < 0 && cursor == 0)) {
+      _browse(step);
+      return true;
+    }
+    if (onEdge) {
+      _moveTo(step < 0 ? 0 : _input.text.length);
+      return true;
+    }
+    final column = _vertical?.cursor == cursor
+        ? _vertical!.column
+        : textWidth(lines[line].text.substring(0, cursor - lines[line].start));
+    final target = lines[line + step];
+    final at = target.start + _offsetAt(target.text, column, atLeastOne: target.wrapped);
+    _moveTo(at);
+    _vertical = (cursor: at, column: column);
+    return true;
+  }
+
+  /// The lines of the input on the screen, with where each starts in the text.
+  /// [wrapped] is true when a line goes on with the one before.
+  List<({int start, String text, bool wrapped})> _screenLines() {
+    // The text field keeps one column for the cursor.
+    final config = TextLayoutConfig(maxWidth: max<int>(1, _width - 1));
+    final lines = <({int start, String text, bool wrapped})>[];
+    var start = 0;
+    for (final paragraph in _input.text.split('\n')) {
+      for (final (i, text) in TextLayoutEngine.layout(paragraph, config).lines.indexed) {
+        lines.add((start: start, text: text, wrapped: i > 0));
+        start += text.length;
+      }
+      start++;
+    }
+    return lines;
+  }
+
+  /// The offset in [line] of the sign at [column]. With [atLeastOne] it is after
+  /// the first sign: the start of a wrapped line shows as the end of the line before.
+  static int _offsetAt(String line, int column, {required bool atLeastOne}) {
+    var (offset, width) = (0, 0);
+    for (final sign in line.characters) {
+      width += textWidth(sign);
+      if (width > column && !(atLeastOne && offset == 0)) break;
+      offset += sign.length;
+    }
+    return offset;
+  }
+
+  void _moveTo(int cursor) => update(() => _input.selection = TextSelection.collapsed(offset: cursor));
+
+  /// Shows the previous prompt ([step] -1) with the cursor at its start, or the
+  /// next one (1) with the cursor at its end, and after the newest the draft.
+  void _browse(int step) {
     final prompts = history.prompts;
-    if (!onEdge || prompts.isEmpty) return false;
     final current = _shown ?? prompts.length;
     final next = (current + step).clamp(0, prompts.length);
-    if (next == current) return true;
+    if (next == current) return;
     if (_shown == null) _draft = text;
     _shown = next == prompts.length ? null : next;
-    update(() => replace(_shown == null ? _draft : prompts[next]));
-    return true;
+    update(() {
+      replace(_shown == null ? _draft : prompts[next]);
+      _input.selection = TextSelection.collapsed(offset: step < 0 ? 0 : text.length);
+    });
   }
 
   // The popup.
@@ -173,6 +244,8 @@ class PromptEditor {
   void _onEdit(String text) {
     if (text == _lastText && !_cursorDue) return;
     _cursorDue = text != _lastText;
+    // An edited old prompt is a draft of its own.
+    if (_cursorDue) _shown = null;
     _lastText = text;
     final typed = _typedCommand;
     if (_query == null && typed == null) return;
@@ -306,7 +379,7 @@ class PromptEditor {
     };
     if (start == end) return;
     if (id.startsWith('tui.editor.cursor')) {
-      update(() => _input.selection = TextSelection.collapsed(offset: start == at ? end : start));
+      _moveTo(start == at ? end : start);
       return;
     }
     final edited = text.replaceRange(start, end, '');
