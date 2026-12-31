@@ -97,6 +97,38 @@ void main() {
     expect(seen.lastWhere((m) => m['type'] == 'prompt')['steered'], false);
   });
 
+  test('a client takes back the newest prompt that waits, also one behind a command', () async {
+    final h = Harness.create(context: false)
+      ..script([
+        _call,
+        {'text': 'One.'},
+      ]);
+    final core = await h.core(extensions: [h.extension('slow', _slow)]);
+
+    final seen = await _during(core, [
+      {'type': 'prompt', 'text': 'keep'},
+      {'type': 'prompt', 'text': 'typo'},
+      {'type': 'command', 'name': 'name', 'args': 'work'},
+      {'type': 'prompt', 'text': 'behind'},
+      {'type': 'take_back'},
+      {'type': 'take_back'},
+    ]);
+    await core.close();
+
+    expect(
+      [
+        for (final m in seen)
+          if (m['type'] == 'taken_back') m['text'],
+      ],
+      ['behind', 'typo'],
+    );
+    final prompts = [
+      for (final e in h.entries)
+        if (e['type'] == 'user') (e['data'] as Map)['text'],
+    ];
+    expect(prompts, ['start', 'keep']);
+  });
+
   const ask = r"""
     den.command("ask", function(args) den.prompt("Long text about " .. args, { label = "/ask " .. args }) end)
   """;

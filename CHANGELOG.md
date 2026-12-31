@@ -12,9 +12,11 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - `den install <source>:<directory>` installs one extension of a collection.
 - JSON schemas for all configuration files: your editor completes the names and marks mistakes. Add the line `$schema` from the [README](https://github.com/saifymatteo/den/blob/main/README.md#configuration-files). A new `settings.json` or `keybindings.json` has it already.
 - For extension authors: `den.ui.loaded(kind, names)` adds what your extension loaded to that list.
+- Alt+Up takes the last queued prompt back into the input, so you can edit it or drop it. Press it again for the one before. `/keys` changes the key.
 
 ### Changed
 
+- Queued prompts stand under one title, such as `queued, after this step`. Each line no longer repeats it.
 - A table has a line between all rows, not only when a cell wraps.
 - den reads the old form of `extensions` in `settings.json`, and writes the new list at the next change of a setting. ⚠ An older den does not start with that list. When machines share the file, run `den update` on all of them.
 - `settings.json` no longer has the `capabilities` of an extension. den still asks when an update from git wants more access, but not for a directory. On a new machine, `den update --extensions` asks once; a script needs `--yes`.

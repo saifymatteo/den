@@ -322,6 +322,22 @@ class Transcript {
     }
   }
 
+  /// Whether a prompt waits that the user can take back.
+  bool get canTakeBack => _sent.any((s) => s.command == null && s.block == null);
+
+  /// The core gave the newest waiting prompt back.
+  void _takenBack() {
+    final prompt = _sent.where((s) => s.command == null).lastOrNull;
+    if (prompt == null) return;
+    _sent.remove(prompt);
+    if (prompt.block == null) return;
+    // It waited for something that does not show, such as a command that runs.
+    blocks.remove(prompt.block);
+    if (_begun) return;
+    _busy = false;
+    _turnStart = null;
+  }
+
   /// The prompts and commands that wait. A prompt joins the running turn after
   /// this step: the reply that streams, with its tool calls. A command waits
   /// for the end of the turn, and what follows it too.
@@ -340,6 +356,8 @@ class Transcript {
         if (m['steered'] == true) return;
         _begun = _busy = true;
         _turnStart = DateTime.now();
+      case 'taken_back':
+        if (m['text'] != null) _takenBack();
       case 'text_delta':
         if (blocks.lastOrNull is! Reply) blocks.add(Reply());
         (blocks.last as Reply).text.write(m['text']);

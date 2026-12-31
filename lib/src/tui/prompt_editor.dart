@@ -104,6 +104,13 @@ class PromptEditor {
     _input.text = text;
   }
 
+  /// Puts the queued prompt [prompt] into the input, above the text that is there.
+  void takeBack(String prompt) {
+    final typed = text;
+    replace(typed.trim().isEmpty ? prompt : '$prompt\n\n$typed');
+    _shown = null;
+  }
+
   /// Puts [text] into the input at the cursor, in place of a selection.
   void insert(String text) {
     final selection = _input.selection;

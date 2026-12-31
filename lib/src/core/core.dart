@@ -68,7 +68,7 @@ class Core {
   /// Work of [_enqueue] that has not started.
   var _pending = 0;
 
-  /// Prompts that the running turn may take, oldest first.
+  /// Prompts that no turn took yet, oldest first.
   final _waiting = <_Prompt>[];
 
   /// Whether an extension sent a prompt since the running command started.
@@ -407,6 +407,10 @@ class Core {
     switch (message['type']) {
       case 'prompt':
         _prompt(_Prompt(message['text'] as String));
+      case 'take_back':
+        final last = _waiting.where((p) => p.from == null).lastOrNull;
+        _waiting.remove(last);
+        _out.add({'type': 'taken_back', 'text': last?.text});
       case 'command':
         _enqueue(() => _command(message['name'] as String, message['args'] as String? ?? ''));
       case 'key':
@@ -496,13 +500,15 @@ class Core {
   /// Runs [prompt] as a turn, or lets the running turn take it (see [_steer]).
   /// Behind a queued command it only waits: `/new` and then a prompt means the new session.
   void _prompt(_Prompt prompt) {
-    if (_pending > 0) return _enqueue(() => _start(prompt));
+    prompt.joins = _pending == 0;
     _waiting.add(prompt);
-    _queueLast(() async {
-      if (prompt.taken) return;
-      _waiting.remove(prompt);
+    Future<void> start() async {
+      // The running turn took it, or the client took it back.
+      if (!_waiting.remove(prompt)) return;
       await _start(prompt);
-    });
+    }
+
+    prompt.joins ? _queueLast(start) : _enqueue(start);
   }
 
   /// Runs the turn of [prompt]. Drops a prompt that an extension sent to an
@@ -520,8 +526,11 @@ class Core {
   /// Adds the prompts that came in during the turn to the history. Runs only
   /// after the tool calls of a reply, where a provider accepts a user message.
   Future<void> _steer() async {
-    while (_waiting.isNotEmpty) {
-      final prompt = await _rewritten(_waiting.removeAt(0)..taken = true);
+    while (true) {
+      final next = _waiting.where((p) => p.joins).firstOrNull;
+      if (next == null) return;
+      _waiting.remove(next);
+      final prompt = await _rewritten(next);
       _logPrompt(prompt, steered: true);
       await _tell(Event.steer, {'prompt': prompt.text});
     }
@@ -1130,8 +1139,8 @@ class _Prompt {
   /// The session that was open when [from] sent it.
   final String? session;
 
-  /// A running turn took it, so it starts no turn of its own.
-  var taken = false;
+  /// Whether a running turn may take it. False behind a queued command.
+  var joins = false;
 
   _Prompt(this.text, {this.label, this.from, this.session, this.notes = const [], this.request, this.received = false});
 }

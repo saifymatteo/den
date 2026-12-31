@@ -98,6 +98,15 @@
       "description": "Open or close all tool calls and thinking",
       "default": "ctrl+o"
     },
+    "app.message.dequeue": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Take back the last queued prompt to edit it",
+      "default": "alt+up"
+    },
     "app.draft.save": {
       "allOf": [
         {
