@@ -98,7 +98,7 @@ void main() {
     final core = await h.core();
 
     expect(core.info['loaded'], isNull);
-    expect((await reload(core)).where((m) => m['type'] == 'loaded'), isEmpty);
+    expect((await reload(core)).singleWhere((m) => m['type'] == 'loaded')['loaded'], isNull);
     await testNocterm('off', (tester) async {
       await tester.pumpComponent(DenTui(messages: core.messages, send: core.send, info: core.info, version: 'v1.2.3'));
       expect(tester.terminalState, isNot(containsText('den v1.2.3')));
@@ -140,6 +140,33 @@ void main() {
         final title = tester.terminalState.findText('den v1.2.3').single;
         await tester.tap(title.x, title.y);
         expect(tester.terminalState, isNot(containsText('skill-29')));
+      });
+    });
+
+    test('/reload removes it after the user turned show_loaded off', () async {
+      final core = await h.core();
+      await testNocterm('off', size: const Size(80, 40), (tester) async {
+        await pump(tester, core);
+        expect(tester.terminalState, containsText('den v1.2.3'));
+        File('${h.dataDir}/settings.json').writeAsStringSync(
+          jsonEncode({
+            'options': {
+              'den': {'show_loaded': false},
+            },
+          }),
+        );
+        await run(tester, core, '/reload');
+        expect(tester.terminalState, isNot(containsText('den v1.2.3')));
+      });
+    });
+
+    test('a long kind leaves room for the names', () async {
+      final kind = 'kind' * 20;
+      final ext = h.extension('long', 'den.on("session_start", function() den.ui.loaded("$kind", { "seen" }) end)');
+      final core = await h.core(extensions: [ext]);
+      await testNocterm('long', size: const Size(60, 40), (tester) async {
+        await pump(tester, core);
+        expect(tester.terminalState, containsText('1: seen'));
       });
     });
 

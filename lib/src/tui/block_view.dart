@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'dart:math' show max;
+import 'dart:math' show max, min;
 
 import 'package:nocterm/nocterm.dart';
 
@@ -97,7 +97,10 @@ class BlockView extends StatelessComponent {
   /// `▸ den v0.4.0`, then a line for each kind: `skills  16: tdd, …`. Open, it shows all names, under the place that
   /// they come from. A click opens or closes it.
   Component _loaded(Loaded loaded) {
-    final kindWidth = loaded.kinds.fold(0, (width, item) => max(width, textWidth(item.kind))) + 4;
+    // An extension chooses the kind, and a long one must leave room for the names.
+    const maxKind = 16;
+    final widest = loaded.kinds.fold(0, (width, item) => max(width, textWidth(item.kind)));
+    final kindWidth = min(widest, maxKind) + 4;
     return GestureDetector(
       onTap: () => _flip(loaded),
       child: Column(
@@ -121,7 +124,7 @@ class BlockView extends StatelessComponent {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SizedBox(width: kindWidth.toDouble(), child: Text('  $kind')),
+                SizedBox(width: kindWidth.toDouble(), child: Text('  ${cutText(kind, maxKind)}')),
                 Expanded(child: loaded.open ? _places(places) : _names(places)),
               ],
             ),
