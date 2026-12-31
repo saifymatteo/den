@@ -9,5 +9,5 @@ export 'src/core/history.dart' show Message, compactedPath, deriveHistory, summa
 export 'src/core/meter.dart' show meter;
 export 'src/core/protocol.dart' show clientMessages, coreMessageProblem, coreMessages;
 export 'src/tui/prompt_history.dart' show PromptHistory;
-export 'src/tui/format.dart' show callArgument, formatTokens, groupSummary;
+export 'src/tui/format.dart' show callArgument, formatTokens, groupSummary, skillOf;
 export 'src/tui/tui.dart' show DenTui;

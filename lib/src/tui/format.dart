@@ -35,6 +35,13 @@ String groupSummary(List<String> names) {
   return text.isEmpty ? text : text[0].toUpperCase() + text.substring(1);
 }
 
+/// The name of the skill that a call reads: the directory of its `SKILL.md`. Null for any other call.
+String? skillOf(String name, Object? input) {
+  if (name != 'read' || input is! Map) return null;
+  final parts = '${input['path']}'.split(RegExp(r'[/\\]'));
+  return parts.length > 1 && parts.last == 'SKILL.md' ? parts[parts.length - 2] : null;
+}
+
 /// The main argument of a call, as the call line shows it: the path of a
 /// file tool, `$ command` for bash (`& command` in the background), the pattern of a search, else the input
 /// as JSON.

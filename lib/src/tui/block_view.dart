@@ -259,7 +259,7 @@ class BlockView extends StatelessComponent {
 
   /// A group: `▸ ✓ Read 2 files  lib/a.dart`, with the last call while it is closed, then the call lines that
   /// show. The bar and the sign tell whether a call runs or failed. `▸` is there only when a closed group hides a
-  /// call.
+  /// call. The group of a skill, `▸ ✓ skill tdd`, has the colors of a message of an extension, as `/skill:tdd` does.
   /// A click anywhere on a row counts, also right of its text. The click areas lie side by side: of two
   /// nested ones, Nocterm would run both.
   Component _group(ToolGroup group) {
@@ -269,6 +269,7 @@ class BlockView extends StatelessComponent {
         ? ('✗', palette.bad)
         : ('✓', palette.good);
     final last = group.tools.last;
+    final skill = group.skill;
     final shown = group.open ? group.tools : group.urgent;
     final signs = shown.any((t) => t.folds);
     final rows = Column(
@@ -286,14 +287,17 @@ class BlockView extends StatelessComponent {
                   style: TextStyle(color: state),
                 ),
                 TextSpan(
-                  text: groupSummary([for (final t in group.tools) t.name]),
+                  text: skill != null ? 'skill $skill' : groupSummary([for (final t in group.tools) t.name]),
                   style: TextStyle(
-                    color: palette.colorOf(look.color('tool', 'color')) ?? palette.bandText,
+                    color: skill != null
+                        ? palette.extension
+                        : palette.colorOf(look.color('tool', 'color')) ?? palette.bandText,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
                 // A call that shows its own line needs no second one here.
-                if (shown.isEmpty) TextSpan(text: '  ${callArgument(last.name, last.input)}', style: _grey),
+                if (shown.isEmpty && skill == null)
+                  TextSpan(text: '  ${callArgument(last.name, last.input)}', style: _grey),
               ],
             ),
           ),
@@ -304,7 +308,11 @@ class BlockView extends StatelessComponent {
               : _tool(tool, signs),
       ],
     );
-    return Band(bar: state, background: _toolBackground, child: rows);
+    return Band(
+      bar: skill != null && state == palette.good ? palette.extension : state,
+      background: skill != null ? palette.extensionBackground : _toolBackground,
+      child: rows,
+    );
   }
 
   Color get _toolBackground => palette.colorOf(look.color('tool', 'background')) ?? palette.toolBackground;

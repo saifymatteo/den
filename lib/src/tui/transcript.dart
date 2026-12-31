@@ -119,9 +119,12 @@ class Compaction extends Block implements Foldable {
 const shortResultLines = 4;
 
 /// Tool calls in a row, with no text between them: one line that opens into
-/// one line per call.
+/// one line per call. A call that reads a skill has a group of its own.
 class ToolGroup extends Block implements Foldable {
-  ToolGroup({required this.open});
+  ToolGroup({required this.open, this.skill});
+
+  /// The name of the skill that the only call reads; null for other calls.
+  final String? skill;
   final tools = <ToolCall>[];
 
   /// The calls that show while the group is closed: those that run or failed.
@@ -367,8 +370,12 @@ class Transcript {
       case 'tool_call':
         final tool = ToolCall('${m['name']}', m['input'], open: _expanded);
         _tools[m['id']] = tool;
-        if (blocks.lastOrNull is! ToolGroup) blocks.add(ToolGroup(open: _expanded));
-        (blocks.last as ToolGroup).tools.add(tool);
+        final skill = skillOf(tool.name, tool.input);
+        final last = blocks.lastOrNull;
+        final joins = skill == null && last is ToolGroup && last.skill == null;
+        final group = joins ? last : ToolGroup(open: _expanded, skill: skill);
+        if (!joins) blocks.add(group);
+        group.tools.add(tool);
       case 'tool_output':
         _tools[m['id']]?.output.write(m['text']);
       case 'tool_result':
