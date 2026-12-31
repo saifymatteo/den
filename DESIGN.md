@@ -60,6 +60,7 @@ Both transports use the same extension API.
 | `den.ui.style(...)` | themes, look extensions | new |
 | `den.ui.widget(...)` | panels of pi-atelier | new |
 | `den.ui.message(...)` (planned) | `registerMessageRenderer` | 5 |
+| `den.ui.loaded(...)` | the start screen | new |
 | `den.key(...)` | `registerShortcut` | 9 |
 | `den.ui.insert(...)` | `ctx.ui.pasteToEditor` | new |
 | `den.setting(...)` | settings of packages | new |
@@ -71,7 +72,7 @@ Both transports use the same extension API.
   - A `tool_call` handler that returns `{block = "reason"}` blocks the call: the tool does not run and the model gets an error result with the reason. The first block wins.
   - A `tool_result` handler that returns a table `{content, is_error}` replaces the result, but keeps its images; later handlers see the replacement.
 - Host functions: `den.proc` (start a process, stream its output), `den.fs` (with `den.fs.list`, `den.fs.image` and `den.fs.temp`), `den.http`, `den.task` (work that goes on after a call returns). Small ones: `den.env`, `den.sleep`, `den.cwd`, `den.date`, `den.now`, `den.platform`, `den.executable` and `den.proc.which`. The [capabilities table](ARCHITECTURE.md#capabilities) lists all, with the capability each needs. [ADR 0007](docs/adr/0007-host-functions-for-daily-extensions.md) gives the reasons for the newer ones.
-- Each extension declares the capabilities it needs. The core grants nothing else. For a third-party extension, the user approves them first ([ADR 0008](docs/adr/0008-extension-settings-and-installs.md)).
+- Each extension declares the capabilities it needs. The core grants nothing else. For an extension from git, the user approves them first ([ADR 0008](docs/adr/0008-extension-settings-and-installs.md)). A directory that the user puts into `~/.den/extensions`, or names in `settings.json`, loads without a question ([ADR 0028](docs/adr/0028-extensions-without-an-install.md)).
 - An extension can have several Lua files and loads them with `require`. den ships a few modules for every extension: `den.paths`, `den.sse`, `den.frontmatter`, `den.text` and `den.mask`. A collection is a directory with several extensions and the modules they share ([ADR 0021](docs/adr/0021-extension-modules-and-collections.md)).
 - `den new <name>` makes an extension with a tool, a test and the types for editors. In the root of a collection, the types go there. It refuses the name of a bundled extension and a name that Windows reserves, and never changes a file that exists.
 - `den test <directory>` runs the Lua tests of an extension with the den binary alone: no Dart, no model, no data of the user. A test calls a tool, sends an event or runs a command. den does not test the screen for extensions.
@@ -156,7 +157,8 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md), [AD
 - **Copy buttons** have one look, `── copy text ──`, at the top right of what they copy. The label names what it copies: `copy code`, `copy table`, `copy text`, `copy list`, `copy heading`, `copy quote`, `copy prompt`, or `copy reply` for the whole reply. Those of a code block and a table always show. Those of any other block of a reply, a prompt, a message of an extension, a tool group and a call show under the mouse, in the blank row above the text. A clicked button shows a `✓`.
 - A thin thumb at the right edge of the transcript shows how much there is and where the screen is. It shows only when not all fits. The last row above the input is blank.
 - A code block has a line above with its language and its button, and a line below. It has no sides, so a selection of the terminal gets only the code.
-- A table is a grid; long cells wrap. The buttons `copy table` (markdown), `TSV` and `CSV` stand in its top border, so a small table gets a wider last column. A narrow screen keeps only the first of them. When the columns fit no grid, each cell gets a line of its own: `Header: cell`.
+- A table is a grid with a line between the rows; long cells wrap. The buttons `copy table` (markdown), `TSV` and `CSV` stand in its top border, so a small table gets a wider last column. A narrow screen keeps only the first of them. When the columns fit no grid, each cell gets a line of its own: `Header: cell`.
+- **What loaded** ([ADR 0027](docs/adr/0027-show-what-loaded.md)): a new session starts with the version of den, then a line for each kind: context files, skills, MCP servers, extensions. A click or Ctrl+O shows all names, under the directory, file or source that they come from. It shows after `/new` and `/reload` too, but not in a session that goes on. The option `show_loaded` turns it off.
 - The last line of a turn is `14:32 · 3.1s`.
 - Replies render as markdown: headings without `#` up to h2, `- ` bullets, inline code and headings in color, one blank line between blocks, one column of left padding. den renders it itself (`lib/src/tui/markdown.dart`), because Nocterm's `MarkdownText` cannot change bullets or spacing. Thinking text and tool output stay plain text, but a file that `read` shows has the colors of its language ([ADR 0025](docs/adr/0025-colors-in-blocks.md)).
 - Thinking shows as one dim italic `Thinking...` line. A click on it, Ctrl+T or Ctrl+O shows the text.
@@ -220,6 +222,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 - `/reload` loads the extensions and `.env` again without a restart; the session goes on. A broken extension changes nothing. The core itself (Dart) needs `den update` and a restart.
 - `/extensions` turns extensions on or off, for every project. `den install`, `den remove`, `den list` and `den update` manage third-party ones. The installed extensions of a git collection share one checkout and update together.
 - `/settings` changes the options of den (model and thinking level of a new den, when to compact, whether `read`, `write` and `edit` stay in the working directory) and those that extensions declare ([ADR 0010](docs/adr/0010-settings-screen.md)). Keys and tokens go to `auth.json`.
+- `schemas/` has a JSON schema for each file that a user or an author edits. A file can name it in `$schema`; den ignores that line and keeps it.
 - `/widgets` orders, shows and hides the widgets, for every project: Enter shows or hides, Alt+Up and Alt+Down move.
 - `/context` shows what the model gets: each part of the system prompt, the tools and the conversation, and each message of an extension at its place, with an estimate of its tokens. Enter shows the full text.
 - `/tree` goes to another point of the session, as in pi: Enter on a prompt puts it back into the input to edit it, on another entry the session goes on after it. The branch that is left stays in the tree, and the model can get a summary of it. Ctrl+O shows more or fewer entries.
@@ -247,6 +250,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 - `den.ui.style(table)`: changes parts of the look: the colors of the prompt band, of the tool band and of code, and the last line of a turn.
 - `claude-code` shows the Claude usage (`Claude 5h 45% ↻2h18m · 7d 90% ↻3d4h`, with the time to each reset; orange from 75%, red from 90%) as a status item, only while it is the current provider.
 - `den.ui.widget(id, {title, count, summary, rows, …})`: a widget as structured rows; the TUI places and draws it (ADR 0017).
+- `den.ui.loaded(kind, names)`: what an extension loaded, for the block at the start of a session (ADR 0027).
 - Later milestones: `den.ui.message`, custom renderers.
 
 #### Terminal status

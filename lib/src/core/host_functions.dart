@@ -83,6 +83,9 @@ final hostFunctions = <String, HostFunction>{
   'ui.widget': HostFunction.ofCore(
     (core, call) => core.ui.widget(call.ext.name, call.args, replaced: core.isReplaced(call)),
   ),
+  'ui.loaded': HostFunction.ofCore(
+    (core, call) => core.ui.setLoaded(call.ext.name, call.args, replaced: core.isReplaced(call)),
+  ),
   'ui.insert': HostFunction.ofCore((core, call) => core.ui.insert(call.args)),
   'ui.style': HostFunction.ofCore((core, call) => core.ui.style(call.args)),
 

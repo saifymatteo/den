@@ -38,6 +38,7 @@ den runs every example on this page in its own tests.
 
    ```json
    {
+     "$schema": "https://raw.githubusercontent.com/saifymatteo/den/main/schemas/extension.schema.json",
      "name": "shout",
      "description": "Tool: writes a text in capital letters",
      "version": "0.1.0"
@@ -111,11 +112,11 @@ den runs every example on this page in its own tests.
 
 7. After each change of a file, type `/reload` in den. The session goes on.
 
-`den install ./shout` adds the extension to every den. It loads from its directory, so `/reload` works there too.
+To load the extension in every den, put its directory, or a link to it, into `~/.den/extensions`. Or run `den install ./shout`, which adds its path to `extensions` in `~/.den/settings.json`. Both load it in place, so `/reload` works there too.
 
 ## The manifest
 
-`extension.json` is one JSON object.
+`extension.json` is one JSON object. With the line `$schema` that `den new` writes, your editor completes the fields and marks mistakes. `collection.json` can have such a line too, with `collection.schema.json` at its end.
 
 | Field | Meaning |
 |---|---|
@@ -224,6 +225,7 @@ Name each capability that you use in `extension.json`. The user sees the list be
 | `den.ui.status(id, text, opts)` | | no | Shows a [status item](#status-items-widgets-and-style) |
 | `den.ui.widget(id, widget)` | | no | Shows a [widget](#status-items-widgets-and-style) |
 | `den.ui.style(style)` | | no | Changes [colors](#status-items-widgets-and-style) |
+| `den.ui.loaded(kind, names)` | | no | Tells the user [what you loaded](#status-items-widgets-and-style) |
 | `den.ui.insert(text)` | | no | Puts text into the input, at the cursor |
 | `den.prompt(text, opts)` | `prompt` | no | Sends a prompt. See below. |
 | `den.env(name)` | `env` | yes | A variable or nil. Without a name: a table of all. |
@@ -584,6 +586,8 @@ A color is a name or a fixed color such as `"#ff9f43"`. The names are `accent`, 
 | `code` | `color`: the text of code blocks |
 | `reply` | `time`, `color`: the line after each turn. `time = false` hides it. |
 | `tool` | `background`, `color`: the band of each group of tools |
+
+**`den.ui.loaded(kind, names)`** tells the user what your extension loaded, such as `den.ui.loaded("snippets", { "greeting", "license" })`. den shows it when a new session starts and after `/reload`, so call it in `session_start`. Extensions can share a kind. A later call replaces only your own names, and an empty list removes them. In place of a name you can give `{ name = "greeting", from = path }`. Then den also shows the directory or file `path` when the user opens the list.
 
 [Processes](#processes) has an example of a widget. An extension cannot draw on the screen in another way.
 

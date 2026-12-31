@@ -15,6 +15,10 @@ import '../lua/ffi.dart' show den_own_session;
 /// 2. A lone line feed is then Ctrl+J. This backend passes it on as the kitty
 ///    sequence of Ctrl+J, so Ctrl+J adds a line.
 ///
+/// Ctrl+O and Ctrl+V: raw mode also turns off `iexten`. With it, the terminal driver keeps these keys for itself
+/// (Ctrl+O on macOS, Ctrl+V on Linux and macOS), so they never reach den. Only a terminal with the kitty keyboard
+/// protocol sends them in a form that the driver does not know.
+///
 /// Enter after a burst (#62): Nocterm turns all keys of one read into one
 /// paste, Enter included, so `text` + Enter in one read added a line. Outside
 /// a bracketed paste, each carriage return becomes a read of its own.
@@ -160,7 +164,7 @@ class DenBackend implements TerminalBackend {
     final saved = stty('-g');
     if (saved == null || saved.isEmpty) return;
     _saved = saved;
-    stty('-icrnl');
+    stty('-icrnl -iexten');
   }
 
   /// Restores the saved settings once. It does not touch stdin, which can be

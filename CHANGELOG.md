@@ -6,17 +6,30 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ### Added
 
+- A new session starts with the version of den and what loaded: the context files, the skills, the MCP servers and the extensions. Ctrl+O or a click shows all names, and where each comes from. `/settings` turns it off.
+- den loads each extension that you put into `~/.den/extensions`, without `den install`. A link to a directory works too.
+- `extensions` in `settings.json` is a list of sources that you can write yourself, such as `"~/code/my-extension"`, `"git:github.com/user/repo"` or `"git:github.com/saifymatteo/den-extensions:web"`. `den install <directory>` writes `~` too, so machines can share the file.
+- `den install <source>:<directory>` installs one extension of a collection.
+- JSON schemas for all configuration files: your editor completes the names and marks mistakes. Add the line `$schema` from the [README](https://github.com/saifymatteo/den/blob/main/README.md#configuration-files). A new `settings.json` or `keybindings.json` has it already.
+- For extension authors: `den.ui.loaded(kind, names)` adds what your extension loaded to that list.
 - Alt+Up takes the last queued prompt back into the input, so you can edit it or drop it. Press it again for the one before. `/keys` changes the key.
 - Ctrl+Up and Ctrl+Down scroll to the prompt before or after, and Ctrl+Home to the oldest text, as in pi.
 
 ### Changed
 
 - Queued prompts stand under one title, such as `queued, after this step`. Each line no longer repeats it.
+- A table has a line between all rows, not only when a cell wraps.
+- den reads the old form of `extensions` in `settings.json`, and writes the new list at the next change of a setting. ⚠ An older den does not start with that list. When machines share the file, run `den update` on all of them.
+- `settings.json` no longer has the `capabilities` of an extension. den still asks when an update from git wants more access, but not for a directory. On a new machine, `den update --extensions` asks once; a script needs `--yes`.
+- After `den install <source>` of a whole collection, `den update --extensions` adds its new extensions too, after a question.
+- ⚠ An extension that is alone in its git repository needs `den update --extensions` once, because its files have a new place.
+- den reads `AGENTS.md` when it starts, no longer at the first prompt. After a later change of the file, use `/reload`.
 - Home and End go to the start and end of the line, not of the whole input, as in pi. `/keys` changes them.
 - Up on the top line goes to the start of the input first, and Up again shows the earlier prompts, as in pi. Down on the bottom line goes to the end.
 
 ### Fixed
 
+- Ctrl+O works in every terminal on macOS, such as Terminal.app. The system kept the key for itself.
 - The Herdr GUI no longer shows den as working after den has answered a message from another agent.
 - Up and Down move by the rows of a long line that wraps. Before, they left it for the earlier prompts.
 - Ctrl+Left and Ctrl+Right stop at the end of a line.

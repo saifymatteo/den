@@ -1,0 +1,141 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/saifymatteo/den/main/schemas/extension.schema.json",
+  "description": "The manifest of a den extension: extension.json",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "The address of this schema"
+    },
+    "name": {
+      "type": "string",
+      "description": "Small letters, digits, - and _",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$"
+    },
+    "description": {
+      "type": "string",
+      "description": "One line for /extensions"
+    },
+    "version": {
+      "type": "string",
+      "description": "Such as 1.2.0. When it goes up, den shows the new part of CHANGELOG.md."
+    },
+    "capabilities": {
+      "type": "array",
+      "description": "What the extension can do",
+      "uniqueItems": true,
+      "items": {
+        "oneOf": [
+          {
+            "const": "env",
+            "description": "read environment variables, secrets included"
+          },
+          {
+            "const": "fs",
+            "description": "read and write any file"
+          },
+          {
+            "const": "fs:cwd",
+            "description": "read and write files in the working directory"
+          },
+          {
+            "const": "http",
+            "description": "use the network"
+          },
+          {
+            "const": "http.serve",
+            "description": "run a local web server"
+          },
+          {
+            "const": "proc",
+            "description": "run any command"
+          },
+          {
+            "const": "prompt",
+            "description": "send prompts to the model"
+          },
+          {
+            "const": "secrets",
+            "description": "read the keys and tokens of every extension"
+          }
+        ]
+      }
+    },
+    "confinable": {
+      "type": "boolean",
+      "description": "Whether the option \"Confine file tools\" limits fs to the working directory"
+    },
+    "hidden": {
+      "type": "boolean",
+      "description": "Only for extensions that den bundles"
+    },
+    "settings": {
+      "type": "object",
+      "description": "The options that /settings shows, by the key for den.setting",
+      "additionalProperties": {
+        "description": "An option",
+        "type": "object",
+        "properties": {
+          "type": {
+            "enum": [
+              "bool",
+              "text",
+              "number",
+              "choice",
+              "secret",
+              "model",
+              "theme"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "description": "Its name in /settings"
+          },
+          "description": {
+            "type": "string",
+            "description": "One line about it"
+          },
+          "default": {
+            "description": "Its value until the user changes it. Every type but secret needs one."
+          },
+          "choices": {
+            "type": "array",
+            "description": "What a choice can be",
+            "items": {
+              "type": "string"
+            }
+          },
+          "min": {
+            "type": "integer",
+            "description": "The lowest number"
+          },
+          "max": {
+            "type": "integer",
+            "description": "The highest number"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "additionalProperties": false,
+        "if": {
+          "properties": {
+            "type": {
+              "const": "secret"
+            }
+          }
+        },
+        "else": {
+          "required": [
+            "default"
+          ]
+        }
+      }
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "additionalProperties": false
+}

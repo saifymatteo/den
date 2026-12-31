@@ -10,17 +10,26 @@ const _onInRelease = {'redact'};
 /// The same for the builds after v0.3.0. No release had these.
 const _onSinceRelease = {'agent-messages', 'changes', 'meter'};
 
-/// The moved extensions that were on, and that the user has neither installed nor turned off. [disabled] and
+/// The moved extensions that were on, and that the user has neither installed nor turned off. [home], [disabled] and
 /// [extraDirs] are as in [findExtensions]. See ADR 0022.
 ///
 /// The first call saves which ones were on by default. Call it before the core starts: from the first session on, a
 /// new data dir looks like that of an older den.
-List<String> findMoved(String dataDir, {Set<String> disabled = const {}, List<String> extraDirs = const []}) {
+List<String> findMoved(
+  String dataDir, {
+  String? home,
+  Set<String> disabled = const {},
+  List<String> extraDirs = const [],
+}) {
   final settings = Settings.read(dataDir);
+  final installed = {
+    for (final e in findExtensions(dataDir, settings, home: home))
+      if (e.entry != null) e.name,
+  };
   if (!settings.movedNoted) {
     final before = _onByDefault(dataDir);
     void note(Settings settings) => settings
-      ..enabled.addAll(before.where((name) => !settings.installed.containsKey(name)))
+      ..enabled.addAll(before.where((name) => !installed.contains(name)))
       ..movedNoted = true;
     note(settings);
     try {
@@ -30,7 +39,7 @@ List<String> findMoved(String dataDir, {Set<String> disabled = const {}, List<St
     }
   }
   return [
-    for (final e in findExtensions(dataDir, settings, disabled: disabled, extraDirs: extraDirs))
+    for (final e in findExtensions(dataDir, settings, home: home, disabled: disabled, extraDirs: extraDirs))
       if (e.moved && e.enabled) e.name,
   ];
 }

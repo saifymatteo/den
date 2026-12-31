@@ -83,6 +83,8 @@ final coreMessages = <String, Fields>{
     'motion': _string,
     'icons': _bool,
     'keys': _keys,
+    // Null: the user turned it off. See `loaded`.
+    'loaded': _optional(_loaded),
     'meter': _closed(_meter),
     // The entries of the active branch, as in the event log, without records and the messages of `before_turn`.
     // The answer to `session` always has them. A message that the core sends by itself has them only when the session
@@ -243,6 +245,8 @@ final coreMessages = <String, Fields>{
   'theme': {'theme': _string, 'motion': _string, 'icons': _bool},
   // After `/reload`.
   'keys': {'keys': _keys},
+  // What loaded, after `/reload`; not sent when the user turned it off.
+  'loaded': {'loaded': _loaded},
   // Text to put into the input at the cursor.
   'insert': {'text': _string},
 };
@@ -251,6 +255,14 @@ final _meter = <String, Check>{'used': _int, 'limit': _int};
 
 /// The keys that extensions take, such as `alt+v`. action: the name for `keybindings.json`.
 final _keys = _listOf(_closed({'key': _string, 'action': _string, 'description': _string}));
+
+/// What loaded, in order. kind: such as `skills`; `extensions` is always there. from: the directory, the file or the source.
+final _loaded = _listOf(
+  _closed({
+    'kind': _string,
+    'items': _listOf(_closed({'name': _string, 'from': _optional(_string)})),
+  }),
+);
 
 final _places = _listOf(_closed({'id': _string, 'visible': _bool}));
 

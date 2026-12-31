@@ -3,7 +3,7 @@ import 'colors.dart';
 import 'extensions.dart' show Extension;
 import 'widgets.dart';
 
-/// What the extensions show through `den.ui`: the status items, the look and the widgets.
+/// What the extensions show through `den.ui`: the status items, the look, the widgets and what they loaded.
 /// It checks each call, keeps the state for new clients ([info]) and sends each change.
 class ExtensionUi {
   ExtensionUi(this._send);
@@ -19,6 +19,16 @@ class ExtensionUi {
 
   /// The look sections; a later call replaces a section.
   final _style = <String, Map<String, Object?>>{};
+
+  /// What the extensions loaded: items by kind, then by extension.
+  final _loaded = <String, Map<String, List<Map<String, Object?>>>>{};
+
+  /// What the extensions loaded, as `{kind, items: [{name, from}]}`; a kind that several extensions share is one item.
+  List<Map<String, Object?>> get loaded => [
+    for (final MapEntry(key: kind, value: byExtension) in _loaded.entries)
+      if (byExtension.values.expand((items) => items).toList() case final items when items.isNotEmpty)
+        {'kind': kind, 'items': items},
+  ];
 
   /// The state, for the `session` message.
   Map<String, Object?> get info => {
@@ -37,6 +47,7 @@ class ExtensionUi {
     for (final id in _widgets.keys.toList()) {
       _setWidget(id, null);
     }
+    _loaded.clear();
     _style.clear();
     _send({'type': 'style', 'style': <String, Object?>{}});
   }
@@ -64,6 +75,19 @@ class ExtensionUi {
     if (!replaced) _setWidget('$extension/$id', checked);
   }
 
+  /// Serves `den.ui.loaded` for the [Extension] of the name [extension]. It sends nothing: clients show this only
+  /// at the start of a session and after `/reload`. [replaced] is as in [widget].
+  void setLoaded(String extension, Map<String, Object?> args, {required bool replaced}) {
+    final (kind, given) = (args['kind'], args['names']);
+    if (kind is! String || kind.isEmpty) throw HostError('den.ui.loaded: kind must be a string');
+    if (kind == 'extensions') throw HostError('den.ui.loaded: den itself tells the extensions; use another kind');
+    // Lua has one empty table for a list and an object.
+    final names = given == null || given is Map && given.isEmpty ? const <Object?>[] : given;
+    if (names is! List) throw HostError('den.ui.loaded: names must be a list');
+    final items = names.map(_loadedItem).toList();
+    if (!replaced) _loaded.putIfAbsent(_oneLine(kind), () => {})[extension] = items;
+  }
+
   /// Serves `den.ui.insert`.
   void insert(Map<String, Object?> args) {
     final text = args['text'];
@@ -89,6 +113,17 @@ class ExtensionUi {
     _send({'type': 'widget', 'id': id, 'widget': widget});
   }
 }
+
+/// A name that `den.ui.loaded` got: a string, or `{name, from}`.
+Map<String, Object?> _loadedItem(Object? item) => switch (item) {
+  final String name => {'name': _oneLine(name)},
+  {'name': final String name, 'from': final String from} => {'name': _oneLine(name), 'from': _oneLine(from)},
+  {'name': final String name} when !item.containsKey('from') => {'name': _oneLine(name)},
+  _ => throw HostError('den.ui.loaded: a name must be a string or {name, from}'),
+};
+
+/// A file name must not reach the terminal as an escape sequence.
+String _oneLine(String text) => text.replaceAll(RegExp(r'[\x00-\x1f\x7f-\x9f]'), ' ');
 
 /// Places of a status item: the left or right end of the last line.
 const _statusPositions = {'left', 'right'};

@@ -29,6 +29,9 @@ class ExtensionSet {
   /// The enabled extensions that did not load, and why.
   final warnings = <String>[];
 
+  /// The extensions that loaded, without the hidden ones: the name, and `bundled` or the source.
+  final loadedItems = <Map<String, Object?>>[];
+
   /// Null while the extensions load.
   CoreFunctions? core;
 
@@ -53,20 +56,23 @@ class ExtensionSet {
     final dotenv = readDotEnv(options.dataDir, options.env);
     final settings = Settings.read(options.dataDir);
     final loaded = ExtensionSet._(options, dotenv, ImageStore(options.dataDir), settings);
+    final extensions = findExtensions(
+      options.dataDir,
+      settings,
+      home: homeOf(options.env),
+      disabled: options.disabled,
+      extraDirs: options.extensionDirs,
+    );
     final known = {
       for (final src in ExtensionSource.bundled()) src.manifest.name,
-      ...settings.installed.keys,
+      // Without those of --extension, which hide the others of their name.
+      if (options.disabled.isNotEmpty)
+        for (final extension in findExtensions(options.dataDir, settings, home: homeOf(options.env))) extension.name,
       // An old resume command and `session-rename` turn these off, installed or not.
       ...movedExtensions,
     };
     final unknown = options.disabled.difference(known);
     if (unknown.isNotEmpty) throw StateError('cannot disable "${unknown.join('", "')}": no such extension');
-    final extensions = findExtensions(
-      options.dataDir,
-      settings,
-      disabled: options.disabled,
-      extraDirs: options.extensionDirs,
-    );
     try {
       for (final extension in extensions) {
         if (extension.enabled && extension.problem != null && !extension.moved) {
@@ -95,6 +101,7 @@ class ExtensionSet {
         return serve(source.manifest, e, op, args);
       }, shared: source.shared);
       registry.track(ext);
+      if (!extension.hidden) loadedItems.add({'name': extension.name, 'from': extension.origin});
     } catch (e) {
       if (extension.origin == 'bundled') rethrow;
       if (!skipBroken) throw StateError('extension "${extension.name}": $e');

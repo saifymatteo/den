@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' show max;
 
 import 'package:nocterm/nocterm.dart';
 
@@ -7,6 +8,7 @@ import 'copy_button.dart';
 import 'copy_cell.dart';
 import 'format.dart';
 import 'long_column.dart';
+import 'line.dart';
 import 'look.dart';
 import 'markdown.dart';
 import 'source_text.dart';
@@ -45,6 +47,7 @@ class BlockView extends StatelessComponent {
   Component build(BuildContext context) => switch (block) {
     Note(:final text, :final color) => Text(text, style: TextStyle(color: palette.colorOf(color))),
     Hint(:final text) => Text('· ${text.replaceAll('\n', '\n  ')}', style: _grey),
+    final Loaded loaded => _loaded(loaded),
     final Changelog changelog => _changelog(changelog),
     final Extra extra => _cell(() => [(label: 'copy text', text: extra.text)], _extra(extra)),
     Prompt(:final text) => _cell(() => [(label: 'copy prompt', text: text)], _prompt(text)),
@@ -90,6 +93,61 @@ class BlockView extends StatelessComponent {
   );
 
   Component _reply(String text) => Markdown(text.trimRight(), codeColor: look.color('code', 'color'), onCopy: onCopy);
+
+  /// `▸ den v0.4.0`, then a line for each kind: `skills  16: tdd, …`. Open, it shows all names, under the place that
+  /// they come from. A click opens or closes it.
+  Component _loaded(Loaded loaded) {
+    final kindWidth = loaded.kinds.fold(0, (width, item) => max(width, textWidth(item.kind))) + 4;
+    return GestureDetector(
+      onTap: () => _flip(loaded),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          RichText(
+            text: TextSpan(
+              children: [
+                TextSpan(
+                  text: '${_sign(loaded)}${['den', ?loaded.version].join(' ')}',
+                  style: TextStyle(color: palette.accent, fontWeight: FontWeight.bold),
+                ),
+                TextSpan(
+                  text: ' ($expandKey to ${loaded.open ? 'collapse' : 'show all'}) · / for commands',
+                  style: _grey,
+                ),
+              ],
+            ),
+          ),
+          for (final (:kind, :places) in loaded.kinds)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(width: kindWidth.toDouble(), child: Text('  $kind')),
+                Expanded(child: loaded.open ? _places(places) : _names(places)),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// How many names there are, and the first ones, in one line.
+  Component _names(Map<String?, List<String>> places) {
+    final names = places.values.expand((names) => names);
+    return Text('${names.length}: ${names.join(', ')}', style: _grey, maxLines: 1, overflow: TextOverflow.ellipsis);
+  }
+
+  Component _places(Map<String?, List<String>> places) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      for (final MapEntry(key: place, value: names) in places.entries) ...[
+        if (place != null) Text(place),
+        Padding(
+          padding: EdgeInsets.only(left: place == null ? 0 : 2),
+          child: Text(names.join(', '), style: _grey),
+        ),
+      ],
+    ],
+  );
 
   Component _changelog(Changelog changelog) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,

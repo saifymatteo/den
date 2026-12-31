@@ -1,4 +1,5 @@
 {
+  "$schema": "https://raw.githubusercontent.com/saifymatteo/den/main/schemas/providers.schema.json",
   "providers": {
     "anthropic": {
       "api": "anthropic-messages",

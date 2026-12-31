@@ -472,12 +472,16 @@ function refresh(s)
 end
 
 ---------------------------------------------------------------- servers
+local function config_path() return paths.join(data_dir, "mcp.json") end
+
 local function show()
-  local failed = {}
+  local failed, enabled = {}, {}
   for _, name in ipairs(order) do
+    if servers[name].enabled then enabled[#enabled + 1] = { name = name, from = config_path() } end
     if servers[name].state == "failed" then failed[#failed + 1] = name end
   end
   local text = config_problem or #failed > 0 and table.concat(failed, ", ") .. " failed; see /mcp" or nil
+  den.ui.loaded("mcp", enabled)
   den.ui.status("mcp", text and "● MCP · " .. text, { color = "bad" })
 end
 
@@ -516,8 +520,6 @@ function connect(s)
 end
 
 ---------------------------------------------------------------- config
-local function config_path() return paths.join(data_dir, "mcp.json") end
-
 local function read_config(path)
   local ok, text = pcall(den.fs.read, path)
   if not ok then return nil end

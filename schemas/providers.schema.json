@@ -1,0 +1,104 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/saifymatteo/den/main/schemas/providers.schema.json",
+  "description": "The endpoints of den: ~/.den/providers.json. After a change, use /reload.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "The address of this schema"
+    },
+    "providers": {
+      "type": "object",
+      "description": "Each endpoint, by the name that /model shows",
+      "additionalProperties": {
+        "description": "An endpoint",
+        "type": "object",
+        "properties": {
+          "api": {
+            "description": "The format of its API. Default: that of its first model.",
+            "enum": [
+              "openai-completions",
+              "anthropic-messages"
+            ]
+          },
+          "baseUrl": {
+            "type": "string",
+            "description": "The address. With /v1 for openai-completions, without it for anthropic-messages.",
+            "pattern": "^https?://"
+          },
+          "apiKey": {
+            "type": "string",
+            "description": "$NAME: an environment variable, also from ~/.den/.env. !command: what it prints. Never the key.",
+            "pattern": "^(\\$[A-Za-z0-9_]+|!.+)$"
+          },
+          "headers": {
+            "type": "object",
+            "description": "More headers. A value can be $NAME or !command too.",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "models": {
+            "type": "array",
+            "description": "The models. Without it, den asks the endpoint.",
+            "items": {
+              "description": "A model",
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "The name that the endpoint knows"
+                },
+                "name": {
+                  "type": "string",
+                  "description": "The name that /model shows"
+                },
+                "contextWindow": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "In tokens"
+                },
+                "maxTokens": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "The longest reply, in tokens"
+                },
+                "reasoning": {
+                  "type": "boolean",
+                  "description": "Whether it takes a thinking level"
+                },
+                "input": {
+                  "type": "array",
+                  "description": "What it can read",
+                  "items": {
+                    "enum": [
+                      "text",
+                      "image"
+                    ]
+                  }
+                },
+                "type": {
+                  "type": "string",
+                  "description": "classifier: a model that does not chat. den skips it."
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "additionalProperties": {}
+            }
+          }
+        },
+        "required": [
+          "baseUrl"
+        ],
+        "additionalProperties": {}
+      }
+    }
+  },
+  "required": [
+    "providers"
+  ],
+  "additionalProperties": false
+}

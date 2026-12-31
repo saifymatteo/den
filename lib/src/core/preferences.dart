@@ -1,3 +1,4 @@
+import 'confine.dart' show homeOf;
 import 'core_options.dart';
 import 'extension_set.dart';
 import 'extensions.dart';
@@ -24,6 +25,7 @@ class Preferences {
   List<Extension> get _extensions => findExtensions(
     _options.dataDir,
     Settings.read(_options.dataDir),
+    home: homeOf(_options.env),
     disabled: _options.disabled,
     extraDirs: _options.extensionDirs,
   );

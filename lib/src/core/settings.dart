@@ -1,12 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'sources.dart';
 import 'widgets.dart';
-
-/// An extension that `den install` added. [source] is a git source or an
-/// absolute directory; [capabilities] are those the user approved. [directory] is its place in the source when
-/// that is a collection, and null for a source with one extension.
-typedef Installed = ({String source, String? directory, Set<String> capabilities});
 
 /// An option that `/settings` shows. An extension declares its own ones in
 /// `extension.json`, the core has [denOptions]. See ADR 0010.
@@ -76,6 +72,9 @@ class Option {
   };
 }
 
+/// The address of the JSON schema [name] in `schemas/`, for the `$schema` of a file. tool/schemas.dart writes them.
+String schemaUrl(String name) => 'https://raw.githubusercontent.com/saifymatteo/den/main/schemas/$name.schema.json';
+
 /// The value of a core option that means: as in the last session.
 const lastUsed = 'last';
 
@@ -106,6 +105,13 @@ const denOptions = [
     description: 'How much the TUI moves while the agent works; calm also sends less to a slow terminal',
   ),
   Option('icons', 'bool', 'Icons', byDefault: false, description: 'Icons in the TUI; needs a nerd font'),
+  Option(
+    'show_loaded',
+    'bool',
+    'Show what loaded',
+    byDefault: true,
+    description: 'A new session starts with the version of den and its context files, skills and extensions',
+  ),
   Option(
     'compact_at',
     'number',
@@ -145,7 +151,9 @@ class Settings {
   /// The extensions that were on when den still bundled them (ADR 0022). Older dens kept here those that were off by
   /// default, and that the user turned on.
   final Set<String> enabled;
-  final Map<String, Installed> installed;
+
+  /// The items of `extensions`, in their order: later ones load later.
+  final List<Installed> installed;
   final Map<String, Map<String, Object?>> _options;
   final File _secretsFile;
   final Map<String, Map<String, Object?>> _secrets;
@@ -181,7 +189,9 @@ class Settings {
     final file = File('$dataDir${Platform.pathSeparator}settings.json');
     final secretsFile = File('$dataDir${Platform.pathSeparator}auth.json');
     final secrets = _readSecrets(secretsFile);
-    if (!file.existsSync()) return Settings._(file, {}, {}, {}, {}, {}, secretsFile, secrets, []);
+    if (!file.existsSync()) {
+      return Settings._(file, {r'$schema': schemaUrl('settings')}, {}, {}, [], {}, secretsFile, secrets, []);
+    }
     try {
       final json = (jsonDecode(file.readAsStringSync()) as Map).cast<String, Object?>();
       return Settings._(
@@ -189,14 +199,7 @@ class Settings {
         json,
         {...(json['disabled'] as List? ?? const []).cast<String>()},
         {...(json['enabled'] as List? ?? const []).cast<String>()},
-        {
-          for (final MapEntry(:key, :value) in (json['extensions'] as Map? ?? const {}).entries)
-            key as String: (
-              source: (value as Map)['source'] as String,
-              directory: value['directory'] as String?,
-              capabilities: {...(value['capabilities'] as List? ?? const []).cast<String>()},
-            ),
-        },
+        _readInstalled(json['extensions']),
         {
           for (final MapEntry(:key, :value) in (json['options'] as Map? ?? const {}).entries)
             key as String: {...(value as Map).cast<String, Object?>()},
@@ -211,12 +214,25 @@ class Settings {
     }
   }
 
+  static List<Installed> _readInstalled(Object? json) => switch (json) {
+    null => [],
+    Map() => json.values.cast<Map<Object?, Object?>>().map(_readOldInstalled).toList(),
+    _ => (json as List).cast<String>().map(parseInstalled).toList(),
+  };
+
+  /// Den 0.4 had an object for each extension, `{source, directory}`, by its name.
+  static Installed _readOldInstalled(Map<Object?, Object?> json) {
+    final (source, directory) = (json['source'] as String, json['directory'] as String?);
+    if (directory == null || isGitSource(source)) return (source: source, directory: directory);
+    return (source: '$source/$directory', directory: null);
+  }
+
   static Map<String, Map<String, Object?>> _readSecrets(File file) {
     if (!file.existsSync()) return {};
     try {
       return {
         for (final MapEntry(:key, :value) in (jsonDecode(file.readAsStringSync()) as Map).entries)
-          key as String: {...(value as Map).cast<String, Object?>()},
+          if (key != r'$schema') key as String: {...(value as Map).cast<String, Object?>()},
       };
     } catch (_) {
       // The error of the decoder quotes the file, so it stays out.
@@ -253,14 +269,15 @@ class Settings {
   }
 
   void _write() {
-    if (_secretsChanged) replaceJson(_secretsFile, _secrets, private: true);
+    if (_secretsChanged) {
+      final schema = _secretsFile.existsSync()
+          ? (jsonDecode(_secretsFile.readAsStringSync()) as Map)[r'$schema']
+          : null;
+      replaceJson(_secretsFile, {r'$schema': ?schema, ..._secrets}, private: true);
+    }
     _json['disabled'] = disabled.toList()..sort();
     _json['enabled'] = enabled.toList()..sort();
-    _json['extensions'] = {
-      for (final name in installed.keys.toList()..sort())
-        if (installed[name]! case (:final source, :final directory, :final capabilities))
-          name: {'source': source, 'directory': ?directory, 'capabilities': capabilities.toList()..sort()},
-    };
+    installed.isEmpty ? _json.remove('extensions') : _json['extensions'] = installed.map(installedText).toList();
     _options.isEmpty ? _json.remove('options') : _json['options'] = _options;
     widgets.isEmpty ? _json.remove('widgets') : _json['widgets'] = widgetPlacesJson(widgets);
     replaceJson(_file, _json);
