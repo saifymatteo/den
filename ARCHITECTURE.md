@@ -365,6 +365,7 @@ A test fails with an error, or after 30 s (its option `timeout`). den exits with
 
 - [hook/build.dart](hook/build.dart) compiles `vendor/lua-5.4.9/src` and [native/den_shim.c](native/den_shim.c) into one library, `den_lua`. `dart test`, `dart run` and `dart build cli` run the hook. No system Lua is used.
 - [tool/bundle.dart](tool/bundle.dart) embeds `prelude.lua`, `test.lua`, the den modules, the types for editors (`types/`), the collection of bundled extensions, `extensions/`, and `CHANGELOG.md` into [lib/src/bundled.g.dart](lib/src/bundled.g.dart). It takes the extensions that `extensions/collection.json` names, their modules, and the modules that they share in `extensions/lib/`. The binary is self-contained. The tool formats its output.
+- [tool/package.sh](tool/package.sh) builds the archive of a release. Beside the binary, it puts the guides of [docs/](docs/), their examples and `schemas/`. `context` tells the model where they are ([ADR 0030](docs/adr/0030-docs-for-the-agent.md)). `test/docs_test.dart` checks their links and JSON examples.
 - `test/bundle_test.dart` fails when `bundled.g.dart` is out of date.
 - [tool/schemas.dart](tool/schemas.dart) writes the JSON schemas in [schemas/](schemas/). It takes the options, keys, colors, themes and capabilities from the code; the fields of `mcp.json`, `providers.json`, `extension.json` and `collection.json` it lists itself. Editors read them from the branch `main` (`schemaUrl`). `test/schemas_test.dart` fails when they are out of date.
 

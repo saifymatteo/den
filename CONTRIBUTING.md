@@ -39,6 +39,12 @@ The bundled extensions are a collection: a new one needs its directory in `exten
 
 `schemas/` describes the JSON files that people edit. After a change of an option, a key, a theme or a capability, run `dart run tool/schemas.dart`. For a new field of `mcp.json`, `providers.json`, `extension.json` or `collection.json`, add it in `tool/schemas.dart` first. `test/schemas_test.dart` fails if you forget to run it.
 
+## Guides
+
+`docs/*.md` are for users and for their agents, and the package has them ([ADR 0030](docs/adr/0030-docs-for-the-agent.md)). After a change of what they describe, change the guide too. A new guide needs a link in [docs/README.md](docs/README.md). A link goes to another guide, to `docs/examples/` or `schemas/`, or is a full address: the package has no other file. `test/docs_test.dart` checks this.
+
+To try them from a checkout, run `DEN_DOCS_DIR="$PWD/docs" dart run bin/den.dart`.
+
 ## Guide and types for extension authors
 
 [docs/extensions.md](docs/extensions.md) describes all that an extension can use, and `lib/src/lua/types/` has the types for editors. A den module is its own type, so it has `---@param` and `---@return` lines.

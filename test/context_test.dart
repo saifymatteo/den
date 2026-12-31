@@ -50,6 +50,23 @@ void main() {
     expect(system, isNot(contains('Project instructions')));
   });
 
+  test('the guides of den are named by their path, before the instructions, and only when they are there', () async {
+    final h = Harness.create()..file('AGENTS.md', 'Use tabs.');
+    expect(await _system(h), isNot(contains('You run in den')));
+
+    final docs = Directory('docs').absolute.path;
+    h.vars['DEN_DOCS_DIR'] = docs;
+    final system = await _system(h);
+    expect(system, contains('Its guides are in $docs.'));
+    expect(system.indexOf('You run in den'), lessThan(system.indexOf('Use tabs.')));
+    for (final name in RegExp(r'\b\w+\.md\b').allMatches(system.split('Project instructions').first)) {
+      expect(File('$docs/${name[0]}').existsSync(), isTrue, reason: name[0]);
+    }
+
+    h.vars['DEN_DOCS_DIR'] = '${h.root.path}/gone';
+    expect(await _system(h), isNot(contains('You run in den')));
+  });
+
   test('global and parent instructions come before those of the working directory', () async {
     final h = Harness.create()..file('AGENTS.md', 'Nearest rule.');
     Directory('${h.root.path}/home/.agents').createSync(recursive: true);

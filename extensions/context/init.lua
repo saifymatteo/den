@@ -1,5 +1,5 @@
 -- Bundled `context` extension: tells the model where it works.
--- before_turn adds the absolute working directory, the platform
+-- before_turn adds the absolute working directory, the platform, the place of den's guides (ADR 0030)
 -- and the instructions to the system prompt, and gives today's date as a message
 -- (ADR 0024). The instructions are the global
 -- file (~/.den/AGENTS.md, else ~/.agents/AGENTS.md) and the one of each directory from
@@ -41,12 +41,31 @@ local function all_instructions(cwd)
   return found
 end
 
+-- The directory of den's guides: beside the running den, as tool/package.sh packs it. Nil without them, as with `dart run`.
+local function docs_dir()
+  local dir = den.env("DEN_DOCS_DIR")
+  if not dir then
+    local root = den.executable():match("^(.*)[/\\][^/\\]+[/\\][^/\\]+$")
+    dir = root and paths.join(root, "docs")
+  end
+  return dir and pcall(den.fs.read, paths.join(dir, "README.md")) and dir or nil
+end
+
+local function about_den(dir)
+  return "You run in den, an agent harness that its user can change. Its guides are in " .. dir .. ". Read them only when the "
+    .. "user asks about den itself or wants to change it: settings, themes, keys, models, skills, MCP servers, extensions "
+    .. "(tools, commands, widgets, events).\n"
+    .. "- Start with README.md there. It names the smallest change that fits, its guide and its file.\n"
+    .. "- Before you write an extension, read extensions.md. `den new <name>` makes one, `den test <directory>` tests it.\n"
+    .. "- A change works after /reload. Only the user can type it, so ask for it."
+end
+
 local cached
 
 local function load()
   if not cached then
     local cwd = den.cwd()
-    cached = { cwd = cwd, platform = den.platform(), files = all_instructions(cwd) }
+    cached = { cwd = cwd, platform = den.platform(), docs = docs_dir(), files = all_instructions(cwd) }
   end
   return cached
 end
@@ -71,6 +90,7 @@ den.on("before_turn", function()
   local parts = {
     "Working directory: " .. cached.cwd .. "\nPlatform: " .. cached.platform,
   }
+  if cached.docs then parts[#parts + 1] = about_den(cached.docs) end
   for _, file in ipairs(cached.files) do
     parts[#parts + 1] = "Project instructions (" .. file.path .. "):\n" .. file.text
   end

@@ -17,6 +17,12 @@ rm -rf dist
 mkdir -p dist/den
 cp -R "${bundles[0]}/." dist/den
 cp LICENSE THIRD_PARTY.md dist/den
+# The guides for the user and the agent (ADR 0030). They link to the examples and the schemas.
+mkdir dist/den/docs
+cp docs/*.md dist/den/docs
+rm dist/den/docs/BRAND.md
+cp -R docs/examples dist/den/docs
+cp -R schemas dist/den
 # `den update` and `den --version` read this. A build between releases gets a name such as v0.2.1-3-gabc1234.
 echo "${DEN_VERSION:-$(git describe --tags --always --dirty)}" >dist/den/den-version
 cd dist
