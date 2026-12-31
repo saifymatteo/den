@@ -57,9 +57,11 @@ void main() {
     final docs = Directory('docs').absolute.path;
     h.vars['DEN_DOCS_DIR'] = docs;
     final system = await _system(h);
-    expect(system, contains('Its guides are in $docs.'));
+    expect(system, contains('$docs${Platform.pathSeparator}README.md'));
     expect(system.indexOf('You run in den'), lessThan(system.indexOf('Use tabs.')));
-    for (final name in RegExp(r'\b\w+\.md\b').allMatches(system.split('Project instructions').first)) {
+    for (final name in RegExp(
+      r'\b\w+\.md\b',
+    ).allMatches(system.split('Project instructions').first.split('You run in den').last)) {
       expect(File('$docs/${name[0]}').existsSync(), isTrue, reason: name[0]);
     }
 
