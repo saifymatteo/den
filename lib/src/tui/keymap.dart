@@ -27,11 +27,14 @@ const keyActions = <KeyAction>[
   (id: 'app.widgets.toggle', description: 'Show or hide the widgets', keys: ['ctrl+p']),
   (id: 'tui.altScreen.pageUp', description: 'Scroll up by a page', keys: ['pageup']),
   (id: 'tui.altScreen.pageDown', description: 'Scroll down by a page', keys: ['pagedown']),
+  (id: 'tui.altScreen.previousPrompt', description: 'Scroll to the prompt before', keys: ['ctrl+up']),
+  (id: 'tui.altScreen.nextPrompt', description: 'Scroll to the next prompt', keys: ['ctrl+down']),
+  (id: 'tui.altScreen.top', description: 'Go to the oldest text', keys: ['ctrl+home']),
   (id: 'tui.altScreen.bottom', description: 'Go to the newest text', keys: ['ctrl+end']),
   (id: 'tui.editor.cursorWordLeft', description: 'Move a word left', keys: ['alt+left', 'ctrl+left', 'alt+b']),
   (id: 'tui.editor.cursorWordRight', description: 'Move a word right', keys: ['alt+right', 'ctrl+right', 'alt+f']),
-  (id: 'tui.editor.cursorLineStart', description: 'Go to the start of the line', keys: ['ctrl+a']),
-  (id: 'tui.editor.cursorLineEnd', description: 'Go to the end of the line', keys: ['ctrl+e']),
+  (id: 'tui.editor.cursorLineStart', description: 'Go to the start of the line', keys: ['home', 'ctrl+a']),
+  (id: 'tui.editor.cursorLineEnd', description: 'Go to the end of the line', keys: ['end', 'ctrl+e']),
   (
     id: 'tui.editor.deleteWordBackward',
     description: 'Delete the word before the cursor',
@@ -181,6 +184,7 @@ class Keymap {
     LogicalKey.insert: 'insert',
     LogicalKey.home: 'home',
     LogicalKey.end: 'end',
+    DenBackend.ctrlHome: 'home',
     DenBackend.ctrlEnd: 'end',
     LogicalKey.pageUp: 'pageup',
     LogicalKey.pageDown: 'pagedown',
@@ -232,7 +236,9 @@ class Keymap {
     if (key == null) return 'is no key';
     if (key == 'ctrl+c') return 'stays with den: it clears the input and exits';
     final free = key.contains('ctrl+') || key.contains('alt+') || key.contains('super+');
-    if (free || key == 'shift+tab' || RegExp(r'^(shift\+)?(f\d+|escape|pageup|pagedown|insert)$').hasMatch(key)) {
+    if (free ||
+        key == 'shift+tab' ||
+        RegExp(r'^(shift\+)?(f\d+|escape|home|end|pageup|pagedown|insert)$').hasMatch(key)) {
       return null;
     }
     return 'needs ctrl or alt: the input uses it';

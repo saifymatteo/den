@@ -19,6 +19,7 @@ import 'scroll_thumb.dart';
 import 'status.dart';
 import 'theme.dart';
 import 'transcript.dart';
+import 'transcript_scroll.dart';
 import 'widgets.dart';
 
 /// The terminal client. It knows the core only through the client protocol:
@@ -33,8 +34,9 @@ import 'widgets.dart';
 /// second Ctrl+C in a row quits,
 /// Ctrl+D on an empty input quits, Ctrl+O opens or closes thinking text and
 /// all tool groups and calls, Ctrl+T only thinking text, Shift+Tab sets the next thinking level,
-/// Ctrl+P shows or hides the sidebar ([Sidebar]), or the panel of a narrow screen, PageUp/PageDown scroll, Ctrl+End jumps to the newest text, Up on the top line of the input shows the
-/// previous prompt of [history] and Down on the bottom line the next one,
+/// Ctrl+P shows or hides the sidebar ([Sidebar]), or the panel of a narrow screen, PageUp/PageDown scroll, Ctrl+Up/Ctrl+Down go to the
+/// prompt before or after, Ctrl+Home/Ctrl+End to the oldest or newest text. Up at the start of the input shows the
+/// previous prompt of [history], and then Down on the bottom line the next one,
 /// then the draft. A click on a group line or a call line opens or
 /// closes it; a drag or a double click on any text copies it ([CopyArea]).
 /// A `/` opens a popup of the commands, inside a text one of the skills: Up and Down move the mark,
@@ -134,7 +136,7 @@ class _DenTuiState extends State<DenTui> {
   /// The key that each action of an extension has in the core, such as `alt+v`.
   Map<String, String> _extensionKeys = const {};
 
-  final _scroll = AutoScrollController();
+  final _scroll = TranscriptScroll();
 
   /// Whether the transcript follows new output: true at its end, false after
   /// a scroll up.
@@ -388,6 +390,12 @@ class _DenTuiState extends State<DenTui> {
         _scroll.pageUp();
       case 'tui.altScreen.pageDown':
         _scroll.pageDown();
+      case 'tui.altScreen.previousPrompt':
+        _toPrompt(-1);
+      case 'tui.altScreen.nextPrompt':
+        _toPrompt(1);
+      case 'tui.altScreen.top':
+        _scroll.scrollToStart();
       case 'tui.altScreen.bottom':
         _scroll.scrollToBottom();
       case _ when id.startsWith('tui.editor.'):
@@ -398,6 +406,11 @@ class _DenTuiState extends State<DenTui> {
         component.send({'type': 'key', 'key': _extensionKeys[id]});
     }
   }
+
+  void _toPrompt(int step) => _scroll.toBlock(step, [
+    for (final (i, block) in _transcript.blocks.indexed)
+      if (block is Prompt) i,
+  ]);
 
   /// The first key of the action [id], for a hint; `click` when it has none.
   String _keyHint(String id) => _keymap.keysOf(id).firstOrNull ?? 'click';
@@ -439,6 +452,7 @@ class _DenTuiState extends State<DenTui> {
   Component _main(List<ScreenItem> items, int width, double height, {required bool beside}) {
     final menu = _menus.current;
     final short = items.where((i) => i.short.isNotEmpty).toList();
+    final inputWidth = beside ? width - sidebarWidth : width;
     return Column(
       children: [
         Expanded(child: _conversation()),
@@ -458,13 +472,12 @@ class _DenTuiState extends State<DenTui> {
             ),
           ),
         ],
-        GlowRule(
-          work: _work,
-          width: beside ? width - sidebarWidth : width,
-          showText: _quitting || items.any((i) => i.id == actionItem),
-        ),
+        GlowRule(work: _work, width: inputWidth, showText: _quitting || items.any((i) => i.id == actionItem)),
         // In line with the replies.
-        Padding(padding: const EdgeInsets.only(left: 1), child: menu ?? _editor.field(_onKey)),
+        Padding(
+          padding: const EdgeInsets.only(left: 1),
+          child: menu ?? _editor.field(_onKey, width: inputWidth - 1),
+        ),
         Divider(color: _palette.dim),
         if (menu == null)
           if (_editor.popup(_palette) case final rows when rows.isNotEmpty) _copyable(Column(children: rows)),

@@ -2148,6 +2148,8 @@ void main() {
         await tester.enterText('draft');
 
         await tester.sendArrowUp();
+        expect(inputLine(tester), 'draft', reason: 'the first up goes to the start of the text');
+        await tester.sendArrowUp();
         expect(inputLine(tester), 'second prompt');
         await tester.sendArrowUp();
         expect(inputLine(tester), 'first prompt');
@@ -2159,7 +2161,7 @@ void main() {
         expect(inputLine(tester), 'draft');
       });
     });
-    test('up on a lower line of the input moves the cursor; up on the top line shows the earlier prompt', () async {
+    test('up on a lower line of the input moves the cursor; up at the start shows the earlier prompt', () async {
       final h = Harness.create()
         ..script([
           {'text': 'One.'},
@@ -2192,6 +2194,7 @@ void main() {
         await tester.sendArrowDown();
         await tester.sendArrowDown();
         expect(tester.terminalState, containsText('bottom'), reason: 'down moved the cursor, not the history');
+        await tester.sendArrowUp();
         await tester.sendArrowUp();
         await tester.sendArrowUp();
         await tester.sendArrowUp();
