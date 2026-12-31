@@ -206,4 +206,40 @@ void main() {
 
     expect(_states(sequences).last, 'done');
   });
+
+  test('a message that an extension received counts once, as its own turn or in a running one', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Hi.'},
+        {
+          'tool_calls': [
+            {'id': 's1', 'name': 'slow', 'input': <String, Object?>{}},
+          ],
+        },
+        {'text': 'Done.'},
+      ]);
+    final mail = h.extension('mail', '''
+den.on("prompt", function(event)
+  if event.text:match("^mail") then return { text = event.text .. "!", received = true } end
+end)
+den.tool({ name = "slow", parameters = { type = "object" }, run = function() den.sleep(200) return "ok" end })
+''');
+    final core = await h.core(extensions: [mail]);
+    final (status, sequences) = _watch(core);
+    final prompts = <Map<String, Object?>>[];
+    core.messages.where((m) => m['type'] == 'prompt').listen(prompts.add);
+
+    await _send(core, status, {'type': 'prompt', 'text': 'mail one'}, 'turn_end');
+    expect(_states(sequences), ['idle', 'working', 'done']);
+
+    final running = core.messages.firstWhere((m) => m['type'] == 'tool_call');
+    final done = _send(core, status, {'type': 'prompt', 'text': 'start'}, 'turn_end');
+    await running;
+    status.sent({'type': 'prompt', 'text': 'mail two'});
+    core.send({'type': 'prompt', 'text': 'mail two'});
+    await done;
+
+    expect(_states(sequences).last, 'done');
+    expect([for (final p in prompts) (p['received'], p['steered'])], [(true, false), (null, false), (true, true)]);
+  });
 }
