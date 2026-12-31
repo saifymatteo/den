@@ -65,9 +65,9 @@ void main() {
     expect((await _context(core)).$1, isFalse);
   });
 
-  test('a part has the colors of markdown and keeps its signs; the output of a tool is plain', () async {
+  test('a part is rendered markdown, then its exact text in colors; the output of a tool is plain', () async {
     final h = Harness.create()
-      ..file('AGENTS.md', '# Rules\n\nUse `tabs`.')
+      ..file('AGENTS.md', '# Rules\n\nUse `tabs`.\n\n[link]: hidden')
       ..file('a.txt', '# no heading')
       ..script([
         {
@@ -85,7 +85,7 @@ void main() {
     await prompt(core, 'read it');
     final palette = builtInThemes[defaultTheme]!;
 
-    Future<void> show(String filter, void Function(Color? Function(String text) colorOf) check) =>
+    Future<void> show(String filter, void Function(Color? Function(String text) colorOf) check, {int enter = 1}) =>
         testNocterm('colors', size: const Size(100, 60), (tester) async {
           await pumpTui(tester, core);
           final listed = core.messages.firstWhere((m) => m['type'] == 'context');
@@ -94,18 +94,30 @@ void main() {
           await listed;
           await tester.pump();
           await tester.enterText(filter);
-          await tester.sendEnter();
+          for (var i = 0; i < enter; i++) {
+            await tester.sendEnter();
+          }
+          expect(tester.terminalState.containsText('hidden'), filter == 'system context' && enter == 2);
           check((text) {
             final at = tester.terminalState.findText(text).first;
             return tester.terminalState.getCellAt(at.x, at.y)!.style.color;
           });
         });
 
-    await show('system context', (colorOf) {
+    for (final enter in [1, 3]) {
+      await show('system context', enter: enter, (colorOf) {
+        expect(colorOf('Rules'), palette.accent);
+        expect(colorOf('Use tabs.'), isNull);
+      });
+    }
+    await show('system context', enter: 2, (colorOf) {
       expect(colorOf('# Rules'), palette.accent);
       expect(colorOf('`tabs`'), palette.code);
     });
     await show('tools read', (colorOf) {
+      expect(colorOf('"type"'), palette.good);
+    });
+    await show('tools read', enter: 2, (colorOf) {
       expect(colorOf('## read'), palette.accent);
       expect(colorOf('"type"'), palette.info);
     });

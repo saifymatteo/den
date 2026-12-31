@@ -224,7 +224,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 - `/settings` changes the options of den (model and thinking level of a new den, when to compact, whether `read`, `write` and `edit` stay in the working directory) and those that extensions declare ([ADR 0010](docs/adr/0010-settings-screen.md)). Keys and tokens go to `auth.json`.
 - `schemas/` has a JSON schema for each file that a user or an author edits. A file can name it in `$schema`; den ignores that line and keeps it.
 - `/widgets` orders, shows and hides the widgets, for every project: Enter shows or hides, Alt+Up and Alt+Down move.
-- `/context` shows what the model gets: each part of the system prompt, the tools and the conversation, and each message of an extension at its place, with an estimate of its tokens. Enter shows the full text.
+- `/context` shows what the model gets: each part of the system prompt, the tools and the conversation, and each message of an extension at its place, with an estimate of its tokens. Enter shows the full text as rendered Markdown, and Enter again the exact text.
 - `/tree` goes to another point of the session, as in pi: Enter on a prompt puts it back into the input to edit it, on another entry the session goes on after it. The branch that is left stays in the tree, and the model can get a summary of it. Ctrl+O shows more or fewer entries.
 - `/fork` goes on in a copy of the session as it is now, as pi's `/clone`. pi's `/fork` starts from an earlier prompt; in den `/fork` and then `/tree` does that.
 - `/name <text>` names the session. It appends a `name` entry to the event log.

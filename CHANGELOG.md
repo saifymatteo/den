@@ -6,7 +6,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ### Changed
 
-- `/context` shows the text of each part in the colors of Markdown, and the JSON of tools in those of JSON. It keeps every sign, so you still see what the model gets. The output of tools stays plain.
+- `/context` shows the text of each part as rendered Markdown. Enter again shows the exact text that the model gets, in the colors of Markdown and JSON. The output of tools stays plain.
 
 ## [0.5.0] - 2026-12-31
 
