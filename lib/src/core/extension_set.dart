@@ -65,8 +65,9 @@ class ExtensionSet {
     );
     final known = {
       for (final src in ExtensionSource.bundled()) src.manifest.name,
-      for (final extension in extensions)
-        if (extension.flag != '--extension') extension.name,
+      // Without those of --extension, which hide the others of their name.
+      if (options.disabled.isNotEmpty)
+        for (final extension in findExtensions(options.dataDir, settings, home: homeOf(options.env))) extension.name,
       // An old resume command and `session-rename` turn these off, installed or not.
       ...movedExtensions,
     };

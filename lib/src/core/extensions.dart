@@ -257,7 +257,8 @@ List<Extension> _localExtensions(String dataDir) {
   final dirs = root.listSync().whereType<Directory>().map((dir) => dir.path).toList()..sort();
   return [
     for (final dir in dirs)
-      if (_lastName(dir) case final name when !name.startsWith('.') && !name.contains('@') && !_isCheckout(dir))
+      if (_lastName(dir) case final name
+          when !name.startsWith('.') && !name.startsWith('collection@') && !_isCheckout(dir))
         if (File('$dir/extension.json').existsSync() || File('$dir/collection.json').existsSync())
           ..._extensionsIn(
             dir,
@@ -298,35 +299,24 @@ List<Extension> findExtensions(
 
   final chosen = <String, Extension>{};
   final own = <Extension>[];
-  void add(Extension e) => own.add(
-    chosen[e.name] = Extension(
+  // The first one of a name stays; a later one only tells that it is there.
+  void add(Extension e) {
+    final other = chosen[e.name];
+    final found = Extension(
       e.name,
       e.origin,
       source: e.source,
       enabled: enabled(e.name),
       flag: flag(e.name),
-      problem: e.problem,
+      problem: other == null ? e.problem : 'its name is taken by the one of ${other.origin}',
       entry: e.entry,
-    ),
-  );
+    );
+    chosen[e.name] ??= found;
+    own.add(found);
+  }
+
   for (final entry in settings.installed) {
-    for (final e in _installedFrom(dataDir, entry, home)) {
-      final other = chosen[e.name];
-      if (other == null) {
-        add(e);
-      } else {
-        // The first one stays; this one only tells that it is there.
-        own.add(
-          Extension(
-            e.name,
-            e.origin,
-            enabled: enabled(e.name),
-            entry: entry,
-            problem: 'its name is taken by the one of ${other.origin}',
-          ),
-        );
-      }
-    }
+    _installedFrom(dataDir, entry, home).forEach(add);
   }
   final installedNames = chosen.keys.toSet();
   for (final e in _localExtensions(dataDir)) {

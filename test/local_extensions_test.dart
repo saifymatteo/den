@@ -93,6 +93,23 @@ void main() {
       expect(await loadedCommands(h), contains('one'));
     });
 
+    test('of two with the same name, only the first one loads, and /reload works', () async {
+      put('$own/a', 'mine');
+      put('$own/b@v1', 'mine');
+      final core = await h.core();
+      expect(core.log.warnings, [contains('"mine" is not loaded: its name is taken by the one of')]);
+      expect((await commands(core)).keys, contains('mine'));
+      await reload(core);
+      expect((await commands(core)).keys, contains('mine'));
+    });
+
+    test('--disable takes the name of one that --extension replaces', () async {
+      put('$own/mine', 'mine');
+      put('${h.root.path}/code/mine', 'mine');
+      final core = await h.core(disabled: {'mine'}, extensions: ['${h.root.path}/code/mine']);
+      expect((await commands(core)).keys, contains('mine'));
+    });
+
     test('an entry in the settings wins over one of the same name', () async {
       put('$own/other', 'mine');
       write('$own/other/init.lua', 'den.command("ignored", function() end)');
@@ -105,6 +122,20 @@ void main() {
   });
 
   group('a source in the settings', () {
+    test('install of a whole collection replaces another one, and its own parts', () async {
+      final [one, two] = [
+        for (final name in ['one', 'two']) collection(h, name, extensions: {'a': '', 'b': ''}),
+      ];
+      expect((await h.cli(['install', one, '--yes'])).$1, 0);
+      final before = settings(h)['extensions'] as List;
+      expect((await h.cli(['install', two, 'a', '--yes'])).$1, 0);
+      expect(settings(h)['extensions'], ['${before.single}/b', endsWith('two/a')]);
+      expect((await h.cli(['install', one, '--yes'])).$1, 0);
+      expect(settings(h)['extensions'], before);
+      expect((await h.cli(['install', two, '--yes'])).$1, 0);
+      expect(settings(h)['extensions'], [endsWith('two')]);
+    });
+
     test('needs only a path, which can start with ~', () async {
       h.vars['HOME'] = h.root.path;
       put('${h.root.path}/code/mine', 'mine', capabilities: ['proc']);

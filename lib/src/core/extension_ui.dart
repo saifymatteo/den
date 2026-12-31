@@ -80,6 +80,7 @@ class ExtensionUi {
   void setLoaded(String extension, Map<String, Object?> args, {required bool replaced}) {
     final (kind, given) = (args['kind'], args['names']);
     if (kind is! String || kind.isEmpty) throw HostError('den.ui.loaded: kind must be a string');
+    if (kind == 'extensions') throw HostError('den.ui.loaded: den itself tells the extensions; use another kind');
     // Lua has one empty table for a list and an object.
     final names = given == null || given is Map && given.isEmpty ? const <Object?>[] : given;
     if (names is! List) throw HostError('den.ui.loaded: names must be a list');

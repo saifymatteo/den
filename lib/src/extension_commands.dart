@@ -91,12 +91,21 @@ class ExtensionCommands {
         final before = _installed(settings);
         // Who installs an extension wants it on, also when the bundled one of that name was off.
         settings.disabled.removeAll(chosen.keys.where((name) => !before.any((e) => e.name == name)));
-        for (final e in before) {
-          if (chosen.containsKey(e.name) && !_isFrom(e, source)) _drop(settings, e.name, e.entry!);
+        for (final name in chosen.keys) {
+          // Read again for each name: a drop splits the item of a whole collection.
+          for (final e in _installed(settings)) {
+            if (e.name == name && !_isFrom(e, source)) _drop(settings, name, e.entry!);
+          }
         }
         final entries = settings.installed;
         final all = (source: source, directory: null);
-        if (whole) entries.removeWhere((entry) => entry.source == source);
+        if (whole) {
+          final parts = {
+            for (final (:directory, manifest: _) in chosen.values)
+              if (directory != null) _part(source, directory),
+          };
+          entries.removeWhere((entry) => entry.source == source || parts.contains(entry));
+        }
         if (entries.contains(all)) return;
         entries.addAll([
           if (whole || !offer.isCollection)
