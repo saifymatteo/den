@@ -9,6 +9,7 @@ import 'copy_area.dart';
 import 'items.dart';
 import 'glow_rule.dart';
 import 'keymap.dart';
+import 'link.dart';
 import 'look.dart';
 import 'menus.dart';
 import 'motion.dart';
@@ -55,6 +56,7 @@ class DenTui extends StatefulComponent {
     this.releaseNotes,
     this.home,
     this.version,
+    this.opensLinks = false,
   });
 
   final Stream<Map<String, Object?>> messages;
@@ -85,6 +87,9 @@ class DenTui extends StatefulComponent {
 
   /// The version of den; null for one that is not packaged.
   final String? version;
+
+  /// Whether the terminal opens links; else their URLs show too.
+  final bool opensLinks;
 
   @override
   State<DenTui> createState() => _DenTuiState();
@@ -424,7 +429,10 @@ class _DenTuiState extends State<DenTui> {
     palette: _palette,
     child: MotionScope(
       motion: Motion.named(_menus.previewedOptions['motion']),
-      child: LayoutBuilder(builder: _screen),
+      child: LinkScope(
+        opens: component.opensLinks,
+        child: LayoutBuilder(builder: _screen),
+      ),
     ),
   );
 

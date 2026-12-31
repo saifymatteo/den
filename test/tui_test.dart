@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:den/den.dart';
+import 'package:den/src/tui/link.dart';
 import 'package:den/src/tui/markdown.dart';
 import 'package:den/src/tui/table.dart' show columnWidths;
 import 'package:den/src/tui/theme.dart';
@@ -1818,7 +1819,7 @@ void main() {
       expect(state.getCellAt(code.x, code.y)!.style.color, palette.code);
       expect(state.getCellAt(code.x + 2, code.y)!.style.color, isNot(palette.code));
       final link = state.findText('docs').single;
-      expect(state.getCellAt(link.x, link.y)!.style.color, palette.link);
+      expect(state.getCellAt(link.x, link.y)!.style.color, LinkColor(palette.link, 'https://example.com'));
     });
   });
   test('a reply that streams in parts renders the same as one that arrives whole', () async {
