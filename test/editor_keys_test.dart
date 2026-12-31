@@ -42,6 +42,34 @@ void main() {
 
   final (up, down, home, end) = (LogicalKey.arrowUp, LogicalKey.arrowDown, LogicalKey.home, LogicalKey.end);
 
+  test('Home and End go to the ends of the line, not of the text', () async {
+    await input((tester) async {
+      await type(tester, 'one\ntwo\nthree');
+      await press(tester, [up, home]);
+      expect(await mark(tester), 'one\n|two\nthree');
+    });
+    await input((tester) async {
+      await type(tester, 'one\ntwo\nthree');
+      await press(tester, [up, home, end]);
+      expect(await mark(tester), 'one\ntwo|\nthree');
+    });
+  });
+
+  test('a move by word stops at the end of a line', () async {
+    await input((tester) async {
+      await type(tester, 'one two\nthree');
+      await press(tester, [home]);
+      await tester.sendKeyEvent(ctrl(LogicalKey.arrowLeft));
+      expect(await mark(tester), 'one two|\nthree');
+    });
+    await input((tester) async {
+      await type(tester, 'one two\nthree');
+      await press(tester, [up, end]);
+      await tester.sendKeyEvent(ctrl(LogicalKey.arrowRight));
+      expect(await mark(tester), 'one two\n|three');
+    });
+  });
+
   test('Up and Down keep the column over a short line, and Home forgets it', () async {
     await input((tester) async {
       await type(tester, 'first\nx\nthird');

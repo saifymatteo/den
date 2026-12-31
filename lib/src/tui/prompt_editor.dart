@@ -391,10 +391,12 @@ class PromptEditor {
   }
 
   /// The start of the word before [at]: spaces, then a run of word
-  /// characters or of other signs, as in pi.
+  /// characters or of other signs, as in pi. At the start of a line it is the
+  /// end of the line before.
   static int _wordStart(String text, int at) {
+    if (at > 0 && text[at - 1] == '\n') return at - 1;
     var i = at;
-    while (i > 0 && _isSpace(text[i - 1])) {
+    while (i > 0 && text[i - 1] != '\n' && _isSpace(text[i - 1])) {
       i--;
     }
     final kind = i > 0 && _isWord(text[i - 1]);
@@ -406,8 +408,9 @@ class PromptEditor {
 
   /// The end of the word after [at], the mirror of [_wordStart].
   static int _wordEnd(String text, int at) {
+    if (at < text.length && text[at] == '\n') return at + 1;
     var i = at;
-    while (i < text.length && _isSpace(text[i])) {
+    while (i < text.length && text[i] != '\n' && _isSpace(text[i])) {
       i++;
     }
     final kind = i < text.length && _isWord(text[i]);

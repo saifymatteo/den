@@ -194,7 +194,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 | Ctrl+C | Copy the selected input text; with no selection, clear the input; a second Ctrl+C exits |
 | Ctrl+D | Exit, when the input is empty |
 | Ctrl+Left/Right, Alt+Left/Right, Alt+B/F | Move by word |
-| Ctrl+A, Ctrl+E | Go to the start and end of the line |
+| Home, End, Ctrl+A, Ctrl+E | Go to the start and end of the line |
 | Ctrl+W, Alt+Backspace, Ctrl+Backspace, Alt+D | Delete the word before or after the cursor |
 | Ctrl+U, Ctrl+K | Delete to the start or end of the line |
 | Alt+V | Put the image on the clipboard into the prompt (the `clipboard` extension) |
