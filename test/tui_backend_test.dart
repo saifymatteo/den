@@ -116,7 +116,7 @@ void main() {
     expect(await reads, ['\x1b[200~a\rb', 'c\rd\x1b[201~', '\r']);
   });
 
-  test('raw mode turns off icrnl and the exit restores the saved tty settings once', () {
+  test('raw mode turns off icrnl and iexten, and the exit restores the saved tty settings once', () {
     final calls = <String>[];
     final backend = DenBackend(_Input(), (args) {
       calls.add(args);
@@ -124,13 +124,13 @@ void main() {
     });
 
     backend.enableRawMode();
-    expect(calls, ['-g', '-icrnl']);
+    expect(calls, ['-g', '-icrnl -iexten']);
 
     // Nocterm can call disableRawMode more than once on shutdown.
     backend
       ..disableRawMode()
       ..disableRawMode();
-    expect(calls, ['-g', '-icrnl', 'saved-settings']);
+    expect(calls, ['-g', '-icrnl -iexten', 'saved-settings']);
   });
 
   test('raw mode leaves icrnl on when the settings cannot be saved', () {

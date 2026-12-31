@@ -4,6 +4,10 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ## [Unreleased]
 
+### Fixed
+
+- Ctrl+O works in every terminal on macOS, such as Terminal.app. The system kept the key for itself.
+
 ## [0.4.0] - 2026-12-30
 
 ### Added
