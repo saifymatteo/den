@@ -11,8 +11,8 @@ import 'theme.dart';
 /// The cells of a row.
 typedef TableCells = List<List<InlineSpan>>;
 
-/// A table in a grid. On a narrow screen the widest columns shrink and their cells wrap; then a line stands
-/// between the rows too. When even that does not fit, each cell gets a line of its own, `Header: cell`. The lines
+/// A table in a grid, with a line between the rows. On a narrow screen the widest columns shrink and their cells
+/// wrap. When even that does not fit, each cell gets a line of its own, `Header: cell`. The lines
 /// are no text, so a drag copies only the cells. The copy buttons stand in the border at the top.
 class TableView extends StatelessComponent {
   const TableView({
@@ -59,7 +59,6 @@ class TableView extends StatelessComponent {
       final copyLine = shown.isEmpty ? null : CopyLine(actions: shown, onCopy: onCopy!);
       final widths = columnWidths(natural, room);
       if (widths.fold(0, (sum, width) => sum + width) > room) return _list(line: Divider(color: color), copyLine);
-      final wraps = [for (final (i, width) in widths.indexed) width < natural[i]].contains(true);
       int sum() => widths.fold(0, (sum, width) => sum + width);
       // A table that is smaller than its buttons gets a wider last column.
       final missing = widthFor(shown) - lines - sum();
@@ -81,7 +80,7 @@ class TableView extends StatelessComponent {
                     _row(header, widths, TextStyle(color: this.color, fontWeight: FontWeight.bold)),
                     line,
                     for (final (i, row) in rows.indexed) ...[
-                      if (wraps && i > 0) line,
+                      if (i > 0) line,
                       _row(row, widths, TextStyle(color: this.color)),
                     ],
                   ],

@@ -1688,11 +1688,12 @@ void main() {
     }
 
     final wide = await render(80);
-    expect(wide.take(6).map((l) => l.replaceAll('\u00a0', ' ')), [
+    expect(wide.take(7).map((l) => l.replaceAll('\u00a0', ' ')), [
       ' ╭────────┬───────┬────────────────────── copy table  TSV  CSV ──╮',
       ' │ Part   │ Lines │ What it does                                 │',
       ' ├────────┼───────┼──────────────────────────────────────────────┤',
       ' │ a.dart │    40 │ Shows the folder and the name of the session │',
+      ' ├────────┼───────┼──────────────────────────────────────────────┤',
       startsWith(' │ b      │   120 │ 界'),
       ' ╰────────┴───────┴──────────────────────────────────────────────╯',
     ]);

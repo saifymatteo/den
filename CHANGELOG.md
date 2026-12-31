@@ -4,6 +4,10 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ## [Unreleased]
 
+### Changed
+
+- A table has a line between all rows, not only when a cell wraps.
+
 ### Fixed
 
 - Ctrl+O works in every terminal on macOS, such as Terminal.app. The system kept the key for itself.
