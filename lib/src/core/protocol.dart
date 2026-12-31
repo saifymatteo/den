@@ -160,9 +160,10 @@ final coreMessages = <String, Fields>{
     'leaf': _optional(_string),
   },
   // What the model gets, in order. A part `message · <extension>` is what `before_turn` put at that place of the
-  // conversation. tokens: an estimate. sent false: no turn ran yet, so what some extensions add is not known.
+  // conversation. tokens: an estimate. plain true: the output of tools, which is no Markdown as the other
+  // parts are. sent false: no turn ran yet, so what some extensions add is not known.
   'context': {
-    'parts': _listOf(_closed({'title': _string, 'text': _string, 'tokens': _int})),
+    'parts': _listOf(_closed({'title': _string, 'text': _string, 'tokens': _int, 'plain': _optional(_bool)})),
     'sent': _bool,
     'meter': _closed(_meter),
   },

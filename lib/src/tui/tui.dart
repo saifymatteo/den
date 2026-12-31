@@ -574,13 +574,10 @@ class _DenTuiState extends State<DenTui> {
     );
   }
 
-  Component _renderPage(List<String> lines) => ListView.builder(
+  Component _renderPage(Component page) => ListView.builder(
     controller: _menus.pageScroll,
-    itemCount: lines.length,
-    itemBuilder: (context, i) => Padding(
-      padding: const EdgeInsets.only(left: 1),
-      child: Text(lines[i], style: i == 0 ? const TextStyle(fontWeight: FontWeight.bold) : null),
-    ),
+    itemCount: 1,
+    itemBuilder: (context, _) => Padding(padding: const EdgeInsets.only(left: 1), child: page),
   );
 
   /// The prompts and commands that wait, above the input: one row for each, under a title that says when they run.

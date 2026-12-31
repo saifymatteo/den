@@ -9,8 +9,10 @@ import '../core/widgets.dart' show WidgetPlace, widgetPlacesJson;
 import 'format.dart';
 import 'items.dart';
 import 'keymap.dart';
+import 'long_column.dart';
 import 'motion.dart';
 import 'picker.dart';
+import 'source_text.dart';
 import 'theme.dart';
 import 'tree.dart';
 import 'widgets.dart';
@@ -94,9 +96,10 @@ class Menus {
   Map<String, Object?> _changedOptions = const {};
   String? _markedTheme;
 
-  /// A text that shows in place of the transcript, as lines; null shows the transcript.
-  List<String>? get page => _page;
-  List<String>? _page;
+  /// What shows in place of the transcript; null shows the transcript. It stays the same component while it is open, so
+  /// its text is colored once.
+  Component? get page => _page;
+  Component? _page;
   final pageScroll = ScrollController();
 
   /// Whether the next `commands` message opens `/keys`.
@@ -421,7 +424,17 @@ class Menus {
       ],
       onSelect: (id) => update(() {
         final part = parts[int.parse(id)];
-        _page = ['${part['title']}', '', ...'${part['text']}'.split('\n')];
+        final text = '${part['text']}';
+        _page = LongColumn(
+          children: [
+            Text('${part['title']}', style: const TextStyle(fontWeight: FontWeight.bold)),
+            const Text(''),
+            if (part['plain'] == true)
+              for (final line in text.split('\n')) Text(line)
+            else
+              SourceText(text, language: markdownFile, onBand: false),
+          ],
+        );
         pageScroll.jumpTo(0);
       }),
       onKey: (event) {

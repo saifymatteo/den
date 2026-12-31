@@ -1,4 +1,6 @@
 import 'package:den/den.dart';
+import 'package:den/src/tui/theme.dart';
+import 'package:nocterm/nocterm.dart' show Color, Size;
 import 'package:nocterm/nocterm_test.dart' hide isEmpty;
 import 'package:test/test.dart';
 
@@ -41,7 +43,7 @@ void main() {
     final (sentBefore, before) = await _context(core);
     expect(sentBefore, isFalse);
     expect(before['system · context'], contains('Be kind.'));
-    expect(before['tools · read (1)'], startsWith('read\n'));
+    expect(before['tools · read (1)'], allOf(startsWith('## read\n'), contains('```json\n{')));
     expect(before.keys, isNot(contains('system · memory')));
     expect(before.keys.where((k) => k.startsWith('prompts')), isEmpty);
     expect(before['message · context'], startsWith("Today's date: "));
@@ -61,6 +63,53 @@ void main() {
     core.send({'type': 'command', 'name': 'new'});
     await fresh;
     expect((await _context(core)).$1, isFalse);
+  });
+
+  test('a part has the colors of markdown and keeps its signs; the output of a tool is plain', () async {
+    final h = Harness.create()
+      ..file('AGENTS.md', '# Rules\n\nUse `tabs`.')
+      ..file('a.txt', '# no heading')
+      ..script([
+        {
+          'tool_calls': [
+            {
+              'id': 'r1',
+              'name': 'read',
+              'input': {'path': 'a.txt'},
+            },
+          ],
+        },
+        {'text': 'Done.'},
+      ]);
+    final core = await h.core();
+    await prompt(core, 'read it');
+    final palette = builtInThemes[defaultTheme]!;
+
+    Future<void> show(String filter, void Function(Color? Function(String text) colorOf) check) =>
+        testNocterm('colors', size: const Size(100, 60), (tester) async {
+          await pumpTui(tester, core);
+          final listed = core.messages.firstWhere((m) => m['type'] == 'context');
+          await tester.enterText('/context');
+          await tester.sendEnter();
+          await listed;
+          await tester.pump();
+          await tester.enterText(filter);
+          await tester.sendEnter();
+          check((text) {
+            final at = tester.terminalState.findText(text).first;
+            return tester.terminalState.getCellAt(at.x, at.y)!.style.color;
+          });
+        });
+
+    await show('system context', (colorOf) {
+      expect(colorOf('# Rules'), palette.accent);
+      expect(colorOf('`tabs`'), palette.code);
+    });
+    await show('tools read', (colorOf) {
+      expect(colorOf('## read'), palette.accent);
+      expect(colorOf('"type"'), palette.info);
+    });
+    await show('tool results', (colorOf) => expect(colorOf('# no heading'), isNot(palette.accent)));
   });
 
   test('/context lists the parts; enter shows one in place of the transcript, page down scrolls, esc closes', () async {
