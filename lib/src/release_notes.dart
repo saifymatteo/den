@@ -94,10 +94,11 @@ class ReleaseNotes {
 
   /// Finds the [news] since the last call and saves the versions as seen, in `<data dir>/changelog.json`.
   /// [root] is the directory of the installed den. A den that is not installed, as with `dart run`, has no version, and
-  /// so no news. [changelog] is that of den, which the binary has. [disabled] and [extraDirs] are as in [findExtensions].
+  /// so no news. [changelog] is that of den, which the binary has. [home], [disabled] and [extraDirs] are as in [findExtensions].
   factory ReleaseNotes.open(
     String dataDir,
     Directory root, {
+    String? home,
     Set<String> disabled = const {},
     List<String> extraDirs = const [],
     String changelog = denChangelog,
@@ -105,7 +106,7 @@ class ReleaseNotes {
     final settings = Settings.read(dataDir);
     final den = versionOf(installedVersion(root) ?? '');
     final notes = ReleaseNotes._(_Package('den', den, () => changelog), [
-      for (final e in findExtensions(dataDir, settings, disabled: disabled, extraDirs: extraDirs))
+      for (final e in findExtensions(dataDir, settings, home: home, disabled: disabled, extraDirs: extraDirs))
         if (e.source case ExtensionSource(:final dir?, :final manifest) when e.loads)
           _Package(
             e.name,

@@ -1,6 +1,6 @@
 # 0008: Extension settings and third-party extensions
 
-Status: accepted (2026-12-28)
+Status: accepted (2026-12-28). [ADR 0028](0028-extensions-without-an-install.md) changes where the approval is kept, and what needs one.
 
 ## Context
 

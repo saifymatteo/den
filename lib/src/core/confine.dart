@@ -61,3 +61,10 @@ String? confine(String path, String root) {
 RegExp leadingSeparators({required bool windows}) => RegExp(windows ? r'^[/\\]+' : '^/+');
 
 final _leadingSeparators = leadingSeparators(windows: Platform.isWindows);
+
+/// The home directory of the user in [env], or null.
+String? homeOf(Map<String, String> env) => env['HOME'] ?? env['USERPROFILE'];
+
+/// [path] with [home] in the place of a `~` at its start.
+String expandHome(String path, String? home) =>
+    home != null && RegExp(r'^~([/\\]|$)').hasMatch(path) ? '$home${path.substring(1)}' : path;

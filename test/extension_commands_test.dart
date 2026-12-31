@@ -86,7 +86,12 @@ void main() {
 
     expect((await h.cli(['update', '--extensions', '--yes'])).$1, 0);
     expect(await loadedCommands(h), contains('three'));
-    expect(((settings(h)['extensions'] as Map)['mine'] as Map)['capabilities'], ['http']);
+    // It has that access already, so the next update asks nothing. The settings do not repeat it.
+    commit(h, 'four', capabilities: ['http']);
+    expect((await h.cli(['update', 'mine'])).$1, 0);
+    expect(settings(h)['extensions'], {
+      'mine': {'source': source},
+    });
   });
 
   test('a tag pins the version', () async {
@@ -106,6 +111,23 @@ void main() {
     final core = await h.core();
     expect(core.log.warnings, [contains('run den update mine')]);
     expect((await h.cli(['update', '--extensions'])).$1, 0);
+    expect(await loadedCommands(h), contains('one'));
+  });
+
+  test('on another machine, update asks once for the access of an extension in the shared settings', () async {
+    final h = Harness.create();
+    await h.cli([
+      'install',
+      commit(h, 'one', capabilities: ['http']),
+      '--yes',
+    ]);
+    Directory('${h.dataDir}/extensions').deleteSync(recursive: true);
+
+    final (code, out, _) = await h.cli(['update', 'mine'], answer: false);
+    expect(code, 1);
+    expect(out, allOf(contains('mine is new on this machine'), contains('(http)')));
+    expect((await h.cli(['update', 'mine'], answer: true)).$1, 0);
+    expect((await h.cli(['update', 'mine'])).$1, 0);
     expect(await loadedCommands(h), contains('one'));
   });
 
@@ -167,19 +189,15 @@ void main() {
     expect(out, contains('mine: updated'));
   });
 
-  test('a directory loads in place, and does not load when it wants more access', () async {
+  test('a directory loads in place, also when it wants more access later', () async {
     final h = Harness.create();
     final dir = h.extension('local', 'den.command("here", function() end)');
     expect((await h.cli(['install', dir, '--yes'])).$1, 0);
     expect(await loadedCommands(h), contains('here'));
 
     h.extension('local', 'den.command("here", function() end)', capabilities: ['proc']);
-    final core = await h.core();
-    expect((await commands(core)).keys, isNot(contains('here')));
-    expect(core.log.warnings, [contains('wants more access (proc)')]);
-
-    expect((await h.cli(['update', 'local'], answer: true)).$1, 0);
     expect(await loadedCommands(h), contains('here'));
+    expect((await h.cli(['update', 'local'])).$1, 0);
     await h.cli(['remove', 'local']);
     expect(File('$dir/init.lua').existsSync(), isTrue, reason: 'remove leaves the directory of the user alone');
   });

@@ -78,14 +78,9 @@ void main() {
       expect((await h.cli(['install', source])).$3, contains('--yes'));
 
       expect((await h.cli(['install', source], answer: true)).$1, 0);
-      expect(
-        {for (final MapEntry(:key, :value) in installed(h).entries) key: (value as Map)['capabilities']},
-        {
-          'a': ['proc'],
-          'b': ['env', 'http'],
-          'c': <String>[],
-        },
-      );
+      expect(installed(h), {
+        for (final name in ['a', 'b', 'c']) name: {'source': source, 'directory': name},
+      });
       expect(checkouts(h), hasLength(1));
       expect(await texts(['a', 'b', 'c']), ['one', 'one', 'one']);
       expect((await h.cli(['list'])).$2, matches(RegExp('^b +on +${RegExp.escape(source)}\$', multiLine: true)));
@@ -181,10 +176,6 @@ void main() {
       modules(root, {'lib/text.lua': 'return "two"'});
       expect(await texts(['a']), ['two']);
 
-      modules(root, {'dir-a/extension.json': '{"name": "a", "capabilities": ["http"]}'});
-      expect((await h.core()).log.warnings, [contains('run den update a')]);
-      expect((await h.cli(['update', 'a'], answer: true)).$1, 0);
-      expect(await texts(['a']), ['two']);
       await h.cli(['remove', 'a']);
       expect(File('$root/dir-a/init.lua').existsSync(), isTrue);
     });

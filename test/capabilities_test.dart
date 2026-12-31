@@ -185,14 +185,11 @@ void main() {
     // No such command, so the text goes to the model.
     expect((await h.cli([...flags, '-p', '/typo'])).$2, 'Hello.\n');
 
-    // An installed one, whose capabilities the settings already allow.
+    // An installed one too.
     File('${h.dataDir}/settings.json').writeAsStringSync(
       jsonEncode({
         'extensions': {
-          'typo': {
-            'source': typo,
-            'capabilities': ['env', 'http.sever'],
-          },
+          'typo': {'source': typo},
         },
       }),
     );

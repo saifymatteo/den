@@ -111,7 +111,7 @@ den runs every example on this page in its own tests.
 
 7. After each change of a file, type `/reload` in den. The session goes on.
 
-`den install ./shout` adds the extension to every den. It loads from its directory, so `/reload` works there too.
+To load the extension in every den, put its directory, or a link to it, into `~/.den/extensions`. Or run `den install ./shout`, which writes its path into `~/.den/settings.json`. Both load it in place, so `/reload` works there too.
 
 ## The manifest
 

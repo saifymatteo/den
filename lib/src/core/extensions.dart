@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import '../bundled.g.dart' show bundledExtensions, bundledModules, bundledShared;
 import '../lua/host.dart';
 import 'collection.dart';
+import 'confine.dart' show expandHome;
 import 'hooks.dart';
 import 'modules.dart';
 import 'settings.dart';
@@ -177,14 +178,53 @@ String? checkoutOf(String dataDir, String name, Installed entry) {
 /// Whether [source] is a git source, not a directory.
 bool isGitSource(String source) => RegExp(r'^(git:|https://|ssh://|file://|[\w.-]+@[\w.-]+:)').hasMatch(source);
 
-/// Every extension den knows, in load order: bundled, installed, then
+/// The extensions that the user put into the directory of the installed ones: each directory, or link to one, with an
+/// `extension.json` or a `collection.json`. The checkouts of den there are left out, also those that no installed
+/// extension uses any more: the user did not put them there.
+List<Extension> _localExtensions(String dataDir) {
+  final root = Directory(installedDir(dataDir, ''));
+  if (!root.existsSync()) return const [];
+  final found = <Extension>[];
+  final dirs = root.listSync().whereType<Directory>().map((dir) => dir.path).toList()..sort();
+  for (final dir in dirs) {
+    final name = dir.split(RegExp(r'[/\\]')).last;
+    if (name.startsWith('.') || name.contains('@') || _isCheckout(dir)) continue;
+    var members = [if (File('$dir/extension.json').existsSync()) dir];
+    try {
+      if (members.isEmpty) members = Collection.at(dir)?.paths ?? const [];
+    } on CollectionError catch (e) {
+      found.add(Extension(name, dir, problem: e.message));
+    }
+    for (final member in members) {
+      try {
+        final source = ExtensionSource.fromDir(member);
+        found.add(Extension(source.manifest.name, member, source: source));
+      } catch (e) {
+        found.add(Extension(member.split(RegExp(r'[/\\]')).last, member, problem: 'it cannot be read: $e'));
+      }
+    }
+  }
+  return found;
+}
+
+/// Whether `den install` made the git checkout in [dir]: it is at a commit and not on a branch, and names no remote.
+bool _isCheckout(String dir) {
+  final (head, config) = (File('$dir/.git/HEAD'), File('$dir/.git/config'));
+  return head.existsSync() &&
+      RegExp(r'^[0-9a-f]{40,}\s*$').hasMatch(head.readAsStringSync()) &&
+      !(config.existsSync() && config.readAsStringSync().contains('[remote'));
+}
+
+/// Every extension den knows, in load order: bundled, installed, those of [_localExtensions], then
 /// [extraDirs]. An installed one replaces a bundled one of the same name; if
-/// it cannot load, the bundled one stays. One of [extraDirs] replaces both.
+/// it cannot load, the bundled one stays. One of [_localExtensions] does the same, but an installed one of its name
+/// wins. One of [extraDirs] replaces all. [home] is what a `~` in a source means.
 /// [disabled] adds to the names that [settings] turns off. One of the
 /// [movedExtensions] that was on is there too, until the user installs it or turns it off.
 List<Extension> findExtensions(
   String dataDir,
   Settings settings, {
+  required String? home,
   Set<String> disabled = const {},
   List<String> extraDirs = const [],
 }) {
@@ -200,18 +240,21 @@ List<Extension> findExtensions(
   for (final MapEntry(key: name, value: entry) in settings.installed.entries) {
     ExtensionSource? source;
     String? problem;
-    final root = checkoutOf(dataDir, name, entry) ?? entry.source;
+    final checkout = checkoutOf(dataDir, name, entry);
+    final root = checkout ?? expandHome(entry.source, home);
     final dir = [root, ?entry.directory].join(Platform.pathSeparator);
-    if (!Directory(dir).existsSync()) {
-      problem = 'its files are missing; run den update $name';
+    if (!Directory(root).isAbsolute && checkout == null) {
+      // Not from the working directory: a repository there could bring code that nobody chose.
+      problem = 'its source "${entry.source}" must be a git source, an absolute path or start with ~/';
+    } else if (!Directory(dir).existsSync()) {
+      problem = checkout == null ? 'there is no directory $dir' : 'its files are missing; run den update $name';
     } else {
       try {
         source = ExtensionSource.fromDir(dir);
-        final more = source.manifest.capabilities.difference(entry.capabilities);
         if (source.manifest.name != name) {
-          problem = 'it has a new name, "${source.manifest.name}"; install it again';
-        } else if (more.isNotEmpty) {
-          problem = 'it wants more access (${more.join(', ')}); run den update $name';
+          problem = checkout == null
+              ? 'its extension.json has the name "${source.manifest.name}"; use that name in settings.json'
+              : 'it has a new name, "${source.manifest.name}"; install it again';
         }
       } catch (e) {
         problem = 'it cannot be read: $e';
@@ -223,19 +266,24 @@ List<Extension> findExtensions(
   }
 
   final extraNames = {for (final e in extra) e.name};
+  final local = [
+    for (final e in _localExtensions(dataDir))
+      if (!settings.installed.containsKey(e.name))
+        Extension(e.name, e.origin, source: e.source, enabled: enabled(e.name), flag: flag(e.name), problem: e.problem),
+  ];
   final replaced = {
     ...extraNames,
-    for (final e in installed)
+    for (final e in [...installed, ...local])
       if (e.problem == null) e.name,
   };
   return [
     for (final source in ExtensionSource.bundled())
       if (source.manifest.name case final name when !replaced.contains(name))
         Extension(name, 'bundled', source: source, enabled: enabled(name), flag: flag(name)),
-    for (final e in installed)
+    for (final e in [...installed, ...local])
       if (!extraNames.contains(e.name)) e,
     for (final name in movedExtensions.where(settings.enabled.contains))
-      if (!settings.disabled.contains(name) && !settings.installed.containsKey(name) && !extraNames.contains(name))
+      if (!settings.disabled.contains(name) && !settings.installed.containsKey(name) && !replaced.contains(name))
         Extension(
           name,
           movedTo,

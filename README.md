@@ -97,7 +97,15 @@ end)
 
 The [guide](docs/extensions.md#tests) describes every function of `den.test`.
 
-den shows what an extension can access and asks before it installs it. It asks again when an update wants more. Use `/reload` in a running den after a change.
+You can also load your own extension without an install. Put its directory, or a link to it, into `~/.den/extensions`. Or name its directory in `~/.den/settings.json`; the path is absolute or starts with `~/`:
+
+```json
+{ "extensions": { "my-extension": { "source": "~/code/my-extension" } } }
+```
+
+⚠ den loads both without a question, so put only code there that you trust.
+
+den shows what an extension can access and asks before it installs it. It asks again when an update from git wants more. Use `/reload` in a running den after a change.
 
 A collection is one repository or directory with several extensions. `den install <source>` shows what each of them can access, and installs all after one yes. `/extensions` turns each one on or off, and `den remove <name>` removes one.
 

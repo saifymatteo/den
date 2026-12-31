@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'core/collection.dart';
+import 'core/confine.dart' show expandHome;
 import 'core/extensions.dart';
 import 'core/settings.dart';
 
@@ -23,15 +24,18 @@ final extensionName = RegExp(r'^[a-z0-9][a-z0-9_-]*$');
 /// `den list`, `install`, `remove` and the extension part of `update`. Each
 /// returns the exit code. A running den sees the result after `/reload`.
 class ExtensionCommands {
-  ExtensionCommands(this.dataDir, {required this.out, required this.err, required this.confirm});
+  ExtensionCommands(this.dataDir, {required this.home, required this.out, required this.err, required this.confirm});
 
   final String dataDir;
+
+  /// What `~` in a source means; null: unknown.
+  final String? home;
   final StringSink out;
   final StringSink err;
   final Confirm confirm;
 
   int list() => _reported(() {
-    for (final e in findExtensions(dataDir, Settings.read(dataDir)).where((e) => !e.hidden)) {
+    for (final e in findExtensions(dataDir, Settings.read(dataDir), home: home).where((e) => !e.hidden)) {
       final state = !e.enabled ? 'off' : (e.problem == null ? 'on' : 'not loaded: ${e.problem}');
       out.writeln('${e.name.padRight(16)} ${state.padRight(4)} ${e.origin}');
     }
@@ -59,7 +63,7 @@ class ExtensionCommands {
       final bundled = {for (final e in ExtensionSource.bundled()) e.manifest.name};
       for (final MapEntry(key: name, value: (:manifest, directory: _)) in chosen.entries) {
         final old = settings.installed[name];
-        final replaces = old != null && old.source != source
+        final replaces = old != null && expandHome(old.source, home) != expandHome(source, home)
             ? old.source
             : (old == null && bundled.contains(name) ? 'the bundled "$name"' : null);
         out.writeln(offer.isCollection ? name : '$name from $from');
@@ -69,7 +73,7 @@ class ExtensionCommands {
       }
       if (along.isNotEmpty && await _installedCommit(settings, along.keys.first) != files.commit) {
         out.writeln('It also updates ${along.keys.join(', ')}: the extensions of a collection share their files.');
-        _explainMore(settings, along);
+        await _explainMore(settings, along);
       }
       if (!_agreed(chosen.length == 1 ? 'Install it?' : 'Install them?')) return 1;
 
@@ -83,7 +87,7 @@ class ExtensionCommands {
 
   int remove(String name) => _reported(() {
     if (!Settings.read(dataDir).installed.containsKey(name)) {
-      throw StateError('"$name" is not installed; to turn off a bundled extension, use /extensions in den');
+      throw StateError('"$name" is not installed; to turn off another extension, use /extensions in den');
     }
     var unused = const <String>{};
     Settings.change(dataDir, (settings) {
@@ -111,7 +115,7 @@ class ExtensionCommands {
     final done = <String>{};
     for (final name in names) {
       if (done.contains(name)) continue;
-      final (:source, :directory, capabilities: _) = settings.installed[name]!;
+      final (:source, :directory) = settings.installed[name]!;
       final group = directory == null ? [name] : _collectionOf(settings, source);
       done.addAll(group);
       final result = await _reportedAsync(() => _updateFrom(source, group), prefix: '${group.join(', ')}: ');
@@ -129,7 +133,7 @@ class ExtensionCommands {
       // A repository with one extension can become a collection that den has already.
       final names = {...group, if (offer.isCollection) ..._collectionOf(settings, source)};
       final found = {for (final name in names) name: _stillThere(offer, settings, name)};
-      if (_explainMore(settings, found)) {
+      if (await _explainMore(settings, found)) {
         if (found.length > 1) out.writeln('They share their files: a no leaves ${found.keys.join(', ')} as they are.');
         if (!_agreed(found.length == 1 ? 'Update it?' : 'Update them?')) return 1;
       }
@@ -193,14 +197,17 @@ class ExtensionCommands {
     return known.where((known) => parseGitSource(known) == wanted).firstOrNull ?? source;
   }
 
-  /// Says which of [found] want more than the user approved. Returns whether there is one.
-  bool _explainMore(Settings settings, Map<String, _Found> found) {
+  /// Says which of [found] want more access than their installed files have, which the user approved. Returns whether
+  /// there is one. A directory needs no approval: the user chose it, and it can change at any time.
+  Future<bool> _explainMore(Settings settings, Map<String, _Found> found) async {
     var any = false;
     for (final MapEntry(key: name, value: (:manifest, directory: _)) in found.entries) {
-      final more = manifest.capabilities.difference(settings.installed[name]!.capabilities);
+      if (!isGitSource(settings.installed[name]!.source)) continue;
+      final approved = await _installedCapabilities(settings, name);
+      final more = manifest.capabilities.difference(approved ?? const {});
       if (more.isEmpty) continue;
       any = true;
-      out.writeln('$name wants more access.');
+      out.writeln(approved == null ? '$name is new on this machine.' : '$name wants more access.');
       _explain(more);
     }
     return any;
@@ -266,6 +273,7 @@ class ExtensionCommands {
     return manifest;
   }
 
+  /// The real path of the directory [path], with `~` for [home], so that machines can share the settings.
   String _directory(String path) {
     final dir = Directory(path);
     if (!dir.existsSync()) {
@@ -276,16 +284,21 @@ class ExtensionCommands {
     final own = Directory(installedDir(dataDir, ''));
     if (own.existsSync() &&
         '$real${Platform.pathSeparator}'.startsWith('${own.resolveSymbolicLinksSync()}${Platform.pathSeparator}')) {
-      throw StateError('"$path" belongs to den; install from another directory');
+      throw StateError('"$path" belongs to den; an extension that you put there loads without an install');
     }
-    return real;
+    final homeDir = home == null ? null : Directory(home!);
+    if (homeDir == null || !homeDir.existsSync()) return real;
+    final start = '${homeDir.resolveSymbolicLinksSync()}${Platform.pathSeparator}';
+    return real.startsWith(start) ? '~/${real.substring(start.length).replaceAll(r'\', '/')}' : real;
   }
 
   /// The files of [source]: the directory itself, or a fresh checkout next to the installed extensions.
   Future<_Files> _open(String source) async {
     if (!isGitSource(source)) {
-      if (!Directory(source).existsSync()) throw StateError('no directory "$source"');
-      return _Files(Directory(source), null);
+      final dir = Directory(expandHome(source, home));
+      if (!dir.isAbsolute) throw StateError('"$source" must be an absolute path or start with ~/');
+      if (!dir.existsSync()) throw StateError('no directory "$source"');
+      return _Files(dir, null);
     }
     final (:url, :ref) = parseGitSource(source);
     final parent = Directory(installedDir(dataDir, ''))..createSync(recursive: true);
@@ -301,23 +314,22 @@ class ExtensionCommands {
     }
   }
 
-  /// Saves the extensions [found] of [source] in the settings, with their capabilities as approved, and moves a
+  /// Saves the extensions [found] of [source] in the settings, and moves a
   /// checkout to its place. When one of the two fails, the old files and the old settings stay.
   void _keep(_Files files, String source, Map<String, _Found> found) {
     var unused = const <String>{};
     void save() => Settings.change(dataDir, (settings) {
       final before = _checkouts(settings);
-      for (final MapEntry(key: name, value: (:manifest, :directory)) in found.entries) {
+      for (final MapEntry(key: name, value: (:directory, manifest: _)) in found.entries) {
         // Who installs an extension wants it on, also when the bundled one of that name was off.
         if (!settings.installed.containsKey(name)) settings.disabled.remove(name);
-        // Access that an extension gave up needs a new approval later.
-        settings.installed[name] = (source: source, directory: directory, capabilities: manifest.capabilities);
+        settings.installed[name] = (source: source, directory: directory);
       }
       unused = before.difference(_checkouts(settings));
     });
 
     final MapEntry(key: name, value: (:directory, manifest: _)) = found.entries.first;
-    final place = checkoutOf(dataDir, name, (source: source, directory: directory, capabilities: const {}));
+    final place = checkoutOf(dataDir, name, (source: source, directory: directory));
     if (place == null) {
       save();
     } else {
@@ -354,6 +366,21 @@ class ExtensionCommands {
   Future<String?> _installedCommit(Settings settings, String name) async {
     final checkout = checkoutOf(dataDir, name, settings.installed[name]!);
     return checkout == null ? null : await _commit(checkout);
+  }
+
+  /// The capabilities of the installed commit of the extension [name]. Null when den does not have it, as on another
+  /// machine with the same settings. An edit of the files does not count: git has the approved ones.
+  Future<Set<String>?> _installedCapabilities(Settings settings, String name) async {
+    final entry = settings.installed[name]!;
+    final checkout = checkoutOf(dataDir, name, entry);
+    if (checkout == null || await _commit(checkout) == null) return null;
+    final path = [?entry.directory, 'extension.json'].join('/');
+    try {
+      final json = jsonDecode(await _git(['-C', checkout, 'show', 'HEAD:$path'])) as Map<String, Object?>;
+      return Manifest.fromJson(json).capabilities;
+    } catch (_) {
+      return null; // damaged; the user approves it again
+    }
   }
 
   Future<String?> _commit(String dir) async => Directory('$dir${Platform.pathSeparator}.git').existsSync()

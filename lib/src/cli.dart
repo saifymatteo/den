@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:args/args.dart';
 import 'package:nocterm/nocterm.dart' show runApp, shutdownApp;
 
+import 'core/confine.dart' show homeOf;
 import 'core/core.dart';
 import 'core/core_options.dart';
 import 'core/event_log.dart';
@@ -116,7 +117,15 @@ Future<int> runCli(
   final dataDir = opts.option('data-dir') ?? _defaultDataDir(env ?? Platform.environment);
   if (opts.command case final command?) {
     final cwd = opts.option('cwd') ?? Directory.current.path;
-    return _runCommand(command, dataDir, cwd, out: out, err: err, confirm: confirm);
+    return _runCommand(
+      command,
+      dataDir,
+      cwd,
+      home: homeOf(env ?? Platform.environment),
+      out: out,
+      err: err,
+      confirm: confirm,
+    );
   }
   if (opts.rest.isNotEmpty) {
     err.writeln('den: unknown command: ${opts.rest.join(' ')}');
@@ -143,7 +152,7 @@ Future<int> runCli(
   final List<String> moved;
   final Core core;
   try {
-    moved = findMoved(dataDir, disabled: disabled, extraDirs: extraDirs);
+    moved = findMoved(dataDir, home: homeOf(env ?? Platform.environment), disabled: disabled, extraDirs: extraDirs);
     core = await Core.start(
       CoreOptions(
         dataDir: dataDir,
@@ -171,7 +180,13 @@ Future<int> runCli(
   final otherDataDir = dataDir == _defaultDataDir(vars) ? null : dataDir;
   if (prompt == null) {
     return _survivingHangup(core, () {
-      final notes = ReleaseNotes.open(dataDir, installedRoot(), disabled: disabled, extraDirs: extraDirs);
+      final notes = ReleaseNotes.open(
+        dataDir,
+        installedRoot(),
+        home: homeOf(vars),
+        disabled: disabled,
+        extraDirs: extraDirs,
+      );
       if (moved.isNotEmpty) notes.news.add(movedNews(moved, dataDir: otherDataDir));
       return _tui(
         core,
@@ -180,7 +195,7 @@ Future<int> runCli(
         Keymap.open(dataDir),
         Themes.open(dataDir),
         notes,
-        _home(vars),
+        homeOf(vars),
         resumed: resume != null,
         resumeToken: vars[resumeTokenVariable],
         resumeCommand: (id) =>
@@ -197,12 +212,19 @@ Future<int> _runCommand(
   ArgResults command,
   String dataDir,
   String cwd, {
+  required String? home,
   required StringSink out,
   required StringSink err,
   required Confirm confirm,
 }) async {
   bool flag(String name) => command.options.contains(name) && command.flag(name);
-  final extensions = ExtensionCommands(dataDir, out: out, err: err, confirm: flag('yes') ? (_) => true : confirm);
+  final extensions = ExtensionCommands(
+    dataDir,
+    home: home,
+    out: out,
+    err: err,
+    confirm: flag('yes') ? (_) => true : confirm,
+  );
   switch ((command.name, command.rest)) {
     case ('list', []):
       return extensions.list();
@@ -426,8 +448,6 @@ Future<Set<Object?>> _commands(Core core, String prompt) async {
   return {for (final command in answer['commands'] as List) (command as Map)['name']};
 }
 
-String? _home(Map<String, String> env) => env['HOME'] ?? env['USERPROFILE'];
-
 String _defaultDataDir(Map<String, String> env) {
-  return '${_home(env) ?? '.'}${Platform.pathSeparator}.den';
+  return '${homeOf(env) ?? '.'}${Platform.pathSeparator}.den';
 }

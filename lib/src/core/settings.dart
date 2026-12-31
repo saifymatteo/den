@@ -3,10 +3,10 @@ import 'dart:io';
 
 import 'widgets.dart';
 
-/// An extension that `den install` added. [source] is a git source or an
-/// absolute directory; [capabilities] are those the user approved. [directory] is its place in the source when
-/// that is a collection, and null for a source with one extension.
-typedef Installed = ({String source, String? directory, Set<String> capabilities});
+/// An extension that `den install` or the user added. [source] is a git source, or a directory that is absolute or
+/// starts with `~`. [directory] is its place in the source when that is a collection, and null for a source with one
+/// extension.
+typedef Installed = ({String source, String? directory});
 
 /// An option that `/settings` shows. An extension declares its own ones in
 /// `extension.json`, the core has [denOptions]. See ADR 0010.
@@ -198,11 +198,7 @@ class Settings {
         {...(json['enabled'] as List? ?? const []).cast<String>()},
         {
           for (final MapEntry(:key, :value) in (json['extensions'] as Map? ?? const {}).entries)
-            key as String: (
-              source: (value as Map)['source'] as String,
-              directory: value['directory'] as String?,
-              capabilities: {...(value['capabilities'] as List? ?? const []).cast<String>()},
-            ),
+            key as String: (source: (value as Map)['source'] as String, directory: value['directory'] as String?),
         },
         {
           for (final MapEntry(:key, :value) in (json['options'] as Map? ?? const {}).entries)
@@ -265,8 +261,7 @@ class Settings {
     _json['enabled'] = enabled.toList()..sort();
     _json['extensions'] = {
       for (final name in installed.keys.toList()..sort())
-        if (installed[name]! case (:final source, :final directory, :final capabilities))
-          name: {'source': source, 'directory': ?directory, 'capabilities': capabilities.toList()..sort()},
+        if (installed[name]! case (:final source, :final directory)) name: {'source': source, 'directory': ?directory},
     };
     _options.isEmpty ? _json.remove('options') : _json['options'] = _options;
     widgets.isEmpty ? _json.remove('widgets') : _json['widgets'] = widgetPlacesJson(widgets);

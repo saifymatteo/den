@@ -56,20 +56,23 @@ class ExtensionSet {
     final dotenv = readDotEnv(options.dataDir, options.env);
     final settings = Settings.read(options.dataDir);
     final loaded = ExtensionSet._(options, dotenv, ImageStore(options.dataDir), settings);
+    final extensions = findExtensions(
+      options.dataDir,
+      settings,
+      home: homeOf(options.env),
+      disabled: options.disabled,
+      extraDirs: options.extensionDirs,
+    );
     final known = {
       for (final src in ExtensionSource.bundled()) src.manifest.name,
+      for (final extension in extensions)
+        if (extension.flag != '--extension') extension.name,
       ...settings.installed.keys,
       // An old resume command and `session-rename` turn these off, installed or not.
       ...movedExtensions,
     };
     final unknown = options.disabled.difference(known);
     if (unknown.isNotEmpty) throw StateError('cannot disable "${unknown.join('", "')}": no such extension');
-    final extensions = findExtensions(
-      options.dataDir,
-      settings,
-      disabled: options.disabled,
-      extraDirs: options.extensionDirs,
-    );
     try {
       for (final extension in extensions) {
         if (extension.enabled && extension.problem != null && !extension.moved) {

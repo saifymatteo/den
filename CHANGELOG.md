@@ -7,11 +7,14 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 ### Added
 
 - A new session starts with the version of den and what loaded: the context files, the skills, the MCP servers and the extensions. Ctrl+O or a click shows all names, and where each comes from. `/settings` turns it off.
+- den loads each extension that you put into `~/.den/extensions`, without `den install`. A link to a directory works too.
+- `"source": "~/code/my-extension"` under `extensions` in `settings.json` loads an extension from there. `den install <directory>` writes `~` too, so machines can share the file.
 - For extension authors: `den.ui.loaded(kind, names)` adds what your extension loaded to that list.
 
 ### Changed
 
 - A table has a line between all rows, not only when a cell wraps.
+- `settings.json` no longer has the `capabilities` of an extension. den still asks when an update from git wants more access, but not for a directory. ⚠ When machines share the file, update den on all of them. On a new machine, `den update --extensions` asks once; a script needs `--yes`.
 - den reads `AGENTS.md` when it starts, no longer at the first prompt. After a later change of the file, use `/reload`.
 
 ### Fixed
