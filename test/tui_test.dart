@@ -217,14 +217,21 @@ void main() {
         await type('second');
         await type('/jobs');
         await type('third');
-        expect(tester.terminalState, containsText('queued, after this step: second'));
-        expect(tester.terminalState, containsText('queued, after this turn: /jobs'));
-        expect(tester.terminalState, containsText('queued, after this turn: third'));
+        // Each title shows once, over all that waits for the same.
+        final lines = [for (final line in tester.terminalState.getText().split('\n')) line.trim()];
+        final top = lines.indexWhere((line) => line.startsWith('queued'));
+        expect(lines.sublist(top, top + 5), [
+          'queued, after this step',
+          'second',
+          'queued, after this turn',
+          '/jobs',
+          'third',
+        ]);
         expect(tester.terminalState, isNot(containsText('┃ second')));
 
         await send(tester, messages, {'type': 'prompt', 'text': 'second', 'steered': true});
         expect(tester.terminalState, containsText('┃ second'));
-        expect(tester.terminalState, isNot(containsText('step: second')));
+        expect(tester.terminalState, isNot(containsText('after this step')));
         await send(tester, messages, {'type': 'turn_end', 'text': ''});
         await send(tester, messages, {'type': 'command_end', 'name': 'jobs', 'text': 'no background jobs'});
         await send(tester, messages, {'type': 'prompt', 'text': 'third', 'steered': false});

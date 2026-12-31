@@ -562,31 +562,30 @@ class _DenTuiState extends State<DenTui> {
     ),
   );
 
-  /// One row above the input for each prompt or command that waits.
-  List<Component> _queue() => [
-    for (final (:text, :afterTurn) in _transcript.queue)
-      Row(
-        children: [
-          Expanded(
-            child: RichText(
-              maxLines: 1,
-              text: TextSpan(
-                children: [
-                  TextSpan(
-                    text: ' queued, after this ${afterTurn ? 'turn' : 'step'}: ',
-                    style: TextStyle(color: _palette.warning),
-                  ),
-                  TextSpan(
-                    text: text.split('\n').first,
-                    style: TextStyle(color: _palette.dim),
-                  ),
-                ],
-              ),
+  /// The prompts and commands that wait, above the input: one row for each, under a title that says when they run.
+  List<Component> _queue() {
+    final queue = _transcript.queue;
+    final dim = TextStyle(color: _palette.dim);
+    Component row(List<TextSpan> spans) => Row(
+      children: [
+        Expanded(
+          child: RichText(maxLines: 1, text: TextSpan(children: spans)),
+        ),
+      ],
+    );
+    return [
+      for (final (i, (:text, :afterTurn)) in queue.indexed) ...[
+        if (i == 0 || queue[i - 1].afterTurn != afterTurn)
+          row([
+            TextSpan(
+              text: ' queued, after this ${afterTurn ? 'turn' : 'step'}',
+              style: TextStyle(color: _palette.warning),
             ),
-          ),
-        ],
-      ),
-  ];
+          ]),
+        row([TextSpan(text: '   ${text.split('\n').first}', style: dim)]),
+      ],
+    ];
+  }
 
   /// Makes the text of a part outside the transcript selectable. Each part has
   /// its own area: in one with the transcript, a drag over the footer would scroll it.

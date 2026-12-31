@@ -4,6 +4,10 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ## [Unreleased]
 
+### Changed
+
+- Queued prompts stand under one title, such as `queued, after this step`. Each line no longer repeats it.
+
 ## [0.4.0] - 2026-12-30
 
 ### Added
