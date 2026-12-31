@@ -29,6 +29,9 @@ class ExtensionSet {
   /// The enabled extensions that did not load, and why.
   final warnings = <String>[];
 
+  /// The extensions that loaded, without the hidden ones: the name, and `bundled` or the source.
+  final loadedItems = <Map<String, Object?>>[];
+
   /// Null while the extensions load.
   CoreFunctions? core;
 
@@ -95,6 +98,7 @@ class ExtensionSet {
         return serve(source.manifest, e, op, args);
       }, shared: source.shared);
       registry.track(ext);
+      if (!extension.hidden) loadedItems.add({'name': extension.name, 'from': extension.origin});
     } catch (e) {
       if (extension.origin == 'bundled') rethrow;
       if (!skipBroken) throw StateError('extension "${extension.name}": $e');

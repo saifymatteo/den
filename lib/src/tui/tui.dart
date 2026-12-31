@@ -52,6 +52,7 @@ class DenTui extends StatefulComponent {
     this.themes,
     this.releaseNotes,
     this.home,
+    this.version,
   });
 
   final Stream<Map<String, Object?>> messages;
@@ -80,13 +81,16 @@ class DenTui extends StatefulComponent {
   /// The home directory, which the sidebar shows as `~`; null shows full paths.
   final String? home;
 
+  /// The version of den; null for one that is not packaged.
+  final String? version;
+
   @override
   State<DenTui> createState() => _DenTuiState();
 }
 
 class _DenTuiState extends State<DenTui> {
   late final StreamSubscription<Map<String, Object?>> _sub;
-  final _transcript = Transcript();
+  late final _transcript = Transcript(version: component.version, home: component.home);
   final _board = WidgetBoard();
   final _status = StatusItems();
   late final _keymap = component.keymap ?? Keymap.memory();

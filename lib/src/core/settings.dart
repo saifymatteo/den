@@ -107,6 +107,13 @@ const denOptions = [
   ),
   Option('icons', 'bool', 'Icons', byDefault: false, description: 'Icons in the TUI; needs a nerd font'),
   Option(
+    'show_loaded',
+    'bool',
+    'Show what loaded',
+    byDefault: true,
+    description: 'A new session starts with the version of den and its context files, skills and extensions',
+  ),
+  Option(
     'compact_at',
     'number',
     'Compact at (%)',

@@ -300,6 +300,7 @@ class Core {
     _out.add({'type': 'keys', 'keys': registry.keyInfo});
     _out.add({'type': 'theme', ..._preferences.look});
     await _fireSessionStart(resumed: true);
+    if (_whatLoaded case final loaded?) _out.add({'type': 'loaded', 'loaded': loaded});
     return ['Reloaded ${next.registry.count} extensions.', ...next.warnings].join('\n');
   }
 
@@ -642,10 +643,19 @@ class Core {
     'widget_places': _preferences.places,
     ..._preferences.look,
     'keys': registry.keyInfo,
+    'loaded': _whatLoaded,
     'meter': _meter,
     if (_resumed) 'transcript': _transcript,
     'warnings': log.warnings,
   };
+
+  /// What loaded, by kind: what the extensions tell, then the extensions. Null when the user turned it off.
+  List<Map<String, Object?>>? get _whatLoaded => _option('show_loaded') == true
+      ? [
+          ..._ui.loaded,
+          {'kind': 'extensions', 'items': _loaded.loadedItems},
+        ]
+      : null;
 
   /// Closes the core once; a later call waits for the first. `shutdown`
   /// handlers get [reason]: `quit`, or `signal` when the system ends den.

@@ -43,11 +43,31 @@ end
 
 local cached
 
-den.on("before_turn", function()
+local function load()
   if not cached then
     local cwd = den.cwd()
     cached = { cwd = cwd, platform = den.platform(), files = all_instructions(cwd) }
   end
+  return cached
+end
+
+-- A path for the user: a file of the working directory by its name, one of the home directory with ~.
+local function short(path)
+  local cwd, home = paths.join(den.cwd(), ""), paths.home()
+  if path:sub(1, #cwd) == cwd then return path:sub(#cwd + 1) end
+  home = home and paths.join(home, "")
+  if home and path:sub(1, #home) == home then return "~" .. paths.separator .. path:sub(#home + 1) end
+  return path
+end
+
+den.on("session_start", function()
+  local names = {}
+  for i, file in ipairs(load().files) do names[i] = short(file.path) end
+  den.ui.loaded("context", names)
+end)
+
+den.on("before_turn", function()
+  local cached = load()
   local parts = {
     "Working directory: " .. cached.cwd .. "\nPlatform: " .. cached.platform,
   }

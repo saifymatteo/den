@@ -2,6 +2,7 @@ import 'package:nocterm/nocterm.dart' show Component;
 
 import 'format.dart';
 import 'menus.dart' show slowCommands;
+import 'status.dart' show tilde;
 
 /// A rendered part of a block, kept until its key changes. Nocterm skips a component that is the same object, so
 /// new output does not parse or color every old block again.
@@ -54,6 +55,22 @@ class Extra extends Block implements Foldable {
   final String title;
   final String text;
   final view = KeptView();
+
+  @override
+  bool open;
+}
+
+/// The names of one kind, by the place that they come from; null when it is not known.
+typedef LoadedKind = ({String kind, Map<String?, List<String>> places});
+
+/// What den loaded, at the start of a new session and after `/reload`. Closed, it has one line for each kind; open,
+/// also where each name comes from.
+class Loaded extends Block implements Foldable {
+  Loaded(this.version, this.kinds, {required this.open});
+
+  /// The version of den; null for one that is not packaged.
+  final String? version;
+  final List<LoadedKind> kinds;
 
   @override
   bool open;
@@ -166,6 +183,14 @@ typedef TurnEnd = ({DateTime at, Duration took, bool failed});
 /// What the conversation shows: its [blocks], what waits for the core, and
 /// whether work runs. It follows the messages of the core and draws nothing.
 class Transcript {
+  Transcript({this.version, this.home});
+
+  /// The version of den, for [Loaded].
+  final String? version;
+
+  /// The home directory, which [Loaded] shows as `~`.
+  final String? home;
+
   final blocks = <Block>[];
 
   /// The calls without a result, by id.
@@ -222,7 +247,7 @@ class Transcript {
   bool _thinkingOpen = false;
 
   /// Starts the transcript of the session in [info] (a `session` message):
-  /// clears the old one, then shows the warnings and the entries of a resumed log.
+  /// clears the old one, then shows what loaded for a new session, the warnings, and the entries of a resumed log.
   void start(Map<String, Object?> info) {
     blocks.clear();
     for (final sent in _sent) {
@@ -231,6 +256,8 @@ class Transcript {
     _tools.clear();
     _expanded = _thinkingOpen = false;
     _lastTurn = null;
+    // A session that goes on has its conversation to show.
+    if (info['transcript'] == null) _showLoaded(info['loaded']);
     for (final warning in (info['warnings'] as List?) ?? const []) {
       note('warning: $warning', 'warning');
     }
@@ -244,6 +271,22 @@ class Transcript {
         ..isError = true;
     }
     _tools.clear();
+  }
+
+  /// Shows [loaded] of a `session` or `loaded` message, in place of what loaded before.
+  void _showLoaded(Object? loaded) {
+    if (loaded is! List) return;
+    blocks.removeWhere((block) => block is Loaded);
+    final kinds = <LoadedKind>[];
+    for (final {'kind': kind, 'items': items} in loaded.cast<Map<Object?, Object?>>()) {
+      final places = <String?, List<String>>{};
+      for (final item in (items as List).cast<Map<Object?, Object?>>()) {
+        final from = item['from'] as String?;
+        places.putIfAbsent(from == null ? null : tilde(from, home), () => []).add('${item['name']}');
+      }
+      kinds.add((kind: '$kind', places: places));
+    }
+    blocks.add(Loaded(version, kinds, open: _expanded));
   }
 
   void note(String text, String color) => blocks.add(Note(text, color));
@@ -320,6 +363,8 @@ class Transcript {
         // The core sends it right before the `turn_end`, which can have a part of the reply.
         if (_busy && m['message'] == 'cancelled') _cancelled = true;
         note('error: ${m['message']}', 'bad');
+      case 'loaded':
+        _showLoaded(m['loaded']);
       case 'compact':
         blocks.add(Compaction(m, open: _expanded));
       case 'command_end':

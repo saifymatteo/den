@@ -39,6 +39,7 @@ final rows = <String, Row>{
   'tool.output': row(null, 'raw("tool.output", { id = "t", text = "out\\n" })', null, loading: false),
   'ui.status': row(null, 'den.ui.status("s", "text")', null, loading: false),
   'ui.widget': row(null, 'den.ui.widget("w", { title = "W", rows = { { label = "r" } } })', null, loading: false),
+  'ui.loaded': row(null, 'den.ui.loaded("skills", { "tdd" })', null, loading: false),
   'ui.insert': row(null, 'den.ui.insert("typed")', null, loading: false),
   'ui.style': row(null, 'den.ui.style({ reply = { time = false } })', null, loading: false),
   'env': row('env', 'den.env("GREETING")', 'from env'),

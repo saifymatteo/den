@@ -339,6 +339,16 @@ function den.ui.status(id, text, opts) end
 ---@param widget? den.Widget
 function den.ui.widget(id, widget) end
 
+---@class den.LoadedItem
+---@field name string
+---@field from? string The directory or file that it comes from
+
+---Tells the user what this extension loaded. It shows when a new session starts and after /reload, so call it in
+---`session_start`. Nil or an empty list removes the names.
+---@param kind string One word, such as "skills"
+---@param names? (string|den.LoadedItem)[]
+function den.ui.loaded(kind, names) end
+
 ---Puts text into the input, at the cursor.
 ---@param text string
 function den.ui.insert(text) end

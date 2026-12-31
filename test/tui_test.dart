@@ -702,6 +702,8 @@ void main() {
 
       expect(tester.terminalState, isNot(containsText('Summary of 3 messages.')));
       await ctrlO(tester);
+      // The view follows the end one frame after a block above it opened.
+      await tester.pump();
       expect(tester.terminalState, containsText('Summary of 3 messages.'));
     });
   });
@@ -843,7 +845,9 @@ void main() {
     final core = await Harness.create().core();
     final messages = StreamController<Map<String, Object?>>.broadcast(sync: true);
     await testNocterm('signs', size: const Size(80, 40), (tester) async {
-      await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info));
+      // The block of what loaded can have a sign of its own.
+      final info = {...core.info, 'loaded': null};
+      await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: info));
       Future<String> screenAfter(List<Map<String, Object?>> all) async {
         all.forEach(messages.add);
         await tester.pump();

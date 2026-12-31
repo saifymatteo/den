@@ -319,6 +319,7 @@ Future<int> _tui(
       themes: themes,
       releaseNotes: releaseNotes,
       home: home,
+      version: installedVersion(installedRoot()),
     ),
     enableHotReload: false,
     backend: backend,

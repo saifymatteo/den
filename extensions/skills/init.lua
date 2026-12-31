@@ -39,7 +39,9 @@ for name in den.setting("off"):gmatch("[%w_%-]+") do off[name] = true end
 
 local skills, by_name = {}, {}
 
-local function load_skill(dir, dir_name, of_project)
+-- `place` is the directory that holds the one of the skill.
+local function load_skill(place, dir_name, of_project)
+  local dir = join(place, dir_name)
   local path = join(dir, "SKILL.md")
   local ok, text = pcall(den.fs.read, path)
   if not ok then return end
@@ -48,7 +50,7 @@ local function load_skill(dir, dir_name, of_project)
   local name, description = fields.name or dir_name, fields.description
   if not name:match("^[%w_%-]+$") or not description or description == "" then return end
   if by_name[name] or off[name] and not of_project then return end
-  local skill = { name = name, description = description, path = path, dir = dir,
+  local skill = { name = name, description = description, path = path, dir = dir, place = place,
     hidden = fields["disable-model-invocation"] == "true" }
   by_name[name] = skill
   skills[#skills + 1] = skill
@@ -58,7 +60,7 @@ local dirs, project = places()
 for i, dir in ipairs(dirs) do
   local ok, entries = pcall(den.fs.list, dir)
   for _, entry in ipairs(ok and entries or {}) do
-    if entry.type == "dir" then load_skill(join(dir, entry.name), entry.name, i <= project) end
+    if entry.type == "dir" then load_skill(dir, entry.name, i <= project) end
   end
 end
 table.sort(skills, function(a, b) return a.name < b.name end)
@@ -79,6 +81,12 @@ local function listing()
     .. "the Skill tool, read the SKILL.md of that skill.\n\n<available_skills>\n" .. table.concat(lines, "\n")
     .. "\n</available_skills>"
 end
+
+den.on("session_start", function()
+  local names = {}
+  for i, skill in ipairs(skills) do names[i] = { name = skill.name, from = skill.place } end
+  den.ui.loaded("skills", names)
+end)
 
 local text = listing()
 if text then den.on("before_turn", function() return text end, { preview = true }) end

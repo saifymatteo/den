@@ -354,6 +354,11 @@ end
 --- Colors are names or "#rrggbb", as in den.ui.status. Needs no capability.
 function den.ui.widget(id, widget) host("ui.widget", { id = id, widget = widget }) end
 
+--- Tells the user what this extension loaded: `kind` is a word such as "skills", `names` a list, each a
+--- string or {name, from}: `from` is the directory or file it comes from. The client shows it when a new session starts and after /reload, so call it in session_start. A later call with the
+--- same kind replaces the names of this extension; nil or an empty list removes them. Needs no capability.
+function den.ui.loaded(kind, names) host("ui.loaded", { kind = kind, names = names }) end
+
 --- Puts text into the input of the client, at the cursor. Needs no capability.
 function den.ui.insert(text) host("ui.insert", { text = text }) end
 

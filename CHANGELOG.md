@@ -4,9 +4,15 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ## [Unreleased]
 
+### Added
+
+- A new session starts with the version of den and what loaded: the context files, the skills, the MCP servers and the extensions. Ctrl+O or a click shows all names, and where each comes from. `/settings` turns it off.
+- For extension authors: `den.ui.loaded(kind, names)` adds what your extension loaded to that list.
+
 ### Changed
 
 - A table has a line between all rows, not only when a cell wraps.
+- den reads `AGENTS.md` when it starts, no longer at the first prompt. After a later change of the file, use `/reload`.
 
 ### Fixed
 
