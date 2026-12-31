@@ -4,6 +4,8 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-31
+
 ### Added
 
 - A new session starts with the version of den and what loaded: the context files, the skills, the MCP servers and the extensions. Ctrl+O or a click shows all names, and where each comes from. `/settings` turns it off.
