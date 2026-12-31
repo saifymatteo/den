@@ -3,12 +3,13 @@ import 'package:nocterm/nocterm.dart';
 
 import 'copy_button.dart';
 import 'copy_cell.dart';
+import 'link.dart';
 import 'long_column.dart';
 import 'table.dart';
 import 'theme.dart';
 
-/// A markdown reply: headings without their `#`, `- ` bullets, inline code in color, links underlined with
-/// the URL after them when it differs from the text, code blocks between two lines,
+/// A markdown reply: headings without their `#`, `- ` bullets, inline code in color, links underlined and
+/// open at a click, with the URL after them when the terminal may not open them ([LinkScope]), code blocks between two lines,
 /// tables in a grid ([TableView]), and one blank line between blocks. A code block has a button above that
 /// copies it, a table has its buttons in the border, and any other block is a [CopyCell].
 ///
@@ -38,8 +39,9 @@ class Markdown extends StatelessComponent {
     final code = palette.colorOf(codeColor) ?? palette.good;
     final nodes = _parse(data);
     final onCopy = this.onCopy;
+    final opensLinks = LinkScope.of(context);
     List<Component> blocksOf(String source, List<md.Node> nodes) =>
-        _Blocks(palette, color, code, source, onCopy).blocks(nodes, 0);
+        _Blocks(palette, color, code, source, onCopy, opensLinks: opensLinks).blocks(nodes, 0);
     if (onCopy == null) {
       return LongColumn(
         children: [
@@ -186,7 +188,7 @@ List<String> splitBlocks(String text) {
 
 /// Turns markdown nodes into one component per block.
 class _Blocks {
-  _Blocks(this.palette, this.color, this.codeColor, this.source, this.onCopy);
+  _Blocks(this.palette, this.color, this.codeColor, this.source, this.onCopy, {required this.opensLinks});
   final Palette palette;
 
   /// The color of plain text; null: that of the terminal.
@@ -198,6 +200,9 @@ class _Blocks {
   /// The markdown that the nodes come from.
   final String source;
   final void Function(String text)? onCopy;
+
+  /// Whether the terminal opens links, so that their URLs need not show.
+  final bool opensLinks;
 
   List<Component> blocks(List<md.Node> nodes, int depth) => [for (final node in nodes) ?block(node, depth)];
 
@@ -349,55 +354,65 @@ class _Blocks {
     return LongColumn(children: rows);
   }
 
-  List<InlineSpan> inline(List<md.Node>? nodes) => [
+  /// The spans of [nodes]. Inside a link, [target] is what it opens.
+  List<InlineSpan> inline(List<md.Node>? nodes, [String? target]) => [
     for (final node in nodes ?? const <md.Node>[])
-      if (node is md.Text) TextSpan(text: node.text) else if (node is md.Element) ...element(node),
+      if (node is md.Text) TextSpan(text: node.text) else if (node is md.Element) ...element(node, target),
   ];
 
-  List<InlineSpan> element(md.Element node) => switch (node.tag) {
+  /// [color], for text that opens [target].
+  static Color _linked(Color color, String? target) => target == null ? color : LinkColor(color, target);
+
+  List<InlineSpan> link(md.Element node) {
+    final href = node.attributes['href'] ?? '';
+    final target = linkTarget(href);
+    final isText = href == node.textContent || href == 'mailto:${node.textContent}';
+    return [
+      TextSpan(
+        style: TextStyle(color: _linked(palette.link, target), decoration: TextDecoration.underline),
+        children: inline(node.children, target),
+      ),
+      if (href.isNotEmpty && !isText && !(opensLinks && target != null && node.textContent.trim().isNotEmpty))
+        TextSpan(
+          text: ' ($href)',
+          style: TextStyle(color: _linked(palette.dim, target)),
+        ),
+    ];
+  }
+
+  List<InlineSpan> element(md.Element node, [String? target]) => switch (node.tag) {
     'strong' => [
       TextSpan(
         style: const TextStyle(fontWeight: FontWeight.bold),
-        children: inline(node.children),
+        children: inline(node.children, target),
       ),
     ],
     'em' => [
       TextSpan(
         style: const TextStyle(fontStyle: FontStyle.italic),
-        children: inline(node.children),
+        children: inline(node.children, target),
       ),
     ],
     'del' => [
       TextSpan(
         style: const TextStyle(decoration: TextDecoration.lineThrough),
-        children: inline(node.children),
+        children: inline(node.children, target),
       ),
     ],
     'code' => [
       TextSpan(
         text: node.textContent,
-        style: TextStyle(color: palette.code),
+        style: TextStyle(color: _linked(palette.code, target)),
       ),
     ],
-    'a' => [
-      TextSpan(
-        style: TextStyle(color: palette.link, decoration: TextDecoration.underline),
-        children: inline(node.children),
-      ),
-      if (node.attributes['href'] case final href?
-          when href != node.textContent && 'mailto:${node.textContent}' != href)
-        TextSpan(
-          text: ' ($href)',
-          style: TextStyle(color: palette.dim),
-        ),
-    ],
+    'a' => link(node),
     'br' => [const TextSpan(text: '\n')],
     'img' => [
       TextSpan(
         text: '[image: ${node.attributes['alt'] ?? ''}]',
-        style: TextStyle(color: palette.dim),
+        style: TextStyle(color: _linked(palette.dim, target)),
       ),
     ],
-    _ => inline(node.children),
+    _ => inline(node.children, target),
   };
 }

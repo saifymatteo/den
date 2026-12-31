@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:den/den.dart';
+import 'package:den/src/tui/link.dart';
 import 'package:den/src/tui/long_column.dart';
 import 'package:den/src/tui/markdown.dart';
 import 'package:den/src/tui/source_text.dart';
@@ -101,7 +102,7 @@ void main() {
         expect(style('Ask').color, palette.bandText);
         expect(style('one').fontWeight, FontWeight.bold);
         expect(style('plan.md').color, onExtension.code);
-        expect(style('docs').color, onExtension.link);
+        expect(style('docs').color, LinkColor(onExtension.link, 'https://example.com'));
         expect(style('- first').color, onExtension.accent);
         expect(style('first').color, palette.bandText);
         expect(style('dart test').color, onExtension.good);

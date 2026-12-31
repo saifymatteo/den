@@ -17,6 +17,7 @@ import 'release_notes.dart';
 import 'signals.dart';
 import 'tui/backend.dart';
 import 'tui/keymap.dart';
+import 'tui/link.dart' show opensLinks;
 import 'tui/theme.dart';
 import 'tui/program_status.dart';
 import 'tui/prompt_draft.dart';
@@ -342,6 +343,7 @@ Future<int> _tui(
       releaseNotes: releaseNotes,
       home: home,
       version: installedVersion(installedRoot()),
+      opensLinks: opensLinks(Platform.environment),
     ),
     enableHotReload: false,
     backend: backend,

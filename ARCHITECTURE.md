@@ -64,6 +64,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/tui/status.dart](lib/src/tui/status.dart) | The status items of the extensions. |
 | [lib/src/tui/items.dart](lib/src/tui/items.dart) | The items of the screen: those of den, the widgets and the status items, in the order of the user. Pure functions. |
 | [lib/src/tui/look.dart](lib/src/tui/look.dart) | The sections of `den.ui.style`. |
+| [lib/src/tui/link.dart](lib/src/tui/link.dart) | Links that the terminal opens (OSC 8). Nocterm has none, so the target travels in the color of the text (`LinkColor`), and the backend ends each link (`closeLinks`). `opensLinks` tells which terminals need no URL on the screen. |
 | [lib/src/tui/theme.dart](lib/src/tui/theme.dart) | The themes: the built-in ones, the files of the user in `themes/`, and `Palette.of`, which gives a component its colors. |
 | [lib/src/tui/format.dart](lib/src/tui/format.dart) | Short texts for token counts, tool groups and call arguments. |
 | [lib/src/tui/picker.dart](lib/src/tui/picker.dart) | Picker: a filtered list of items `(id, label, detail)` to choose one from. `/resume`, `/model` and `/extensions` use it. |
