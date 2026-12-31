@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:nocterm/nocterm.dart' show KeyboardEvent, LogicalKey;
 
-import '../core/settings.dart' show replaceJson;
+import '../core/settings.dart' show replaceJson, schemaUrl;
 import 'backend.dart' show DenBackend;
 
 /// Something a key can do. [id] is the name in `keybindings.json`: pi's id
@@ -76,7 +76,11 @@ class Keymap {
     problems.clear();
     _json = {};
     final file = _file;
-    if (file == null || !file.existsSync()) return;
+    if (file == null) return;
+    if (!file.existsSync()) {
+      _json = {r'$schema': schemaUrl('keybindings')};
+      return;
+    }
     try {
       _json = (jsonDecode(file.readAsStringSync()) as Map).cast<String, Object?>();
     } catch (_) {
@@ -193,6 +197,9 @@ class Keymap {
     ].indexed)
       key: 'f${i + 1}',
   };
+
+  /// The names of the keys that are no sign, for tool/schemas.dart.
+  static Iterable<String> get keyNames => _names.values.toSet();
 
   static const _modifiers = ['ctrl', 'alt', 'shift', 'super'];
 

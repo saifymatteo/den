@@ -1,0 +1,96 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/saifymatteo/den/main/schemas/theme.schema.json",
+  "description": "A theme of den: ~/.den/themes/<name>.json. It has only the colors that differ from its base.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "The address of this schema"
+    },
+    "base": {
+      "description": "The built-in theme that gives the other colors",
+      "enum": [
+        "den",
+        "catppuccin-latte",
+        "catppuccin-mocha",
+        "dracula",
+        "gruvbox-dark",
+        "nord",
+        "tokyo-night"
+      ],
+      "default": "den"
+    },
+    "accent": {
+      "type": "string",
+      "description": "A color, #rrggbb",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "extension": {
+      "type": "string",
+      "description": "A color, #rrggbb",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "good": {
+      "type": "string",
+      "description": "A color, #rrggbb",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "warning": {
+      "type": "string",
+      "description": "A color, #rrggbb",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "bad": {
+      "type": "string",
+      "description": "A color, #rrggbb",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "info": {
+      "type": "string",
+      "description": "A color, #rrggbb",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "link": {
+      "type": "string",
+      "description": "A color, #rrggbb",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "code": {
+      "type": "string",
+      "description": "A color, #rrggbb",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "dim": {
+      "type": "string",
+      "description": "A color, #rrggbb",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "line": {
+      "type": "string",
+      "description": "A color, #rrggbb",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "prompt_background": {
+      "type": "string",
+      "description": "A color, #rrggbb",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "band_text": {
+      "type": "string",
+      "description": "A color, #rrggbb",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "extension_background": {
+      "type": "string",
+      "description": "A color, #rrggbb",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "tool_background": {
+      "type": "string",
+      "description": "A color, #rrggbb",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    }
+  },
+  "additionalProperties": false
+}

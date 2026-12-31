@@ -1,0 +1,206 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/saifymatteo/den/main/schemas/settings.schema.json",
+  "description": "The settings of den: ~/.den/settings.json. After a change by hand, use /reload.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "The address of this schema"
+    },
+    "options": {
+      "description": "The options of /settings, by extension. den: those of den itself. Keys and tokens are in auth.json.",
+      "type": "object",
+      "properties": {
+        "den": {
+          "description": "Options of den",
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "pattern": "^(last|[^/]+/.+)$",
+              "examples": [
+                "last",
+                "claude-code/claude-opus-5-6"
+              ],
+              "description": "Model. Model of a new den; last: the one used last",
+              "default": "last"
+            },
+            "level": {
+              "enum": [
+                "last",
+                "off",
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh"
+              ],
+              "description": "Thinking level. Thinking level of a new den; last: the one used last",
+              "default": "last"
+            },
+            "theme": {
+              "type": "string",
+              "examples": [
+                "den",
+                "catppuccin-latte",
+                "catppuccin-mocha",
+                "dracula",
+                "gruvbox-dark",
+                "nord",
+                "tokyo-night"
+              ],
+              "description": "Theme. Colors of the TUI; /theme shows them while you choose",
+              "default": "den"
+            },
+            "motion": {
+              "enum": [
+                "full",
+                "calm",
+                "off"
+              ],
+              "description": "Motion. How much the TUI moves while the agent works; calm also sends less to a slow terminal",
+              "default": "full"
+            },
+            "icons": {
+              "type": "boolean",
+              "description": "Icons. Icons in the TUI; needs a nerd font",
+              "default": false
+            },
+            "show_loaded": {
+              "type": "boolean",
+              "description": "Show what loaded. A new session starts with the version of den and its context files, skills and extensions",
+              "default": true
+            },
+            "compact_at": {
+              "type": "integer",
+              "minimum": 20,
+              "maximum": 95,
+              "description": "Compact at (%). Context use at which den summarizes the session",
+              "default": 80
+            },
+            "collapse_changelog": {
+              "type": "boolean",
+              "description": "Short release notes. After an update, one line for den and each extension in place of what changed",
+              "default": false
+            },
+            "confine_files": {
+              "type": "boolean",
+              "description": "Confine file tools. read, write and edit reach only the working directory. bash is NOT confined: this guards against mistakes and is no sandbox",
+              "default": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "skills": {
+          "description": "Options of the extension skills",
+          "type": "object",
+          "properties": {
+            "off": {
+              "type": "string",
+              "description": "Skills that are off. Names with commas between them; a skill of the project stays on",
+              "default": ""
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": {
+        "type": "object"
+      }
+    },
+    "disabled": {
+      "type": "array",
+      "description": "The names of the extensions that are off. /extensions changes it.",
+      "items": {
+        "type": "string",
+        "examples": [
+          "bash",
+          "claude-code",
+          "clipboard",
+          "context",
+          "edit",
+          "http-providers",
+          "mcp",
+          "read",
+          "skills",
+          "write"
+        ]
+      }
+    },
+    "extensions": {
+      "type": "object",
+      "description": "Extensions from git or from a directory, by the name in their extension.json. One in ~/.den/extensions loads without an entry.",
+      "propertyNames": {
+        "pattern": "^[a-z0-9][a-z0-9_-]*$"
+      },
+      "additionalProperties": {
+        "description": "Where the extension comes from",
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "A directory: an absolute path, or one that starts with ~/. It loads without a question. Or a git source; den update fetches its files.",
+            "pattern": "^(~[/\\\\]|/|[A-Za-z]:[/\\\\]|\\\\\\\\|git:|https://|ssh://|file://|[\\w.-]+@[\\w.-]+:)",
+            "examples": [
+              "~/code/my-extension",
+              "git:github.com/user/repo@v1"
+            ]
+          },
+          "directory": {
+            "type": "string",
+            "description": "The directory of the extension in the source, when the source is a collection"
+          },
+          "capabilities": {
+            "description": "Not used any more. Remove it.",
+            "deprecated": true
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "widgets": {
+      "type": "array",
+      "description": "The items of the sidebar in their order. /widgets changes it.",
+      "items": {
+        "description": "An item of the sidebar",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "den/<name>, <extension>/<widget> or status:<id>",
+            "examples": [
+              "den/room",
+              "den/model",
+              "status:bash"
+            ]
+          },
+          "visible": {
+            "type": "boolean",
+            "description": "Whether it shows"
+          }
+        },
+        "required": [
+          "id",
+          "visible"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "enabled": {
+      "type": "array",
+      "description": "den writes this: extensions that were built in before, and were on",
+      "items": {
+        "type": "string"
+      }
+    },
+    "moved": {
+      "type": "boolean",
+      "description": "den writes this: whether it filled in \"enabled\""
+    }
+  },
+  "additionalProperties": false
+}

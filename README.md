@@ -113,6 +113,25 @@ Extensions that you installed from the same source of a git collection have the 
 
 After an update of den or of an extension, the next start shows what changed. `/changelog` shows all releases of den, `/changelog <name>` those of an installed extension. For your own extension, put a `version` such as `"1.2.0"` into `extension.json` and a `CHANGELOG.md` beside it, with a heading `## [1.2.0]` for each release. Raise the version with each release.
 
+## Configuration files
+
+den has a JSON schema for each file that you can edit, so your editor completes the names and marks mistakes. Put `$schema` first in the file:
+
+```json
+{ "$schema": "https://raw.githubusercontent.com/saifymatteo/den/main/schemas/settings.schema.json" }
+```
+
+| File | Schema |
+|---|---|
+| `~/.den/settings.json` | `settings.schema.json` |
+| `~/.den/auth.json` | `auth.schema.json` |
+| `~/.den/keybindings.json` | `keybindings.schema.json` |
+| `~/.den/mcp.json` | `mcp.schema.json` |
+| `~/.den/providers.json` | `providers.schema.json` |
+| `~/.den/themes/<name>.json` | `theme.schema.json` |
+
+A new `settings.json` or `keybindings.json` has the line already. After a change by hand, use `/reload`.
+
 ## MCP servers
 
 Put them in `~/.den/mcp.json`, in the format other clients use:

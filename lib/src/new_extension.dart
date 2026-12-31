@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'bundled.g.dart' show denModules, editorTypes;
 import 'core/extensions.dart';
+import 'core/settings.dart' show schemaUrl;
 import 'extension_commands.dart' show extensionName;
 
 /// The files of `.types/`, by path with `/`: the types of den. The den modules are their own types.
@@ -78,6 +79,7 @@ Map<String, String> _template(String name) => {
   'extension.json':
       '''
 {
+  "\$schema": "${schemaUrl('extension')}",
   "name": "$name",
   "description": "Tool: writes a text in capital letters",
   "version": "0.1.0"

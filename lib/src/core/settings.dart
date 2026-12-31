@@ -76,6 +76,9 @@ class Option {
   };
 }
 
+/// The address of the JSON schema [name] in `schemas/`, for the `$schema` of a file. tool/schemas.dart writes them.
+String schemaUrl(String name) => 'https://raw.githubusercontent.com/saifymatteo/den/main/schemas/$name.schema.json';
+
 /// The value of a core option that means: as in the last session.
 const lastUsed = 'last';
 
@@ -188,7 +191,9 @@ class Settings {
     final file = File('$dataDir${Platform.pathSeparator}settings.json');
     final secretsFile = File('$dataDir${Platform.pathSeparator}auth.json');
     final secrets = _readSecrets(secretsFile);
-    if (!file.existsSync()) return Settings._(file, {}, {}, {}, {}, {}, secretsFile, secrets, []);
+    if (!file.existsSync()) {
+      return Settings._(file, {r'$schema': schemaUrl('settings')}, {}, {}, {}, {}, secretsFile, secrets, []);
+    }
     try {
       final json = (jsonDecode(file.readAsStringSync()) as Map).cast<String, Object?>();
       return Settings._(
@@ -219,7 +224,7 @@ class Settings {
     try {
       return {
         for (final MapEntry(:key, :value) in (jsonDecode(file.readAsStringSync()) as Map).entries)
-          key as String: {...(value as Map).cast<String, Object?>()},
+          if (key != r'$schema') key as String: {...(value as Map).cast<String, Object?>()},
       };
     } catch (_) {
       // The error of the decoder quotes the file, so it stays out.
@@ -256,7 +261,12 @@ class Settings {
   }
 
   void _write() {
-    if (_secretsChanged) replaceJson(_secretsFile, _secrets, private: true);
+    if (_secretsChanged) {
+      final schema = _secretsFile.existsSync()
+          ? (jsonDecode(_secretsFile.readAsStringSync()) as Map)[r'$schema']
+          : null;
+      replaceJson(_secretsFile, {r'$schema': ?schema, ..._secrets}, private: true);
+    }
     _json['disabled'] = disabled.toList()..sort();
     _json['enabled'] = enabled.toList()..sort();
     _json['extensions'] = {

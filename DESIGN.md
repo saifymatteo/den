@@ -219,6 +219,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 - `/reload` loads the extensions and `.env` again without a restart; the session goes on. A broken extension changes nothing. The core itself (Dart) needs `den update` and a restart.
 - `/extensions` turns extensions on or off, for every project. `den install`, `den remove`, `den list` and `den update` manage third-party ones. The installed extensions of a git collection share one checkout and update together.
 - `/settings` changes the options of den (model and thinking level of a new den, when to compact, whether `read`, `write` and `edit` stay in the working directory) and those that extensions declare ([ADR 0010](docs/adr/0010-settings-screen.md)). Keys and tokens go to `auth.json`.
+- `schemas/` has a JSON schema for each file that a user or an author edits. A file can name it in `$schema`; den ignores that line and keeps it.
 - `/widgets` orders, shows and hides the widgets, for every project: Enter shows or hides, Alt+Up and Alt+Down move.
 - `/context` shows what the model gets: each part of the system prompt, the tools and the conversation, and each message of an extension at its place, with an estimate of its tokens. Enter shows the full text.
 - `/tree` goes to another point of the session, as in pi: Enter on a prompt puts it back into the input to edit it, on another entry the session goes on after it. The branch that is left stays in the tree, and the model can get a summary of it. Ctrl+O shows more or fewer entries.

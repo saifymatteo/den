@@ -38,6 +38,7 @@ den runs every example on this page in its own tests.
 
    ```json
    {
+     "$schema": "https://raw.githubusercontent.com/saifymatteo/den/main/schemas/extension.schema.json",
      "name": "shout",
      "description": "Tool: writes a text in capital letters",
      "version": "0.1.0"
@@ -115,7 +116,7 @@ To load the extension in every den, put its directory, or a link to it, into `~/
 
 ## The manifest
 
-`extension.json` is one JSON object.
+`extension.json` is one JSON object. With the line `$schema` that `den new` writes, your editor completes the fields and marks mistakes. `collection.json` can have such a line too, with `collection.schema.json` at its end.
 
 | Field | Meaning |
 |---|---|

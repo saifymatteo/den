@@ -199,6 +199,7 @@ class Themes {
   static Palette _read(File file) {
     final json = jsonDecode(file.readAsStringSync());
     if (json is! Map<String, Object?>) throw const FormatException('expected an object');
+    json.remove(r'$schema');
     final baseName = json.remove('base') ?? defaultTheme;
     final base = builtInThemes[baseName];
     if (base == null) throw FormatException('base must be one of ${builtInThemes.keys.join(', ')}');

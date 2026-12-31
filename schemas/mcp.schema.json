@@ -1,0 +1,101 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/saifymatteo/den/main/schemas/mcp.schema.json",
+  "description": "The MCP servers of den: ~/.den/mcp.json, in the format that other clients use. After a change, use /reload.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "The address of this schema"
+    },
+    "mcpServers": {
+      "type": "object",
+      "description": "Each server by its name: letters, digits, - and _",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_-]+$"
+      },
+      "additionalProperties": {
+        "description": "A server: a command to start, or a url",
+        "type": "object",
+        "properties": {
+          "type": {
+            "enum": [
+              "stdio",
+              "http",
+              "streamable-http"
+            ]
+          },
+          "command": {
+            "type": "string",
+            "description": "The program to start; ~/ is the home directory"
+          },
+          "args": {
+            "type": "array",
+            "description": "Its arguments",
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "env": {
+            "type": "object",
+            "description": "Its environment variables. A value can hold ${NAME}, or be !command.",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "cwd": {
+            "type": "string",
+            "description": "Its working directory"
+          },
+          "url": {
+            "type": "string",
+            "description": "The address of an HTTP server"
+          },
+          "headers": {
+            "type": "object",
+            "description": "The headers for the url. A value can hold ${NAME}, or be !command.",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether den starts it. /mcp changes it.",
+            "default": true
+          },
+          "timeout": {
+            "type": "number",
+            "description": "Seconds for one call",
+            "default": 60
+          }
+        },
+        "additionalProperties": {},
+        "oneOf": [
+          {
+            "required": [
+              "command"
+            ]
+          },
+          {
+            "required": [
+              "url"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "additionalProperties": {}
+}

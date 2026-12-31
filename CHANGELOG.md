@@ -9,6 +9,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - A new session starts with the version of den and what loaded: the context files, the skills, the MCP servers and the extensions. Ctrl+O or a click shows all names, and where each comes from. `/settings` turns it off.
 - den loads each extension that you put into `~/.den/extensions`, without `den install`. A link to a directory works too.
 - `"source": "~/code/my-extension"` under `extensions` in `settings.json` loads an extension from there. `den install <directory>` writes `~` too, so machines can share the file.
+- JSON schemas for all configuration files: your editor completes the names and marks mistakes. Add the line `$schema` from the [README](https://github.com/saifymatteo/den/blob/main/README.md#configuration-files). A new `settings.json` or `keybindings.json` has it already.
 - For extension authors: `den.ui.loaded(kind, names)` adds what your extension loaded to that list.
 
 ### Changed

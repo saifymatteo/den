@@ -1,0 +1,268 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/saifymatteo/den/main/schemas/keybindings.schema.json",
+  "description": "The keys of den: ~/.den/keybindings.json, by action or /command. /keys changes it. After a change by hand, use /reload.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "The address of this schema"
+    },
+    "app.interrupt": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Cancel the running turn",
+      "default": "escape"
+    },
+    "app.exit": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Exit, when the input is empty",
+      "default": "ctrl+d"
+    },
+    "app.session.new": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Start a new session",
+      "default": []
+    },
+    "app.session.resume": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Continue another session",
+      "default": []
+    },
+    "app.session.tree": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Go to another point of this session",
+      "default": []
+    },
+    "app.session.fork": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Go on in a copy of this session",
+      "default": []
+    },
+    "app.model.select": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Switch the model",
+      "default": []
+    },
+    "app.thinking.cycle": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Next thinking level",
+      "default": "shift+tab"
+    },
+    "app.thinking.toggle": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Open or close all thinking",
+      "default": "ctrl+t"
+    },
+    "app.tools.expand": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Open or close all tool calls and thinking",
+      "default": "ctrl+o"
+    },
+    "app.draft.save": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Save the draft of the prompt now",
+      "default": "alt+s"
+    },
+    "app.widgets.toggle": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Show or hide the widgets",
+      "default": "ctrl+p"
+    },
+    "tui.altScreen.pageUp": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Scroll up by a page",
+      "default": "pageup"
+    },
+    "tui.altScreen.pageDown": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Scroll down by a page",
+      "default": "pagedown"
+    },
+    "tui.altScreen.bottom": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Go to the newest text",
+      "default": "ctrl+end"
+    },
+    "tui.editor.cursorWordLeft": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Move a word left",
+      "default": [
+        "alt+left",
+        "ctrl+left",
+        "alt+b"
+      ]
+    },
+    "tui.editor.cursorWordRight": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Move a word right",
+      "default": [
+        "alt+right",
+        "ctrl+right",
+        "alt+f"
+      ]
+    },
+    "tui.editor.cursorLineStart": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Go to the start of the line",
+      "default": "ctrl+a"
+    },
+    "tui.editor.cursorLineEnd": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Go to the end of the line",
+      "default": "ctrl+e"
+    },
+    "tui.editor.deleteWordBackward": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Delete the word before the cursor",
+      "default": [
+        "ctrl+w",
+        "alt+backspace",
+        "ctrl+backspace"
+      ]
+    },
+    "tui.editor.deleteWordForward": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Delete the word after the cursor",
+      "default": "alt+d"
+    },
+    "tui.editor.deleteToLineStart": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Delete to the start of the line",
+      "default": "ctrl+u"
+    },
+    "tui.editor.deleteToLineEnd": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Delete to the end of the line",
+      "default": "ctrl+k"
+    },
+    "app.clipboard.pasteImage": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Put the image on the clipboard into the prompt",
+      "default": "alt+v"
+    }
+  },
+  "additionalProperties": {
+    "allOf": [
+      {
+        "$ref": "#/definitions/keys"
+      }
+    ]
+  },
+  "definitions": {
+    "key": {
+      "type": "string",
+      "description": "Such as ctrl+n, alt+shift+x or f2. A letter needs ctrl, alt or super.",
+      "pattern": "^((ctrl|alt|shift|super)\\+)*(escape|enter|tab|space|backspace|delete|insert|home|end|pageup|pagedown|up|down|left|right|f1|f2|f3|f4|f5|f6|f7|f8|f9|f10|f11|f12|esc|return|pageUp|pageDown|[!-~])$"
+    },
+    "keys": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/key"
+        },
+        {
+          "type": "array",
+          "description": "An empty list: no key",
+          "items": {
+            "$ref": "#/definitions/key"
+          }
+        }
+      ]
+    }
+  }
+}
