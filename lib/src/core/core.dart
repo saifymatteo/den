@@ -169,6 +169,7 @@ class Core {
     }
     if (onMessage != null) core.messages.listen(onMessage);
     await core._startSession(resumed: options.resume != null);
+    if (options.resume != null) core._queueLast(core._lookUpWindow);
     return core;
   }
 
@@ -233,12 +234,12 @@ class Core {
     });
     if (!resumed && _model != null) log.append(EntryType.model, _modelData);
     await _fireSessionStart(resumed: resumed);
-    // The next prompt waits for it: with a wrong window, den can compact far too early.
-    if (resumed && _model != null && _window == null) _queueLast(_lookUpWindow);
   }
 
-  /// Takes the window of the current model from the model list, for a session whose log does not have it.
+  /// Takes the window of the current model from the model list, for a resumed session whose log does not
+  /// have it. It runs before the next prompt: with a wrong window, den can compact far too early.
   Future<void> _lookUpWindow() async {
+    if (_model == null || _window != null) return;
     _window = await _listedWindow();
     if (_window == null) return;
     _keepWindow();
@@ -348,6 +349,7 @@ class Core {
     _restoreModel(_lastModel(next), next.warnings);
     await _startSession(resumed: true);
     _out.add(info);
+    await _lookUpWindow();
   }
 
   /// `/fork`: goes on in a new session with a copy of the conversation as it is

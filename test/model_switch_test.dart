@@ -244,6 +244,21 @@ void main() {
     expect(h.entries.where((e) => e['type'] == 'compact'), isEmpty);
   });
 
+  test('a prompt queued behind /resume waits for the window of the model list', () async {
+    final h = Harness.create();
+    final exts = [h.extension('wide', wide(reports: false, listed: true))];
+    final old = await h.core(provider: 'wide', model: 'w', extensions: exts);
+    await _ask(old, 'one');
+    final log = h.logFile;
+    final core = await h.core(extensions: exts);
+
+    core.send({'type': 'command', 'name': 'resume', 'args': old.log.sessionId});
+    await _ask(core, 'two');
+
+    final types = [for (final line in log.readAsLinesSync()) (jsonDecode(line) as Map)['type']];
+    expect(types.skip(types.lastIndexOf('session_start')), ['session_start', 'model', 'user', 'assistant']);
+  });
+
   test('a resumed session whose provider is gone stays on the chosen provider with a warning', () async {
     final h = Harness.create();
     final old = await h.core(provider: 'big', extensions: [h.extension('listed', _listed)]);
