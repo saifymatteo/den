@@ -255,6 +255,9 @@ final coreMessages = <String, Fields>{
   // The options that a client draws with, after a change of the options and after `/reload`. motion: `full`, `calm` or
   // `off`. icons: whether to show those of a nerd font.
   'theme': {'theme': _string, 'motion': _string, 'icons': _bool, ..._defaults},
+  // The new extensions loaded and take the place of the old ones. What commands showed before is out of date. Errors of
+  // this reload follow, then `keys`, `theme`, `loaded` and `command_end`. A reload that fails does not send it.
+  'reload': {},
   // After `/reload`.
   'keys': {'keys': _keys},
   // What loaded, after `/reload`. Null: the user turned it off, so what a client shows of it goes.

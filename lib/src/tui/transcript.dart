@@ -25,11 +25,14 @@ class KeptView {
 sealed class Block {}
 
 class Note extends Block {
-  Note(this.text, this.color);
+  Note(this.text, this.color, {this.endedTurn = false});
   final String text;
 
   /// The name of a color, as extensions give it.
   final String color;
+
+  /// Whether it is the error that ended a turn: then it belongs to the conversation.
+  final bool endedTurn;
 }
 
 /// The result of a command: a hint for the user, no part of the conversation.
@@ -287,6 +290,15 @@ class Transcript {
     blocks.add(Loaded(version, kinds, open: _expanded));
   }
 
+  /// Leaves only the conversation, as pi does after a reload.
+  void _dropResults() => blocks.removeWhere(
+    (block) => switch (block) {
+      Hint() || Changelog() => true,
+      Note(:final endedTurn) => !endedTurn,
+      _ => false,
+    },
+  );
+
   void note(String text, String color) => blocks.add(Note(text, color));
 
   /// Shows the result [text] of [command]. It replaces the hint right before it, as in pi; the list of another
@@ -382,7 +394,9 @@ class Transcript {
       case 'error':
         // The core sends it right before the `turn_end`, which can have a part of the reply.
         if (_busy && m['message'] == 'cancelled') _cancelled = true;
-        note('error: ${m['message']}', 'bad');
+        blocks.add(Note('error: ${m['message']}', 'bad', endedTurn: m['ends_turn'] == true));
+      case 'reload':
+        _dropResults();
       case 'loaded':
         _showLoaded(m['loaded']);
       case 'compact':

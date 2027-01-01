@@ -20,6 +20,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 - The line above the input shows a changing word and the time while the agent works, such as `Cooking · 12s`. It no longer repeats the command that the transcript shows.
 - `/widgets` shows its rows under headings: `Info`, `Status`, `Above the input` and `Look`.
+- `/reload` clears the results and the errors of earlier commands, as in pi: only the conversation stays, and the result of the reload. The error of a reply that failed or was cancelled stays too.
 - A session that goes on shows an error only where a reply failed or was cancelled. Errors of earlier commands no longer come back, and sessions of an older den show none.
 - The result of a command has no `·` before it. Over a result of several lines stands the command, such as `/jobs`.
 - `/tree` names who wrote each entry, `user:` or `assistant:`, in colors. Tools, notes and summaries are dimmer.

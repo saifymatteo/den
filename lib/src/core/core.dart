@@ -311,6 +311,8 @@ class Core {
       throw StateError('provider "${_provider!.name}" is gone; the old extensions stay');
     }
     await Future.wait(List.of(_stops));
+    // Before the old extensions stop: an error of theirs is one of this reload.
+    _out.add({'type': 'reload'});
     await _fireShutdown('reload');
     final old = _loaded;
     _loaded = next..core = _CoreFunctions(this);
