@@ -57,12 +57,13 @@ class EventLog {
     return EventLog._(sessionId, file, file.openSync(mode: FileMode.append));
   }
 
-  /// Opens an existing session to append to it. [session] is a session id or
-  /// a path to a log file. A line that is not a JSON entry (for example a
-  /// line cut by a crash) is skipped with a warning.
-  static EventLog open(String sessionDir, String session) {
-    final file = File(session).existsSync() ? File(session) : _sessionFile(sessionDir, session);
-    if (!file.existsSync()) throw StateError('no session "$session" in ${file.parent.path}');
+  /// Opens an existing session to append to it. [session] is the id of one in
+  /// [sessionDirs] or a path to a log file. A line that is not a JSON entry
+  /// (for example a line cut by a crash) is skipped with a warning.
+  static EventLog open(List<String> sessionDirs, String session) {
+    final places = [File(session), for (final dir in sessionDirs) _sessionFile(dir, session)];
+    final file = places.where((f) => f.existsSync()).firstOrNull;
+    if (file == null) throw StateError('no session "$session" in ${sessionDirs.first}');
     final text = file.readAsStringSync();
     final sessionId = _idOf(file);
     final log = EventLog._(sessionId, file, file.openSync(mode: FileMode.append));

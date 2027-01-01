@@ -232,7 +232,8 @@ Bundled grants: `bash` proc, prompt; `read`, `edit`, `write` fs; `context` env, 
 
 ## Event log and sessions
 
-- `--session-dir` (`CoreOptions.sessionDir`) names the directory of the event logs; the default is `<data-dir>/sessions`. The sessions of subagents are in `sessions/agents`, those that `session-rename` starts in `sessions/session-rename`. den lists only the files right in its session directory, so `--continue`, `/resume` and the last model never pick one of those.
+- `--session-dir` (`CoreOptions.sessionDir`) names the directory of the event logs; the default is `<data-dir>/sessions`. The sessions of subagents are in `sessions/agents`, those that `session-rename` starts in `sessions/session-rename`. `--continue` and the last model read only the files right in the session directory, so they never pick one of those.
+- `--parent <session id>` (`CoreOptions.parent`, [ADR 0033](docs/adr/0033-the-tree-of-resume.md)) starts a subagent of that session: its `session_start` entry has the id as `subagent_of`, as that of a fork has `forked_from`. Without `--session-dir`, its session goes to `sessions/agents`. An id for `--resume` or `/resume` can be that of a session in either directory. A continued subagent is a normal session: no limit of its first run is in the log.
 - One session is one file: `<data-dir>/sessions/<UTC start time>-<random id>.jsonl`. The default data dir is `~/.den`.
 - Each line is one entry: `{id, parent, type, ts, data}`. `ts` is UTC ISO 8601.
 - Entry types: `session_start`, `user`, `assistant`, `tool_call`, `tool_result`, `compact`, `branch`, `error`, `name`, `model`, `record`, `message`.
