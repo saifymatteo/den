@@ -197,12 +197,16 @@ void main() {
         await end('reload', 'Reloaded 16 extensions.');
         await end('reload', 'Reloaded 17 extensions.');
         expect(tester.terminalState, isNot(containsText('Reloaded 16')));
-        final at = tester.terminalState.findText('· Reloaded 17 extensions.').single;
+        final at = tester.terminalState.findText('Reloaded 17 extensions.').single;
+        expect(at.x, 1, reason: 'no sign before it');
         expect(tester.terminalState.getText().split('\n')[at.y + 1].trim(), '', reason: 'off the rule');
         expect(tester.terminalState.getCellAt(at.x, at.y)!.style.color, palette.dim);
 
         await end('jobs', 'job 1\njob 2');
         expect(tester.terminalState, isNot(containsText('Reloaded')));
+        final lines = tester.terminalState.getText().split('\n').map((l) => l.trimRight()).toList();
+        final list = lines.indexOf(' job 1');
+        expect(lines.sublist(list - 1, list + 2), [' /jobs', ' job 1', ' job 2'], reason: 'the command names the list');
         await end('reload', 'Reloaded 17 extensions.');
         expect(tester.terminalState, containsText('job 2'));
       });

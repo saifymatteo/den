@@ -300,7 +300,7 @@ class Transcript {
     if (blocks.lastOrNull case Hint last when last.command == command || !last.text.contains('\n')) {
       blocks.removeLast();
     }
-    blocks.add(Hint(command, text));
+    blocks.add(Hint(command, text.trimRight()));
   }
 
   /// Whether the core cannot take a new prompt or command at once.
