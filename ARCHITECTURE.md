@@ -151,8 +151,8 @@ A `cancel` message kills the processes and closes the HTTP streams that the runn
 
 The system prompt stays the same bytes in a session, or the prompt cache is lost ([ADR 0024](docs/adr/0024-stable-system-prompt.md)). So text that changes goes into the conversation:
 
-- A `message` entry `{extension, text}` is what a `before_turn` handler gave as `{message = text}`. It follows the `user` entry of its turn.
-- The derived history adds it to that user message as a block `{type: text, text, extension}`. The same log gives the same bytes on each later call.
+- A `message` entry `{extension, text}` is what a `before_turn` handler gave as `{message = text}`. It follows the `user` entry of its turn. One from `before_reply` can stand inside a turn.
+- The derived history adds it to that user message as a block `{type: text, text, extension}`. After tool results, it begins a user message of its own. The same log gives the same bytes on each later call.
 - The payload of `before_turn` has `sent`: the texts of the messages of this extension on the compacted path, so those that the model still has. `context` sends the date when it is not the last one there.
 - Neither the `transcript` nor a client message has these entries. The meter counts them.
 - A steered prompt gets none, because `before_turn` does not run for it.

@@ -362,7 +362,7 @@ What the fields mean:
 - `first_prompt` is the first prompt that the user typed in the session. `name` is the session name. Both can be nil.
 - `sent` lists the messages that your `before_turn` and `before_reply` handlers gave and that the model still has, the oldest first. A compaction takes messages away, and `/tree` can go to a point before them.
 - `images` is there only when the result has some.
-- `used` is the number of tokens in the context, `limit` its size, and `compact_at` the number at which den compacts.
+- `used` is the number of tokens in the context, `limit` its size, and `compact_at` the number at which den compacts. `limit` and `compact_at` are 0 when den does not know the size.
 - `manual` is true when the user typed `/compact`.
 - `from` and `to` are the ids of the first and last entry in the session file that the summary replaces.
 - `error` is there only after a failed turn. Then `text` is nil.

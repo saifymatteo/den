@@ -147,6 +147,20 @@ void main() {
     expect(run.errors, isEmpty);
   });
 
+  test('den does not compact on its own when the size of the context is not known', () async {
+    final h = Harness.create();
+    final ext = h.extension('blind', '''
+      den.on("before_compact", function() den.ui.status("asked", "yes") end)
+      den.provider({ name = "blind", stream = function(_, emit) emit({ type = "text", text = "ok" }) end })
+    ''');
+    final core = await h.core(extensions: [ext], provider: 'blind');
+    await prompt(core, 'one');
+    final seen = await prompt(core, 'two');
+
+    expect(seen.where((m) => m['id'] == 'asked'), isEmpty);
+    expect(h.entries.where((e) => e['type'] == 'compact'), isEmpty);
+  });
+
   test('false does not stop /compact', () async {
     final run = await _start([100, 100], 'den.on("before_compact", function() return false end)');
     await prompt(run.core, 'go');

@@ -918,7 +918,8 @@ class Core {
   /// Compacts when the meter reaches the option `compact_at` (percent) of the context window.
   /// A failed compaction is reported; the turn goes on.
   Future<void> _autoCompact() async {
-    if (_meter['used']! < _compactAt) return;
+    // Without a known size, den cannot tell how full the context is.
+    if (_contextWindow <= 0 || _meter['used']! < _compactAt) return;
     try {
       await _compact();
     } catch (e) {
