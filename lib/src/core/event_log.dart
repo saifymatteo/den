@@ -16,6 +16,8 @@ abstract final class EntryType {
   static const toolCall = 'tool_call';
   static const toolResult = 'tool_result';
   static const compact = 'compact';
+
+  /// `{message, ends_turn}`. ends_turn: true when a turn failed or was cancelled; else it is not there.
   static const error = 'error';
 
   /// A move to another point of the session: its `parent` is that point. `{from,

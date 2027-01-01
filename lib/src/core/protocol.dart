@@ -240,8 +240,9 @@ final coreMessages = <String, Fields>{
     'prompted': _optional(_bool),
     'failed': _optional(_bool),
   },
-  // Also a problem that ends nothing, such as a handler that failed.
-  'error': {'message': _string},
+  // Also a problem that ends nothing, such as a handler that failed. ends_turn: a turn failed or was cancelled, and its
+  // `turn_end` follows.
+  'error': {'message': _string, 'ends_turn': _optional(_bool)},
 
   // A status item of an extension. Without a text: it is gone. color: `#rrggbb` or a name of `colors.dart`.
   'status': {'id': _string, 'text': _optional(_string), 'position': _optional(_position), 'color': _optional(_string)},

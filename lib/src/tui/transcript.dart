@@ -426,6 +426,9 @@ class Transcript {
         if (data['summary'] case final String summary) {
           blocks.add(Extra('summary of the branch you left', summary, open: _expanded));
         }
+      // Any other error was of a command or a handler, or is in a log from before the mark.
+      case 'error' when data['ends_turn'] != true:
+        return;
       case 'tool_call' || 'tool_result' || 'error' || 'compact':
         receive({...data, 'type': entry['type']});
     }
