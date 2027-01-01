@@ -11,6 +11,7 @@ import 'core/event_log.dart';
 import 'core/proc.dart' show resumeTokenVariable;
 import 'extension_commands.dart';
 import 'extension_tests.dart';
+import 'list_text.dart';
 import 'moved.dart';
 import 'new_extension.dart';
 import 'release_notes.dart';
@@ -409,7 +410,8 @@ Future<int> _headless(
       case 'command_end':
         failed = m['failed'] == true;
         if (m['prompted'] == true) break; // The answer is that of the turn the command started.
-        answer = (m['text'] as String?) ?? '';
+        final list = m['list'];
+        answer = list is Map ? listText(list) : (m['text'] as String?) ?? '';
         return true;
     }
     return false;

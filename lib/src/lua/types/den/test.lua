@@ -33,11 +33,20 @@ function test.tool(name, input) end
 ---@return any
 function test.event(name, data) end
 
----Runs /name and returns its text. Raises when it fails.
+---Runs /name and returns its text, or its list as data: {title, empty, rows, actions}. Raises when it fails.
 ---@param name string
 ---@param args? string
----@return string?
+---@return any
 function test.command(name, args) end
+
+---Presses a key on a row of the list that test.command(name) gave last. Returns the text of the action, and the list
+---after it. Raises when the action fails.
+---@param name string
+---@param key string Such as "enter" or "ctrl+x"
+---@param id string|number The id of the row
+---@return string? text
+---@return table list
+function test.action(name, key, id) end
 
 ---Adds replies of the model, one for each call of it.
 ---@param replies den.test.Reply[]

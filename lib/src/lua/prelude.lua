@@ -311,13 +311,30 @@ function den.on(event, fn, opts)
   host("register", { kind = "event", event = event, handler = handler(fn), preview = opts and opts.preview })
 end
 
--- `value` with the id of each function in its place, because JSON has no functions.
-local function with_ids(value)
-  if type(value) == "function" then return { ["function"] = handler(value) } end
+-- `value` with `id_of(fn)` in the place of each function, because JSON has no functions.
+local function with_ids(value, id_of)
+  if type(value) == "function" then return { ["function"] = id_of(value) } end
   if type(value) ~= "table" or value == json.null then return value end
   local copy = {}
-  for key, item in pairs(value) do copy[key] = with_ids(item) end
+  for key, item in pairs(value) do copy[key] = with_ids(item, id_of) end
   return copy
+end
+
+-- The id of a function of a command. In a list that it returns, each function gets an id too, and those of its list
+-- before go: den asks for a list again after each action.
+local function command_handler(fn)
+  if type(fn) ~= "function" then error("expected a function", 3) end
+  local ids = {}
+  return handler(function(argument)
+    local value = fn(argument)
+    if type(value) ~= "table" then return value end
+    for _, id in ipairs(ids) do handlers[id] = nil end
+    ids = {}
+    return with_ids(value, function(action)
+      ids[#ids + 1] = handler(action)
+      return ids[#ids]
+    end)
+  end)
 end
 
 --- Registers a command the user runs as `/name`. A string that `fn` returns goes to the client.
@@ -329,9 +346,16 @@ end
 --- `opts.subcommands` = {{name, description, run, argument}, ...} instead: `/name <subcommand>` calls its `run`, and
 --- `fn` runs when the user gave no subcommand. A name can have several words; the longest match wins.
 --- den completes, checks and explains all of this.
+--- `fn` and the `run` of a subcommand can return a list in place of a text: {title, rows, actions, empty}. The client
+--- shows it as a menu, and `den -p` prints its rows. A row is one of den.ui.widget with an `id`, and a `group` if it has a
+--- heading. An action = {key, label, run}: `key` is "enter" or "ctrl+" with a letter that den does not use; `run(id)`
+--- gets the id of the marked row as a text. A text that it returns shows as a page. It works during a turn too. After
+--- each action den runs the command again for the new rows. `empty` is the text when there are no rows.
 function den.command(name, fn, opts)
-  host("register", { kind = "command", name = name, handler = handler(fn), options = with_ids(opts) })
+  host("register", { kind = "command", name = name, handler = command_handler(fn),
+    options = with_ids(opts, command_handler) })
 end
+
 
 --- Runs `fn()` when the user presses `key` in the TUI, also during a turn: "alt+v", "ctrl+g" or "ctrl+alt+x"
 --- (a letter or a digit). A key that den uses itself never arrives. The user can give it another key in /keys:
@@ -378,6 +402,10 @@ function den.ui.widget(id, widget) host("ui.widget", { id = id, widget = widget 
 --- string or {name, from}: `from` is the directory or file it comes from. The client shows it when a new session starts and after /reload, so call it in session_start. A later call with the
 --- same kind replaces the names of this extension; nil or an empty list removes them. Needs no capability.
 function den.ui.loaded(kind, names) host("ui.loaded", { kind = kind, names = names }) end
+
+--- Tells den that the list of the command `name` of this extension changed, such as when a job ended. When the user has
+--- it open, den runs the command again. Needs no capability.
+function den.ui.list_changed(name) host("ui.list_changed", { command = name }) end
 
 --- Puts text into the input of the client, at the cursor. Needs no capability.
 function den.ui.insert(text) host("ui.insert", { text = text }) end

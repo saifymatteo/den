@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:io';
 
 import '../lua/host.dart';
+import 'command_list.dart';
 import 'commands.dart';
 import 'confine.dart';
 import 'core_options.dart';
 import 'event_log.dart';
+import 'extension_command.dart';
 import 'extension_set.dart';
 import 'extension_ui.dart';
 import 'extensions.dart';
@@ -111,6 +113,15 @@ class Core {
 
   /// The model list of each provider, once it was asked for.
   final _lists = <String, Future<List<Map<String, Object?>>>>{};
+
+  /// The last list that each command gave, and the text after the name that made it.
+  final _commandLists = <String, ({String args, CommandList list})>{};
+
+  /// The commands whose list changed since they last ran.
+  final _changedLists = <String>{};
+
+  /// The work of [_sendList]: one after another, so a slow answer never comes after a newer one.
+  Future<void> _listing = Future.value();
 
   /// Collects the events of the provider call that is running.
   void Function(Map<String, Object?> event)? _emit;
@@ -483,6 +494,10 @@ class Core {
         });
       case 'choices':
         unawaited(_sendChoices(message['command'] as String, message['subcommand'] as String?));
+      case 'list':
+        unawaited(_sendList(message['command'] as String));
+      case 'action':
+        unawaited(_act(message['command'] as String, message['key'] as String, message['row'] as String));
       case 'files':
         unawaited(_sendFiles(message['directory'] as String?));
       case 'cancel':
@@ -512,6 +527,45 @@ class Core {
       'subcommand': ?subcommand,
       'choices': [for (final choice in choices) choice.toJson()],
     });
+  }
+
+  /// Runs an action of a list at once, also during a turn. Its answer and its error come with the new list.
+  Future<void> _act(String name, String key, String row) async {
+    String? text, problem;
+    try {
+      final shown = _commandLists[name] ?? (throw HostError('/$name shows no list'));
+      text = await shown.list.act(key, row);
+    } catch (e) {
+      problem = '$e';
+    }
+    await _sendList(name, text: text, problem: problem);
+  }
+
+  /// Runs the command [name] again for the list of now, at once, and sends it with the [text] and the [problem] of an
+  /// action. When that fails, the message has no list.
+  Future<void> _sendList(String name, {String? text, String? problem}) => _listing = _listing.then((_) async {
+    CommandList? list;
+    try {
+      final args = _commandLists[name]?.args ?? (throw HostError('/$name shows no list'));
+      final extension = registry.commands[name] ?? (throw HostError('there is no command /$name any more'));
+      final answer = await _runExtension(extension, args);
+      list = answer is CommandList ? answer : throw HostError('/$name shows no list now');
+    } catch (e) {
+      problem ??= '$e';
+    }
+    if (_out.isClosed) return;
+    _out.add({'type': 'list', 'command': name, 'list': ?list?.json, 'text': ?text, 'problem': ?problem});
+  });
+
+  /// Runs the command [extension] with [args], what the user typed after its name. Gives its text, its list or null.
+  /// Throws [CommandProblem] when it does not accept [args].
+  Future<Object?> _runExtension(ExtensionCommand extension, String args) async {
+    final call = extension.command.read(args);
+    final choices = call.needsChoices ? await extension.choicesOf(call.subcommand?.name) : const <Choice>[];
+    if (call.problem(choices) case final problem?) throw CommandProblem(problem);
+    final answer = await extension.execute(call);
+    if (answer is CommandList) _commandLists[extension.command.name] = (args: args, list: answer);
+    return answer;
   }
 
   Future<void> _sendFiles(String? directory) async {
@@ -899,36 +953,33 @@ class Core {
   }
 
   Future<void> _command(String name, String args) async {
-    String? text;
+    Object? answer;
     _prompted = _failed = false;
+    _changedLists.remove(name);
     try {
-      final extension = registry.commands[name];
-      final command = coreCommands[name] ?? extension?.command;
-      if (command == null) {
-        _fail('unknown command /$name');
+      if (registry.commands[name] case final extension?) {
+        answer = await _runExtension(extension, args);
+      } else if (coreCommands[name]?.read(args) case final call?) {
+        if (call.problem(const []) case final problem?) throw CommandProblem(problem);
+        answer = await _coreCommand(name, call.value);
       } else {
-        final call = command.read(args);
-        final choices = call.needsChoices ? await extension?.choicesOf(call.subcommand?.name) : null;
-        final problem = call.problem(choices ?? const []);
-        if (problem != null) {
-          _fail(problem);
-        } else if (extension != null) {
-          final result = await extension.execute(call);
-          if (result is String) text = result;
-        } else {
-          text = await _coreCommand(name, call.value);
-        }
+        _fail('unknown command /$name');
       }
+    } on CommandProblem catch (e) {
+      _fail('$e');
     } catch (e) {
       _fail('/$name: $e');
     }
     _out.add({
       'type': 'command_end',
       'name': name,
-      'text': text,
+      'text': answer is String ? answer : null,
+      if (answer is CommandList) 'list': answer.json,
       if (_prompted) 'prompted': true,
       if (_failed) 'failed': true,
     });
+    // A client that had no list yet could not ask again.
+    if (answer is CommandList && _changedLists.contains(name)) _out.add({'type': 'list_changed', 'command': name});
   }
 
   /// Runs one of [coreCommands] with the [argument] that it accepts. Returns a line for the client, or null.
@@ -1218,6 +1269,17 @@ class _CoreFunctions implements CoreFunctions {
     _core._prompt(
       _Prompt(text, label: label, from: ext.name, session: _core.log.sessionId, notes: [?note], request: request),
     );
+  }
+
+  @override
+  void listChanged(HostCall call) {
+    if (isReplaced(call)) return;
+    final name = call.args['command'];
+    if (_core.registry.commands[name]?.run.extension != call.ext) {
+      throw HostError('den.ui.list_changed: this extension has no command "$name"');
+    }
+    _core._changedLists.add(name as String);
+    _core._out.add({'type': 'list_changed', 'command': name});
   }
 
   @override

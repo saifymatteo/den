@@ -37,6 +37,10 @@ final clientMessages = <String, Fields>{
   'commands': {},
   // Asks for `choices`: what the argument of a command, or of its subcommand, can be now.
   'choices': {'command': _string, 'subcommand': _optional(_string)},
+  // Asks for `list`: the rows of now of a command that gave a list in `command_end`. It works during a turn.
+  'list': {'command': _string},
+  // Runs an action of that list on the row with this id. It works during a turn. Gives `list`.
+  'action': {'command': _string, 'key': _string, 'row': _string},
   // Asks for `files`. With `directory`, absolute or relative to the working directory: for what is right in it.
   'files': {'directory': _optional(_string)},
   // Asks for `context`.
@@ -252,13 +256,24 @@ final coreMessages = <String, Fields>{
     'prompts': _int,
     'tool_calls': _int,
   },
-  // text: what to show. prompted: the command sent a prompt, so a turn follows. failed: an `error` says why.
+  // text: what to show. list: what to show in place of a text, see [_commandList]. prompted: the command sent a prompt, so a turn follows. failed: an `error` says why.
   'command_end': {
     'name': _string,
     'text': _optional(_string),
+    'list': _optional(_commandList),
     'prompted': _optional(_bool),
     'failed': _optional(_bool),
   },
+  // The list of a command as it is now: the answer to `list` and `action`. Without a list, the one before stays. text:
+  // what the action wants to show. problem: why the action or the list failed.
+  'list': {
+    'command': _string,
+    'list': _optional(_commandList),
+    'text': _optional(_string),
+    'problem': _optional(_string),
+  },
+  // The list of this command changed. A client that shows it asks for `list`.
+  'list_changed': {'command': _string},
   // Also a problem that ends nothing, such as a handler that failed.
   'error': {'message': _string},
 
@@ -310,6 +325,25 @@ final _places = _listOf(_closed({'id': _string, 'visible': _bool}));
 /// `{section: {field: value}}`.
 final _style = _mapOf(_mapOf(_any));
 
+/// What `CommandList` gives. empty: what to show when there are no rows. key: `enter`, or `ctrl+` with a letter. A row has
+/// the fields of a widget row. The rows of a group, whose name is their heading, stand together.
+final _commandList = _closed({
+  'title': _string,
+  'empty': _optional(_string),
+  'rows': _listOf(_closed({'id': _string, 'group': _optional(_string), ..._row})),
+  'actions': _listOf(_closed({'key': _string, 'label': _string})),
+});
+
+final _row = <String, Check>{
+  'mark': _optional(_string),
+  'label': _optional(_string),
+  'cut': _optional(_oneOf(const ['start', 'end'])),
+  'color': _optional(_string),
+  'bar': _optional(_number),
+  'since': _optional(_int),
+  'values': _optional(_listOf(_closed({'text': _string, 'color': _optional(_string)}))),
+};
+
 /// What `checkWidget` gives. replaces: the id of the status item with the same data. since: a time in milliseconds.
 final _widget = _closed({
   'title': _string,
@@ -317,17 +351,7 @@ final _widget = _closed({
   'summary': _optional(_string),
   'color': _optional(_string),
   'replaces': _optional(_string),
-  'rows': _listOf(
-    _closed({
-      'mark': _optional(_string),
-      'label': _optional(_string),
-      'cut': _optional(_oneOf(const ['start', 'end'])),
-      'color': _optional(_string),
-      'bar': _optional(_number),
-      'since': _optional(_int),
-      'values': _optional(_listOf(_closed({'text': _string, 'color': _optional(_string)}))),
-    }),
-  ),
+  'rows': _listOf(_closed(_row)),
 });
 
 final _position = _oneOf(const ['left', 'right']);

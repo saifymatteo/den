@@ -1,6 +1,8 @@
 import '../lua/host.dart' show HostError, LuaExtension;
 import 'commands.dart';
+import 'command_list.dart';
 import 'extensions.dart' show Handler;
+import 'given.dart';
 
 /// A [Command] that an extension registered, with the functions that it gave.
 class ExtensionCommand {
@@ -24,13 +26,13 @@ class ExtensionCommand {
   }
 
   factory ExtensionCommand._declare(LuaExtension ext, String name, Handler run, Object? options) {
-    final fields = _fields('the options', options ?? const {}, const {
+    final fields = fieldsOf('the options', options ?? const {}, const {
       'argument',
       'description',
       'inline',
       'subcommands',
     });
-    final subcommands = _list('subcommands', fields['subcommands'] ?? const []);
+    final subcommands = listOf('subcommands', fields['subcommands'] ?? const []);
     if (fields['argument'] != null && subcommands.isNotEmpty) {
       throw HostError('argument and subcommands exclude each other');
     }
@@ -40,10 +42,10 @@ class ExtensionCommand {
     Argument? argumentOf(String? subcommand, Object? declared) {
       if (declared == null) return null;
       final what = subcommand == null ? 'the argument' : 'the argument of "$subcommand"';
-      final fields = _fields(what, declared, const {'choices', 'description', 'name', 'required'});
-      final (name, description) = (_text(what, 'name', fields), _text(what, 'description', fields));
+      final fields = fieldsOf(what, declared, const {'choices', 'description', 'name', 'required'});
+      final (name, description) = (lineOf(what, 'name', fields), lineOf(what, 'description', fields));
       if (fields['choices'] case final given?) {
-        final function = _function(ext, given);
+        final function = functionOf(ext, given);
         final fixed = function == null ? _choicesFrom(given) : const <Choice>[];
         choices[subcommand] = function == null
             ? () async => fixed
@@ -52,21 +54,21 @@ class ExtensionCommand {
       return Argument(
         name,
         description: description,
-        required: _flag('required', fields),
+        required: flagOf('required', fields),
         hasChoices: choices.containsKey(subcommand),
       );
     }
 
     Subcommand subcommandOf(Object? declared) {
-      final fields = _fields('a subcommand', declared, const {'argument', 'description', 'name', 'run'});
-      final name = _text('a subcommand', 'name', fields);
+      final fields = fieldsOf('a subcommand', declared, const {'argument', 'description', 'name', 'run'});
+      final name = lineOf('a subcommand', 'name', fields);
       if (name.contains('  ')) throw HostError('the name "$name" must be words with one space between');
       final what = 'the subcommand "$name"';
       if (runs.containsKey(name)) throw HostError('two subcommands have the name "$name"');
-      runs[name] = _function(ext, fields['run']) ?? (throw HostError('$what needs a function run'));
+      runs[name] = functionOf(ext, fields['run']) ?? (throw HostError('$what needs a function run'));
       return Subcommand(
         name,
-        description: _text(what, 'description', fields),
+        description: lineOf(what, 'description', fields),
         argument: argumentOf(name, fields['argument']),
       );
     }
@@ -76,7 +78,7 @@ class ExtensionCommand {
     final command = Command(
       name,
       description: description,
-      inline: _flag('inline', fields),
+      inline: flagOf('inline', fields),
       argument: argumentOf(null, fields['argument']),
       subcommands: [for (final subcommand in subcommands) subcommandOf(subcommand)],
     );
@@ -87,57 +89,26 @@ class ExtensionCommand {
   /// `LuaError` or [HostError] when the function of the extension fails.
   Future<List<Choice>> choicesOf(String? subcommand) async => await _choices[subcommand]?.call() ?? const [];
 
-  /// Runs [call], which has no problem.
-  Future<Object?> execute(CommandCall call) => (_subcommands[call.subcommand?.name] ?? run).call([call.value]);
+  /// Runs [call], which has no problem. Gives what the command returned: a text, a [CommandList], or null. Throws
+  /// `LuaError` when the function fails, and [HostError] for a wrong list.
+  Future<Object?> execute(CommandCall call) async {
+    final function = _subcommands[call.subcommand?.name] ?? run;
+    final answer = await function.call([call.value]);
+    return switch (answer) {
+      Map() || List() => CommandList.from(function.extension, answer),
+      String() => answer,
+      _ => null,
+    };
+  }
 }
 
 typedef _Choices = Future<List<Choice>> Function();
 
-/// The function behind [value]: the prelude sends `{function = <id>}` for one.
-Handler? _function(LuaExtension ext, Object? value) => switch (value) {
-  {'function': final int id} => Handler(ext, id),
-  _ => null,
-};
-
-Map<Object?, Object?> _fields(String what, Object? value, Set<String> known) {
-  if (value is! Map) throw HostError('$what must be a table');
-  for (final field in value.keys) {
-    if (known.contains(field)) continue;
-    final verb = what.endsWith('options') ? 'have' : 'has';
-    throw HostError('$what $verb an unknown field "$field"; known: ${known.join(', ')}');
-  }
-  return value;
-}
-
-/// Lua has one empty table for a list and an object.
-List<Object?> _list(String what, Object? value) => switch (value) {
-  final List<Object?> list => list,
-  Map(isEmpty: true) => const [],
-  _ => throw HostError('$what must be a list'),
-};
-
-String _text(String what, String field, Map<Object?, Object?> fields) {
-  final article = field == 'name' ? 'a name' : 'a $field';
-  return switch (fields[field]) {
-    final String text when _isPlain(text) => text,
-    _ => throw HostError('$what needs $article: a text of one line'),
-  };
-}
-
-bool _flag(String field, Map<Object?, Object?> fields) => switch (fields[field]) {
-  null => false,
-  final bool flag => flag,
-  _ => throw HostError('$field must be true or false'),
-};
-
-/// Whether the user can type [text] as it is, and a terminal can show it.
-bool _isPlain(String text) => text.isNotEmpty && text.trim() == text && !text.contains(RegExp(r'[\x00-\x1f\x7f-\x9f]'));
-
 /// Checks the choices that an extension gave, each a text, a number or `{value, description}`.
 List<Choice> _choicesFrom(Object? choices) => [
-  for (final choice in _list('choices', choices))
+  for (final choice in listOf('choices', choices))
     if (choice is Map)
-      if (_fields('a choice', choice, const {'description', 'value'}) case {'value': final value})
+      if (fieldsOf('a choice', choice, const {'description', 'value'}) case {'value': final value})
         Choice(_value(value), description: _descriptionOf(choice['description']))
       else
         throw HostError('a choice needs a value')
@@ -147,7 +118,7 @@ List<Choice> _choicesFrom(Object? choices) => [
 
 String _value(Object? value) => switch (value) {
   final num number => '$number',
-  final String text when _isPlain(text) => text,
+  final String text when isPlain(text) => text,
   _ => throw HostError('a choice must be a text of one line, without a space at its ends'),
 };
 

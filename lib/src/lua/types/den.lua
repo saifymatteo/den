@@ -102,8 +102,24 @@ function den.cancelled() end
 ---@class den.Subcommand
 ---@field name string One or several words, such as "refresh all". The longest match wins.
 ---@field description string One line for the completion popup
----@field run fun(argument: string): string? Gets "" when the user gave no argument. A text that it returns shows to the user.
+---@field run fun(argument: string): string|den.List|nil Gets "" when the user gave no argument. What it returns shows to the user.
 ---@field argument? den.Argument
+
+---@class den.ListRow: den.WidgetRow
+---@field id string|number
+---@field group? string The heading over the rows of this group
+
+---@class den.Action
+---@field key string "enter", or "ctrl+" with a letter that den does not use: b, f, g, l, n, r, x or y
+---@field label string What it does, for the top line of the list
+---@field run fun(id: string): string? Gets the id of the marked row. A text that it returns shows as a page.
+
+---A menu of rows. After each action den runs the command again for the new rows.
+---@class den.List
+---@field title string
+---@field rows? den.ListRow[]
+---@field actions? den.Action[]
+---@field empty? string What shows when there are no rows
 
 ---@class den.CommandOptions
 ---@field description? string One line for the completion popup
@@ -111,10 +127,11 @@ function den.cancelled() end
 ---@field argument? den.Argument What the user can type after the name. Without it and `subcommands`, nothing.
 ---@field subcommands? den.Subcommand[] In place of `argument`, for a command that does several things. `run` of the command is then for the name alone.
 
----Registers the command /name. `run` gets the argument, or "" without one. A text that it returns shows to the user.
+---Registers the command /name. `run` gets the argument, or "" without one. A text or a list that it returns shows to
+---the user.
 ---den completes what you declare and refuses the rest.
 ---@param name string
----@param run fun(argument: string): string?
+---@param run fun(argument: string): string|den.List|nil
 ---@param opts? den.CommandOptions
 function den.command(name, run, opts) end
 
@@ -409,6 +426,10 @@ function den.ui.widget(id, widget) end
 ---@param kind string One word, such as "skills"
 ---@param names? (string|den.LoadedItem)[]
 function den.ui.loaded(kind, names) end
+
+---Tells den that the list of a command of this extension changed. When the user has it open, den runs the command again.
+---@param name string The name of the command
+function den.ui.list_changed(name) end
 
 ---Puts text into the input, at the cursor.
 ---@param text string

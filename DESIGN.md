@@ -79,7 +79,8 @@ Both transports use the same extension API.
 - [docs/extensions.md](docs/extensions.md) is the guide for authors. It and the types for the Lua language server name every `den.*` function; a test compares them with the code.
 - An extension that is not bundled can have a `version` in `extension.json` and a `CHANGELOG.md`. After an update, the TUI shows what changed, as for den itself. `/changelog` shows all releases of den, `/changelog <name>` those of an extension ([ADR 0020](docs/adr/0020-changelogs.md)).
 - A command declares its argument or its subcommands, with descriptions and choices. den completes them, refuses the rest and explains a mistake, so an extension has no parser ([ADR 0034](docs/adr/0034-declared-arguments.md)). The commands of den do the same.
-- Custom TUI overlays are out of version 1.
+- A command can return a list with actions as data. den draws it as its own menus: typing filters, and a key runs an action on the marked row ([ADR 0034](docs/adr/0034-declared-arguments.md)).
+- Custom TUI overlays are out of version 1: an extension gives data, and the client draws it.
 
 ### Bundled extensions
 

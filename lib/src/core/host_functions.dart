@@ -29,6 +29,7 @@ abstract interface class CoreFunctions {
   void startTask(HostCall call);
   void prompt(HostCall call);
   void record(HostCall call);
+  void listChanged(HostCall call);
   bool nameSession(HostCall call);
   bool get cancelled;
   Future<void> toolOutput(HostCall call);
@@ -86,6 +87,7 @@ final hostFunctions = <String, HostFunction>{
   'ui.loaded': HostFunction.ofCore(
     (core, call) => core.ui.setLoaded(call.ext.name, call.args, replaced: core.isReplaced(call)),
   ),
+  'ui.list_changed': HostFunction.ofCore((core, call) => core.listChanged(call)),
   'ui.insert': HostFunction.ofCore((core, call) => core.ui.insert(call.args)),
   'ui.style': HostFunction.ofCore((core, call) => core.ui.style(call.args)),
 

@@ -42,6 +42,11 @@ void main() {
         den.ui.widget("w", { title = "W", count = 1, rows = {
           { mark = "M", label = "a", cut = "end", bar = 0.5, since = 1, values = { "x", { text = "y", color = "#112233" } } },
         } })
+        den.ui.list_changed("list")
+      end)
+      den.command("list", function()
+        return { title = "L", empty = "none", actions = { { key = "enter", label = "opens", run = function() return "x" end } },
+          rows = { { id = 1, group = "G", mark = "M", label = "a", cut = "end", bar = 0.5, since = 1, values = { "x" } } } }
       end)
     ''');
     final core = await h.core(extensions: [ext]);
@@ -68,6 +73,9 @@ void main() {
     ]) {
       await _ask(core, {'type': type}, type);
     }
+    await _ask(core, {'type': 'command', 'name': 'list'}, 'command_end');
+    await _ask(core, {'type': 'list', 'command': 'list'}, 'list');
+    await _ask(core, {'type': 'action', 'command': 'list', 'key': 'enter', 'row': '1'}, 'list');
     await _ask(core, {'type': 'level', 'level': 'low'}, 'model');
     await _ask(core, {'type': 'widgets', 'set': <Object?>[]}, 'widget_places');
     await _ask(core, {'type': 'choices', 'command': 'show'}, 'choices');

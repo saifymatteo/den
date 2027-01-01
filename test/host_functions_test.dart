@@ -40,6 +40,7 @@ final rows = <String, Row>{
   'ui.status': row(null, 'den.ui.status("s", "text")', null, loading: false),
   'ui.widget': row(null, 'den.ui.widget("w", { title = "W", rows = { { label = "r" } } })', null, loading: false),
   'ui.loaded': row(null, 'den.ui.loaded("skills", { "tdd" })', null, loading: false),
+  'ui.list_changed': row(null, 'den.ui.list_changed("none")', null, loading: false),
   'ui.insert': row(null, 'den.ui.insert("typed")', null, loading: false),
   'ui.style': row(null, 'den.ui.style({ reply = { time = false } })', null, loading: false),
   'env': row('env', 'den.env("GREETING")', 'from env'),
