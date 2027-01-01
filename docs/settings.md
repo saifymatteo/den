@@ -8,7 +8,7 @@
 
 ## Settings
 
-Type `/settings` to change the options of den and of the extensions that are on. Each has a group: Enter opens it, or type to find an option in any group. Enter changes an option, Esc goes back, and Esc in the list of groups saves.
+Type `/settings` to change the options of den and of the extensions that are on. Each has a group, with what it does: Enter opens it, or type to find an option in any group. Enter changes an option, Esc goes back, and Esc in the list of groups saves.
 
 The options are in `~/.den/settings.json`, by extension. `den` has those of den itself:
 

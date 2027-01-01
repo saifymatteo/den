@@ -98,6 +98,11 @@ class Preferences {
       final settings = Settings.read(_options.dataDir);
       send({
         'type': 'settings',
+        'descriptions': {
+          'den': 'The options of den itself',
+          for (final e in _extensions)
+            if (e.loads) e.name: ?e.source!.manifest.description,
+        },
         'settings': [
           for (final (owner, option) in _all)
             {
@@ -159,9 +164,15 @@ class Preferences {
     send({'type': 'command_end', 'name': 'settings', 'text': text});
   }
 
-  /// The options that a client draws with: the name of the theme, how much the screen moves, and icons.
+  /// The options that a client draws with: the name of the theme, how much the screen moves, icons, and the defaults
+  /// that its lists mark.
   Map<String, Object?> get look => {
     for (final key in const ['theme', 'motion', 'icons']) key: loaded().option(key),
+    for (final key in const ['model', 'level'])
+      'default_$key': switch (loaded().option(key)) {
+        lastUsed => null,
+        final value => value,
+      },
   };
 
   /// The order and visibility of the widgets, as JSON.

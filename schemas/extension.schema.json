@@ -15,7 +15,7 @@
     },
     "description": {
       "type": "string",
-      "description": "One line for /extensions"
+      "description": "What it does, in one line, for /extensions and /settings"
     },
     "version": {
       "type": "string",

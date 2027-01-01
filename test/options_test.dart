@@ -23,6 +23,7 @@ String _tuned(Harness h, {String init = ''}) {
   File('$dir/extension.json').writeAsStringSync(
     jsonEncode({
       'name': 'tuned',
+      'description': 'Turns the knobs',
       'settings': {
         'mode': {
           'type': 'choice',
@@ -111,7 +112,10 @@ void main() {
     expect(core.info['motion'], 'full');
     final told = core.messages.firstWhere((m) => m['type'] == 'theme');
     await _send(core, _set('den', 'motion', 'calm'));
-    expect(await told, {'type': 'theme', 'theme': 'den', 'motion': 'calm', 'icons': false});
+    expect(
+      await told,
+      allOf(containsPair('theme', 'den'), containsPair('motion', 'calm'), containsPair('icons', false)),
+    );
     expect((await h.core()).info['motion'], 'calm');
     expect((await _send(core, _set('den', 'motion', 'wild'))).$2.single, endsWith('"wild" does not fit Motion'));
   });
@@ -166,6 +170,24 @@ void main() {
     expect(resumed.info, allOf(containsPair('model', null), containsPair('level', 'medium')));
   });
 
+  test('the clients get the default model and level, also after a change; none while the last one counts', () async {
+    final core = await Harness.create().core();
+    Matcher defaults(Object? model, Object? level) =>
+        allOf(containsPair('default_model', model), containsPair('default_level', level));
+    expect(core.info, defaults(null, null));
+
+    final told = core.messages.firstWhere((m) => m['type'] == 'theme');
+    await _send(core, {
+      'type': 'settings',
+      'set': [
+        {'extension': 'den', 'key': 'model', 'value': 'echo/big'},
+        {'extension': 'den', 'key': 'level', 'value': 'high'},
+      ],
+    });
+    expect(await told, defaults('echo/big', 'high'));
+    expect(core.info, defaults('echo/big', 'high'));
+  });
+
   test('compact_at counts at once, without a reload', () async {
     final h = Harness.create()
       ..script([
@@ -191,7 +213,7 @@ void main() {
       await tester.sendEnter();
       await listed;
       await tester.pump();
-      expect(tester.terminalState.getText(), matches(RegExp(r'› den +\d+ options')));
+      expect(tester.terminalState.getText(), matches(RegExp(r'› den +The options of den itself')));
       expect(tester.terminalState, isNot(containsText('Model of a new den')));
 
       await tester.enterText('tuned');
@@ -199,7 +221,8 @@ void main() {
       expect(tester.terminalState, containsText('settings · tuned'));
       expect(tester.terminalState, isNot(containsText('Model of a new den')));
       await tester.sendEnter();
-      expect(tester.terminalState, containsText('› one'), reason: 'the list marks the value of now');
+      expect(tester.terminalState, containsText('› • one'), reason: 'the list marks the value of now');
+      expect(tester.terminalState, containsText('    two'));
       await tester.sendArrowDown();
       await tester.sendEnter();
       expect(tester.terminalState.getText(), matches(RegExp(r'› Mode +two')));
@@ -218,7 +241,7 @@ void main() {
       expect(tester.terminalState.getText(), matches(RegExp(r'› Loud +on')));
 
       await tester.sendEscape();
-      expect(tester.terminalState.getText(), matches(RegExp(r'› tuned +4 options')));
+      expect(tester.terminalState.getText(), matches(RegExp(r'› tuned +Turns the knobs')));
 
       final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
       await tester.sendEscape();
@@ -229,6 +252,23 @@ void main() {
     });
     expect(saved(h), {
       'tuned': {'mode': 'two', 'size': 8, 'loud': true},
+    });
+  });
+
+  test('/settings says what an extension does; for one without a description, how many options it has', () async {
+    final h = Harness.create();
+    final plain = h.extension('plain', 'den.setting("size", { type = "number", default = 5 })');
+    final core = await h.core(extensions: [_tuned(h), plain]);
+    await testNocterm('descriptions', (tester) async {
+      await pumpTui(tester, core);
+      final listed = core.messages.firstWhere((m) => m['type'] == 'settings');
+      await tester.enterText('/settings');
+      await tester.sendEnter();
+      expect((await listed)['descriptions'], allOf(containsPair('tuned', 'Turns the knobs'), isNot(contains('plain'))));
+      await tester.pump();
+      expect(tester.terminalState.getText(), matches(RegExp(r' plain +1 option\b')));
+      await tester.enterText('knobs');
+      expect(tester.terminalState.getText(), matches(RegExp(r'› tuned +Turns the knobs')));
     });
   });
 
@@ -253,7 +293,7 @@ void main() {
       await tester.pump();
       await tester.enterText('model of a new den');
       await tester.sendEnter();
-      expect(tester.terminalState, containsText('› talk/b'));
+      expect(tester.terminalState, containsText('› • talk/b'));
       expect(tester.terminalState, containsText('loading '));
       await tester.sendEscape();
       expect(tester.terminalState, containsText('settings · den'));
@@ -263,7 +303,7 @@ void main() {
       core.send({'type': 'command', 'name': 'open'});
       await all;
       await tester.pump();
-      expect(tester.terminalState, containsText('› talk/b'));
+      expect(tester.terminalState, containsText('› • talk/b'));
       expect(tester.terminalState, containsText('talk/a'));
       expect(tester.terminalState, isNot(containsText('loading ')));
     });

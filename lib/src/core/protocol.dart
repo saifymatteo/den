@@ -84,6 +84,7 @@ final coreMessages = <String, Fields>{
     'theme': _string,
     'motion': _string,
     'icons': _bool,
+    ..._defaults,
     'keys': _keys,
     // Null: the user turned it off. See `loaded`.
     'loaded': _optional(_loaded),
@@ -136,7 +137,9 @@ final coreMessages = <String, Fields>{
   },
   // The options that a client can change. extension: `den` for those of the core. The other fields are those of
   // `Option`; the value of a `secret` is only whether it is set.
+  // descriptions: what each extension does, by name, for those that say it.
   'settings': {
+    'descriptions': _mapOf(_string),
     'settings': _listOf(
       _closed({
         'extension': _string,
@@ -250,7 +253,7 @@ final coreMessages = <String, Fields>{
   'style': {'style': _style},
   // The options that a client draws with, after a change of the options and after `/reload`. motion: `full`, `calm` or
   // `off`. icons: whether to show those of a nerd font.
-  'theme': {'theme': _string, 'motion': _string, 'icons': _bool},
+  'theme': {'theme': _string, 'motion': _string, 'icons': _bool, ..._defaults},
   // After `/reload`.
   'keys': {'keys': _keys},
   // What loaded, after `/reload`. Null: the user turned it off, so what a client shows of it goes.
@@ -258,6 +261,9 @@ final coreMessages = <String, Fields>{
   // Text to put into the input at the cursor.
   'insert': {'text': _string},
 };
+
+/// The model (`provider/model`) and the thinking level of a new den. Null: those used last.
+final _defaults = <String, Check>{'default_model': _optional(_string), 'default_level': _optional(_string)};
 
 final _meter = <String, Check>{'used': _int, 'limit': _int};
 

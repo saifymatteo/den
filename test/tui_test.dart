@@ -197,12 +197,16 @@ void main() {
         await end('reload', 'Reloaded 16 extensions.');
         await end('reload', 'Reloaded 17 extensions.');
         expect(tester.terminalState, isNot(containsText('Reloaded 16')));
-        final at = tester.terminalState.findText('· Reloaded 17 extensions.').single;
+        final at = tester.terminalState.findText('Reloaded 17 extensions.').single;
+        expect(at.x, 1, reason: 'no sign before it');
         expect(tester.terminalState.getText().split('\n')[at.y + 1].trim(), '', reason: 'off the rule');
         expect(tester.terminalState.getCellAt(at.x, at.y)!.style.color, palette.dim);
 
         await end('jobs', 'job 1\njob 2');
         expect(tester.terminalState, isNot(containsText('Reloaded')));
+        final lines = tester.terminalState.getText().split('\n').map((l) => l.trimRight()).toList();
+        final list = lines.indexOf(' job 1');
+        expect(lines.sublist(list - 1, list + 2), [' /jobs', ' job 1', ' job 2'], reason: 'the command names the list');
         await end('reload', 'Reloaded 17 extensions.');
         expect(tester.terminalState, containsText('job 2'));
       });
@@ -613,7 +617,11 @@ void main() {
     });
   });
   test('the context meter is a bar that changes color at 50% and 70% (#67)', () async {
-    expect([950, 8622, 159000, 1000000].map(formatTokens), ['950', '8.6k', '159k', '1.0M']);
+    final sizes = {
+      950: '950', 8000: '8k', 8622: '8.6k', 9960: '10k', 159000: '159k', 200000: '200k', //
+      999999: '1M', 1000000: '1M', 1048576: '1M', 1500000: '1.5M',
+    };
+    expect({for (final tokens in sizes.keys) tokens: formatTokens(tokens)}, sizes);
     final core = await Harness.create().core();
     final messages = StreamController<Map<String, Object?>>.broadcast();
 
@@ -2088,7 +2096,7 @@ void main() {
     final h = Harness.create();
     final ext = h.extension('two', r'''
       den.provider({ name = "alpha", context_window = 1000, stream = function() end,
-        models = function() return { { id = "a-fast", name = "Fast" }, { id = "a-deep", context_window = 2000 } } end })
+        models = function() return { { id = "a-fast", name = "Fast" }, { id = "a-deep", context_window = 1048576 } } end })
       den.provider({ name = "beta", context_window = 1000, stream = function() end,
         models = function() return { { id = "b-small", context_window = 500 } } end })
     ''');
@@ -2104,11 +2112,11 @@ void main() {
 
       expect(tester.terminalState, containsText('alpha/a-fast'));
       expect(tester.terminalState, containsText('Fast'));
-      expect(tester.terminalState, containsText('alpha/a-deep'));
+      expect(tester.terminalState.getText(), matches(RegExp(r'alpha/a-deep +1M')));
       expect(tester.terminalState, containsText('beta/b-small'));
 
       await tester.enterText('beta');
-      expect(tester.terminalState, containsText('› beta/b-small'));
+      expect(tester.terminalState, containsText('›   beta/b-small'));
       expect(tester.terminalState, isNot(containsText('alpha/a-fast')));
 
       final told = core.messages.firstWhere((m) => m['type'] == 'meter');
@@ -2146,10 +2154,10 @@ void main() {
         await tester.pump();
         expect(tester.terminalState, containsText('loading slow, slower …'));
         await tester.sendArrowDown();
-        expect(tester.terminalState, containsText('› fast/two'));
+        expect(tester.terminalState, containsText('›   fast/two'));
         answer(['fast/tone', 'fast/two', 'slow/other', 'slow/big'], ['slower']);
         await tester.pump();
-        expect(tester.terminalState, containsText('› fast/two'));
+        expect(tester.terminalState, containsText('›   fast/two'));
         expect(tester.terminalState, containsText('slow/other'));
         expect(tester.terminalState, isNot(containsText('slow/big')));
 
@@ -2161,6 +2169,62 @@ void main() {
     },
   );
 
+  test('/model and /thinking mark the current value and the default; `default` finds it', () async {
+    final core = await Harness.create().core();
+    final messages = StreamController<Map<String, Object?>>.broadcast(sync: true);
+    await testNocterm('marks', (tester) async {
+      await tester.pumpComponent(
+        DenTui(
+          messages: messages.stream,
+          send: (_) {},
+          info: {
+            ...core.info,
+            'provider': 'slow', 'model': 'big', 'level': 'low', //
+            'default_model': 'fast/big', 'default_level': 'high',
+          },
+        ),
+      );
+      Future<void> open(String command) async {
+        await tester.enterText(command);
+        await tester.sendEnter();
+        if (command == '/model') {
+          messages.add({
+            'type': 'models',
+            'models': [
+              {'provider': 'fast', 'model': 'big', 'name': 'Big', 'context_window': 200000},
+              {'provider': 'slow', 'model': 'big'},
+            ],
+          });
+        }
+        await tester.pump();
+      }
+
+      List<String> rows(String part) => [
+        for (final line in tester.terminalState.getText().split('\n'))
+          if (line.startsWith(RegExp(' [› ] [• ] .*$part'))) line.trim().replaceAll(RegExp(' {2,}'), ' | '),
+      ];
+
+      await open('/model');
+      expect(rows('/big'), ['› | fast/big | Big · 200k · default', '• slow/big']);
+      await tester.enterText('default');
+      expect(rows('/big'), ['› | fast/big | Big · 200k · default']);
+      await tester.sendEscape();
+
+      await open('/thinking');
+      expect(rows('low'), ['› • low']);
+      expect(rows('high'), contains('high | default'));
+      expect(tester.terminalState.findText('default'), hasLength(1));
+      await tester.sendEscape();
+
+      messages.add({
+        'type': 'theme', 'theme': 'den', 'motion': 'full', 'icons': false, //
+        'default_model': null, 'default_level': null,
+      });
+      await open('/thinking');
+      expect(tester.terminalState, isNot(containsText('default')), reason: 'the last level counts now');
+    });
+  });
+
   test('/thinking opens a picker on the current level; /thinking <level> sets it at once', () async {
     final core = await Harness.create().core();
 
@@ -2169,7 +2233,7 @@ void main() {
       await tester.enterText('/thinking');
       await tester.sendEnter();
       await tester.pump();
-      expect(tester.terminalState, containsText('› medium'));
+      expect(tester.terminalState, containsText('› • medium'));
       expect(tester.terminalState, containsText('xhigh'));
 
       await tester.sendArrowDown();

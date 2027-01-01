@@ -127,7 +127,7 @@ class _DenTuiState extends State<DenTui> {
     onSlow: (label) => _transcript.progress = label,
   );
 
-  /// The last `session` message, with each change of the model, the level and the name since then.
+  /// The last `session` message, with each change of the model, the level, the defaults and the name since then.
   late Map<String, Object?> _session;
   Map<String, Object?>? _meter;
 
@@ -226,6 +226,7 @@ class _DenTuiState extends State<DenTui> {
       case 'style':
         _setLook(m['style']);
       case 'theme':
+        _session = {..._session, ...m};
         _theme = '${m['theme']}';
         _setOptions(m);
       case 'keys':

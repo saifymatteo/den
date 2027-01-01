@@ -4,13 +4,41 @@ import 'package:nocterm/nocterm.dart';
 
 import 'theme.dart';
 
-/// One choice of a [Picker]. [label] shows its first line; [detail] shows
-/// dimmed after it. Typing filters on both.
-typedef PickerItem = ({String id, String label, String? detail});
+/// A piece of a label. The color is a name as extensions give it (see [Palette.colorOf]); null has the color of the row.
+typedef LabelPart = (String text, String? color);
+
+/// One choice of a [Picker]. The label shows its first line; [detail] shows dimmed after it. Typing filters on both.
+class PickerItem {
+  PickerItem({required this.id, required String label, this.detail, this.group}) : parts = [(label, null)];
+
+  /// An item whose label has several colors.
+  const PickerItem.parts({required this.id, required this.parts, this.detail, this.group});
+
+  final String id;
+  final List<LabelPart> parts;
+  final String? detail;
+
+  /// The heading over the items of this group, which stand together in the list. Null: no heading.
+  final String? group;
+
+  String get label => parts.map((part) => part.$1).join();
+
+  /// [parts] up to the end of the first line.
+  List<LabelPart> get firstLine {
+    final line = <LabelPart>[];
+    for (final (text, color) in parts) {
+      final lines = text.split('\n');
+      line.add((lines.first, color));
+      if (lines.length > 1) break;
+    }
+    return line;
+  }
+}
 
 /// A list to choose one item from: typing filters it (case-insensitive),
 /// Up and Down move the mark, Enter calls [onSelect] with the marked id, and
-/// Esc calls [onClose]. It takes the keys while it shows.
+/// Esc calls [onClose]. It takes the keys while it shows. The heading of a [PickerItem.group] is no item: the mark
+/// skips it, and it does not show while a filter is typed.
 class Picker extends StatefulComponent {
   const Picker({
     super.key,
@@ -21,6 +49,7 @@ class Picker extends StatefulComponent {
     this.keys = 'enter opens · esc closes',
     this.labelWidth,
     this.initial,
+    this.current,
     this.onKey,
     this.deeper = const [],
     this.onMove,
@@ -45,6 +74,9 @@ class Picker extends StatefulComponent {
   /// The id of the item that is marked first; null: the first one.
   final String? initial;
 
+  /// The id of the value of now, which has a `•`. With it, every label stands two columns further right.
+  final String? current;
+
   /// Gets the keys that the picker does not use; true when it took one.
   final bool Function(KeyboardEvent event)? onKey;
 
@@ -59,7 +91,7 @@ class Picker extends StatefulComponent {
   /// the mark stays on its item.
   final String? loading;
 
-  /// Rows of items that show at once.
+  /// Rows of items and headings that show at once.
   static const rows = 10;
 
   @override
@@ -127,14 +159,73 @@ class _PickerState extends State<Picker> {
     return true;
   }
 
+  /// The sign of the mark, the `•` and the label of [item], filled up to the label column. Text with no color of its own, and
+  /// dim text, has the accent color in the [marked] row.
+  List<TextSpan> _label(PickerItem item, Palette palette, {required bool marked}) {
+    final line = item.firstLine;
+    final width = line.fold(0, (width, part) => width + part.$1.length);
+    final rowColor = marked ? palette.accent : null;
+    return [
+      for (final (text, color) in [
+        (marked ? '› ' : '  ', null),
+        if (component.current case final current?) (item.id == current ? '• ' : '  ', null),
+        ...line,
+        (' ' * max(0, (component.labelWidth ?? 0) - width), null),
+      ])
+        TextSpan(
+          text: text,
+          style: TextStyle(color: marked && color == 'dim' ? rowColor : palette.colorOf(color) ?? rowColor),
+        ),
+    ];
+  }
+
+  Component _heading(String group) => Text(
+    group,
+    style: TextStyle(color: Palette.of(context).dim, fontWeight: FontWeight.bold),
+    maxLines: 1,
+  );
+
+  Component _row(PickerItem item, {required bool marked}) {
+    final palette = Palette.of(context);
+    final grey = TextStyle(color: palette.dim);
+    final besideLabel = component.labelWidth != null;
+    return Row(
+      children: [
+        Expanded(
+          child: RichText(
+            maxLines: 1,
+            text: TextSpan(
+              children: [
+                ..._label(item, palette, marked: marked),
+                if (besideLabel) TextSpan(text: '  ${item.detail ?? ''}', style: grey),
+              ],
+            ),
+          ),
+        ),
+        if (!besideLabel && item.detail != null) Text(' ${item.detail}', style: grey),
+      ],
+    );
+  }
+
   @override
   Component build(BuildContext context) {
     final shown = _shown;
     final marked = shown.isEmpty ? -1 : _marked.clamp(0, shown.length - 1);
+    // Only the rows that show are built: a tree can have thousands.
+    final rows = <Component Function()>[];
+    var markedRow = -1;
+    String? group;
+    for (final (i, item) in shown.indexed) {
+      if (_filter.text.isEmpty && item.group != group) {
+        group = item.group;
+        if (item.group case final group?) rows.add(() => _heading(group));
+      }
+      if (i == marked) markedRow = rows.length;
+      rows.add(() => _row(item, marked: i == marked));
+    }
     // The marked row stays in the window of rows that show.
-    final first = (marked - Picker.rows + 1).clamp(0, shown.length);
+    final first = (markedRow - Picker.rows + 1).clamp(0, rows.length);
     final grey = TextStyle(color: Palette.of(context).dim);
-    final labelWidth = component.labelWidth;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -154,26 +245,7 @@ class _PickerState extends State<Picker> {
           ],
         ),
         if (shown.isEmpty && component.loading == null) Text('  no match', style: grey),
-        for (final (i, item) in shown.indexed.skip(first).take(Picker.rows))
-          Row(
-            children: [
-              Expanded(
-                child: RichText(
-                  maxLines: 1,
-                  text: TextSpan(
-                    children: [
-                      TextSpan(
-                        text: '${i == marked ? '› ' : '  '}${item.label.split('\n').first.padRight(labelWidth ?? 0)}',
-                        style: TextStyle(color: i == marked ? Palette.of(context).accent : null),
-                      ),
-                      if (labelWidth != null) TextSpan(text: '  ${item.detail ?? ''}', style: grey),
-                    ],
-                  ),
-                ),
-              ),
-              if (labelWidth == null && item.detail != null) Text(' ${item.detail}', style: grey),
-            ],
-          ),
+        for (final row in rows.skip(first).take(Picker.rows)) row(),
         if (component.loading case final loading?) Text('  loading $loading …', style: grey, maxLines: 1),
       ],
     );
