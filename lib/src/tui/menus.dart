@@ -495,11 +495,11 @@ class Menus {
     );
   }
 
-  /// The text of a node of the `tree` message: what it is, then its first line.
+  /// The first line of a node of the `tree` message, after what it is. [_entryLabel] says who wrote a prompt or a
+  /// reply.
   static String _entryText(Map<Object?, Object?> node) {
     final text = '${node['text']}'.split('\n').first;
     return switch (node['kind']) {
-      'prompt' => '> $text',
       'tool' => '${node['tool']} ${callArgument('${node['tool']}', _decoded(text))}',
       'compact' => 'compacted: $text',
       'branch' => 'summary of a branch: $text',
@@ -507,6 +507,16 @@ class Menus {
       _ => text,
     };
   }
+
+  /// The label of [node]: the conversation names who wrote it, and all else is dim. [prefix] are the lines of the tree.
+  static List<LabelPart> _entryLabel(TreeNode node, String prefix) => [
+    (prefix, null),
+    ...switch (node.kind) {
+      'prompt' => [('user: ', 'accent'), (node.text, null)],
+      'reply' => [('assistant: ', 'good'), (node.text, null)],
+      _ => [(node.text, 'dim')],
+    },
+  ];
 
   /// The JSON value [text], or [text] itself when it was cut.
   static Object? _decoded(String text) {
@@ -530,7 +540,7 @@ class Menus {
       initial: marked ?? here,
       items: [
         for (final (node, prefix) in rows)
-          PickerItem(id: node.id, label: '$prefix${node.text}', detail: node.id == here ? '← here' : null),
+          PickerItem.parts(id: node.id, parts: _entryLabel(node, prefix), detail: node.id == here ? '← here' : null),
       ],
       onKey: (event) {
         if (!event.matches(LogicalKey.keyO, ctrl: true)) return false;

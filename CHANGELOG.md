@@ -16,6 +16,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ### Changed
 
+- `/tree` names who wrote each entry, `user:` or `assistant:`, in colors. Tools, notes and summaries are dimmer.
 - `/settings` says what each extension does, not how many options it has.
 - `/model` and `/thinking` mark the current value with `•` and the one of a new den with `default`, which you can type to find it. `/theme` and the lists in `/settings` mark the current value too.
 - Sizes of a context are short everywhere on the screen: `/model` shows `200k` and `1M`, not `1000000 tokens`.
