@@ -1,7 +1,7 @@
 -- Bundled `context` extension: tells the model where it works.
 -- before_turn adds the absolute working directory, the platform, the place of den's guides (ADR 0030)
 -- and the instructions to the system prompt, and gives today's date as a message
--- (ADR 0024). The instructions are the global
+-- (ADR 0024). Each file of instructions is a part of its own, so /context lists it. The instructions are the global
 -- file (~/.den/AGENTS.md, else ~/.agents/AGENTS.md) and the one of each directory from
 -- the root down to the working directory, so the nearest comes last. In each
 -- directory AGENTS.md wins over CLAUDE.md. The files are read once per load.
@@ -84,14 +84,13 @@ end)
 
 den.on("before_turn", function()
   local cached = load()
-  local parts = {
-    "Working directory: " .. cached.cwd .. "\nPlatform: " .. cached.platform,
-  }
-  if cached.docs then parts[#parts + 1] = about_den(cached.docs) end
+  local environment = "Working directory: " .. cached.cwd .. "\nPlatform: " .. cached.platform
+  if cached.docs then environment = environment .. "\n\n" .. about_den(cached.docs) end
+  local parts = { { title = "environment", text = environment } }
   for _, file in ipairs(cached.files) do
-    parts[#parts + 1] = "Project instructions (" .. file.path .. "):\n" .. file.text
+    parts[#parts + 1] = { title = short(file.path), text = "Project instructions (" .. file.path .. "):\n" .. file.text }
   end
-  return table.concat(parts, "\n\n")
+  return { parts = parts }
 end, { preview = true })
 
 -- The date changes in a long session, so it is no part of the system prompt.

@@ -9,6 +9,7 @@ import '../core/widgets.dart' show WidgetPlace, widgetPlacesJson;
 import 'format.dart';
 import 'items.dart';
 import 'keymap.dart';
+import 'line.dart' show cutText, textWidth;
 import 'long_column.dart';
 import 'markdown.dart';
 import 'motion.dart';
@@ -439,7 +440,9 @@ class Menus {
     final parts = (m['parts'] as List).cast<Map>();
     final meter = m['meter'] as Map;
     final all = parts.fold<int>(0, (sum, p) => sum + (p['tokens'] as int));
-    final longest = parts.fold<int>(0, (longest, p) => max(longest, '${p['title']}'.length));
+    // The end of a long path tells more. The page of the part has the whole title.
+    final labels = [for (final p in parts) cutText('${p['title']}', 50, keepEnd: true)];
+    final longest = labels.map(textWidth).fold(0, max);
     // The part that shows rendered.
     String? rendered;
     _current = Picker(
@@ -456,7 +459,7 @@ class Menus {
         for (final (i, p) in parts.indexed)
           PickerItem(
             id: '$i',
-            label: '${p['title']}',
+            label: labels[i],
             detail:
                 '${formatTokens(p['tokens'] as int).padLeft(5)}  '
                 '${(100 * (p['tokens'] as int) / max(1, all)).round().toString().padLeft(3)}%',
