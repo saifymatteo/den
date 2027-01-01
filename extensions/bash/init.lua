@@ -4,7 +4,7 @@
 -- With `background` the call returns at once with a job number. When the job
 -- ends, a prompt tells the model; it reads the output with `job`. The prompt
 -- holds no output, because only tool results pass through `redact`. A status item shows the
--- running jobs, and /jobs lists them all.
+-- running jobs, and /jobs is a list of all, with their output.
 
 local cut = require("den.text")
 
@@ -115,20 +115,8 @@ local function show_running()
     text = "⚙ " .. #running .. " jobs · /jobs"
   end
   den.ui.status("bash", text, { color = "warning" })
+  den.ui.list_changed("jobs")
 end
-
-den.command("jobs", function()
-  local lines = {}
-  for id = 1, last_job do
-    local job = jobs[id]
-    if job then
-      local state = job.exit and exit_note(job.exit, job.timeout, "[stopped]")
-        or string.format("[runs, %d s]", (den.now() - job.started) // 1000)
-      lines[#lines + 1] = string.format("job %d %s %s", id, state, first_line(job.command, 100))
-    end
-  end
-  return #lines > 0 and table.concat(lines, "\n") or "no background jobs"
-end, { description = "List the background jobs of bash" })
 
 local function start_job(command, proc, timeout)
   last_job = last_job + 1
@@ -142,9 +130,9 @@ local function start_job(command, proc, timeout)
       local event = proc:read()
       if event.exit ~= nil then job.exit = event else job.collected:add(event.data) end
     end
-    show_running()
     finished[#finished + 1] = id
     if #finished > max_finished then jobs[table.remove(finished, 1)] = nil end
+    show_running()
     if job.stopped or owner ~= session then return end
     local note = exit_note(job.exit, timeout, "[killed]")
     den.prompt(string.format("Background job %d ended after %d s: %s\nCommand: %s\nThis is an automatic message. "
@@ -175,6 +163,51 @@ local function job_result(id, stop)
   return { content = job.collected:text(exit_note(job.exit, job.timeout, "[stopped]")),
     is_error = failed(job.exit) and not job.stopped }
 end
+
+---------------------------------------------------------------- /jobs
+
+local function row_of(id, job)
+  local row = { id = id, mark = "⚙", color = "warning", label = id .. ": " .. first_line(job.command, 100) }
+  if not job.exit then
+    row.since = job.started
+    return row
+  end
+  row.mark, row.color = "✓", "good"
+  if job.stopped then
+    row.mark, row.color = "■", "dim"
+  elseif failed(job.exit) then
+    row.mark, row.color = "✗", "bad"
+  end
+  local note = exit_note(job.exit, job.timeout, "[stopped]"):sub(2, -2)
+  row.values = { { text = note, color = row.color } }
+  return row
+end
+
+-- The command and its output as a code block. Its fence is longer than each one in the text.
+local function page_of(id)
+  local result = job_result(id)
+  local text = "$ " .. jobs[id].command .. "\n" .. (type(result) == "table" and result.content or result)
+  local fence = "```"
+  for ticks in text:gmatch("`+") do
+    if #ticks >= #fence then fence = ticks .. "`" end
+  end
+  return fence .. "\n" .. text .. "\n" .. fence
+end
+
+den.command("jobs", function()
+  local rows = {}
+  for id = 1, last_job do
+    if jobs[id] then rows[#rows + 1] = row_of(id, jobs[id]) end
+  end
+  return { title = "background jobs", empty = "no background jobs", rows = rows, actions = {
+    { key = "enter", label = "output", run = function(id) return page_of(math.tointeger(tonumber(id))) end },
+    { key = "ctrl+x", label = "stop", run = function(id)
+      id = math.tointeger(tonumber(id))
+      if not jobs[id] or jobs[id].exit then error("job " .. id .. " is over", 0) end
+      job_result(id, true)
+    end },
+  } }
+end, { description = "The background jobs of bash, with their output" })
 
 den.tool({
   name = "bash",
