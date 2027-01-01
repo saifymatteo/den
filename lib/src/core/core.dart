@@ -415,16 +415,28 @@ class Core {
     _out.add({'type': 'command_end', 'name': 'tree', 'text': text});
   }
 
-  /// The sessions of the working directory, the one used last first, without the
-  /// current one: `{id, label, ts}` (ts: the last prompt). The label is the session name, or the
-  /// first prompt. A session with neither is left out.
+  /// The sessions of the working directory, the one used last first: `{id, label, ts, parent, kind}` (ts: the last
+  /// prompt). The label is the session name, or the first prompt. A session with neither is left out, and so is a
+  /// subagent that does not know its parent. The parent of another one can be gone.
   List<Map<String, Object?>> get sessions {
-    final others = EventLog.summaries(
-      options.sessionDir,
-    ).where((s) => isSameDirectory(s.cwd, options.cwd) && s.label != null && s.id != log.sessionId).toList();
-    others.sort((a, b) => (b.used ?? '').compareTo(a.used ?? ''));
+    final found = [
+      ...EventLog.summaries(options.sessionDir),
+      ...EventLog.summaries(options.subagentDir).where((s) => s.forkedFrom != null || s.subagentOf != null),
+    ].where((s) => isSameDirectory(s.cwd, options.cwd) && s.label != null);
+    // With `--session-dir`, both directories can be the same one.
+    final all = {for (final s in found) s.id: s}.values.toList();
+    all.sort((a, b) => (b.used ?? '').compareTo(a.used ?? ''));
     return [
-      for (final s in others) {'id': s.id, 'label': s.label, 'ts': s.used},
+      for (final s in all)
+        {
+          'id': s.id,
+          'label': s.label,
+          'ts': s.used,
+          if (s.forkedFrom ?? s.subagentOf case final parent?) ...{
+            'parent': parent,
+            'kind': s.forkedFrom != null ? 'fork' : 'subagent',
+          },
+        },
     ];
   }
 

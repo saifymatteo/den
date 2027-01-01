@@ -35,6 +35,17 @@ abstract final class EntryType {
   static const model = 'model';
 }
 
+/// What a list of sessions shows of one; see [EventLog.summaries].
+typedef SessionSummary = ({
+  String id,
+  Object? cwd,
+  String? label,
+  String? ts,
+  String? used,
+  String? forkedFrom,
+  String? subagentOf,
+});
+
 /// Append-only JSONL log of one session. Each entry has `id`, `parent`,
 /// `type`, `ts` (UTC ISO 8601) and `data`. The leaf is the last entry.
 class EventLog {
@@ -120,11 +131,10 @@ class EventLog {
 
   /// One summary per session, newest start first: the id, the `cwd` of the
   /// first entry, the label (the latest name, else the first prompt, else
-  /// null), `ts` of the start and `used`, the time of the last prompt or name.
+  /// null), `ts` of the start, `used`, the time of the last prompt or name, and
+  /// the original of a fork or the session that started a subagent.
   /// Cut lines are skipped.
-  static Iterable<({String id, Object? cwd, String? label, String? ts, String? used})> summaries(
-    String sessionDir,
-  ) sync* {
+  static Iterable<SessionSummary> summaries(String sessionDir) sync* {
     for (final file in _files(sessionDir)) {
       final entries = file.readAsLinesSync().map(_decode).nonNulls.toList();
       if (entries.isEmpty) continue;
@@ -133,6 +143,11 @@ class EventLog {
       final first = entries.where((e) => e['type'] == EntryType.user).firstOrNull;
       final prompt = data(first, 'label') ?? data(first, 'text');
       final cwd = (entries.first['data'] as Map?)?['cwd'];
+      // A fork has the starts of its original too, so its own one is the last with a parent.
+      final started = entries.lastWhere(
+        (e) => e['type'] == EntryType.sessionStart && (data(e, 'forked_from') ?? data(e, 'subagent_of')) != null,
+        orElse: () => {},
+      );
       final used = entries.where((e) => e['type'] == EntryType.user || e['type'] == EntryType.name).lastOrNull;
       yield (
         id: _idOf(file),
@@ -140,6 +155,8 @@ class EventLog {
         label: name ?? prompt,
         ts: entries.first['ts'] as String?,
         used: used?['ts'] as String?,
+        forkedFrom: data(started, 'forked_from'),
+        subagentOf: data(started, 'subagent_of'),
       );
     }
   }
