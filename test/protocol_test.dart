@@ -70,6 +70,7 @@ void main() {
     }
     await _ask(core, {'type': 'level', 'level': 'low'}, 'model');
     await _ask(core, {'type': 'widgets', 'set': <Object?>[]}, 'widget_places');
+    await _ask(core, {'type': 'choices', 'command': 'show'}, 'choices');
     await _ask(core, {'type': 'take_back'}, 'taken_back');
     await _ask(core, {'type': 'key', 'key': 'nope'}, 'error');
 

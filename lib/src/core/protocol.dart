@@ -35,6 +35,8 @@ final clientMessages = <String, Fields>{
   'models': {},
   // Asks for `commands`.
   'commands': {},
+  // Asks for `choices`: what the argument of a command, or of its subcommand, can be now.
+  'choices': {'command': _string, 'subcommand': _optional(_string)},
   // Asks for `files`. With `directory`, absolute or relative to the working directory: for what is right in it.
   'files': {'directory': _optional(_string)},
   // Asks for `context`.
@@ -114,9 +116,26 @@ final coreMessages = <String, Fields>{
       }),
     ),
   },
-  // The core and extension commands, sorted, without the `/`. inline: it also works inside a prompt.
+  // The core and extension commands, sorted, without the `/`. inline: it also works inside a prompt. It has an argument
+  // or subcommands; one with neither takes nothing after its name.
   'commands': {
-    'commands': _listOf(_closed({'name': _string, 'description': _optional(_string), 'inline': _optional(_bool)})),
+    'commands': _listOf(
+      _closed({
+        'name': _string,
+        'description': _optional(_string),
+        'inline': _optional(_bool),
+        'argument': _optional(_argument),
+        'subcommands': _optional(
+          _listOf(_closed({'name': _string, 'description': _string, 'argument': _optional(_argument)})),
+        ),
+      }),
+    ),
+  },
+  // The answer to `choices`. Empty: it is free text, there is no choice now, or an `error` says why it failed.
+  'choices': {
+    'command': _string,
+    'subcommand': _optional(_string),
+    'choices': _listOf(_closed({'value': _string, 'description': _optional(_string)})),
   },
   // The files under the working directory and their directories, sorted, relative to it, with `/` between the parts.
   // A directory ends with `/`. With `directory`, the one that was asked for: only the names in it.
@@ -261,6 +280,14 @@ final coreMessages = <String, Fields>{
   // Text to put into the input at the cursor.
   'insert': {'text': _string},
 };
+
+/// What follows the name of a command or of a subcommand. choices: it takes only the values that `choices` gives.
+final _argument = _closed({
+  'name': _string,
+  'description': _string,
+  'required': _optional(_bool),
+  'choices': _optional(_bool),
+});
 
 /// The model (`provider/model`) and the thinking level of a new den. Null: those used last.
 final _defaults = <String, Check>{'default_model': _optional(_string), 'default_level': _optional(_string)};

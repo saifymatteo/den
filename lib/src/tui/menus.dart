@@ -3,7 +3,7 @@ import 'dart:math' show max;
 
 import 'package:nocterm/nocterm.dart';
 
-import '../core/extensions.dart' show clientCommands;
+import '../core/commands.dart';
 import '../core/settings.dart' show Option, lastUsed;
 import '../core/widgets.dart' show WidgetPlace, widgetPlacesJson;
 import 'format.dart';
@@ -19,14 +19,10 @@ import 'theme.dart';
 import 'tree.dart';
 import 'widgets.dart';
 
-/// A command that the user can type. An [inline] one also works inside a prompt.
-typedef Command = ({String name, String? description, bool inline});
-
 /// The commands of a `commands` message and [clientCommands], by name.
 List<Command> commandsOf(Map<String, Object?> message) => [
-  for (final MapEntry(:key, :value) in clientCommands.entries) (name: key, description: value, inline: false),
-  for (final c in (message['commands'] as List? ?? const []).cast<Map>())
-    (name: '${c['name']}', description: c['description'] as String?, inline: c['inline'] == true),
+  ...clientCommands.values,
+  for (final c in (message['commands'] as List? ?? const []).cast<Map>()) Command.fromJson(c),
 ]..sort((a, b) => a.name.compareTo(b.name));
 
 /// The commands that take a while, with the text for the rule above the input.
@@ -281,16 +277,7 @@ class Menus {
   }
 
   List<PickerItem> get _themeItems => [
-    for (final name in themes.names)
-      PickerItem(
-        id: name,
-        label: name,
-        detail: themes.isOwn(name)
-            ? 'from your themes'
-            : lightThemes.contains(name)
-            ? 'for a light terminal'
-            : null,
-      ),
+    for (final name in themes.names) PickerItem(id: name, label: name, detail: themes.about(name)),
   ];
 
   /// Opens the picker of the themes, on the current one. The screen shows the marked one at once.

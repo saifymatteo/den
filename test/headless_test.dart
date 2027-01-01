@@ -140,7 +140,10 @@ void main() {
 void commandTests() {
   test('den -p "/name args" runs a registered command and prints its result', () async {
     final h = Harness.create()..script([]);
-    final ext = h.extension('cmd', 'den.command("greet", function(args) return "hello " .. args end)');
+    final ext = h.extension(
+      'cmd',
+      'den.command("greet", function(args) return "hello " .. args end, { argument = { name = "who", description = "Whom to greet" } })',
+    );
 
     final (code, out, err) = await h.cli(['--provider', 'echo', '--extension', ext, '-p', '/greet world']);
 

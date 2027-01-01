@@ -136,7 +136,7 @@ void main() {
         den.fs.temp(name, "old")
         local path = den.fs.temp(name, "secret")
         return path
-      end)
+      end, { argument = { name = "file", description = "The file" } })
     ''',
       capabilities: ['fs'],
     );

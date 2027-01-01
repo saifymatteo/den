@@ -109,8 +109,9 @@ void main() {
       den.command("greet", function(name)
         if name == "" then error("who?", 0) end
         return "Hello " .. name
-      end)
-      den.command("ask", function(text) den.prompt(text) end)
+      end, { argument = { name = "name", description = "Whom to greet" } })
+      den.command("ask", function(text) den.prompt(text) end,
+        { argument = { name = "text", description = "The question", required = true } })
       den.command("later", function() den.task(function() den.sleep(20) den.ui.status("s", "late") end) end)
       ''',
       '''

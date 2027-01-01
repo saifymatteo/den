@@ -78,6 +78,7 @@ Both transports use the same extension API.
 - `den test <directory>` runs the Lua tests of an extension with the den binary alone: no Dart, no model, no data of the user. A test calls a tool, sends an event or runs a command. den does not test the screen for extensions.
 - [docs/extensions.md](docs/extensions.md) is the guide for authors. It and the types for the Lua language server name every `den.*` function; a test compares them with the code.
 - An extension that is not bundled can have a `version` in `extension.json` and a `CHANGELOG.md`. After an update, the TUI shows what changed, as for den itself. `/changelog` shows all releases of den, `/changelog <name>` those of an extension ([ADR 0020](docs/adr/0020-changelogs.md)).
+- A command declares its argument or its subcommands, with descriptions and choices. den completes them, refuses the rest and explains a mistake, so an extension has no parser ([ADR 0034](docs/adr/0034-declared-arguments.md)). The commands of den do the same.
 - Custom TUI overlays are out of version 1.
 
 ### Bundled extensions
@@ -189,7 +190,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 | Enter | Send the prompt; during a turn, it reaches the model after the running tool calls |
 | Shift+Enter, Ctrl+J | New line (Ctrl+J also works in tmux without `extended-keys`) |
 | Up, Down | Move by a line on the screen; on the top or bottom line, go to the start or end of the text. Up at the start shows the earlier prompts, and Down then goes back to the later ones |
-| `/` | Open a popup of the commands under the input: Up and Down move, Tab completes, Enter runs, Esc closes. Inside a text it offers the skills; Enter completes there |
+| `/` | Open a popup of the commands under the input: Up and Down move, Tab completes, Enter runs, Esc closes. After the name of a command it shows its subcommands and values; Enter completes one that still needs a value, and with no row marked it runs the command as it stands. Inside a text it offers the skills; Enter completes there |
 | `@` | Open a popup of the files and directories under the working directory: Enter and Tab complete the path, and Tab on a directory shows what is in it. `@~/`, `@../` and `@/` show one directory at a time; `~` becomes the full path. The matches and their order follow pi. The prompt gets only the path; the model reads the file when it needs it |
 | Esc | Cancel the running turn |
 | Mouse drag | Select text of the transcript, the sidebar or the line under the input; it is copied when the button is released, and `Copied` shows for 2 seconds |
@@ -236,7 +237,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 
 - `/model` opens one picker with the models of every provider, as `provider/model`. Typing filters the list. `•` marks the current model and the word `default` the one of the option `model`, when it is not `last`. `/thinking` does the same for the levels.
 - A switch applies from the next turn. It can change the provider in the middle of a session ([ADR 0005](docs/adr/0005-provider-switch-mid-session.md)). The event log records the switch, so `/resume` continues on the last model.
-- **Thinking level:** `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, as in pi. Each provider maps the level to its own API. The default is `medium`. `/thinking` opens a picker of them, `/thinking high` sets one, and Shift+Tab sets the next.
+- **Thinking level:** `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, as in pi. Each provider maps the level to its own API. The default is `medium`. `/thinking` opens a picker of them, `/thinking high` sets one (the popup offers them too), and Shift+Tab sets the next.
 - den reads `~/.den/.env` at the start (`.env` in the data dir), in the format of pi's `.env`. The variables reach extensions and every child process, bash calls included; a variable already set in the environment wins. The file is for what those commands need. Keys and tokens of den go through `/settings` into `~/.den/auth.json` ([ADR 0012](docs/adr/0012-secrets-in-auth-json.md)): the token of `claude-code` there makes `claude auth login` unnecessary. `DEN_PROVIDER` and `DEN_MODEL` work only from the real environment.
 - `claude-code` stays its own extension. Its models show in `/model`.
 - A new bundled extension, `http-providers`, reads `~/.den/providers.json`:

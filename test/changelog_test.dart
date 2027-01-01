@@ -155,7 +155,7 @@ void main() {
       await run('/changelog');
       expect(tester.terminalState, containsText('Changelog of den'));
       await run('/changelog other');
-      expect(tester.terminalState, containsText('no changelog of other; extensions with a changelog: mine'));
+      expect(tester.terminalState, containsText('/changelog does not accept "other"; it accepts: mine'));
     });
   });
 }
