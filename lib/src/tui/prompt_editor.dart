@@ -6,21 +6,20 @@ import 'package:nocterm/nocterm.dart';
 // ignore: implementation_imports
 import 'package:nocterm/src/text/text_layout_engine.dart' show TextLayoutConfig, TextLayoutEngine;
 
+import '../core/commands.dart';
+import 'command_query.dart';
 import 'file_query.dart';
 import 'line.dart';
-import 'menus.dart' show Command, commandsOf;
+import 'menus.dart' show commandsOf;
 import 'picker.dart' show Picker;
 import 'prompt_draft.dart';
 import 'prompt_history.dart';
 import 'theme.dart' show Palette;
 
-/// A row of the popup. [text] goes into the input in place of the typed word.
-typedef _Choice = ({String label, String? detail, String text});
-
 /// The input: its text and cursor, the prompts sent before, and the popup
-/// that completes a `/command` or the path of an `@file`.
+/// that completes a `/command` with its arguments or the path of an `@file`.
 ///
-/// Changes from a key go through [update]. [replace], [takeCommands] and [takeFiles]
+/// Changes from a key go through [update]. [replace], [takeCommands], [takeChoices] and [takeFiles]
 /// change the state at once: call them inside a `setState`.
 class PromptEditor {
   PromptEditor({
@@ -29,6 +28,7 @@ class PromptEditor {
     required this.update,
     required this.onSubmit,
     required this.onCommandsNeeded,
+    required this.onChoicesNeeded,
     required this.onFilesNeeded,
     this.home,
   }) {
@@ -49,6 +49,10 @@ class PromptEditor {
   /// Called when the popup opens for a command: the answer goes to [takeCommands].
   final void Function() onCommandsNeeded;
 
+  /// Called when the popup needs the values that an argument can have: gives them, or null when the answer goes to
+  /// [takeChoices] later.
+  final List<Choice>? Function(String command, String? subcommand) onChoicesNeeded;
+
   /// Called when the popup needs the files under the working directory, or with a [directory] what is in that one:
   /// the answer goes to [takeFiles].
   final void Function(String? directory) onFilesNeeded;
@@ -58,11 +62,18 @@ class PromptEditor {
 
   final _input = TextEditingController();
 
-  /// The `/command` or `@file` before the cursor that the popup matches; null while it is closed.
+  /// The `/command`, with its arguments, or the `@file` before the cursor that the popup matches; null while it is
+  /// closed.
   String? _query;
 
   /// The commands of the last `commands` message.
   List<Command> _commands = const [];
+
+  /// The command and the subcommand that [_choices] are for; null when [_query] has no place for a choice.
+  (String, String?)? _choicesOf;
+
+  /// Null until the answer comes.
+  List<Choice>? _choices;
 
   /// The paths of the last `files` message, and those that match [_query]. The list can be long, so only a change
   /// of either matches again.
@@ -70,9 +81,9 @@ class PromptEditor {
 
   /// The directory that [_files] is for; null: the working directory.
   String? _filesOf;
-  List<_Choice> _fileMatches = const [];
+  List<PopupRow> _fileMatches = const [];
 
-  /// The marked row of the popup.
+  /// The marked row of the popup; -1: none, so Enter runs the command as it stands.
   int _marked = 0;
 
   /// Tab was pressed before the answer came; the answer completes.
@@ -169,7 +180,6 @@ class PromptEditor {
     if (event.matches(LogicalKey.arrowUp, shift: false)) return _upOrDown(-1);
     if (event.matches(LogicalKey.arrowDown, shift: false)) return _upOrDown(1);
     if (!event.matches(LogicalKey.tab)) return null;
-    // Only a `/command` name or an `@file` completes, not the arguments of a command.
     if (_typedWord case final typed?) {
       _tabDue = true;
       update(() => _openPopup(typed));
@@ -259,7 +269,19 @@ class PromptEditor {
   /// Takes the commands of a `commands` message.
   void takeCommands(Map<String, Object?> message) {
     _commands = commandsOf(message);
-    if (!_forFile) _completeDue();
+    if (_query == null || _forFile) return;
+    _askChoices();
+    if (_command != null) _marked = _firstMark;
+    _completeDue();
+  }
+
+  /// Takes the values of a `choices` message.
+  void takeChoices(Map<String, Object?> message) {
+    // A late answer, for an argument that the user left.
+    if ((message['command'], message['subcommand']) != _choicesOf || _query == null) return;
+    _choices = [for (final choice in (message['choices'] as List).cast<Map>()) Choice.fromJson(choice)];
+    _marked = _firstMark;
+    _completeDue();
   }
 
   /// Takes the paths of a `files` message.
@@ -276,17 +298,21 @@ class PromptEditor {
 
   /// Completes for a Tab that waited for the answer.
   void _completeDue() {
+    if (_choicesOf != null && _choices == null) return;
     if (_tabDue && _matches.isNotEmpty) _complete(_matches.first, enter: true);
     _tabDue = false;
   }
 
   /// Called on each change of the input. An edit that leaves the cursor at the
-  /// end of a `/command` name or an `@file` opens the popup, as in pi; any other closes it.
+  /// end of a `/command` or an `@file` opens the popup, as in pi; any other closes it.
   void _onEdit(String text) {
     if (text == _lastText && !_cursorDue) return;
     _cursorDue = text != _lastText;
     // An edited old prompt is a draft of its own.
-    if (_cursorDue) _shown = null;
+    if (_cursorDue) {
+      _shown = null;
+      _tabDue = false;
+    }
     _lastText = text;
     final typed = _typedWord;
     if (_query == null && typed == null) return;
@@ -296,8 +322,13 @@ class PromptEditor {
   /// The text of the input before the cursor.
   String get _beforeCursor => _input.text.substring(0, _input.selection.extentOffset);
 
-  /// The word before the cursor when it starts with `/` or `@`, else null.
-  String? get _typedWord => FileQuery.wordIn(_beforeCursor) ?? RegExp(r'(?:^|\s)(/\S*)$').firstMatch(_beforeCursor)?[1];
+  /// The word before the cursor when it starts with `/` or `@`, else the command that starts the input, else null.
+  String? get _typedWord {
+    final text = _beforeCursor;
+    return FileQuery.wordIn(text) ??
+        RegExp(r'(?:^|\s)(/\S*)$').firstMatch(text)?[1] ??
+        RegExp(r'^\s*(/\S[\s\S]*)$').firstMatch(text)?[1];
+  }
 
   /// Whether the popup is open for a file.
   bool get _forFile => _query?.startsWith('@') ?? false;
@@ -306,14 +337,28 @@ class PromptEditor {
   /// the text only the inline ones do.
   bool get _queryLeads => _beforeCursor.trimLeft() == _query;
 
+  /// The command of [_query] when the user types what follows its name, else null.
+  CommandQuery? get _command => _query == null || _forFile ? null : CommandQuery.read(_query!, _commands);
+
+  /// The row that is marked first. None after a space when the command can run as it stands: Enter then must not take
+  /// a value that the user did not choose.
+  int get _firstMark => _command?.isComplete == true ? -1 : 0;
+
   void _openPopup(String typed) {
     final opens = _query?[0] != typed[0];
     _query = typed;
-    _marked = 0;
     if (!_forFile) {
-      if (opens) onCommandsNeeded();
+      if (opens) {
+        // Those of an earlier popup can be old, or of another command.
+        _choicesOf = null;
+        _choices = null;
+        onCommandsNeeded();
+      }
+      _askChoices();
+      _marked = _firstMark;
       return;
     }
+    _marked = 0;
     final query = FileQuery(typed, home: home);
     final moved = query.directory != _filesOf;
     if (moved) {
@@ -324,17 +369,29 @@ class PromptEditor {
     if (opens || moved) onFilesNeeded(query.directory);
   }
 
+  /// Asks for the choices of the argument at the cursor, once while the user types it.
+  void _askChoices() {
+    final needed = _command?.choicesOf;
+    if (needed == _choicesOf) return;
+    _choicesOf = needed;
+    _choices = needed == null ? null : onChoicesNeeded(needed.$1, needed.$2);
+  }
+
   void _matchFiles(FileQuery query) => _fileMatches = [
-    for (final (:name, :parent, :text) in query.choices(_files)) (label: name, detail: parent, text: text),
+    for (final (:name, :parent, :text) in query.choices(_files))
+      (label: name, detail: parent, text: text, needsMore: false, isValue: false),
   ];
 
   /// Puts [choice] in place of the word at the cursor; the other text stays. With [enter], the popup stays open after
-  /// a directory and shows what is in it.
-  void _complete(_Choice choice, {bool enter = false}) {
+  /// a directory or a command and shows what can follow.
+  void _complete(PopupRow choice, {bool enter = false}) {
+    final ofFile = _forFile;
     final (text, cursor) = (_input.text, _input.selection.extentOffset);
     final before = text.substring(0, cursor - _query!.length);
     // What is left of the typed word goes. That of a file ends before a closing bracket or quote, except its own quote.
-    final word = !_forFile
+    final word = choice.isValue
+        ? r'^[\s\S]+'
+        : !_forFile
         ? r'^\S+'
         : _query!.startsWith('@"')
         ? '^"'
@@ -354,42 +411,51 @@ class PromptEditor {
     final head = '$before${choice.text} ';
     replace(head + (rest.startsWith(' ') ? rest.substring(1) : rest));
     _input.selection = TextSelection.collapsed(offset: head.length);
+    if (!enter || ofFile || before.trim().isNotEmpty) return;
+    // It is still the popup of a command: the list of them is not new.
+    _query = '/';
+    _openPopup(_typedWord!);
   }
 
-  /// What matches [_query]. Of the commands, first the names that start with it, then those that contain it.
-  List<_Choice> get _matches {
+  /// What matches [_query].
+  List<PopupRow> get _matches {
+    if (_query == null) return const [];
     if (_forFile) return _fileMatches;
-    final typed = _query?.substring(1).toLowerCase();
-    if (typed == null) return const [];
+    if (_command case final command?) return command.rows(_choices ?? const []);
     final usable = _queryLeads ? _commands : _commands.where((c) => c.inline);
     return [
-      for (final c in [
-        ...usable.where((c) => c.name.startsWith(typed)),
-        ...usable.where((c) => !c.name.startsWith(typed) && c.name.contains(typed)),
-      ])
-        (label: c.name, detail: c.description, text: '/${c.name}'),
+      for (final c in matching(usable, _query!.substring(1), (c) => c.name))
+        (
+          label: c.name,
+          detail: c.description,
+          text: '/${c.name}',
+          needsMore: c.argument?.required == true,
+          isValue: false,
+        ),
     ];
   }
 
   /// Handles [event] while the popup shows; false when it is closed or does not
   /// use the key. Enter completes and runs a command that stands alone, as in
-  /// pi; for a file or with other text around it, Enter only completes, and the next one sends.
+  /// pi, unless it still needs an argument; for a file or with other text around it, Enter only completes, and the
+  /// next one sends.
   bool onPopupKey(KeyboardEvent event) {
     final matches = _matches;
     if (matches.isEmpty) return false;
     switch (event.logicalKey) {
       case LogicalKey.arrowUp:
-        update(() => _marked = (_marked - 1) % matches.length);
+        update(() => _marked = (_marked < 0 ? -1 : _marked - 1) % matches.length);
       case LogicalKey.arrowDown:
         update(() => _marked = (_marked + 1) % matches.length);
       case LogicalKey.escape:
         update(() => _query = null);
       case LogicalKey.tab when !event.isShiftPressed:
-        update(() => _complete(matches[_marked], enter: true));
+        update(() => _complete(matches[max(0, _marked)], enter: true));
       case LogicalKey.enter when !event.isShiftPressed:
+        if (_marked < 0) return false;
         final choice = matches[_marked].text;
-        if (!_forFile && _input.text.trim() == _query) {
-          _submit(choice);
+        if (!_forFile && _input.text.trim() == _query!.trim()) {
+          matches[_marked].needsMore ? update(() => _complete(matches[_marked], enter: true)) : _submit(choice);
         } else if (choice == _query) {
           return false;
         } else {
@@ -402,20 +468,22 @@ class PromptEditor {
   }
 
   /// The rows of the popup, which shows under the input, as in pi: at most [Picker.rows]
-  /// choices around the marked one, then `(marked/all)` when more match.
+  /// choices around the marked one, then `(marked/all)` when more match, then the free text that the user can type.
   List<Component> popup(Palette palette) {
     final matches = _matches;
-    if (matches.isEmpty) return const [];
+    final freeText = _command?.freeText;
+    if (matches.isEmpty && freeText == null) return const [];
     final last = (matches.length - Picker.rows).clamp(0, matches.length);
     final first = (_marked - Picker.rows ~/ 2).clamp(0, last);
     final grey = TextStyle(color: palette.dim);
     final accent = TextStyle(color: palette.accent);
     // The details start in one column. A label that is too long for it is cut.
-    final longest = matches.fold(0, (longest, choice) => max(longest, choice.label.length));
+    final labels = [for (final choice in matches) choice.label, ?freeText?.usage];
+    final longest = labels.fold(0, (longest, label) => max(longest, label.length));
     final labelWidth = (longest + 2).clamp(32, 40);
-    String labelOf(_Choice choice) {
-      final label = cutText(choice.label, labelWidth - 2);
-      return label + ' ' * (labelWidth - textWidth(label));
+    String padded(String label) {
+      final cut = cutText(label, labelWidth - 2);
+      return cut + ' ' * (labelWidth - textWidth(cut));
     }
 
     return [
@@ -428,7 +496,7 @@ class PromptEditor {
                 text: TextSpan(
                   children: [
                     TextSpan(
-                      text: ' ${i == _marked ? '→' : ' '} ${labelOf(choice)}',
+                      text: ' ${i == _marked ? '→' : ' '} ${padded(choice.label)}',
                       style: i == _marked ? accent : null,
                     ),
                     TextSpan(text: choice.detail ?? '', style: i == _marked ? accent : grey),
@@ -440,7 +508,15 @@ class PromptEditor {
         ),
       if (matches.length > Picker.rows)
         Row(
-          children: [Expanded(child: Text('   (${_marked + 1}/${matches.length})', style: grey))],
+          children: [
+            Expanded(child: Text('   (${_marked < 0 ? '' : '${_marked + 1}/'}${matches.length})', style: grey)),
+          ],
+        ),
+      if (freeText != null)
+        Row(
+          children: [
+            Expanded(child: Text('   ${padded(freeText.usage)}${freeText.description}', style: grey, maxLines: 1)),
+          ],
         ),
     ];
   }

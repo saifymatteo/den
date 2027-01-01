@@ -8,9 +8,11 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 - `/settings` takes the API key of each provider in `providers.json`, under `http-providers`. The key stays in `~/.den/auth.json` and wins over `apiKey`. When a provider refuses a request without a key, the error says so.
 - For extension authors: `den.setting(key, declaration)` declares an option while the extension loads, for one that `extension.json` cannot know.
+- For extension authors: a command declares its `argument` or its `subcommands`, with descriptions and choices. den then completes them, checks them and explains a mistake.
 - For extension authors: `before_compact` replaces the summary of the model, chooses what stays and can wait for one more reply. `before_reply` gives the model a text in the middle of a turn, which the transcript shows.
 - den can change itself for you. It ships its guides and tells the agent where they are, so you can ask for a theme, a setting, a skill or an extension.
 - Guides for [each way to change den](https://github.com/saifymatteo/den/blob/main/docs/README.md): settings, themes and keys, instructions and skills, models, MCP servers and extensions.
+- After the name of a command and a space, the popup shows what the command accepts, with a description: type `/mcp ` for its subcommands, then `/mcp off ` for your servers. The commands of den do the same, such as `/theme `, `/thinking ` and `/changelog `. Tab completes and Enter runs. Enter with no row marked runs the command as it stands.
 - `@` in the input opens a popup of the files and directories under the working directory, without those that git ignores. Typing filters, Enter or Tab puts the path into the prompt, and Tab on a directory shows what is in it. `@~/`, `@../` and `@/` complete paths outside the working directory.
 - `/context` has a part for each instruction file, with its path and its tokens, and one for the environment. Enter opens one file alone. The model gets the same text as before.
 - For extension authors: a `before_turn` handler can return `{parts = {{title, text}, …}}`, several texts for the system prompt that `/context` shows apart.
@@ -28,6 +30,9 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - `/model` opens at once and adds the models of each provider as they arrive, so a slow provider no longer holds up the others. The list of models in `/settings` does the same.
 - `/context` shows the text of each part as rendered Markdown. Enter again shows the exact text that the model gets, in the colors of Markdown and JSON. The output of tools stays plain.
 - Headings of level 3 and deeper show without their `#`, in replies too. They have the color of a heading, but are not bold.
+- A command refuses what it does not accept, and the error lists what it does: `/mcp on nope` names your servers, and `/new foo` no longer starts a session.
+- ⚠ For extension authors: a command that declares no `argument` and no `subcommands` takes no text after its name any more. Declare what your function reads, or the user gets an error.
+- ⚠ The extensions `agents` and `hindsight` of den-extensions need their new version for `/agents stop` and `/hindsight refresh`. Run `den update --extensions`.
 - A link in a reply shows only its text, and a click of the terminal (Ctrl+click in most) opens it. In tmux, screen and terminals that den does not know, the URL still shows after the text.
 
 ### Fixed

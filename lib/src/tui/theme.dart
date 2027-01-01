@@ -170,6 +170,13 @@ class Themes {
   /// Whether the theme [name] is from a file of the user.
   bool isOwn(String name) => _own.containsKey(name);
 
+  /// What tells the theme [name] from the others, for lists; null for most of them.
+  String? about(String name) => isOwn(name)
+      ? 'from your themes'
+      : lightThemes.contains(name)
+      ? 'for a light terminal'
+      : null;
+
   /// Reads the files again.
   void load() {
     _own.clear();

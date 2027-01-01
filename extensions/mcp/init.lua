@@ -642,39 +642,71 @@ den.on("shutdown", function()
   while open > 0 and den.now() < deadline do den.sleep(10) end
 end)
 
+local function state_of(s)
+  return s.state .. (s.state == "on" and ", " .. #s.tools .. " tools" or "")
+end
+
 local function describe(s)
-  local line = s.name .. ": " .. s.state
-  if s.state == "on" then line = line .. ", " .. #s.tools .. " tools" end
+  local line = s.name .. ": " .. state_of(s)
   if s.problem then line = line .. "\n  " .. s.problem:gsub("\n", "\n  ") end
   if #s.skipped > 0 then line = line .. "\n  left out: " .. table.concat(s.skipped, ", ") end
   return line
 end
 
-den.command("mcp", function(args)
-  local action, name = args:match("^(%S+)%s*(%S*)$")
-  if not action then
-    settle()
-    local lines = { config_problem }
-    for _, server in ipairs(order) do lines[#lines + 1] = describe(servers[server]) end
-    if #order == 0 then lines[#lines + 1] = "No MCP servers. Add them to " .. config_path() end
-    if #order > 0 then lines[#lines + 1] = "/mcp on, off or restart <server>" end
-    return table.concat(lines, "\n")
-  end
-  local s = servers[name]
-  if not s or action ~= "on" and action ~= "off" and action ~= "restart" then
-    fail("use /mcp, or /mcp on, off or restart <server>")
-  end
-  if action ~= "restart" then
-    save_enabled(name, action == "on")
-    s.enabled = action == "on"
-  end
-  if s.state ~= "connecting" and (action ~= "on" or s.state ~= "on") then
-    s.state = "off"
-    s.problem = nil
-    disconnect(s)
-    forget_tools(s)
-  end
+local function list()
+  settle()
+  local lines = { config_problem }
+  for _, server in ipairs(order) do lines[#lines + 1] = describe(servers[server]) end
+  if #order == 0 then lines[#lines + 1] = "No MCP servers. Add them to " .. config_path() end
+  if #order > 0 then lines[#lines + 1] = "/mcp on, off or restart <server>" end
+  return table.concat(lines, "\n")
+end
+
+local function stop(s)
+  s.state, s.problem = "off", nil
+  disconnect(s)
+  forget_tools(s)
+end
+
+local function start(s)
   connect(s)
   show()
   return describe(s)
-end, { description = "[on|off|restart <server>] — MCP servers and their tools" })
+end
+
+local function turn_on(name)
+  local s = servers[name]
+  save_enabled(name, true)
+  s.enabled = true
+  return start(s)
+end
+
+local function turn_off(name)
+  local s = servers[name]
+  save_enabled(name, false)
+  s.enabled = false
+  -- During a start, `connect` sees that the server is off.
+  if s.state ~= "connecting" then stop(s) end
+  return start(s)
+end
+
+local function restart(name)
+  local s = servers[name]
+  if s.state ~= "connecting" then stop(s) end
+  return start(s)
+end
+
+local function server_choices()
+  if config_problem then fail(config_problem) end
+  local choices = {}
+  for i, name in ipairs(order) do choices[i] = { value = name, description = state_of(servers[name]) } end
+  return choices
+end
+
+local server = { name = "server", description = "A server of mcp.json", required = true, choices = server_choices }
+
+den.command("mcp", list, { description = "MCP servers and their tools", subcommands = {
+  { name = "on", description = "Turn a server on", run = turn_on, argument = server },
+  { name = "off", description = "Turn a server off", run = turn_off, argument = server },
+  { name = "restart", description = "Start a server again", run = restart, argument = server },
+} })

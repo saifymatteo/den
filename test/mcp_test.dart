@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:den/den.dart';
 import 'package:test/test.dart';
 
-import 'commands_test.dart' show commands;
+import 'commands_test.dart' show choices, commands;
 import 'support/fake_mcp.dart';
 import 'support/harness.dart';
 
@@ -240,10 +240,17 @@ void main() {
     expect(jsonDecode(written), before);
     expect(written, contains('\n      "enabled": true'), reason: 'one member per line');
     expect(await _mcp(await h.core()), startsWith('fake: on'));
+    for (final subcommand in ['on', 'off', 'restart']) {
+      expect(await choices(core, 'mcp', subcommand), [
+        {'value': 'fake', 'description': 'on, 5 tools'},
+      ]);
+    }
 
     expect(await _mcp(core, 'off fake'), startsWith('fake: off'));
     expect(core.registry.tools.keys, isNot(contains(startsWith('mcp__'))));
-    expect(await _mcp(core, 'on nope'), contains('use /mcp'));
+    expect(await _mcp(core, 'restart fake'), 'fake: off', reason: 'a server that is off stays off');
+    expect(await _mcp(core, 'on nope'), '/mcp on does not accept "nope"; it accepts: fake');
+    expect(await _mcp(core, 'nope'), contains('it accepts: on <server>, off <server>, restart <server>'));
 
     _config(h).writeAsStringSync('{}');
     expect(await _mcp(await h.core()), contains('No MCP servers'));

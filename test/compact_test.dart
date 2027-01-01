@@ -46,7 +46,7 @@ void main() {
   test('den.command adds a command; its result ends the command', () async {
     final h = Harness.create();
     final ext = h.extension('hello', '''
-      den.command("hello", function(args) return "hello " .. args end)
+      den.command("hello", function(args) return "hello " .. args end, { argument = { name = "who", description = "Whom to greet" } })
     ''');
     final core = await h.core(extensions: [ext]);
 
