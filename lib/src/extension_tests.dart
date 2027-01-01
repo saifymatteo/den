@@ -288,7 +288,7 @@ class _Calls {
       case Event.toolResult:
         answer = await send<Map<String, Object?>>(Event.toolResult, {'id': data['id'], ...toolResult(data)});
       case Event.beforeReply:
-        final messages = await send(Event.beforeReply, noContext.messages);
+        final messages = await send(Event.beforeReply, const <Steering>[]);
         answer = [for (final message in messages) message.text];
       case Event.beforeCompact:
         final compaction = await send<CompactAnswer?>(Event.beforeCompact, null);

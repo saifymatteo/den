@@ -421,6 +421,8 @@ class Transcript {
       case 'user':
         if (data['from'] == null) blocks.add(Prompt('${data['label'] ?? data['text']}'));
         _addExtra(data);
+      case 'message':
+        _addExtra({...data, 'from': data['extension']});
       case 'assistant':
         if (data['thinking'] case final String thinking) receive({'type': 'thinking_delta', 'text': thinking});
         if (data['text'] case final String text when text.isNotEmpty) receive({'type': 'text_delta', 'text': text});

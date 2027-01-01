@@ -286,7 +286,8 @@ end
 --- the prompt cache is lost. {message = text} goes to the model after this prompt and stays there in later turns.
 --- `sent` lists the messages of this extension that the model still has: a compaction takes them away.
 --- before_reply gets {used, limit, compact_at, sent} before each call of the model in a turn: the tokens in the
---- context, its size, and the tokens at which den compacts. {message = text} goes to the model at this point.
+--- context, its size, and the tokens at which den compacts. {message = text, label = text} goes to the model at this
+--- point. The user sees it in the transcript, under the label or the name of the extension.
 --- steer gets {prompt}: a prompt that joined the running turn, for which before_turn does not run.
 --- branch gets {session_id, history, records} after /tree went to another point of the session.
 --- session_start and branch have `records`: what the extension wrote with den.record, oldest first.

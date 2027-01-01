@@ -130,7 +130,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 1. The client sends `{type: prompt, text}`.
 2. The core appends a `user` entry to the event log and sends a `prompt` message.
 3. The core fires `before_turn` with the prompt, the session name and the first prompt that the user typed in the session. Each string a handler returns joins the system prompt. Each `{message = text}` becomes a `message` entry after the `user` entry; see "The system prompt and messages".
-4. The core fires `before_reply`; each `{message = text}` becomes a `message` entry. Then it checks the meter. At the option `compact_at` (80 % of the context window by default) it compacts first (see step 11).
+4. The core fires `before_reply`; each `{message = text, label = text}` becomes a `message` entry and a `prompt` message with `steered`, so the user sees it. Then it checks the meter. At the option `compact_at` (80 % of the context window by default) it compacts first (see step 11).
 5. The core derives the history from the event log and calls the provider's `stream` handler. The request holds `system`, `messages`, `tools`, `purpose`, `model` and the thinking `level` (`off` to `xhigh`, default `medium`).
 6. The provider emits `text`, `thinking`, `tool_call`, `usage` and `stop` events. The core sends deltas to the client. A `usage` event may name the `model` that answered; when the session has no model, the core pins that one after the `assistant` entry (a `model` entry and message), so the bar names it and the next start uses it. `claude-code` reports its default (`modelUsage`) and, for a pinned default, still launches without `--model`.
 7. The core appends an `assistant` entry with text, thinking (when the reply had any), stop reason and usage. The derived history ignores the thinking and gives a tool call with no result (den stopped while it ran) an error result, because providers refuse an unanswered call; `/resume` shows it. It sends a `meter` message.
@@ -154,7 +154,7 @@ The system prompt stays the same bytes in a session, or the prompt cache is lost
 - A `message` entry `{extension, text}` is what a `before_turn` handler gave as `{message = text}`. It follows the `user` entry of its turn. One from `before_reply` can stand inside a turn.
 - The derived history adds it to that user message as a block `{type: text, text, extension}`. After tool results, it begins a user message of its own. The same log gives the same bytes on each later call.
 - The payload of `before_turn` has `sent`: the texts of the messages of this extension on the compacted path, so those that the model still has. `context` sends the date when it is not the last one there.
-- Neither the `transcript` nor a client message has these entries. The meter counts them.
+- Neither the `transcript` nor a client message has the entries of `before_turn`. Those of `before_reply` have a `label`, and clients show them. The meter counts both.
 - A steered prompt gets none, because `before_turn` does not run for it.
 
 ## Signals

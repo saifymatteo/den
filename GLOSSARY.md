@@ -40,7 +40,7 @@
 - **Theme**: a named set of colors by role, chosen with `/theme`. It changes no layout.
 - **Style**: the look sections an extension sets with `den.ui.style`: `prompt` bands, `code` color, `tool` bands and the `reply` line. The core forwards them to the client.
 - **Extension message**: text that an extension gives to the model, such as a skill, the end of a background job or the report of a subagent. The TUI shows it apart from the prompts of the user.
-- **Turn message**: text that an extension gives to the model with `{message = text}` in `before_turn`, such as the date or a memory. It stays at its place in the conversation, and only `/context` shows it. Not an **extension message**, which the transcript shows.
+- **Turn message**: text that an extension gives to the model with `{message = text}` in `before_turn`, such as the date or a memory. It stays at its place in the conversation, and only `/context` shows it. Not an **extension message**, which the transcript shows. What an extension adds inside a turn with `before_reply` is an extension message.
 - **Widget**: a titled block of live content that an extension supplies, with rows and a one-line summary. Not a **status item**, which is one short text at the bottom of the sidebar.
 - **What loaded**: the block at the start of a new session with the version of den and names by **kind**, such as `skills`. Extensions supply theirs with `den.ui.loaded`.
 - **Item**: one fact around the conversation that the user can hide and order with `/widgets`: a widget, a status item, or one of den itself, such as the model.

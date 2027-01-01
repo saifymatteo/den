@@ -344,7 +344,7 @@ Some handlers can return an answer:
 | `prompt` | A text, or `{text, note, received}` | Replaces the prompt for the model. The user still sees what was sent, with the `note`. `received = true` shows it as a message that the extension received. |
 | `before_turn` | A text | Joins the system prompt. Only for text that stays the same in a session. |
 | `before_turn` | `{message = "text"}` | The model gets the text after this prompt, and still has it in later turns. The user sees it only in `/context`. |
-| `before_reply` | `{message = "text"}` | The model gets the text at this point of the turn. All else is as for `before_turn`. |
+| `before_reply` | `{message = "text", label = "title"}` | The model gets the text at this point of the turn, and still has it later. The user sees it in the transcript as a closed block with the `label`, or the name of the extension. |
 | `tool_call` | `{block = "reason"}` | Stops the call. The model gets the reason. The first block counts. |
 | `tool_output` | A text | Replaces the output on the screen. `""` shows nothing. |
 | `tool_result` | `{content, is_error, images}` | Replaces the result. Without `images`, those of the tool stay. |

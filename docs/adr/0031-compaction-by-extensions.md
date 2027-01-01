@@ -15,7 +15,7 @@ The first user is `checkpact` of den-extensions. It asks the model for a checkpo
 ## Decision
 
 - **`before_compact`** gets the derived history and answers with `{summary, keep}`, or with `false` to wait. `keep` is the number of the first message that stays. The first answer counts.
-- **`before_reply`** runs before each call of the model and can add `{message = text}`, a `message` entry as in [ADR 0024](0024-stable-system-prompt.md).
+- **`before_reply`** runs before each call of the model and can add `{message = text, label = text}`, a `message` entry as in [ADR 0024](0024-stable-system-prompt.md). Unlike one of `before_turn`, clients always show it, as a prompt of the extension: it changes what the model does in the middle of a turn, so the user must see it.
 - den ignores `false` for `/compact` and when 95 % of the context window is in use, so no extension can run a session into the limit.
 - The compaction by the model stays the default, and what den does when a handler fails or returns nil.
 - `compact` still runs after each compaction. `hindsight` resets its state there.

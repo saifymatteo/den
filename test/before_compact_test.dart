@@ -178,7 +178,7 @@ void main() {
       '''
       den.on("before_reply", function(e)
         den.ui.status("limits", e.compact_at .. " of " .. e.limit)
-        if e.used >= 700 and #e.sent == 0 then return { message = "wrap up" } end
+        if e.used >= 700 and #e.sent == 0 then return { message = "wrap up", label = "Nearly full" } end
       end)
     ''',
     );
@@ -188,7 +188,17 @@ void main() {
     expect(run.requests('turn')[1], hasLength(3));
     expect(run.requests('turn')[2].last, 'user:wrap up');
     expect(run.requests('turn')[3].where((m) => m == 'user:wrap up'), hasLength(1));
-    // Clients do not get it, as for before_turn.
-    expect(run.seen.where((m) => m['type'] == 'prompt'), hasLength(1));
+    // The user sees it, now and after a restart.
+    expect(run.seen.where((m) => m['type'] == 'prompt').last, {
+      'type': 'prompt',
+      'text': 'wrap up',
+      'label': 'Nearly full',
+      'from': 'own',
+      'steered': true,
+    });
+    final answer = run.core.messages.firstWhere((m) => m['type'] == 'session');
+    run.core.send({'type': 'session'});
+    final shown = ((await answer)['transcript'] as List).cast<Map>().where((e) => e['type'] == 'message');
+    expect(shown.single['data'], {'extension': 'own', 'text': 'wrap up', 'label': 'Nearly full'});
   });
 }

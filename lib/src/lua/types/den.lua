@@ -200,6 +200,10 @@ function den.provider(spec) end
 ---@field compact_at integer The tokens at which den compacts
 ---@field sent string[] The messages of this extension that the model still has, oldest first
 
+---@class den.SteeringMessage
+---@field message string Text for the model at this point of the turn. The user sees it in the transcript.
+---@field label? string Its title in the transcript, such as why it was sent. Default: the name of the extension
+
 ---@class den.event.steer
 ---@field prompt string
 
@@ -267,7 +271,7 @@ function den.provider(spec) end
 ---@overload fun(event: "session_start", handler: fun(event: den.event.session_start))
 ---@overload fun(event: "prompt", handler: fun(event: den.event.prompt): string|den.PromptAnswer|nil)
 ---@overload fun(event: "before_turn", handler: (fun(event: den.event.before_turn): string|den.TurnMessage|nil), opts?: den.OnOptions)
----@overload fun(event: "before_reply", handler: fun(event: den.event.before_reply): den.TurnMessage?)
+---@overload fun(event: "before_reply", handler: fun(event: den.event.before_reply): den.SteeringMessage?)
 ---@overload fun(event: "steer", handler: fun(event: den.event.steer))
 ---@overload fun(event: "tool_call", handler: fun(event: den.event.tool_call): den.Block?)
 ---@overload fun(event: "tool_output", handler: fun(event: den.event.tool_output): string?)

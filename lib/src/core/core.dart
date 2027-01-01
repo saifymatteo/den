@@ -671,7 +671,10 @@ class Core {
 
   /// The entries of the active branch that clients can show.
   List<Map<String, Object?>> get _transcript =>
-      log.path.where((e) => e['type'] != EntryType.record && e['type'] != EntryType.message).toList();
+      log.path.where((e) => e['type'] != EntryType.record && !_isHidden(e)).toList();
+
+  /// Whether clients do not get the message [entry]: one of `before_turn`, which has no label.
+  static bool _isHidden(Entry entry) => entry['type'] == EntryType.message && (entry['data'] as Map)['label'] == null;
 
   /// The `session` message that follows a change of the session or the branch. It has the transcript only when the
   /// session is resumed: the clients see a new one from its start. The answer to a client that asks always has it.
@@ -899,16 +902,19 @@ class Core {
     _out.add({'type': 'name', 'name': name});
   }
 
-  /// Gives the model what the `before_reply` handlers add, at this point of the running turn.
+  /// Gives the model what the `before_reply` handlers add, at this point of the running turn. Clients show it as a
+  /// prompt of the extension: what steers the model inside a turn must not be a surprise to the user.
   Future<void> _beforeReply() async {
     final messages = await _handle(
       Event.beforeReply,
-      const <Contribution>[],
+      const <Steering>[],
       (extension) => {..._meter, 'compact_at': _compactAt, 'sent': _sentBy(extension)},
       when: (_) => !_cancelled,
     );
     for (final message in messages) {
-      log.append(EntryType.message, {'extension': message.extension, 'text': message.text});
+      final (:extension, :text, :label) = message;
+      log.append(EntryType.message, {'extension': extension, 'text': text, 'label': label});
+      _out.add({'type': 'prompt', 'text': text, 'label': label, 'from': extension, 'steered': true});
     }
   }
 
