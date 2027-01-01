@@ -481,6 +481,8 @@ class Core {
           'type': 'commands',
           'commands': [for (final command in all) command.toJson()],
         });
+      case 'choices':
+        unawaited(_sendChoices(message['command'] as String, message['subcommand'] as String?));
       case 'files':
         unawaited(_sendFiles(message['directory'] as String?));
       case 'cancel':
@@ -491,6 +493,25 @@ class Core {
       default:
         _error('unknown client message ${message['type']}');
     }
+  }
+
+  /// Asks the extension at once, also during a turn: the user is typing. Without choices the client shows none.
+  Future<void> _sendChoices(String name, String? subcommand) async {
+    final asked = registry;
+    var choices = const <Choice>[];
+    try {
+      choices = await asked.commands[name]?.choicesOf(subcommand) ?? const [];
+    } catch (e) {
+      // A reload or the exit can close the extension first.
+      if (asked == registry && _closing == null) _error('${['/$name', ?subcommand].join(' ')}: $e');
+    }
+    if (_out.isClosed) return;
+    _out.add({
+      'type': 'choices',
+      'command': name,
+      'subcommand': ?subcommand,
+      'choices': [for (final choice in choices) choice.toJson()],
+    });
   }
 
   Future<void> _sendFiles(String? directory) async {
@@ -898,8 +919,15 @@ class Core {
         if (command == null) {
           _fail('unknown command /$name');
         } else {
-          final result = await command.run.call([args]);
-          if (result is String) text = result;
+          final call = command.command.read(args);
+          final choices = call.needsChoices ? await command.choicesOf(call.subcommand?.name) : const <Choice>[];
+          final problem = command.command.takesText ? null : call.problem(choices);
+          if (problem != null) {
+            _fail(problem);
+          } else {
+            final result = await command.execute(call);
+            if (result is String) text = result;
+          }
         }
       }
     } catch (e) {

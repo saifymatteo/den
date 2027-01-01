@@ -8,6 +8,7 @@ import '../lua/host.dart';
 import 'collection.dart';
 import 'commands.dart';
 import 'confine.dart' show expandHome;
+import 'extension_command.dart';
 import 'hooks.dart';
 import 'modules.dart';
 import 'settings.dart';
@@ -385,13 +386,6 @@ class Provider {
 /// A key an extension can take: without a modifier it would take typed text.
 final _keyName = RegExp(r'^(ctrl\+alt\+|ctrl\+|alt\+)[a-z0-9]$');
 
-/// A [Command] that an extension registered, with what runs it.
-class ExtensionCommand {
-  final Command command;
-  final Handler run;
-  ExtensionCommand(this.command, this.run);
-}
-
 /// Everything the loaded extensions registered.
 class Registry {
   final tools = <String, Tool>{};
@@ -434,10 +428,7 @@ class Registry {
         if ([commands, coreCommands, clientCommands].any((taken) => taken.containsKey(name))) {
           throw HostError('den.command: command "$name" already exists');
         }
-        final description = args['description'];
-        if (description is! String?) throw HostError('den.command: description must be a string');
-        final command = Command(name, description: description, inline: args['inline'] == true);
-        commands[name] = ExtensionCommand(command, handler);
+        commands[name] = ExtensionCommand.declare(ext, name, handler, args['options']);
       case 'key':
         if (name == null || !_keyName.hasMatch(name)) {
           throw HostError('den.key: "$name" is no key; use ctrl+, alt+ or both, then a letter or a digit');

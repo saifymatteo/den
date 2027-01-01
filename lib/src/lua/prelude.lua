@@ -310,13 +310,26 @@ function den.on(event, fn, opts)
   host("register", { kind = "event", event = event, handler = handler(fn), preview = opts and opts.preview })
 end
 
---- Registers a command the user runs as `/name args`. `fn(args)` gets the
---- text after the name; a string it returns goes to the client.
+-- `value` with the id of each function in its place, because JSON has no functions.
+local function with_ids(value)
+  if type(value) == "function" then return { ["function"] = handler(value) } end
+  if type(value) ~= "table" or value == json.null then return value end
+  local copy = {}
+  for key, item in pairs(value) do copy[key] = with_ids(item) end
+  return copy
+end
+
+--- Registers a command the user runs as `/name`. A string that `fn` returns goes to the client.
 --- `opts.description`: one line for the completion popup. `opts.inline = true`: the popup also completes the name
 --- inside a prompt; the command does not run there, so a prompt handler must read the text.
+--- `opts.argument` = {name, description, required, choices} is what follows the name: `fn` gets it as a text, "" when the
+--- user gave none. `choices` is a list, or a function that returns one: each item a text or {value, description}.
+--- Without it, any text will do.
+--- `opts.subcommands` = {{name, description, run, argument}, ...} instead: `/name <subcommand>` calls its `run`, and
+--- `fn` runs when the user gave no subcommand. A name can have several words; the longest match wins.
+--- den completes, checks and explains all of this.
 function den.command(name, fn, opts)
-  host("register", { kind = "command", name = name, handler = handler(fn), description = opts and opts.description,
-    inline = opts and opts.inline })
+  host("register", { kind = "command", name = name, handler = handler(fn), options = with_ids(opts) })
 end
 
 --- Runs `fn()` when the user presses `key` in the TUI, also during a turn: "alt+v", "ctrl+g" or "ctrl+alt+x"
