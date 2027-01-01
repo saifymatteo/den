@@ -199,6 +199,9 @@ class Menus {
     );
   }
 
+  /// The word at the model or level of a new den, for the eye and the filter.
+  static const _default = 'default';
+
   /// Opens the menu of [show] at once, and asks for the models: each `models` message draws it again.
   void _openModels(_ShowModels show) {
     show(const [], 'the models');
@@ -211,14 +214,19 @@ class Menus {
   void _pickModel(List<Map<Object?, Object?>> models, String? loading) {
     String label(Map m) => m['model'] == null ? '${m['provider']}' : '${m['provider']}/${m['model']}';
     final byId = {for (final m in models) label(m): m};
+    final now = session();
+    String detail(String id, Map m) => [
+      ?m['name'] as String?,
+      if (m['context_window'] case final int window) formatTokens(window),
+      if (id == now['default_model']) _default,
+    ].join(' · ');
     _current = Picker(
       key: const ValueKey('models'),
       title: 'switch the model',
+      current: now['provider'] == null ? null : label(now),
       loading: loading,
       items: [
-        for (final MapEntry(key: id, value: m) in byId.entries)
-          if ([?m['name'] as String?, if (m['context_window'] case final int w) formatTokens(w)] case final detail)
-            PickerItem(id: id, label: id, detail: detail.isEmpty ? null : detail.join(' · ')),
+        for (final MapEntry(key: id, value: m) in byId.entries) PickerItem(id: id, label: id, detail: detail(id, m)),
       ],
       onSelect: (id) {
         _close();
@@ -245,7 +253,11 @@ class Menus {
     _current = Picker(
       title: 'thinking level',
       initial: '${session()['level']}',
-      items: [for (final level in _levels) PickerItem(id: level, label: level)],
+      current: '${session()['level']}',
+      items: [
+        for (final level in _levels)
+          PickerItem(id: level, label: level, detail: level == session()['default_level'] ? _default : null),
+      ],
       onSelect: (level) {
         _close();
         setLevel(level);
@@ -292,6 +304,7 @@ class Menus {
       keys: 'enter takes it · esc goes back',
       labelWidth: themes.names.fold<int>(0, (longest, name) => max(longest, name.length)),
       initial: theme(),
+      current: theme(),
       items: _themeItems,
       onMark: (name) => update(() => _markedTheme = name),
       onSelect: (name) {
@@ -573,6 +586,7 @@ class Menus {
         title: settings[i].option.label,
         keys: 'enter takes it · esc goes back',
         initial: '${now(i)}',
+        current: '${now(i)}',
         loading: loading,
         items: items,
         onSelect: (id) => change(i, id),

@@ -53,7 +53,7 @@ void main() {
       expect(colorOf(tester, 'Plan'), builtInThemes['den']!.accent);
 
       await run(tester, '/theme');
-      expect(tester.terminalState, containsText('› den'));
+      expect(tester.terminalState, containsText('› • den'));
       await tester.sendKeyEvent(down);
       // Also the reply, which was drawn before.
       expect(colorOf(tester, 'Plan'), builtInThemes['catppuccin-latte']!.accent);

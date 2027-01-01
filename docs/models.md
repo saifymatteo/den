@@ -1,6 +1,6 @@
 # Models and providers
 
-`/model` switches the model, also in the middle of a session. `/thinking` sets the thinking level. The next `den` starts with the model and level that you used last. To always start with the same ones, set them in `/settings`, under `den`.
+`/model` switches the model, also in the middle of a session. `/thinking` sets the thinking level. The next `den` starts with the model and level that you used last. To always start with the same ones, set them in `/settings`, under `den`. In both lists, `•` marks what you use now, and `default` what you set there.
 
 ## A Claude subscription
 

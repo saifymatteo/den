@@ -111,7 +111,10 @@ void main() {
     expect(core.info['motion'], 'full');
     final told = core.messages.firstWhere((m) => m['type'] == 'theme');
     await _send(core, _set('den', 'motion', 'calm'));
-    expect(await told, {'type': 'theme', 'theme': 'den', 'motion': 'calm', 'icons': false});
+    expect(
+      await told,
+      allOf(containsPair('theme', 'den'), containsPair('motion', 'calm'), containsPair('icons', false)),
+    );
     expect((await h.core()).info['motion'], 'calm');
     expect((await _send(core, _set('den', 'motion', 'wild'))).$2.single, endsWith('"wild" does not fit Motion'));
   });
@@ -166,6 +169,24 @@ void main() {
     expect(resumed.info, allOf(containsPair('model', null), containsPair('level', 'medium')));
   });
 
+  test('the clients get the default model and level, also after a change; none while the last one counts', () async {
+    final core = await Harness.create().core();
+    Matcher defaults(Object? model, Object? level) =>
+        allOf(containsPair('default_model', model), containsPair('default_level', level));
+    expect(core.info, defaults(null, null));
+
+    final told = core.messages.firstWhere((m) => m['type'] == 'theme');
+    await _send(core, {
+      'type': 'settings',
+      'set': [
+        {'extension': 'den', 'key': 'model', 'value': 'echo/big'},
+        {'extension': 'den', 'key': 'level', 'value': 'high'},
+      ],
+    });
+    expect(await told, defaults('echo/big', 'high'));
+    expect(core.info, defaults('echo/big', 'high'));
+  });
+
   test('compact_at counts at once, without a reload', () async {
     final h = Harness.create()
       ..script([
@@ -199,7 +220,8 @@ void main() {
       expect(tester.terminalState, containsText('settings · tuned'));
       expect(tester.terminalState, isNot(containsText('Model of a new den')));
       await tester.sendEnter();
-      expect(tester.terminalState, containsText('› one'), reason: 'the list marks the value of now');
+      expect(tester.terminalState, containsText('› • one'), reason: 'the list marks the value of now');
+      expect(tester.terminalState, containsText('    two'));
       await tester.sendArrowDown();
       await tester.sendEnter();
       expect(tester.terminalState.getText(), matches(RegExp(r'› Mode +two')));
@@ -253,7 +275,7 @@ void main() {
       await tester.pump();
       await tester.enterText('model of a new den');
       await tester.sendEnter();
-      expect(tester.terminalState, containsText('› talk/b'));
+      expect(tester.terminalState, containsText('› • talk/b'));
       expect(tester.terminalState, containsText('loading '));
       await tester.sendEscape();
       expect(tester.terminalState, containsText('settings · den'));
@@ -263,7 +285,7 @@ void main() {
       core.send({'type': 'command', 'name': 'open'});
       await all;
       await tester.pump();
-      expect(tester.terminalState, containsText('› talk/b'));
+      expect(tester.terminalState, containsText('› • talk/b'));
       expect(tester.terminalState, containsText('talk/a'));
       expect(tester.terminalState, isNot(containsText('loading ')));
     });

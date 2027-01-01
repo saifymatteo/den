@@ -49,6 +49,7 @@ class Picker extends StatefulComponent {
     this.keys = 'enter opens · esc closes',
     this.labelWidth,
     this.initial,
+    this.current,
     this.onKey,
     this.deeper = const [],
     this.onMove,
@@ -72,6 +73,9 @@ class Picker extends StatefulComponent {
 
   /// The id of the item that is marked first; null: the first one.
   final String? initial;
+
+  /// The id of the value of now, which has a `•`. With it, every label stands two columns further right.
+  final String? current;
 
   /// Gets the keys that the picker does not use; true when it took one.
   final bool Function(KeyboardEvent event)? onKey;
@@ -155,7 +159,7 @@ class _PickerState extends State<Picker> {
     return true;
   }
 
-  /// The sign of the mark and the label of [item], filled up to the label column. Text with no color of its own, and
+  /// The sign of the mark, the `•` and the label of [item], filled up to the label column. Text with no color of its own, and
   /// dim text, has the accent color in the [marked] row.
   List<TextSpan> _label(PickerItem item, Palette palette, {required bool marked}) {
     final line = item.firstLine;
@@ -164,6 +168,7 @@ class _PickerState extends State<Picker> {
     return [
       for (final (text, color) in [
         (marked ? '› ' : '  ', null),
+        if (component.current case final current?) (item.id == current ? '• ' : '  ', null),
         ...line,
         (' ' * max(0, (component.labelWidth ?? 0) - width), null),
       ])

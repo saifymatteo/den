@@ -233,7 +233,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 
 #### Models and providers
 
-- `/model` opens one picker with the models of every provider, as `provider/model`. Typing filters the list.
+- `/model` opens one picker with the models of every provider, as `provider/model`. Typing filters the list. `•` marks the current model and the word `default` the one of the option `model`, when it is not `last`. `/thinking` does the same for the levels.
 - A switch applies from the next turn. It can change the provider in the middle of a session ([ADR 0005](docs/adr/0005-provider-switch-mid-session.md)). The event log records the switch, so `/resume` continues on the last model.
 - **Thinking level:** `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, as in pi. Each provider maps the level to its own API. The default is `medium`. `/thinking` opens a picker of them, `/thinking high` sets one, and Shift+Tab sets the next.
 - den reads `~/.den/.env` at the start (`.env` in the data dir), in the format of pi's `.env`. The variables reach extensions and every child process, bash calls included; a variable already set in the environment wins. The file is for what those commands need. Keys and tokens of den go through `/settings` into `~/.den/auth.json` ([ADR 0012](docs/adr/0012-secrets-in-auth-json.md)): the token of `claude-code` there makes `claude auth login` unnecessary. `DEN_PROVIDER` and `DEN_MODEL` work only from the real environment.

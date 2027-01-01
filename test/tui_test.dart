@@ -2112,7 +2112,7 @@ void main() {
       expect(tester.terminalState, containsText('beta/b-small'));
 
       await tester.enterText('beta');
-      expect(tester.terminalState, containsText('› beta/b-small'));
+      expect(tester.terminalState, containsText('›   beta/b-small'));
       expect(tester.terminalState, isNot(containsText('alpha/a-fast')));
 
       final told = core.messages.firstWhere((m) => m['type'] == 'meter');
@@ -2150,10 +2150,10 @@ void main() {
         await tester.pump();
         expect(tester.terminalState, containsText('loading slow, slower …'));
         await tester.sendArrowDown();
-        expect(tester.terminalState, containsText('› fast/two'));
+        expect(tester.terminalState, containsText('›   fast/two'));
         answer(['fast/tone', 'fast/two', 'slow/other', 'slow/big'], ['slower']);
         await tester.pump();
-        expect(tester.terminalState, containsText('› fast/two'));
+        expect(tester.terminalState, containsText('›   fast/two'));
         expect(tester.terminalState, containsText('slow/other'));
         expect(tester.terminalState, isNot(containsText('slow/big')));
 
@@ -2165,6 +2165,62 @@ void main() {
     },
   );
 
+  test('/model and /thinking mark the current value and the default; `default` finds it', () async {
+    final core = await Harness.create().core();
+    final messages = StreamController<Map<String, Object?>>.broadcast(sync: true);
+    await testNocterm('marks', (tester) async {
+      await tester.pumpComponent(
+        DenTui(
+          messages: messages.stream,
+          send: (_) {},
+          info: {
+            ...core.info,
+            'provider': 'slow', 'model': 'big', 'level': 'low', //
+            'default_model': 'fast/big', 'default_level': 'high',
+          },
+        ),
+      );
+      Future<void> open(String command) async {
+        await tester.enterText(command);
+        await tester.sendEnter();
+        if (command == '/model') {
+          messages.add({
+            'type': 'models',
+            'models': [
+              {'provider': 'fast', 'model': 'big', 'name': 'Big', 'context_window': 200000},
+              {'provider': 'slow', 'model': 'big'},
+            ],
+          });
+        }
+        await tester.pump();
+      }
+
+      List<String> rows(String part) => [
+        for (final line in tester.terminalState.getText().split('\n'))
+          if (line.startsWith(RegExp(' [› ] [• ] .*$part'))) line.trim().replaceAll(RegExp(' {2,}'), ' | '),
+      ];
+
+      await open('/model');
+      expect(rows('/big'), ['› | fast/big | Big · 200k · default', '• slow/big']);
+      await tester.enterText('default');
+      expect(rows('/big'), ['› | fast/big | Big · 200k · default']);
+      await tester.sendEscape();
+
+      await open('/thinking');
+      expect(rows('low'), ['› • low']);
+      expect(rows('high'), contains('high | default'));
+      expect(tester.terminalState.findText('default'), hasLength(1));
+      await tester.sendEscape();
+
+      messages.add({
+        'type': 'theme', 'theme': 'den', 'motion': 'full', 'icons': false, //
+        'default_model': null, 'default_level': null,
+      });
+      await open('/thinking');
+      expect(tester.terminalState, isNot(containsText('default')), reason: 'the last level counts now');
+    });
+  });
+
   test('/thinking opens a picker on the current level; /thinking <level> sets it at once', () async {
     final core = await Harness.create().core();
 
@@ -2173,7 +2229,7 @@ void main() {
       await tester.enterText('/thinking');
       await tester.sendEnter();
       await tester.pump();
-      expect(tester.terminalState, containsText('› medium'));
+      expect(tester.terminalState, containsText('› • medium'));
       expect(tester.terminalState, containsText('xhigh'));
 
       await tester.sendArrowDown();
