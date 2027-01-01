@@ -187,7 +187,10 @@ class Menus {
     String time(Object? ts) => DateTime.tryParse('$ts')?.toLocal().toString().substring(0, 16) ?? '';
     _current = Picker(
       title: 'resume a session',
-      items: [for (final s in sessions.cast<Map>()) (id: '${s['id']}', label: '${s['label']}', detail: time(s['ts']))],
+      items: [
+        for (final s in sessions.cast<Map>())
+          PickerItem(id: '${s['id']}', label: '${s['label']}', detail: time(s['ts'])),
+      ],
       onSelect: (id) {
         _close();
         send({'type': 'command', 'name': 'resume', 'args': id});
@@ -215,7 +218,7 @@ class Menus {
       items: [
         for (final MapEntry(key: id, value: m) in byId.entries)
           if ([?m['name'] as String?, if (m['context_window'] case final int w) formatTokens(w)] case final detail)
-            (id: id, label: id, detail: detail.isEmpty ? null : detail.join(' · ')),
+            PickerItem(id: id, label: id, detail: detail.isEmpty ? null : detail.join(' · ')),
       ],
       onSelect: (id) {
         _close();
@@ -242,7 +245,7 @@ class Menus {
     _current = Picker(
       title: 'thinking level',
       initial: '${session()['level']}',
-      items: [for (final level in _levels) (id: level, label: level, detail: null)],
+      items: [for (final level in _levels) PickerItem(id: level, label: level)],
       onSelect: (level) {
         _close();
         setLevel(level);
@@ -265,7 +268,7 @@ class Menus {
 
   List<PickerItem> get _themeItems => [
     for (final name in themes.names)
-      (
+      PickerItem(
         id: name,
         label: name,
         detail: themes.isOwn(name)
@@ -319,7 +322,8 @@ class Menus {
       keys: 'enter turns on or off · esc saves',
       labelWidth: '[x] '.length + longestName,
       items: [
-        for (final e in all) (id: '${e['name']}', label: '${on(e) ? '[x]' : '[ ]'} ${e['name']}', detail: detail(e)),
+        for (final e in all)
+          PickerItem(id: '${e['name']}', label: '${on(e) ? '[x]' : '[ ]'} ${e['name']}', detail: detail(e)),
       ],
       onSelect: (id) {
         final extension = byName[id]!;
@@ -372,9 +376,13 @@ class Menus {
       labelWidth: '[x] '.length + longest,
       items: [
         for (final place in places)
-          (id: place.id, label: '${place.visible ? '[x]' : '[ ]'} ${title(place.id)}', detail: detail(place.id)),
-        (id: 'motion', label: '    Motion', detail: '${motion.name} · enter changes it'),
-        (id: 'icons', label: '${icons ? '[x]' : '[ ]'} Icons', detail: 'needs a nerd font'),
+          PickerItem(
+            id: place.id,
+            label: '${place.visible ? '[x]' : '[ ]'} ${title(place.id)}',
+            detail: detail(place.id),
+          ),
+        PickerItem(id: 'motion', label: '    Motion', detail: '${motion.name} · enter changes it'),
+        PickerItem(id: 'icons', label: '${icons ? '[x]' : '[ ]'} Icons', detail: 'needs a nerd font'),
       ],
       onSelect: (id) {
         change(
@@ -432,7 +440,7 @@ class Menus {
       labelWidth: longest,
       items: [
         for (final (i, p) in parts.indexed)
-          (
+          PickerItem(
             id: '$i',
             label: '${p['title']}',
             detail:
@@ -508,7 +516,7 @@ class Menus {
       initial: marked ?? here,
       items: [
         for (final (node, prefix) in rows)
-          (id: node.id, label: '$prefix${node.text}', detail: node.id == here ? '← here' : null),
+          PickerItem(id: node.id, label: '$prefix${node.text}', detail: node.id == here ? '← here' : null),
       ],
       onKey: (event) {
         if (!event.matches(LogicalKey.keyO, ctrl: true)) return false;
@@ -523,9 +531,9 @@ class Menus {
             key: const ValueKey('summary'),
             title: 'the branch you leave stays in the tree',
             keys: 'enter goes there · esc goes back',
-            items: const [
-              (id: 'no', label: 'Go there', detail: null),
-              (id: 'yes', label: 'Go there, and give the model a summary of what I leave', detail: null),
+            items: [
+              PickerItem(id: 'no', label: 'Go there'),
+              PickerItem(id: 'yes', label: 'Go there, and give the model a summary of what I leave'),
             ],
             onSelect: (answer) {
               update(() {
@@ -579,7 +587,7 @@ class Menus {
           : now(i) == true || now(i) is String && now(i) != ''
           ? 'set'
           : 'not set';
-      return (id: '$i', label: label, detail: [value, ?option.description].join(' · '));
+      return PickerItem(id: '$i', label: label, detail: [value, ?option.description].join(' · '));
     }
 
     final owner = marked == null ? null : settings[marked].owner;
@@ -594,7 +602,11 @@ class Menus {
         ? [for (final i in groups[owner]!) row(i, settings[i].option.label)]
         : [
             for (final MapEntry(:key, :value) in groups.entries)
-              (id: groupId(key), label: key, detail: value.length == 1 ? '1 option' : '${value.length} options'),
+              PickerItem(
+                id: groupId(key),
+                label: key,
+                detail: value.length == 1 ? '1 option' : '${value.length} options',
+              ),
           ];
     final deeper = [
       if (owner == null)
@@ -617,7 +629,7 @@ class Menus {
           case 'bool':
             change(i, now(i) != true);
           case 'choice':
-            choose(i, [for (final c in option.choices) (id: c, label: c, detail: null)]);
+            choose(i, [for (final c in option.choices) PickerItem(id: c, label: c)]);
           case 'theme':
             choose(i, _themeItems);
           case 'model':
@@ -629,7 +641,7 @@ class Menus {
                 for (final m in models)
                   if (m['model'] != null) '${m['provider']}/${m['model']}',
               };
-              choose(i, [for (final id in ids) (id: id, label: id, detail: null)], loading: loading);
+              choose(i, [for (final id in ids) PickerItem(id: id, label: id)], loading: loading);
             });
           default:
             final number = option.type == 'number';
@@ -722,7 +734,7 @@ class Menus {
       initial: '$marked',
       items: [
         for (final (i, a) in all.indexed)
-          (
+          PickerItem(
             id: '$i',
             label: name(a),
             detail: [keys(a).isEmpty ? '-' : keys(a), if (a.id.startsWith('/')) a.description else a.id].join(' · '),
