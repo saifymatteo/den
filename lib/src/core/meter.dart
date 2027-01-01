@@ -23,7 +23,8 @@ Map<String, int> meter(List<Entry> entries, int contextWindow) {
   // Tokens of the system prompt and the tools: what the first usage has above the estimate.
   int? fixed;
   for (final (i, entry) in entries.indexed) {
-    if (entry['type'] == EntryType.record) continue;
+    // Both can stand between a reply and its tool calls.
+    if (entry['type'] == EntryType.record || entry['type'] == EntryType.model) continue;
     if (entry['type'] == EntryType.compact) {
       final before = estimated;
       estimated = compactedPath(entries.sublist(0, i + 1)).fold(0, (sum, e) => sum + estimateTokens(e));

@@ -169,6 +169,7 @@ class Core {
     }
     if (onMessage != null) core.messages.listen(onMessage);
     await core._startSession(resumed: options.resume != null);
+    if (options.resume != null) core._queueLast(core._lookUpWindow);
     return core;
   }
 
@@ -233,6 +234,23 @@ class Core {
     });
     if (!resumed && _model != null) log.append(EntryType.model, _modelData);
     await _fireSessionStart(resumed: resumed);
+  }
+
+  /// Takes the window of the current model from the model list, for a resumed session whose log does not
+  /// have it. It runs before the next prompt: with a wrong window, den can compact far too early.
+  Future<void> _lookUpWindow() async {
+    if (_model == null || _window != null) return;
+    _window = await _listedWindow();
+    if (_window == null) return;
+    _keepWindow();
+    await _sendMeter();
+  }
+
+  /// Logs a window that den learned after the `model` entry, so that a resumed session starts with it.
+  void _keepWindow() {
+    final last = _lastModel(log);
+    if (last == null || last['provider'] != _provider?.name || last['model'] != _model) return;
+    if (_window != null && last['context_window'] != _window) log.append(EntryType.model, _modelData);
   }
 
   Future<void> _fireSessionStart({required bool resumed}) async {
@@ -331,6 +349,7 @@ class Core {
     _restoreModel(_lastModel(next), next.warnings);
     await _startSession(resumed: true);
     _out.add(info);
+    await _lookUpWindow();
   }
 
   /// `/fork`: goes on in a new session with a copy of the conversation as it is
@@ -650,14 +669,22 @@ class Core {
     _provider = next;
     _model = model;
     _window = null;
-    try {
-      final listed = (await _listOf(next))?.where((m) => m['model'] == model).firstOrNull;
-      _window = listed?['context_window'] as int?;
-    } on LuaError {
-      // No list: the provider's registered window stands until its first reply.
-    }
+    _window = await _listedWindow();
     await _tell(Event.model, _modelChanged());
     await _sendMeter();
+  }
+
+  /// The window of the current model in the list of its provider. Null without one: the
+  /// provider's registered window then stands until its first reply.
+  Future<int?> _listedWindow() async {
+    final provider = _provider;
+    if (provider == null) return null;
+    try {
+      final listed = (await _listOf(provider))?.where((m) => m['model'] == _model).firstOrNull;
+      return listed?['context_window'] as int?;
+    } on LuaError {
+      return null;
+    }
   }
 
   /// Records the provider, model and level in a `model` entry and tells the
@@ -780,6 +807,7 @@ class Core {
           'usage': reply.usage,
         });
         await _pin(reply.model);
+        _keepWindow();
         await _sendMeter();
         if (reply.toolCalls.isEmpty) break;
         for (final call in reply.toolCalls) {
