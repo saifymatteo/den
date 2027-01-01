@@ -98,6 +98,11 @@ class Preferences {
       final settings = Settings.read(_options.dataDir);
       send({
         'type': 'settings',
+        'descriptions': {
+          'den': 'The options of den itself',
+          for (final e in _extensions)
+            if (e.loads) e.name: ?e.source!.manifest.description,
+        },
         'settings': [
           for (final (owner, option) in _all)
             {

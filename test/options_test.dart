@@ -23,6 +23,7 @@ String _tuned(Harness h, {String init = ''}) {
   File('$dir/extension.json').writeAsStringSync(
     jsonEncode({
       'name': 'tuned',
+      'description': 'Turns the knobs',
       'settings': {
         'mode': {
           'type': 'choice',
@@ -212,7 +213,7 @@ void main() {
       await tester.sendEnter();
       await listed;
       await tester.pump();
-      expect(tester.terminalState.getText(), matches(RegExp(r'› den +\d+ options')));
+      expect(tester.terminalState.getText(), matches(RegExp(r'› den +The options of den itself')));
       expect(tester.terminalState, isNot(containsText('Model of a new den')));
 
       await tester.enterText('tuned');
@@ -240,7 +241,7 @@ void main() {
       expect(tester.terminalState.getText(), matches(RegExp(r'› Loud +on')));
 
       await tester.sendEscape();
-      expect(tester.terminalState.getText(), matches(RegExp(r'› tuned +4 options')));
+      expect(tester.terminalState.getText(), matches(RegExp(r'› tuned +Turns the knobs')));
 
       final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
       await tester.sendEscape();
@@ -251,6 +252,23 @@ void main() {
     });
     expect(saved(h), {
       'tuned': {'mode': 'two', 'size': 8, 'loud': true},
+    });
+  });
+
+  test('/settings says what an extension does; for one without a description, how many options it has', () async {
+    final h = Harness.create();
+    final plain = h.extension('plain', 'den.setting("size", { type = "number", default = 5 })');
+    final core = await h.core(extensions: [_tuned(h), plain]);
+    await testNocterm('descriptions', (tester) async {
+      await pumpTui(tester, core);
+      final listed = core.messages.firstWhere((m) => m['type'] == 'settings');
+      await tester.enterText('/settings');
+      await tester.sendEnter();
+      expect((await listed)['descriptions'], allOf(containsPair('tuned', 'Turns the knobs'), isNot(contains('plain'))));
+      await tester.pump();
+      expect(tester.terminalState.getText(), matches(RegExp(r' plain +1 option\b')));
+      await tester.enterText('knobs');
+      expect(tester.terminalState.getText(), matches(RegExp(r'› tuned +Turns the knobs')));
     });
   });
 

@@ -351,7 +351,7 @@ final _extension = _object(
   'The manifest of a den extension: extension.json',
   {
     'name': {..._text('Small letters, digits, - and _'), 'pattern': extensionName.pattern},
-    'description': _text('One line for /extensions'),
+    'description': _text('What it does, in one line, for /extensions and /settings'),
     'version': _text('Such as 1.2.0. When it goes up, den shows the new part of CHANGELOG.md.'),
     'capabilities': {
       'type': 'array',

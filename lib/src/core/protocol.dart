@@ -137,7 +137,9 @@ final coreMessages = <String, Fields>{
   },
   // The options that a client can change. extension: `den` for those of the core. The other fields are those of
   // `Option`; the value of a `secret` is only whether it is set.
+  // descriptions: what each extension does, by name, for those that say it.
   'settings': {
+    'descriptions': _mapOf(_string),
     'settings': _listOf(
       _closed({
         'extension': _string,

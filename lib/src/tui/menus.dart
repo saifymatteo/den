@@ -171,6 +171,7 @@ class Menus {
       case 'context':
         _showContext(m);
       case 'settings':
+        _descriptions = m['descriptions'] as Map? ?? const {};
         _pickSetting([
           for (final s in (m['settings'] as List? ?? const []).cast<Map>())
             (owner: '${s['extension']}', option: Option.fromJson('${s['key']}', s), value: s['value']),
@@ -563,6 +564,9 @@ class Menus {
     );
   }
 
+  /// What each extension in `/settings` does, by name.
+  Map<Object?, Object?> _descriptions = const {};
+
   /// Opens the picker of the options. With [marked], a position in [settings], it shows the
   /// options of the same owner and starts on that one; else one row for each owner, and typing
   /// finds the options of all. Enter changes an option: it flips a `bool`, and opens a list or a
@@ -619,7 +623,7 @@ class Menus {
               PickerItem(
                 id: groupId(key),
                 label: key,
-                detail: value.length == 1 ? '1 option' : '${value.length} options',
+                detail: _descriptions[key] as String? ?? (value.length == 1 ? '1 option' : '${value.length} options'),
               ),
           ];
     final deeper = [
