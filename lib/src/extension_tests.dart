@@ -287,6 +287,16 @@ class _Calls {
         answer = await send<String>(Event.toolOutput, '${data['text'] ?? ''}');
       case Event.toolResult:
         answer = await send<Map<String, Object?>>(Event.toolResult, {'id': data['id'], ...toolResult(data)});
+      case Event.beforeReply:
+        final messages = await send(Event.beforeReply, const <Steering>[]);
+        answer = [for (final message in messages) message.text];
+      case Event.beforeCompact:
+        final compaction = await send<CompactAnswer?>(Event.beforeCompact, null);
+        answer = compaction == null
+            ? null
+            : compaction.postpone
+            ? false
+            : {'summary': ?compaction.summary, 'keep': ?compaction.keep};
       case Event.compact:
         answer = await send<String>(Event.compact, '${data['summary'] ?? ''}');
       default:

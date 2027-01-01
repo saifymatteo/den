@@ -324,11 +324,13 @@ The user can choose another key in `/keys`. `action` is the name of the action i
 | `session_start` | A session opens: at the start, and after `/new`, `/resume`, `/fork` and `/reload` | `session_id`, `cwd`, `data_dir`, `interactive`, `resumed`, `provider`, `model`, `level`, `history`, `records` |
 | `prompt` | Before a prompt enters the conversation | `text` |
 | `before_turn` | At the start of a turn, after `prompt` | `prompt`, `name`, `first_prompt`, `sent` |
+| `before_reply` | Before each call of the model in a turn, the first one too | `used`, `limit`, `compact_at`, `sent` |
 | `steer` | A prompt joined the running turn. `before_turn` does not run for it. | `prompt` |
 | `tool_call` | Before a tool runs | `id`, `name`, `input` |
 | `tool_output` | A tool of another extension called `call.output` | `id`, `text` |
 | `tool_result` | After a tool ran, or was blocked | `id`, `name`, `content`, `is_error`, `images` |
-| `compact` | The model wrote a summary, which will replace old messages | `summary`, `messages`, `from`, `to` |
+| `before_compact` | Before a compaction | `used`, `limit`, `manual`, `messages` |
+| `compact` | A summary is ready, which will replace old messages | `summary`, `messages`, `from`, `to` |
 | `branch` | The user went to another point with `/tree` | `session_id`, `history`, `records` |
 | `stop` | A turn ended. The next prompt does not wait for the handler. | `text`, `error` |
 | `shutdown` | den ends or loads the extensions again. It waits at most 3 seconds. | `reason` |
@@ -342,9 +344,12 @@ Some handlers can return an answer:
 | `prompt` | A text, or `{text, note, received}` | Replaces the prompt for the model. The user still sees what was sent, with the `note`. `received = true` shows it as a message that the extension received. |
 | `before_turn` | A text | Joins the system prompt. Only for text that stays the same in a session. |
 | `before_turn` | `{message = "text"}` | The model gets the text after this prompt, and still has it in later turns. The user sees it only in `/context`. |
+| `before_reply` | `{message = "text", label = "title"}` | The model gets the text at this point of the turn, and still has it later. The user sees it in the transcript as a closed block with the `label`, or the name of the extension. |
 | `tool_call` | `{block = "reason"}` | Stops the call. The model gets the reason. The first block counts. |
 | `tool_output` | A text | Replaces the output on the screen. `""` shows nothing. |
 | `tool_result` | `{content, is_error, images}` | Replaces the result. Without `images`, those of the tool stay. |
+| `before_compact` | `{summary, keep}` | Compacts your way; each field is optional. See [Compaction](#compaction). The first answer counts. |
+| `before_compact` | `false` | Waits until the next reply |
 | `compact` | A text | Replaces the summary |
 
 For `prompt`, `tool_output` and `tool_result`, the next handler gets the changed value. Return nil to change nothing.
@@ -355,8 +360,10 @@ What the fields mean:
 - `data_dir` is where den keeps its files. Put your own files there, not in the working directory.
 - `provider` and `model` can be nil: the user chose none yet, or the default of the provider.
 - `first_prompt` is the first prompt that the user typed in the session. `name` is the session name. Both can be nil.
-- `sent` lists the messages that your `before_turn` handlers gave and that the model still has, the oldest first. A compaction takes messages away, and `/tree` can go to a point before them.
+- `sent` lists the messages that your `before_turn` and `before_reply` handlers gave and that the model still has, the oldest first. A compaction takes messages away, and `/tree` can go to a point before them.
 - `images` is there only when the result has some.
+- `used` is the number of tokens in the context, `limit` its size, and `compact_at` the number at which den compacts. `limit` and `compact_at` are 0 when den does not know the size.
+- `manual` is true when the user typed `/compact`.
 - `from` and `to` are the ids of the first and last entry in the session file that the summary replaces.
 - `error` is there only after a failed turn. Then `text` is nil.
 - `reason` is `"quit"`, `"signal"` or `"reload"`.
@@ -426,9 +433,48 @@ den.command("guard", function() return blocked .. " blocked" end)
 
 ⚠ Such a check stops mistakes. It is no protection against a model that looks for a way around it.
 
+### Compaction
+
+den compacts before a call of the model when the context reaches the option `compact_at`, and when the user types `/compact`. The model writes a summary of all that came before the last prompt. A `before_compact` handler can change that:
+
+- `summary` is a text in place of that of the model. den then asks no model.
+- `keep` is the number of the first message in `messages` that stays as it is. den replaces those before it. It can be inside a turn, but not a message with the role `tool`. `#messages + 1` keeps none.
+- `false` waits until the next reply. den ignores it for `/compact`, and when 95 % of the context is full.
+
+When the handler fails or returns nil, den compacts as it always does. `compact` handlers run after each of these.
+
+This extension writes the summary without a model. It is `prompts/extension.json`:
+
+```json
+{ "name": "prompts", "description": "Compaction: keeps only the prompts of the user" }
+```
+
+`prompts/init.lua`:
+
+```lua
+den.on("before_compact", function(event)
+  local prompts = {}
+  for _, message in ipairs(event.messages) do
+    if message.role == "user" then prompts[#prompts + 1] = "- " .. message.content[1].text end
+  end
+  return { summary = "The user asked:\n" .. table.concat(prompts, "\n"), keep = #event.messages + 1 }
+end)
+```
+
+`prompts/test/prompts_test.lua`:
+
+```lua
+local test = require("den.test")
+
+test("keeps the prompts", function()
+  local messages = { { role = "user", content = { { type = "text", text = "Fix it" } } } }
+  test.equal(test.event("before_compact", { messages = messages }), { summary = "The user asked:\n- Fix it", keep = 2 })
+end)
+```
+
 ## Messages and content blocks
 
-The conversation has the same form for every provider. You get it in `history`, in `messages` of `compact`, and in the request of a provider. It is a list of `{role, content}`, and `content` is a list of blocks.
+The conversation has the same form for every provider. You get it in `history`, in `messages` of `before_compact` and `compact`, and in the request of a provider. It is a list of `{role, content}`, and `content` is a list of blocks.
 
 | Role | Blocks |
 |---|---|
@@ -923,6 +969,8 @@ In the root of a collection, `den new <name>` makes one more extension. It does 
 
 - for `prompt`: `{text, notes, received}`
 - for `before_turn`: `{system, messages}`. `system` is the text for the system prompt, or nil. `messages` is the list of the messages.
+- for `before_reply`: the list of the messages
+- for `before_compact`: `{summary, keep}`, `false`, or nil
 - for `tool_call`: the reason of the block, or nil
 - for `tool_output` and `compact`: the text
 - for `tool_result`: the result

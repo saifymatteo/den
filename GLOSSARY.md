@@ -22,6 +22,7 @@
 - **Derived history**: the message list the core builds from the event log and sends to the model.
 - **Meter**: the core's count of tokens against the model's context window.
 - **Compaction**: shrinking the derived history by appending a `compact` event. The event log keeps everything.
+- **Checkpoint**: what the model notes of its work at a good point to stop, for a compaction to start from: goal, state, decisions and next actions. The extension `checkpact` of den-extensions asks for it. It restores no files.
 - **Model**: the `provider/model` pair a turn uses. `/model` switches it for the next turn; the event log records each switch.
 - **Thinking level**: how much the model reasons before it replies: `off`, `minimal`, `low`, `medium`, `high` or `xhigh`. Each provider maps it to its own API.
 - **Endpoint**: an entry in `~/.den/providers.json`: a named provider reached over HTTP with one API format, such as `openai-completions`. The bundled `http-providers` extension registers one provider for each entry.
@@ -39,7 +40,7 @@
 - **Theme**: a named set of colors by role, chosen with `/theme`. It changes no layout.
 - **Style**: the look sections an extension sets with `den.ui.style`: `prompt` bands, `code` color, `tool` bands and the `reply` line. The core forwards them to the client.
 - **Extension message**: text that an extension gives to the model, such as a skill, the end of a background job or the report of a subagent. The TUI shows it apart from the prompts of the user.
-- **Turn message**: text that an extension gives to the model with `{message = text}` in `before_turn`, such as the date or a memory. It stays at its place in the conversation, and only `/context` shows it. Not an **extension message**, which the transcript shows.
+- **Turn message**: text that an extension gives to the model with `{message = text}` in `before_turn`, such as the date or a memory. It stays at its place in the conversation, and only `/context` shows it. Not an **extension message**, which the transcript shows. What an extension adds inside a turn with `before_reply` is an extension message.
 - **Widget**: a titled block of live content that an extension supplies, with rows and a one-line summary. Not a **status item**, which is one short text at the bottom of the sidebar.
 - **What loaded**: the block at the start of a new session with the version of den and names by **kind**, such as `skills`. Extensions supply theirs with `den.ui.loaded`.
 - **Item**: one fact around the conversation that the user can hide and order with `/widgets`: a widget, a status item, or one of den itself, such as the model.

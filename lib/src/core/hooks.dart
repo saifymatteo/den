@@ -9,10 +9,12 @@ enum Event<T> {
   sessionStart<void>('session_start', _ignore),
   prompt<PromptAnswer>('prompt', _replacePrompt, _promptSoFar),
   beforeTurn<TurnContext>('before_turn', _collect),
+  beforeReply<List<Steering>>('before_reply', _collectSteering),
   steer<void>('steer', _ignore),
   toolCall<String?>('tool_call', _firstBlock),
   toolOutput<String>('tool_output', _lastText, _textSoFar),
   toolResult<Map<String, Object?>>('tool_result', _replaceResult, _resultSoFar),
+  beforeCompact<CompactAnswer?>('before_compact', _firstCompaction),
   compact<String>('compact', _lastText),
   branch<void>('branch', _ignore),
   stop<void>('stop', _ignore),
@@ -37,16 +39,50 @@ enum Event<T> {
 /// message that it received, if any.
 typedef PromptAnswer = ({String text, List<String> notes, String? receiver});
 
+/// Text that [extension] gives to the model inside a turn. Clients show it under [label].
+typedef Steering = ({String extension, String text, String label});
+
+/// How an extension wants to compact: its own `summary`, and `keep`, the number of the first message that stays,
+/// from 1. Null: as den does it. With `postpone`, not before the next reply.
+typedef CompactAnswer = ({bool postpone, String? summary, int? keep});
+
 void _ignore(void soFar, Object? answer, String extension) {}
 
 /// Collect: each text joins the system prompt, and each `{message = text}` the messages.
 TurnContext _collect(TurnContext soFar, Object? answer, String extension) {
   final (:system, :messages) = soFar;
   if (answer is String) return (system: [...system, (extension: extension, text: answer)], messages: messages);
-  final message = answer is Map ? answer['message'] : null;
-  // A provider refuses a text block without text.
-  if (message is! String || message.trim().isEmpty) return soFar;
+  final message = _messageOf(answer);
+  if (message == null) return soFar;
   return (system: system, messages: [...messages, (extension: extension, text: message)]);
+}
+
+/// Collect: each `{message = text, label = text}`. Without a label, the user sees the name of the extension.
+List<Steering> _collectSteering(List<Steering> soFar, Object? answer, String extension) {
+  final message = _messageOf(answer);
+  if (message == null) return soFar;
+  final label = (answer as Map)['label'];
+  final shown = label is String && label.trim().isNotEmpty ? label : extension;
+  return [...soFar, (extension: extension, text: message, label: shown)];
+}
+
+/// The text of `{message = text}`. A provider refuses a text block without text, so a blank one is null.
+String? _messageOf(Object? answer) {
+  final message = answer is Map ? answer['message'] : null;
+  return message is String && message.trim().isNotEmpty ? message : null;
+}
+
+/// First answer wins: false, or a table with `summary`, `keep` or both.
+CompactAnswer? _firstCompaction(CompactAnswer? soFar, Object? answer, String extension) {
+  if (soFar != null) return soFar;
+  if (answer == false) return (postpone: true, summary: null, keep: null);
+  if (answer is! Map) return null;
+  final (summary, keep) = (answer['summary'], answer['keep']);
+  return (
+    postpone: false,
+    summary: summary is String && summary.trim().isNotEmpty ? summary : null,
+    keep: keep is num ? keep.toInt() : null,
+  );
 }
 
 /// First block wins: the reason of the first `{block = reason}`. Null: none.

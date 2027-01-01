@@ -24,6 +24,9 @@ import 'settings.dart';
 const systemPrompt =
     '''You are an agent working in a project directory. Use the tools to inspect and change it. Decide the workflow yourself. Be brief.''';
 
+/// The part of the context window from which a compaction can no longer wait.
+const _nearlyFull = 0.95;
+
 /// The request that ends the messages of a summary call.
 const compactPrompt =
     '''Summarize the conversation above for yourself, so that you can continue the work from the summary alone. Keep the task, decisions, changed files, open steps and facts you will need. Be brief.''';
@@ -668,7 +671,10 @@ class Core {
 
   /// The entries of the active branch that clients can show.
   List<Map<String, Object?>> get _transcript =>
-      log.path.where((e) => e['type'] != EntryType.record && e['type'] != EntryType.message).toList();
+      log.path.where((e) => e['type'] != EntryType.record && !_isHidden(e)).toList();
+
+  /// Whether clients do not get the message [entry]: one of `before_turn`, which has no label.
+  static bool _isHidden(Entry entry) => entry['type'] == EntryType.message && (entry['data'] as Map)['label'] == null;
 
   /// The `session` message that follows a change of the session or the branch. It has the transcript only when the
   /// session is resumed: the clients see a new one from its start. The answer to a client that asks always has it.
@@ -755,6 +761,7 @@ class Core {
       final system = [systemPrompt, for (final part in context.system) part.text].join('\n\n');
       var text = '';
       while (true) {
+        if (!_cancelled) await _beforeReply();
         if (!_cancelled) await _autoCompact();
         if (_cancelled) break;
         final reply = await _ask(system, deriveHistory(log.path));
@@ -852,7 +859,7 @@ class Core {
     _prompted = _failed = false;
     try {
       if (name == 'compact') {
-        if (!await _compact()) _fail('/compact: nothing to compact');
+        if (!await _compact(manual: true)) _fail('/compact: nothing to compact');
       } else if (name == 'new') {
         await _newSession();
       } else if (name == 'resume') {
@@ -895,11 +902,30 @@ class Core {
     _out.add({'type': 'name', 'name': name});
   }
 
+  /// Gives the model what the `before_reply` handlers add, at this point of the running turn. Clients show it as a
+  /// prompt of the extension: what steers the model inside a turn must not be a surprise to the user.
+  Future<void> _beforeReply() async {
+    final messages = await _handle(
+      Event.beforeReply,
+      const <Steering>[],
+      (extension) => {..._meter, 'compact_at': _compactAt, 'sent': _sentBy(extension)},
+      when: (_) => !_cancelled,
+    );
+    for (final message in messages) {
+      final (:extension, :text, :label) = message;
+      log.append(EntryType.message, {'extension': extension, 'text': text, 'label': label});
+      _out.add({'type': 'prompt', 'text': text, 'label': label, 'from': extension, 'steered': true});
+    }
+  }
+
+  /// The tokens at which den compacts: the option `compact_at` is a percentage of the context window.
+  int get _compactAt => ((_option('compact_at') as int) / 100 * _contextWindow).ceil();
+
   /// Compacts when the meter reaches the option `compact_at` (percent) of the context window.
   /// A failed compaction is reported; the turn goes on.
   Future<void> _autoCompact() async {
-    final m = meter(log.path, _contextWindow);
-    if (m['used']! < (_option('compact_at') as int) / 100 * m['limit']!) return;
+    // Without a known size, den cannot tell how full the context is.
+    if (_contextWindow <= 0 || _meter['used']! < _compactAt) return;
     try {
       await _compact();
     } catch (e) {
@@ -927,21 +953,29 @@ class Core {
     return reply.text;
   }
 
-  /// Replaces everything before the last user prompt with a summary from the
-  /// provider, changed by the `compact` hook. Appends one `compact` entry.
-  /// Returns false when no prompt came before the last one since the last compaction.
-  Future<bool> _compact() async {
+  /// Replaces the start of the conversation with a summary. By default that is everything before the last user
+  /// prompt, and the provider writes the summary. A `before_compact` handler can give the summary, choose the first
+  /// message that stays, or postpone: not when the user asked ([manual]) or the context is nearly full.
+  /// The `compact` hook can change the summary. Appends one `compact` entry.
+  /// Returns false when there was nothing new to compact, or a handler postponed.
+  Future<bool> _compact({bool manual = false}) async {
     final path = compactedPath(log.path);
-    final kept = path.lastIndexWhere((e) => e['type'] == EntryType.user);
-    final range = path.sublist(0, kept < 0 ? path.length : kept);
-    // Without a prompt, the range holds at most an earlier summary.
-    if (!range.any((e) => e['type'] == EntryType.user)) return false;
+    final starts = <Entry?>[];
+    final before = _meter;
+    final event = {...before, 'manual': manual, 'messages': messagesOf(path, starts: starts)};
+    final answer = await _handle(Event.beforeCompact, null, (_) => event);
+    final full = before['used']! >= before['limit']! * _nearlyFull;
+    if (answer != null && answer.postpone && !manual && !full) return false;
+
+    final range = path.sublist(0, _firstKept(path, starts, answer?.keep));
+    // Else the range holds at most an earlier summary.
+    if (!range.any((e) => e['type'] == EntryType.user || e['type'] == EntryType.assistant)) return false;
     final messages = messagesOf(range);
-    final before = meter(log.path, _contextWindow);
-    final written = await _summarize(messages);
+    final written = answer?.summary ?? await _summarize(messages);
+    if (_cancelled) throw StateError('cancelled');
     final (from, to) = (range.first['id'], range.last['id']);
-    final event = {'summary': written, 'messages': messages, 'from': from, 'to': to};
-    final summary = await _handle(Event.compact, written, (_) => event);
+    final replaced = {'summary': written, 'messages': messages, 'from': from, 'to': to};
+    final summary = await _handle(Event.compact, written, (_) => replaced);
     final data = {'from': from, 'to': to, 'summary': summary};
     log.append(EntryType.compact, data);
     final after = meter(log.path, _contextWindow);
@@ -956,6 +990,21 @@ class Core {
     });
     await _sendMeter();
     return true;
+  }
+
+  /// The index in [path] of the first entry that a compaction keeps. [keep] is the number of a message, from 1, as
+  /// an extension gives it, and [starts] the entry that began each message. Without a [keep] that can be: the last
+  /// user prompt, or the end of a path without one.
+  int _firstKept(List<Entry> path, List<Entry?> starts, int? keep) {
+    if (keep == starts.length + 1) return path.length;
+    if (keep != null) {
+      final start = keep >= 1 && keep <= starts.length ? starts[keep - 1] : null;
+      // A provider refuses results without their calls.
+      if (start != null && start['type'] != EntryType.toolResult) return path.indexOf(start);
+      _error('before_compact: message $keep cannot be the first to keep');
+    }
+    final prompt = path.lastIndexWhere((e) => e['type'] == EntryType.user);
+    return prompt < 0 ? path.length : prompt;
   }
 
   /// Asks the provider. A turn ([purpose] `turn`) sends the tools and streams

@@ -274,8 +274,8 @@ function den.provider(spec)
     handler = handler(run), models = spec.models and handler(spec.models) or nil })
 end
 
---- Registers an event handler for session_start, prompt, before_turn, steer, tool_call, tool_output, tool_result, compact, branch, stop,
---- shutdown, model or meter. session_start gets {session_id, cwd, data_dir, interactive, resumed, provider, model, level, history};
+--- Registers an event handler for session_start, prompt, before_turn, before_reply, steer, tool_call, tool_output,
+--- tool_result, before_compact, compact, branch, stop, shutdown, model or meter. session_start gets {session_id, cwd, data_dir, interactive, resumed, provider, model, level, history};
 --- interactive is false for `den -p`. stop gets {text} after each turn, and {error} after a failed one.
 --- shutdown gets {reason}: "quit", "signal" (SIGTERM) or "reload"; den waits for it a few seconds at most.
 --- prompt gets {text} of each prompt before the model does; a string it returns replaces the text, and clients
@@ -285,12 +285,18 @@ end
 --- this session (each can be nil). A string it returns joins the system prompt: only for text that stays the same, or
 --- the prompt cache is lost. {message = text} goes to the model after this prompt and stays there in later turns.
 --- `sent` lists the messages of this extension that the model still has: a compaction takes them away.
+--- before_reply gets {used, limit, compact_at, sent} before each call of the model in a turn: the tokens in the
+--- context, its size, and the tokens at which den compacts. {message = text, label = text} goes to the model at this
+--- point. The user sees it in the transcript, under the label or the name of the extension.
 --- steer gets {prompt}: a prompt that joined the running turn, for which before_turn does not run.
 --- branch gets {session_id, history, records} after /tree went to another point of the session.
 --- session_start and branch have `records`: what the extension wrote with den.record, oldest first.
 --- A model handler gets {provider, model, level} after a change of any of them (model nil: the default).
 --- A meter handler gets {used, limit}, the tokens in the context and its size, at the start of a session, after
 --- each reply, and after a change of the model or the context (limit 0: not known).
+--- before_compact gets {used, limit, manual, messages}: all that the model has. It may return {summary, keep}, each
+--- optional: a summary in place of that of the model, and the number of the first message that stays. false waits
+--- until the next reply; den ignores it for /compact (manual) and when the context is nearly full.
 --- A compact handler gets {summary, messages, from, to}; a string it returns replaces the summary.
 --- A tool_call handler gets {id, name, input}; returning {block = "reason"} stops the call: the tool does
 --- not run and the model gets an error result with the reason.

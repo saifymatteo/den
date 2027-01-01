@@ -130,7 +130,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 1. The client sends `{type: prompt, text}`.
 2. The core appends a `user` entry to the event log and sends a `prompt` message.
 3. The core fires `before_turn` with the prompt, the session name and the first prompt that the user typed in the session. Each string a handler returns joins the system prompt. Each `{message = text}` becomes a `message` entry after the `user` entry; see "The system prompt and messages".
-4. The core checks the meter. At the option `compact_at` (80 % of the context window by default) it compacts first (see step 11).
+4. The core fires `before_reply`; each `{message = text, label = text}` becomes a `message` entry and a `prompt` message with `steered`, so the user sees it. Then it checks the meter. At the option `compact_at` (80 % of the context window by default) it compacts first (see step 11).
 5. The core derives the history from the event log and calls the provider's `stream` handler. The request holds `system`, `messages`, `tools`, `purpose`, `model` and the thinking `level` (`off` to `xhigh`, default `medium`).
 6. The provider emits `text`, `thinking`, `tool_call`, `usage` and `stop` events. The core sends deltas to the client. A `usage` event may name the `model` that answered; when the session has no model, the core pins that one after the `assistant` entry (a `model` entry and message), so the bar names it and the next start uses it. `claude-code` reports its default (`modelUsage`) and, for a pinned default, still launches without `--model`.
 7. The core appends an `assistant` entry with text, thinking (when the reply had any), stop reason and usage. The derived history ignores the thinking and gives a tool call with no result (den stopped while it ran) an error result, because providers refuse an unanswered call; `/resume` shows it. It sends a `meter` message.
@@ -141,20 +141,20 @@ The other extensions of den are in the collection [den-extensions](https://githu
    4. appends a `tool_result` entry and sends it to the client.
 9. If the reply had tool calls, the core adds the prompts that arrived meanwhile and goes back to step 4.
 10. The core sends `turn_end`. Then it fires `stop` in the background, so slow work (memory retain) does not hold the next prompt. A failed turn fires `stop` too, with `error`.
-11. Compaction ([`_compact`](lib/src/core/core.dart)): the provider summarizes everything before the last user prompt (`purpose: compact`, no tools). The `compact` hook can replace the summary. The core appends one `compact` entry `{from, to, summary}`. The client message adds the used tokens `before` and `after`, and the `prompts` and `tool_calls` that the summary replaces; the TUI shows them, and the summary on a click or Ctrl+O. With no new prompt to summarize, nothing happens. `/compact` runs the same code.
+11. Compaction ([`_compact`](lib/src/core/core.dart)) fires `before_compact` with the derived history. Without an answer, the provider summarizes everything before the last user prompt (`purpose: compact`, no tools). An answer can give the summary, name the first message to keep (also inside a turn, but never a result without its call), or postpone: not for `/compact`, nor at 95 % of the context window. Then the `compact` hook can replace the summary. The core appends one `compact` entry `{from, to, summary}`. The client message adds the used tokens `before` and `after`, and the `prompts` and `tool_calls` that the summary replaces; the TUI shows them, and the summary on a click or Ctrl+O. With no new prompt to summarize, nothing happens. `/compact` runs the same code.
 
 A `cancel` message kills the processes and closes the HTTP streams that the running turn started. A cancelled turn asks the provider no more and runs no further tool. The text that a reply had so far becomes an `assistant` entry (stop reason `cancelled`) without its thinking and tool calls, and a compaction that was running leaves no entry. The client gets the error `cancelled` and `turn_end`.
 
-[`runHandlers`](lib/src/core/hooks.dart) calls the handlers of every event, one after another in load order. A handler error becomes an `error` message; the other handlers still run. The enum `Event` in the same file holds the rule of each event: collect (`before_turn`: texts and messages apart), first block wins (`tool_call`), last text wins (`compact`), replace (`prompt`, `tool_output`, `tool_result`: the next handler gets the changed value), or no answer. A new event is one entry there.
+[`runHandlers`](lib/src/core/hooks.dart) calls the handlers of every event, one after another in load order. A handler error becomes an `error` message; the other handlers still run. The enum `Event` in the same file holds the rule of each event: collect (`before_turn`: texts and messages apart), messages (`before_reply`), first block wins (`tool_call`), first answer wins (`before_compact`), last text wins (`compact`), replace (`prompt`, `tool_output`, `tool_result`: the next handler gets the changed value), or no answer. A new event is one entry there.
 
 ## The system prompt and messages
 
 The system prompt stays the same bytes in a session, or the prompt cache is lost ([ADR 0024](docs/adr/0024-stable-system-prompt.md)). So text that changes goes into the conversation:
 
-- A `message` entry `{extension, text}` is what a `before_turn` handler gave as `{message = text}`. It follows the `user` entry of its turn.
-- The derived history adds it to that user message as a block `{type: text, text, extension}`. The same log gives the same bytes on each later call.
+- A `message` entry `{extension, text}` is what a `before_turn` handler gave as `{message = text}`. It follows the `user` entry of its turn. One from `before_reply` can stand inside a turn.
+- The derived history adds it to that user message as a block `{type: text, text, extension}`. After tool results, it begins a user message of its own. The same log gives the same bytes on each later call.
 - The payload of `before_turn` has `sent`: the texts of the messages of this extension on the compacted path, so those that the model still has. `context` sends the date when it is not the last one there.
-- Neither the `transcript` nor a client message has these entries. The meter counts them.
+- Neither the `transcript` nor a client message has the entries of `before_turn`. Those of `before_reply` have a `label`, and clients show them. The meter counts both.
 - A steered prompt gets none, because `before_turn` does not run for it.
 
 ## Signals

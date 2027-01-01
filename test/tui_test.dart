@@ -11,6 +11,7 @@ import 'package:nocterm/nocterm.dart'
 import 'package:nocterm/nocterm_test.dart';
 import 'package:test/test.dart';
 
+import 'core_test.dart' show prompt;
 import 'support/harness.dart';
 
 /// Starts the TUI on [core], types [text] and presses Enter, then waits for
@@ -381,6 +382,32 @@ void main() {
 
       expect(tester.terminalState, containsText('┃ my long prompt'));
       expect(tester.terminalState, containsText('no login'));
+    });
+  });
+  test('a text that an extension gives inside a turn shows with its label, also after a restart', () async {
+    final h = Harness.create(context: false)
+      ..script([
+        {'text': 'Done.'},
+      ]);
+    final steer = h.extension('steer', '''
+      den.on("before_reply", function() return { message = "Wrap up now.", label = "nearly full" } end)
+    ''');
+    final first = await h.core(extensions: [steer]);
+    await testNocterm('steered', (tester) async {
+      await pumpTui(tester, first);
+      await prompt(first, 'go');
+      await tester.pump();
+
+      expect(tester.terminalState, containsText('▸ nearly full'));
+      await ctrlO(tester);
+      expect(tester.terminalState, containsText('Wrap up now.'));
+    });
+
+    final again = await h.core(resume: first.log.sessionId);
+    await testNocterm('steered before', (tester) async {
+      await pumpTui(tester, again);
+
+      expect(tester.terminalState, containsText('▸ nearly full'));
     });
   });
   test('a tool call cut by a crash shows as interrupted, not as running', () async {
