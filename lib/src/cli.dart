@@ -41,6 +41,10 @@ final _parser = ArgParser()
     'session-dir',
     help: 'The directory for the session files of this run. Default: sessions in the data dir.',
   )
+  ..addOption(
+    'parent',
+    help: 'With -p: the id of the session that starts this run as a subagent. /resume lists it under that session.',
+  )
   ..addOption('resume', abbr: 'r', help: 'Continue the session with this id or log file.')
   ..addFlag(
     'continue',
@@ -136,6 +140,11 @@ Future<int> runCli(
 
   final cwd = opts.option('cwd') ?? Directory.current.path;
   var resume = opts.option('resume');
+  final parent = opts.option('parent');
+  if (parent != null && (prompt == null || resume != null || opts.flag('continue'))) {
+    err.writeln('den: --parent needs --print, and no --resume or --continue');
+    return 64;
+  }
   if (opts.flag('continue')) {
     if (resume != null) {
       err.writeln('den: use --resume or --continue, not both');
@@ -164,6 +173,7 @@ Future<int> runCli(
         level: opts.option('level'),
         tools: opts.option('tools')?.split(',').map((t) => t.trim()).toSet(),
         sessionDir: opts.option('session-dir'),
+        parent: parent,
         extensionDirs: extraDirs,
         disabled: disabled,
         interactive: prompt == null,

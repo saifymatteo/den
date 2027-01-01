@@ -131,7 +131,9 @@ class Core {
       // Without --provider, a session continues on its own last model, and a
       // new session on the last model of the newest session (as pi does).
       final previous = resume == null && options.provider == null ? EventLog.lastModel(options.sessionDir) : null;
-      final log = resume == null ? EventLog.create(options.sessionDir) : EventLog.open(options.sessionDir, resume);
+      final log = resume == null
+          ? EventLog.create(options.sessionDir, locked: options.parent != null)
+          : _openLog(options, resume);
       final fixed = previous == null && (resume != null || options.provider != null)
           ? null
           : _modelNamed(loaded.option('model') as String, previous);
@@ -169,10 +171,14 @@ class Core {
       rethrow;
     }
     if (onMessage != null) core.messages.listen(onMessage);
-    await core._startSession(resumed: options.resume != null);
+    await core._startSession(resumed: options.resume != null, subagentOf: options.parent);
     if (options.resume != null) core._queueLast(core._lookUpWindow);
     return core;
   }
+
+  /// Opens the session [id] of the user or of a subagent.
+  static EventLog _openLog(CoreOptions options, String id) =>
+      EventLog.open([options.sessionDir, options.subagentDir], id);
 
   /// The option value [model] (`provider/model`) as the data of a `model` entry, with what
   /// [previous] knows of the same model. Null for [lastUsed].
@@ -225,13 +231,14 @@ class Core {
 
   /// Appends the `session_start` entry and fires the `session_start` hooks. A
   /// new session on a known model logs it too, so the next start finds it.
-  Future<void> _startSession({required bool resumed, String? forkedFrom}) async {
+  Future<void> _startSession({required bool resumed, String? forkedFrom, String? subagentOf}) async {
     _resumed = resumed;
     log.append(EntryType.sessionStart, {
       'cwd': options.cwd,
       'provider': _provider?.name,
       if (resumed) 'resumed': true,
       'forked_from': ?forkedFrom,
+      'subagent_of': ?subagentOf,
     });
     if (!resumed && _model != null) log.append(EntryType.model, _modelData);
     await _fireSessionStart(resumed: resumed);
@@ -343,7 +350,7 @@ class Core {
   /// Sends a `session` message with the `transcript` of the old session.
   Future<void> _resume(String id) async {
     if (id.isEmpty) return _fail('/resume: give a session id');
-    final next = EventLog.open(options.sessionDir, id);
+    final next = _openLog(options, id);
     await Future.wait(List.of(_stops));
     _log.close();
     _log = next;
@@ -409,16 +416,28 @@ class Core {
     _out.add({'type': 'command_end', 'name': 'tree', 'text': text});
   }
 
-  /// The sessions of the working directory, the one used last first, without the
-  /// current one: `{id, label, ts}` (ts: the last prompt). The label is the session name, or the
-  /// first prompt. A session with neither is left out.
+  /// The sessions of the working directory, the one used last first: `{id, label, ts, parent, kind}` (ts: the last
+  /// prompt). The label is the session name, or the first prompt. A session with neither is left out, and so is a
+  /// subagent that does not know its parent. The parent of another one can be gone.
   List<Map<String, Object?>> get sessions {
-    final others = EventLog.summaries(
-      options.sessionDir,
-    ).where((s) => isSameDirectory(s.cwd, options.cwd) && s.label != null && s.id != log.sessionId).toList();
-    others.sort((a, b) => (b.used ?? '').compareTo(a.used ?? ''));
+    final found = [
+      ...EventLog.summaries(options.sessionDir),
+      ...EventLog.summaries(options.subagentDir).where((s) => s.forkedFrom != null || s.subagentOf != null),
+    ].where((s) => isSameDirectory(s.cwd, options.cwd) && s.label != null);
+    // With `--session-dir`, both directories can be the same one.
+    final all = {for (final s in found) s.id: s}.values.toList();
+    all.sort((a, b) => (b.used ?? '').compareTo(a.used ?? ''));
     return [
-      for (final s in others) {'id': s.id, 'label': s.label, 'ts': s.used},
+      for (final s in all)
+        {
+          'id': s.id,
+          'label': s.label,
+          'ts': s.used,
+          if (s.forkedFrom ?? s.subagentOf case final parent?) ...{
+            'parent': parent,
+            'kind': s.forkedFrom != null ? 'fork' : 'subagent',
+          },
+        },
     ];
   }
 

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'confine.dart';
+import 'session_lock.dart';
 
 /// One line of the event log.
 typedef Entry = Map<String, Object?>;
@@ -34,6 +35,17 @@ abstract final class EntryType {
   static const model = 'model';
 }
 
+/// What a list of sessions shows of one; see [EventLog.summaries].
+typedef SessionSummary = ({
+  String id,
+  Object? cwd,
+  String? label,
+  String? ts,
+  String? used,
+  String? forkedFrom,
+  String? subagentOf,
+});
+
 /// Append-only JSONL log of one session. Each entry has `id`, `parent`,
 /// `type`, `ts` (UTC ISO 8601) and `data`. The leaf is the last entry.
 class EventLog {
@@ -42,27 +54,38 @@ class EventLog {
   final List<Entry> _entries = [];
   final RandomAccessFile _sink;
 
+  /// Held until [close], for a subagent.
+  final SessionLock? _lock;
+
   /// Problems found while loading an existing log, for clients to show.
   final List<String> warnings = [];
 
-  EventLog._(this.sessionId, this.file, this._sink);
+  EventLog._(this.sessionId, this.file, this._sink, [this._lock]);
 
-  /// Creates a new session file in [sessionDir].
-  static EventLog create(String sessionDir) {
+  /// Creates a new session file in [sessionDir]. With [locked], no den can [open] it until [close] or the end of this
+  /// process.
+  static EventLog create(String sessionDir, {bool locked = false}) {
     final now = DateTime.now().toUtc();
     final stamp = now.toIso8601String().replaceAll(RegExp(r'[:.]'), '-');
     final sessionId = '$stamp-${_randomId()}';
     final file = _sessionFile(sessionDir, sessionId);
     file.parent.createSync(recursive: true);
-    return EventLog._(sessionId, file, file.openSync(mode: FileMode.append));
+    // First the lock: another den lists the session as soon as its file is there.
+    final lock = locked ? SessionLock.hold(file) : null;
+    return EventLog._(sessionId, file, file.openSync(mode: FileMode.append), lock);
   }
 
-  /// Opens an existing session to append to it. [session] is a session id or
-  /// a path to a log file. A line that is not a JSON entry (for example a
-  /// line cut by a crash) is skipped with a warning.
-  static EventLog open(String sessionDir, String session) {
-    final file = File(session).existsSync() ? File(session) : _sessionFile(sessionDir, session);
-    if (!file.existsSync()) throw StateError('no session "$session" in ${file.parent.path}');
+  /// Opens an existing session to append to it. [session] is the id of one in
+  /// [sessionDirs] or a path to a log file. A line that is not a JSON entry
+  /// (for example a line cut by a crash) is skipped with a warning. Throws
+  /// [StateError] for a subagent that still runs.
+  static EventLog open(List<String> sessionDirs, String session) {
+    final places = [File(session), for (final dir in sessionDirs) _sessionFile(dir, session)];
+    final file = places.where((f) => f.existsSync()).firstOrNull;
+    if (file == null) throw StateError('no session "$session" in ${sessionDirs.first}');
+    if (SessionLock.isHeld(file)) {
+      throw StateError('the subagent of session "${_idOf(file)}" still runs; wait for its end, or stop it');
+    }
     final text = file.readAsStringSync();
     final sessionId = _idOf(file);
     final log = EventLog._(sessionId, file, file.openSync(mode: FileMode.append));
@@ -108,11 +131,10 @@ class EventLog {
 
   /// One summary per session, newest start first: the id, the `cwd` of the
   /// first entry, the label (the latest name, else the first prompt, else
-  /// null), `ts` of the start and `used`, the time of the last prompt or name.
+  /// null), `ts` of the start, `used`, the time of the last prompt or name, and
+  /// the original of a fork or the session that started a subagent.
   /// Cut lines are skipped.
-  static Iterable<({String id, Object? cwd, String? label, String? ts, String? used})> summaries(
-    String sessionDir,
-  ) sync* {
+  static Iterable<SessionSummary> summaries(String sessionDir) sync* {
     for (final file in _files(sessionDir)) {
       final entries = file.readAsLinesSync().map(_decode).nonNulls.toList();
       if (entries.isEmpty) continue;
@@ -121,6 +143,11 @@ class EventLog {
       final first = entries.where((e) => e['type'] == EntryType.user).firstOrNull;
       final prompt = data(first, 'label') ?? data(first, 'text');
       final cwd = (entries.first['data'] as Map?)?['cwd'];
+      // A fork has the starts of its original too, so its own one is the last with a parent.
+      final started = entries.lastWhere(
+        (e) => e['type'] == EntryType.sessionStart && (data(e, 'forked_from') ?? data(e, 'subagent_of')) != null,
+        orElse: () => {},
+      );
       final used = entries.where((e) => e['type'] == EntryType.user || e['type'] == EntryType.name).lastOrNull;
       yield (
         id: _idOf(file),
@@ -128,6 +155,8 @@ class EventLog {
         label: name ?? prompt,
         ts: entries.first['ts'] as String?,
         used: used?['ts'] as String?,
+        forkedFrom: data(started, 'forked_from'),
+        subagentOf: data(started, 'subagent_of'),
       );
     }
   }
@@ -183,7 +212,10 @@ class EventLog {
     return entry;
   }
 
-  void close() => _sink.closeSync();
+  void close() {
+    _sink.closeSync();
+    _lock?.release();
+  }
 }
 
 /// Entries of [entries] from the root to the one with the id [leaf], following `parent`.

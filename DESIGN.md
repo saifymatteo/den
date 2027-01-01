@@ -222,7 +222,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 #### Sessions
 
 - `/new` starts a new session in the same working directory.
-- `/resume` opens a picker of the sessions of the working directory, the one used last first. The label is the session name, or the first prompt. The TUI replays the history of the selected session.
+- `/resume` opens a picker of the sessions of the working directory, as a tree ([ADR 0033](docs/adr/0033-the-tree-of-resume.md)): a fork stands under its original, a subagent under the session that started it, and the group used last comes first. `•` marks the current session. A filter gives a flat list. The label is the session name, or the first prompt. A subagent goes on as a normal session with all tools, but not while it still runs. The TUI replays the history of the selected session.
 - `/reload` loads the extensions and `.env` again without a restart; the session goes on. A broken extension changes nothing. The core itself (Dart) needs `den update` and a restart.
 - `/extensions` turns extensions on or off, for every project. `den install`, `den remove`, `den list` and `den update` manage third-party ones. The installed extensions of a git collection share one checkout and update together.
 - `/settings` changes the options of den (model and thinking level of a new den, when to compact, whether `read`, `write` and `edit` stay in the working directory) and those that extensions declare ([ADR 0010](docs/adr/0010-settings-screen.md)). Keys and tokens go to `auth.json`.
