@@ -87,7 +87,10 @@ void main() {
 
     final seen = await _prompt(core, 'one', cancel: true);
 
-    expect(_errors(seen), ['cancelled']);
+    expect(seen.where((m) => m['type'] == 'error'), [
+      {'type': 'error', 'message': 'cancelled', 'ends_turn': true},
+    ]);
+    expect(h.entries.singleWhere((e) => e['type'] == 'error')['data'], {'message': 'cancelled', 'ends_turn': true});
     expect(seen.last, {'type': 'turn_end', 'text': 'Half an answer'});
     final reply = h.entries.singleWhere((e) => e['type'] == 'assistant')['data'] as Map;
     expect(reply['text'], 'Half an answer');

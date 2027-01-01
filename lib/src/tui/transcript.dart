@@ -1,6 +1,9 @@
+import 'dart:math' show Random;
+
 import 'package:nocterm/nocterm.dart' show Component;
 
 import 'format.dart';
+import 'glow_rule.dart' show workWords;
 import 'menus.dart' show slowCommands;
 import 'status.dart' show tilde;
 
@@ -22,11 +25,14 @@ class KeptView {
 sealed class Block {}
 
 class Note extends Block {
-  Note(this.text, this.color);
+  Note(this.text, this.color, {this.endedTurn = false});
   final String text;
 
   /// The name of a color, as extensions give it.
   final String color;
+
+  /// Whether it is the error that ended a turn: then it belongs to the conversation.
+  final bool endedTurn;
 }
 
 /// The result of a command: a hint for the user, no part of the conversation.
@@ -186,13 +192,16 @@ typedef TurnEnd = ({DateTime at, Duration took, bool failed});
 /// What the conversation shows: its [blocks], what waits for the core, and
 /// whether work runs. It follows the messages of the core and draws nothing.
 class Transcript {
-  Transcript({this.version, this.home});
+  Transcript({this.version, this.home, this.now = DateTime.now});
 
   /// The version of den, for [Loaded].
   final String? version;
 
   /// The home directory, which [Loaded] shows as `~`.
   final String? home;
+
+  /// The clock.
+  final DateTime Function() now;
 
   final blocks = <Block>[];
 
@@ -216,29 +225,18 @@ class Transcript {
   DateTime? get turnStart => _turnStart;
   DateTime? _turnStart;
 
+  /// The place in [workWords] of the word that the running or the next turn starts with. It changes after each turn.
+  int get firstWord => _firstWord;
+  int _firstWord = _anyWord();
+
+  static int _anyWord() => Random().nextInt(workWords.length);
+
   /// The last turn since the session opened here.
   TurnEnd? get lastTurn => _lastTurn;
   TurnEnd? _lastTurn;
 
   /// What a slow command does; null when none runs.
   String? progress;
-
-  /// What the agent does now, in a few words; null when nothing runs.
-  String? get action {
-    if (!_busy) return progress;
-    return switch (blocks.lastOrNull) {
-      Thinking() => 'thinking',
-      Reply() => 'writing',
-      ToolGroup(:final tools) => switch (tools.where((t) => t.result == null).lastOrNull) {
-        final tool? => '${tool.name} ${callArgument(tool.name, tool.input)}'.replaceAll(
-          RegExp(r'[\x00-\x1f\x7f]'),
-          ' ',
-        ),
-        null => 'working',
-      },
-      _ => 'working',
-    };
-  }
 
   /// Whether each turn ends with a [Stamp].
   bool stamps = true;
@@ -292,6 +290,15 @@ class Transcript {
     blocks.add(Loaded(version, kinds, open: _expanded));
   }
 
+  /// Leaves only the conversation, as pi does after a reload.
+  void _dropResults() => blocks.removeWhere(
+    (block) => switch (block) {
+      Hint() || Changelog() => true,
+      Note(:final endedTurn) => !endedTurn,
+      _ => false,
+    },
+  );
+
   void note(String text, String color) => blocks.add(Note(text, color));
 
   /// Shows the result [text] of [command]. It replaces the hint right before it, as in pi; the list of another
@@ -313,7 +320,7 @@ class Transcript {
     if (block == null) return;
     blocks.add(block);
     _busy = true;
-    _turnStart = DateTime.now();
+    _turnStart = now();
   }
 
   /// The user sent the command [name] as [text].
@@ -358,7 +365,7 @@ class Transcript {
         _addExtra(m);
         if (m['steered'] == true) return;
         _begun = _busy = true;
-        _turnStart = DateTime.now();
+        _turnStart = now();
       case 'taken_back':
         if (m['text'] != null) _takenBack();
       case 'text_delta':
@@ -387,7 +394,9 @@ class Transcript {
       case 'error':
         // The core sends it right before the `turn_end`, which can have a part of the reply.
         if (_busy && m['message'] == 'cancelled') _cancelled = true;
-        note('error: ${m['message']}', 'bad');
+        blocks.add(Note('error: ${m['message']}', 'bad', endedTurn: m['ends_turn'] == true));
+      case 'reload':
+        _dropResults();
       case 'loaded':
         _showLoaded(m['loaded']);
       case 'compact':
@@ -406,11 +415,12 @@ class Transcript {
         _begun = _busy = _cancelled = false;
         final start = _turnStart;
         _turnStart = null;
+        _firstWord = _anyWord();
         if (start == null) return;
-        final now = DateTime.now();
-        final took = now.difference(start);
-        _lastTurn = (at: now, took: took, failed: failed);
-        if (stamps) blocks.add(Stamp(now, took));
+        final end = now();
+        final took = end.difference(start);
+        _lastTurn = (at: end, took: took, failed: failed);
+        if (stamps) blocks.add(Stamp(end, took));
     }
   }
 
@@ -430,6 +440,9 @@ class Transcript {
         if (data['summary'] case final String summary) {
           blocks.add(Extra('summary of the branch you left', summary, open: _expanded));
         }
+      // Any other error was of a command or a handler, or is in a log from before the mark.
+      case 'error' when data['ends_turn'] != true:
+        return;
       case 'tool_call' || 'tool_result' || 'error' || 'compact':
         receive({...data, 'type': entry['type']});
     }

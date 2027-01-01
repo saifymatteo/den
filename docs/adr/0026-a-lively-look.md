@@ -1,6 +1,6 @@
 # 0026: A sidebar of full height, one list of items, and motion
 
-Status: accepted (2026-12-30). Replaces the layout of [ADR 0017](0017-widgets.md), and the place of the input, the sidebar and the narrow screen in [ADR 0018](0018-a-look-of-its-own.md).
+Status: accepted (2026-12-30). [ADR 0032](0032-words-above-the-input.md) changed what the rule above the input says during a turn. Replaces the layout of [ADR 0017](0017-widgets.md), and the place of the input, the sidebar and the narrow screen in [ADR 0018](0018-a-look-of-its-own.md).
 
 ## Context
 
@@ -26,7 +26,7 @@ A prototype compared five layouts in the real TUI (branch `prototype/lively`): o
 
 ### Motion
 
-- **The rule above the input** tells what the agent does and for how long: `bash $ dart test · 12s`. A light runs along it during a turn. At the end it flashes and says `✓ done · 14s`, or `✗ stopped · 14s`. It replaces the `Working` line.
+- (Changed by [ADR 0032](0032-words-above-the-input.md): a word, not the tool.) **The rule above the input** tells what the agent does and for how long: `bash $ dart test · 12s`. A light runs along it during a turn. At the end it flashes and says `✓ done · 14s`, or `✗ stopped · 14s`. It replaces the `Working` line.
 - **The room** is a picture in half blocks: a desk under a lamp, a window at night. The lamp is on while the agent works, and lines run over the screen on the desk. It shows only in the sidebar, and not on a screen of less than 26 rows.
 - Bars slide to a new value.
 - The option `motion` is `full` (the default), `calm` or `off`. At rest nothing moves, so den sends nothing to the terminal.

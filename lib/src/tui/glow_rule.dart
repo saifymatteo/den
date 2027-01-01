@@ -8,37 +8,60 @@ import 'theme.dart';
 import 'transcript.dart';
 import 'widgets.dart' show passedTime;
 
-/// The work of the agent now: what it does, since when, and how the last turn ended.
-class Work {
-  const Work({this.action, this.since, this.last});
+/// The words for a turn, in the order in which they show. No word stands twice, so it always changes to another one.
+const workWords = [
+  'Cooking', 'Tinkering', 'Pondering', 'Brewing', 'Sketching', 'Weaving', 'Simmering', 'Carving', //
+  'Puzzling', 'Baking', 'Polishing', 'Mulling', 'Stitching', 'Kneading', 'Untangling', 'Whittling',
+  'Stirring', 'Assembling', 'Musing', 'Sanding', 'Knitting', 'Hammering', 'Sifting', 'Folding',
+];
 
-  /// Null when nothing runs.
-  final String? action;
+/// How long a word shows.
+const _wordTime = Duration(seconds: 4);
+
+/// The work of the agent now: a turn or a slow command, and how the last turn ended.
+class Work {
+  const Work({this.slow, this.since, this.firstWord = 0, this.last, this.now = DateTime.now});
+
+  /// What runs outside a turn, such as `Compacting the context`: the transcript does not show it.
+  final String? slow;
+
+  /// When the running turn started; null when no turn runs.
   final DateTime? since;
+
+  /// The place in [workWords] of the word that a turn starts with.
+  final int firstWord;
   final TurnEnd? last;
 
-  bool get runs => action != null;
+  /// The clock.
+  final DateTime Function() now;
+
+  bool get runs => since != null || slow != null;
 
   /// From 1 down to 0 in the two seconds after a turn.
   double get flash {
     final last = this.last;
     if (runs || last == null) return 0;
-    return max(0, 1 - DateTime.now().difference(last.at).inMilliseconds / 2000);
+    return max(0, 1 - now().difference(last.at).inMilliseconds / 2000);
   }
 
   bool get moves => runs || flash > 0;
 
-  /// `bash $ dart test · 12s`, then `✓ done · 14s` or `✗ stopped · 14s`; empty before the first turn.
-  String get text => switch ((action, since, last)) {
-    (final action?, final since?, _) => '$action · ${passedTime(DateTime.now().difference(since))}',
-    (final action?, _, _) => action,
+  /// `Cooking · 12s`, then `✓ done · 14s` or `✗ stopped · 14s`; empty before the first turn.
+  String get text => switch ((since, slow, last)) {
+    (final since?, _, _) => _wordAndTime(now().difference(since)),
+    (_, final slow?, _) => slow,
     (_, _, final last?) => '${last.failed ? '✗ stopped' : '✓ done'} · ${passedTime(last.took)}',
     _ => '',
   };
+
+  String _wordAndTime(Duration passed) {
+    final changes = passed.inSeconds ~/ _wordTime.inSeconds;
+    return '${workWords[(firstWord + changes) % workWords.length]} · ${passedTime(passed)}';
+  }
 }
 
-/// The rule above the input, [width] wide. While the agent works, a light runs along it. With [showText] it tells what
-/// the agent does.
+/// The rule above the input, [width] wide. While the agent works, a light runs along it. With [showText] it has
+/// the text of [work].
 class GlowRule extends StatelessComponent {
   const GlowRule({super.key, required this.work, required this.width, required this.showText});
 
