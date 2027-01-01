@@ -8,16 +8,21 @@ import 'room.dart';
 import 'status.dart';
 import 'theme.dart';
 
-/// The parts of the sidebar. An item stays in its part.
+/// The parts of the screen that have items. An item stays in its part.
 enum ItemPart {
-  info,
-  status,
+  info('Info'),
+  status('Status'),
 
   /// The rule above the input. Only [actionItem] is there.
-  rule,
+  rule('Above the input');
+
+  const ItemPart(this.title);
+
+  /// The heading in `/widgets`.
+  final String title;
 }
 
-/// The id of what the agent does now.
+/// The id of the text in the rule above the input.
 const actionItem = 'den/action';
 
 /// One fact around the conversation: of den itself, a widget of an extension, or a status item. `/widgets` orders
@@ -149,7 +154,7 @@ List<ScreenItem> screenItems({
         short: short(item.text, item.color),
         urgent: item.color == 'bad',
       ),
-    const ScreenItem(actionItem, 'Current action', detail: 'in the line above the input'),
+    const ScreenItem(actionItem, 'Current action', detail: 'a word and the time'),
   ];
 }
 

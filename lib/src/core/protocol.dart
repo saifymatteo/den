@@ -268,8 +268,9 @@ final coreMessages = <String, Fields>{
     'prompted': _optional(_bool),
     'failed': _optional(_bool),
   },
-  // Also a problem that ends nothing, such as a handler that failed.
-  'error': {'message': _string},
+  // Also a problem that ends nothing, such as a handler that failed. ends_turn: a turn failed or was cancelled, and its
+  // `turn_end` follows.
+  'error': {'message': _string, 'ends_turn': _optional(_bool)},
 
   // A status item of an extension. Without a text: it is gone. color: `#rrggbb` or a name of `colors.dart`.
   'status': {'id': _string, 'text': _optional(_string), 'position': _optional(_position), 'color': _optional(_string)},
@@ -282,6 +283,9 @@ final coreMessages = <String, Fields>{
   // The options that a client draws with, after a change of the options and after `/reload`. motion: `full`, `calm` or
   // `off`. icons: whether to show those of a nerd font.
   'theme': {'theme': _string, 'motion': _string, 'icons': _bool, ..._defaults},
+  // The new extensions loaded and take the place of the old ones. What commands showed before is out of date. Errors of
+  // this reload follow, then `keys`, `theme`, `loaded` and `command_end`. A reload that fails does not send it.
+  'reload': {},
   // After `/reload`.
   'keys': {'keys': _keys},
   // What loaded, after `/reload`. Null: the user turned it off, so what a client shows of it goes.

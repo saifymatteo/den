@@ -319,6 +319,8 @@ class Core {
       throw StateError('provider "${_provider!.name}" is gone; the old extensions stay');
     }
     await Future.wait(List.of(_stops));
+    // Before the old extensions stop: an error of theirs is one of this reload.
+    _out.add({'type': 'reload'});
     await _fireShutdown('reload');
     final old = _loaded;
     _loaded = next..core = _CoreFunctions(this);
@@ -585,7 +587,7 @@ class Core {
     if (_terminated || prompt.from != null && (_closing != null || prompt.session != log.sessionId)) return;
     if (_provider == null) {
       // The prompt stays out of the log: no model ever saw it.
-      _error(_noProvider);
+      _error(_noProvider, endsTurn: true);
       return _out.add({'type': 'turn_end', 'text': null});
     }
     await Processes.insideTurn(() => _turn(prompt));
@@ -852,11 +854,11 @@ class Core {
         if (_cancelled) break;
         await _steer();
       }
-      if (_cancelled) _error('cancelled');
+      if (_cancelled) _error('cancelled', endsTurn: true);
       _out.add({'type': 'turn_end', 'text': text});
       _stop({'text': text});
     } catch (e) {
-      _error('$e');
+      _error('$e', endsTurn: true);
       _out.add({'type': 'turn_end', 'text': null});
       _stop({'text': null, 'error': '$e'});
     } finally {
@@ -1190,15 +1192,17 @@ class Core {
     _error(message);
   }
 
-  /// Tells the client, also when the log cannot be written, such as on a full disk.
-  void _error(String message) {
+  /// Tells the client, also when the log cannot be written, such as on a full disk. [endsTurn]: a turn failed or was
+  /// cancelled, so this is the reason why its prompt has no answer.
+  void _error(String message, {bool endsTurn = false}) {
     if (_out.isClosed) return;
+    final data = {'message': message, if (endsTurn) 'ends_turn': true};
     try {
-      log.append(EntryType.error, {'message': message});
+      log.append(EntryType.error, data);
     } on FileSystemException {
       // The write that matters failed too, and that is an error of its own.
     }
-    _out.add({'type': 'error', 'message': message});
+    _out.add({'type': 'error', ...data});
   }
 }
 

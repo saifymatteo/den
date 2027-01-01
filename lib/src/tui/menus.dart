@@ -368,7 +368,7 @@ class Menus {
   }
 
   /// Opens the picker of the items of the screen. Enter shows or hides the marked one, Alt+Up and Alt+Down move it in
-  /// its part; the screen follows at once, and Esc saves. The last rows have the motion and the icons. [changed]: the options
+  /// its part; the screen follows at once, and Esc saves. The last group has the motion and the icons. [changed]: the options
   /// that the user changed since it opened.
   void _pickItem(List<WidgetPlace> places, [Map<String, Object?> changed = const {}]) {
     _changedOptions = changed;
@@ -379,18 +379,17 @@ class Menus {
     });
     String title(String id) => byId[id]?.title ?? ScreenItem.nameOf(id);
     String detail(String id) {
-      final part = ScreenItem.partOf(id);
       final item = byId[id];
       return [
-        part.name.padRight('status'.length),
         ?item?.detail,
-        if (item == null && part == ItemPart.info)
+        if (item == null && ScreenItem.partOf(id) == ItemPart.info)
           '${id.split('/').first} · its extension is off'
         else if (item == null || item.empty)
           'nothing to show now',
       ].join(' · ');
     }
 
+    const look = 'Look';
     final shown = {...options, ...changed};
     final motion = Motion.named(shown['motion']);
     final icons = shown['icons'] == true;
@@ -405,9 +404,10 @@ class Menus {
             id: place.id,
             label: '${place.visible ? '[x]' : '[ ]'} ${title(place.id)}',
             detail: detail(place.id),
+            group: ScreenItem.partOf(place.id).title,
           ),
-        PickerItem(id: 'motion', label: '    Motion', detail: '${motion.name} · enter changes it'),
-        PickerItem(id: 'icons', label: '${icons ? '[x]' : '[ ]'} Icons', detail: 'needs a nerd font'),
+        PickerItem(id: 'motion', label: '    Motion', detail: '${motion.name} · enter changes it', group: look),
+        PickerItem(id: 'icons', label: '${icons ? '[x]' : '[ ]'} Icons', detail: 'needs a nerd font', group: look),
       ],
       onSelect: (id) {
         change(
