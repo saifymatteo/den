@@ -58,9 +58,17 @@ function test.tool(name, input) return ask("tool", { name = name, input = input 
 --- nil. Raises when a handler fails.
 function test.event(name, data) return ask("event", { name = name, data = data or {} }) end
 
---- Runs /name with `args`, a text, and returns its answer or nil. Commands of den work too, such as "reload".
+--- Runs /name with `args`, a text, and returns its answer or nil: a text, or its list as data: {title, empty, rows,
+--- actions = {{key, label}}}. The id of each row is a text there, and its values are {{text, color}}. Commands of den work too, such as "reload".
 --- Raises when the command fails. When it sends a prompt, this waits for the end of the turn.
 function test.command(name, args) return ask("command", { name = name, args = args or "" }) end
+
+--- Presses `key`, such as "enter" or "ctrl+x", on the row `id` of the list that test.command(name) gave last. Returns
+--- the text of the action or nil, and the list after it. Raises when the action fails.
+function test.action(name, key, id)
+  local answer = ask("action", { command = name, key = key, row = tostring(id) }, 3)
+  return answer.text, answer.list
+end
 
 --- Adds replies of the model, one for each call: {{text, thinking, tool_calls = {{id, name, input}}, usage}, ...}.
 function test.replies(replies) return ask("replies", { replies = replies }) end

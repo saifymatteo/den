@@ -109,6 +109,14 @@ class Command {
   }
 }
 
+/// What [CommandCall.problem] gives, where the command cannot run.
+class CommandProblem implements Exception {
+  final String message;
+  CommandProblem(this.message);
+  @override
+  String toString() => message;
+}
+
 /// A command as the user typed it: the [subcommand], if any, and the [value] of the argument, empty without one.
 class CommandCall {
   final Command command;

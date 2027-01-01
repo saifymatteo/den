@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:den/den.dart';
+import 'package:den/src/list_text.dart';
 import 'package:test/test.dart';
 
+import 'command_list_test.dart' show act;
 import 'commands_test.dart' show choices, commands;
 import 'support/fake_mcp.dart';
 import 'support/harness.dart';
@@ -26,15 +28,16 @@ Map<String, Object?> _stdio(Harness? h, String mode, {Map<String, Object?> env =
   'env': {...env, if (h != null) 'FAKE_MCP_LOG': '${h.root.path}/mcp.log'},
 };
 
-/// Runs `/mcp [args]`; returns its text, or the error.
+/// Runs `/mcp [args]`; returns its text, its list as text, or the error.
 Future<String> _mcp(Core core, [String args = '']) async {
   String? error;
   final sub = core.messages.where((m) => m['type'] == 'error').listen((m) => error = '${m['message']}');
   final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
   core.send({'type': 'command', 'name': 'mcp', 'args': args});
-  final text = (await done)['text'];
+  final end = await done;
   await sub.cancel();
-  return '${text ?? error}';
+  final list = end['list'];
+  return list is Map ? listText(list) : '${end['text'] ?? error}';
 }
 
 /// Runs one tool call and returns its result.
@@ -128,7 +131,7 @@ void main() {
     test('a $mode stdio server gives its tools to the model', () async {
       final h = _setup({'fake': _stdio(null, mode)});
       final core = await h.core();
-      expect(await _mcp(core), startsWith('fake: on, 5 tools'));
+      expect(await _mcp(core), '● fake  on, 5 tools');
       final result = await _call(h, core, 'mcp__fake__echo', {'text': 'héllo'});
       expect(result['content'], 'echo: héllo\n[image left out: den shows only text of MCP tools]');
       expect(result['is_error'], isFalse);
@@ -156,7 +159,7 @@ void main() {
     });
     h.vars['TOKEN'] = 'abc';
     final core = await h.core(disabled: const {'redact'});
-    expect(await _mcp(core), contains('none: failed\n  environment variable NOT_THERE is not set'));
+    expect(await _mcp(core), contains('✗ none: environment variable NOT_THERE is not set  failed'));
     expect((await _call(h, core, 'mcp__fake__env', {}))['content'], startsWith('x-abc '));
     expect((await _call(h, core, 'mcp__shell__env', {}))['content'], startsWith('from-command '));
   });
@@ -230,7 +233,7 @@ void main() {
     );
     final before = jsonDecode(_config(h).readAsStringSync()) as Map;
     final core = await h.core();
-    expect(await _mcp(core), startsWith('fake: off'));
+    expect(await _mcp(core), '○ fake  off');
     expect((await commands(core)).keys, contains('mcp'));
 
     expect(await _mcp(core, 'on fake'), 'fake: on, 5 tools');
@@ -239,7 +242,7 @@ void main() {
     ((before['mcpServers'] as Map)['fake'] as Map)['enabled'] = true;
     expect(jsonDecode(written), before);
     expect(written, contains('\n      "enabled": true'), reason: 'one member per line');
-    expect(await _mcp(await h.core()), startsWith('fake: on'));
+    expect(await _mcp(await h.core()), startsWith('● fake  on'));
     for (final subcommand in ['on', 'off', 'restart']) {
       expect(await choices(core, 'mcp', subcommand), [
         {'value': 'fake', 'description': 'on, 5 tools'},
@@ -254,6 +257,61 @@ void main() {
 
     _config(h).writeAsStringSync('{}');
     expect(await _mcp(await h.core()), contains('No MCP servers'));
+  });
+
+  test('/mcp is a list: enter turns a server on or off, ctrl+r restarts it', () async {
+    final h = _setup({
+      'broken': {'command': 'no-such-program-here'},
+      'fake': {..._stdio(null, 'modern'), 'enabled': false},
+    });
+    final core = await h.core();
+    final end = core.messages.firstWhere((m) => m['type'] == 'command_end');
+    core.send({'type': 'command', 'name': 'mcp'});
+    final list = (await end)['list'] as Map;
+    expect(list['actions'], [
+      {'key': 'enter', 'label': 'on or off'},
+      {'key': 'ctrl+r', 'label': 'restart'},
+    ]);
+    Map<Object?, Object?> row(Map<Object?, Object?> message, String id) =>
+        ((message['list'] as Map)['rows'] as List).cast<Map<Object?, Object?>>().singleWhere((r) => r['id'] == id);
+    final broken = row({'list': list}, 'broken');
+    expect(broken, allOf(containsPair('mark', '✗'), containsPair('color', 'bad')));
+    expect(broken['label'], allOf(startsWith('broken: '), contains('no-such-program-here')));
+
+    // What the list does next, and the states that it asks the client to show.
+    final changes = <Object?>[];
+    core.messages.where((m) => m['type'] == 'list_changed').listen((m) => changes.add(m['command']));
+    final on = await act(core, 'mcp', 'enter', 'fake');
+    expect((on['text'], on['problem']), (null, null));
+    expect(row(on, 'fake'), allOf(containsPair('mark', '●'), containsPair('color', 'good')));
+    expect(changes, allOf(isNotEmpty, everyElement('mcp')));
+    expect(core.registry.tools, contains('mcp__fake__echo'));
+
+    final again = await act(core, 'mcp', 'ctrl+r', 'fake');
+    expect(row(again, 'fake')['values'], [
+      {'text': 'on, 5 tools', 'color': 'dim'},
+    ]);
+    final failed = await act(core, 'mcp', 'ctrl+r', 'broken');
+    expect(failed['text'], allOf(startsWith('broken: failed\n  '), contains('no-such-program-here')));
+
+    expect(row(await act(core, 'mcp', 'enter', 'fake'), 'fake')['mark'], '○');
+    expect((await act(core, 'mcp', 'ctrl+r', 'fake'))['problem'], 'fake is off; enter turns it on');
+    expect(_config(h).readAsStringSync(), contains('"enabled": false'));
+  });
+
+  test('in the TUI, /mcp does not wait for a server that still starts', () async {
+    final http = await _HttpMcp.start('modern');
+    final ready = Completer<void>();
+    http.ready = ready.future;
+    final h = _setup({
+      'web': {'url': http.url},
+    });
+    final core = await h.core(interactive: true);
+    expect(await _mcp(core), '◌ web  connecting');
+    final on = core.messages.firstWhere((m) => m['type'] == 'list_changed');
+    ready.complete();
+    await on;
+    expect(await _mcp(core), '● web  on, 5 tools');
   });
 
   test('a config that is not valid is named and never overwritten', () async {
@@ -275,7 +333,7 @@ void main() {
     });
     h.vars['TOKEN'] = 'abc-123';
     final core = await h.core();
-    expect(await _mcp(core), startsWith('web: on, 5 tools'));
+    expect(await _mcp(core), '● web  on, 5 tools');
     expect((await _call(h, core, 'mcp__web__echo', {'text': 'héllo'}))['content'], startsWith('echo: héllo'));
     final call = http.seen.last.headers;
     expect(call, containsPair('authorization', 'Bearer abc-123'));
@@ -295,7 +353,7 @@ void main() {
       'web': {'url': http.url},
     });
     final core = await h.core();
-    expect(await _mcp(core), startsWith('web: on, 5 tools'));
+    expect(await _mcp(core), '● web  on, 5 tools');
     expect((await _call(h, core, 'mcp__web__echo', {'text': 'a'}))['content'], startsWith('echo: a'));
     expect(http.seen.last.headers, containsPair('mcp-protocol-version', '2025-06-18'));
     expect(http.seen.last.headers.keys, isNot(contains('mcp-method')));

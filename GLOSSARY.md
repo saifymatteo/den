@@ -13,6 +13,8 @@
 - **Prelude**: the Lua file `lib/src/lua/prelude.lua` that runs first in each extension state. It defines the `den` API and `den.json`.
 - **Argument**: what stands after the name of a command or of a subcommand, such as the server in `/mcp on <server>`. The command declares it; it is free text, or one of its **choices** (ADR 0034).
 - **Subcommand**: a part of a command with a name and a function of its own, such as `on` in `/mcp on <server>`.
+- **Command list**: a list that a command returns as data, such as that of `/jobs`: rows, and actions for them. The client draws it as a **picker** (ADR 0034).
+- **Action**: something that the user can do with the marked row of a command list, with a key, such as Ctrl+X to stop a job.
 - **Hook**: a handler that an extension registers with `den.on` for a core event, such as `before_turn` or `stop`.
 - **Transport**: how an extension talks to the core. Either Lua (in-process) or process (JSON-RPC over stdio).
 - **Host function**: a core function that Lua extensions call, such as `den.proc`, `den.fs` or `den.http`.

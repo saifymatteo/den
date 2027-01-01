@@ -36,7 +36,7 @@ typedef _Setting = ({String owner, Option option, Object? value});
 typedef _ShowModels = void Function(List<Map<Object?, Object?>> models, String? loading);
 
 /// The commands that open a menu: `/resume`, `/model`, `/thinking`, `/theme`, `/extensions`, `/keys`, `/tree`,
-/// `/context`, `/settings` and `/widgets`.
+/// `/context`, `/settings` and `/widgets`, and the commands of extensions that return a list.
 ///
 /// [run] starts one. Most ask the core first, so [receive] gets each message
 /// and opens the menu when the answer comes. [current] is the open menu, which
@@ -103,6 +103,12 @@ class Menus {
   Component? get page => _page;
   Component? _page;
   final pageScroll = ScrollController();
+
+  /// The menu with the list of a command, the name of that command, and the error of its last action.
+  Component? _listPicker;
+  String? _listCommand;
+  String? _listProblem;
+  Map<Object?, Object?> _listed = const {};
 
   /// Whether the next `commands` message opens `/keys`.
   bool _keysDue = false;
@@ -174,10 +180,84 @@ class Menus {
           for (final s in (m['settings'] as List? ?? const []).cast<Map>())
             (owner: '${s['extension']}', option: Option.fromJson('${s['key']}', s), value: s['value']),
         ]);
+      case 'command_end' when m['list'] is Map:
+        final command = '${m['name']}';
+        // It can come after a turn, when the user does something else: the other menu can have unsaved changes.
+        if (_current != null) return note('/$command is ready: close this menu and run it again', 'dim');
+        _listProblem = null;
+        _showList(command, m['list'] as Map);
+      case 'list' when _showsList(m['command']):
+        _listProblem = m['problem'] as String? ?? _listProblem;
+        _showList(_listCommand!, m['list'] as Map? ?? _listed);
+        if (m['text'] case final String text) {
+          _showPage([if (hasMarkdownBlocks(text)) Markdown(text) else ..._lines(text)]);
+        }
+      case 'list_changed' when _showsList(m['command']):
+      // After `/reload`, the new extension has the list.
+      case 'loaded' when _showsList(_listCommand):
+        send({'type': 'list', 'command': _listCommand});
       case 'commands' when _keysDue:
         _keysDue = false;
         _pickKey(commandsOf(m));
     }
+  }
+
+  bool _showsList(Object? command) =>
+      _listPicker != null && identical(_current, _listPicker) && command == _listCommand;
+
+  /// Shows [list], the rows of /[command] as they are now. A key runs its action on the marked row, and the answer draws
+  /// the list again.
+  void _showList(String command, Map<Object?, Object?> list) {
+    _listCommand = command;
+    _listed = list;
+    final actions = (list['actions'] as List).cast<Map<Object?, Object?>>();
+    bool act(String? key, String id) {
+      if (!actions.any((action) => action['key'] == key)) return false;
+      update(() {
+        _listProblem = null;
+        _showList(command, list);
+      });
+      send({'type': 'action', 'command': command, 'key': key, 'row': id});
+      return true;
+    }
+
+    _current = _listPicker = Picker(
+      key: ValueKey('list $command'),
+      title: '${list['title']}',
+      keys: [for (final action in actions) '${action['key']} ${action['label']}', 'esc closes'].join(' · '),
+      empty: '${list['empty'] ?? 'nothing to show'}',
+      problem: _listProblem,
+      items: [
+        for (final row in (list['rows'] as List).cast<Map<Object?, Object?>>())
+          PickerItem.row(id: '${row['id']}', row: row, group: row['group'] as String?),
+      ],
+      onSelect: (id) => act('enter', id),
+      onItemKey: (event, id) => act(Keymap.nameOf(event), id),
+      onKey: _scrollPage,
+      onClose: _close,
+    );
+  }
+
+  /// Shows [parts] in place of the transcript, from the top.
+  void _showPage(List<Component> parts) {
+    _page = LongColumn(children: parts);
+    pageScroll.jumpTo(0);
+  }
+
+  static List<Component> _lines(String text) => [for (final line in text.split('\n')) Text(line)];
+
+  /// Scrolls the page, when one shows, by a key that a picker does not use.
+  bool _scrollPage(KeyboardEvent event) {
+    if (_page == null) return false;
+    switch (event.logicalKey) {
+      case LogicalKey.pageUp:
+        pageScroll.pageUp();
+      case LogicalKey.pageDown:
+        pageScroll.pageDown();
+      default:
+        return false;
+    }
+    return true;
   }
 
   /// Opens the picker of the sessions in a `sessions` message, as a tree. Enter on the current one only closes it.
@@ -479,31 +559,18 @@ class Menus {
         final part = parts[int.parse(id)];
         final text = '${part['text']}';
         rendered = rendered == id ? null : id;
-        _page = LongColumn(
-          children: [
-            Text('${part['title']}', style: const TextStyle(fontWeight: FontWeight.bold)),
-            const Text(''),
-            if (part['plain'] == true)
-              for (final line in text.split('\n')) Text(line)
-            else if (rendered != null && hasMarkdownBlocks(text))
-              Markdown(separateTags(text))
-            else
-              SourceText(text, language: markdownFile, onBand: false),
-          ],
-        );
-        pageScroll.jumpTo(0);
+        _showPage([
+          Text('${part['title']}', style: const TextStyle(fontWeight: FontWeight.bold)),
+          const Text(''),
+          if (part['plain'] == true)
+            ..._lines(text)
+          else if (rendered != null && hasMarkdownBlocks(text))
+            Markdown(separateTags(text))
+          else
+            SourceText(text, language: markdownFile, onBand: false),
+        ]);
       }),
-      onKey: (event) {
-        switch (event.logicalKey) {
-          case LogicalKey.pageUp:
-            pageScroll.pageUp();
-          case LogicalKey.pageDown:
-            pageScroll.pageDown();
-          default:
-            return false;
-        }
-        return true;
-      },
+      onKey: _scrollPage,
       onClose: _close,
     );
   }

@@ -3,20 +3,34 @@ import 'dart:math' show max;
 import 'package:nocterm/nocterm.dart';
 
 import 'theme.dart';
+import 'widgets.dart' show WidgetRow;
 
 /// A piece of a label. The color is a name as extensions give it (see [Palette.colorOf]); null has the color of the row.
 typedef LabelPart = (String text, String? color);
 
 /// One choice of a [Picker]. The label shows its first line; [detail] shows dimmed after it. Typing filters on both.
 class PickerItem {
-  PickerItem({required this.id, required String label, this.detail, this.group}) : lines = '', parts = [(label, null)];
+  PickerItem({required this.id, required String label, this.detail, this.group})
+    : lines = '',
+      parts = [(label, null)],
+      row = null;
 
   /// An item whose label has several colors.
-  const PickerItem.parts({required this.id, required this.parts, this.detail, this.group, this.lines = ''});
+  const PickerItem.parts({required this.id, required this.parts, this.detail, this.group, this.lines = ''})
+    : row = null;
+
+  /// An item that looks like the [row] of a widget, over the whole width. Typing filters on its label and its values.
+  PickerItem.row({required this.id, required Map<Object?, Object?> this.row, this.group})
+    : lines = '',
+      parts = [('${row['label'] ?? ''}', null)],
+      detail = [for (final value in (row['values'] as List?) ?? const []) (value as Map)['text']].join(' ');
 
   final String id;
   final List<LabelPart> parts;
   final String? detail;
+
+  /// The fields of the row of a widget, in place of the label and the detail; null for other items.
+  final Map<Object?, Object?>? row;
 
   /// The lines of a tree before the label. They do not show while a filter is typed, and the filter does not search them.
   final String lines;
@@ -54,10 +68,13 @@ class Picker extends StatefulComponent {
     this.initial,
     this.current,
     this.onKey,
+    this.onItemKey,
     this.deeper = const [],
     this.onMove,
     this.onMark,
     this.loading,
+    this.empty = 'no match',
+    this.problem,
   });
 
   final String title;
@@ -83,6 +100,9 @@ class Picker extends StatefulComponent {
   /// Gets the keys that the picker does not use; true when it took one.
   final bool Function(KeyboardEvent event)? onKey;
 
+  /// As [onKey], with the id of the marked item. It gets no key while no item shows.
+  final bool Function(KeyboardEvent event, String id)? onItemKey;
+
   /// Alt+Up and Alt+Down move the marked item by [step] in the whole list; false when it cannot go there. Null: the
   /// order is fixed.
   final bool Function(String id, int step)? onMove;
@@ -90,9 +110,14 @@ class Picker extends StatefulComponent {
   /// Gets the id of the marked item after each key that can move the mark.
   final void Function(String id)? onMark;
 
-  /// What the list still waits for, under its rows; null when it is complete. New items must come after the others, so
-  /// the mark stays on its item.
+  /// What the list still waits for, under its rows; null when it is complete.
   final String? loading;
+
+  /// What shows when there are no items at all.
+  final String empty;
+
+  /// What went wrong, under the rows.
+  final String? problem;
 
   /// Rows of items and headings that show at once.
   static const rows = 10;
@@ -105,12 +130,25 @@ class _PickerState extends State<Picker> {
   final _filter = TextEditingController();
   late var _marked = component.items.indexWhere((i) => i.id == component.initial).clamp(0, component.items.length);
 
-  List<PickerItem> get _shown {
+  List<PickerItem> get _shown => _shownOf(component);
+
+  List<PickerItem> _shownOf(Picker picker) {
     final words = _filter.text.toLowerCase().split(' ').where((w) => w.isNotEmpty);
     return [
-      for (final item in [...component.items, if (words.isNotEmpty) ...component.deeper])
+      for (final item in [...picker.items, if (words.isNotEmpty) ...picker.deeper])
         if (words.every('${item.label} ${item.detail ?? ''}'.toLowerCase().contains)) item,
     ];
+  }
+
+  /// The mark stays on its item, wherever the new list has it.
+  @override
+  void didUpdateComponent(Picker old) {
+    super.didUpdateComponent(old);
+    final before = _shownOf(old);
+    if (before.isEmpty) return;
+    final id = before[_marked.clamp(0, before.length - 1)].id;
+    final now = _shown.indexWhere((item) => item.id == id);
+    if (now >= 0) _marked = now;
   }
 
   @override
@@ -136,7 +174,8 @@ class _PickerState extends State<Picker> {
       final next = _marked + step;
       // In a filtered list the neighbours are not those of the whole list.
       if (step != 0 && _filter.text.isEmpty && next >= 0 && next < shown.length) {
-        if (move(shown[_marked].id, step)) setState(() => _marked = next);
+        // The mark follows its item in the list that this gives.
+        move(shown[_marked].id, step);
       }
       if (step != 0) return true;
     }
@@ -151,6 +190,10 @@ class _PickerState extends State<Picker> {
         _mark(_marked + 1);
       default:
         if (component.onKey?.call(event) ?? false) return true;
+        if (shown.isNotEmpty) {
+          final id = shown[_marked.clamp(0, shown.length - 1)].id;
+          if (component.onItemKey?.call(event, id) ?? false) return true;
+        }
         final page = switch (event.logicalKey) {
           LogicalKey.pageUp => -Picker.rows,
           LogicalKey.pageDown => Picker.rows,
@@ -191,6 +234,19 @@ class _PickerState extends State<Picker> {
   Component _row(PickerItem item, {required bool marked}) {
     final palette = Palette.of(context);
     final grey = TextStyle(color: palette.dim);
+    if (item.row case final row?) {
+      final color = marked ? palette.accent : null;
+      return Row(
+        children: [
+          Text(marked ? '› ' : '  ', style: TextStyle(color: color)),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (_, space) => WidgetRow(row: row, width: space.maxWidth.toInt(), labelColor: color),
+            ),
+          ),
+        ],
+      );
+    }
     final besideLabel = component.labelWidth != null;
     return Row(
       children: [
@@ -247,9 +303,11 @@ class _PickerState extends State<Picker> {
             ),
           ],
         ),
-        if (shown.isEmpty && component.loading == null) Text('  no match', style: grey),
+        if (shown.isEmpty && component.loading == null)
+          Text('  ${component.items.isEmpty ? component.empty : 'no match'}', style: grey),
         for (final row in rows.skip(first).take(Picker.rows)) row(),
         if (component.loading case final loading?) Text('  loading $loading …', style: grey, maxLines: 1),
+        if (component.problem case final problem?) Text('  $problem', style: TextStyle(color: Palette.of(context).bad)),
       ],
     );
   }

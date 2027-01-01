@@ -2,7 +2,7 @@
 -- Servers stand in <data dir>/mcp.json, in the format of other clients: {"mcpServers": {name: entry}}.
 --   stdio: command, args, env, cwd.   HTTP: url, headers.   Both: enabled, timeout (seconds).
 -- `env` and `headers` values may hold ${NAME}, or be one "!command".
--- /mcp lists the servers; /mcp on|off|restart <server>.
+-- /mcp shows the servers as a list, whose keys turn one on or off and restart it. /mcp on|off|restart <server> too.
 --
 -- Two kinds of server exist. A modern one (protocol 2026-07-28) has no handshake: each request names
 -- its version in `_meta`. A legacy one (2025-11-25 and before) wants `initialize` first. den asks with
@@ -28,9 +28,15 @@ local MAX_RESULT = 50 * 1024
 
 local windows = den.platform() == "windows"
 local servers, order = {}, {}
-local config_problem, data_dir
+local config_problem, data_dir, interactive
 
 local function fail(message) error(message, 0) end
+
+-- The list of /mcp shows each state, when it is open.
+local function set_state(s, state)
+  s.state = state
+  den.ui.list_changed("mcp")
+end
 
 ---------------------------------------------------------------- values
 local function expand_home(text)
@@ -96,7 +102,10 @@ local refresh, send
 -- A message that is no answer: a request of a legacy server, or a notification.
 local function on_message(s, message)
   if message.method == "notifications/tools/list_changed" then
-    den.task(function() pcall(refresh, s) end)
+    den.task(function()
+      pcall(refresh, s)
+      den.ui.list_changed("mcp")
+    end)
   elseif message.method and message.id ~= nil then
     local reply = { jsonrpc = "2.0", id = message.id }
     if message.method == "ping" then
@@ -123,7 +132,7 @@ local function open_stdio(s)
       local event = proc:read()
       if event.exit ~= nil then
         conn.exit = event.exit
-        if s.conn == conn and s.state == "on" then s.state = "stopped" end
+        if s.conn == conn and s.state == "on" then set_state(s, "stopped") end
         return
       elseif event.stream == "stderr" then
         conn.stderr = (conn.stderr .. event.data .. "\n"):sub(-1000)
@@ -483,6 +492,7 @@ local function show()
   local text = config_problem or #failed > 0 and table.concat(failed, ", ") .. " failed; see /mcp" or nil
   den.ui.loaded("mcp", enabled)
   den.ui.status("mcp", text and "● MCP · " .. text, { color = "bad" })
+  den.ui.list_changed("mcp")
 end
 
 local function disconnect(s)
@@ -501,7 +511,8 @@ end
 function connect(s)
   while s.state == "connecting" do den.sleep(20) end
   if s.state == "on" or not s.enabled then return end
-  s.state, s.problem = "connecting", nil
+  s.problem = nil
+  set_state(s, "connecting")
   disconnect(s)
   local ok, err = pcall(function()
     check(s.config);
@@ -605,7 +616,7 @@ end
 -- /new and /resume fire session_start again; the servers stay.
 den.on("session_start", function(event)
   if data_dir then return end
-  data_dir = event.data_dir
+  data_dir, interactive = event.data_dir, event.interactive
   load_config()
   show()
   for _, name in ipairs(order) do
@@ -653,15 +664,6 @@ local function describe(s)
   return line
 end
 
-local function list()
-  settle()
-  local lines = { config_problem }
-  for _, server in ipairs(order) do lines[#lines + 1] = describe(servers[server]) end
-  if #order == 0 then lines[#lines + 1] = "No MCP servers. Add them to " .. config_path() end
-  if #order > 0 then lines[#lines + 1] = "/mcp on, off or restart <server>" end
-  return table.concat(lines, "\n")
-end
-
 local function stop(s)
   s.state, s.problem = "off", nil
   disconnect(s)
@@ -694,6 +696,47 @@ local function restart(name)
   local s = servers[name]
   if s.state ~= "connecting" then stop(s) end
   return start(s)
+end
+
+local marks = { on = { "●", "good" }, failed = { "✗", "bad" }, off = { "○", "dim" }, stopped = { "○", "warning" } }
+local starting = { "◌", "warning" }
+
+local function row_of(s)
+  -- A server that the user turned off can still be in its start.
+  local mark = s.enabled and (marks[s.state] or starting) or marks.off
+  local label = s.name
+  if s.problem then label = label .. ": " .. s.problem end
+  if #s.skipped > 0 then label = label .. " · left out: " .. table.concat(s.skipped, ", ") end
+  return { id = s.name, mark = mark[1], color = mark[2], label = label,
+    values = { { text = s.enabled and state_of(s) or "off", color = s.problem and "bad" or "dim" } } }
+end
+
+-- The whole problem of a server that did not start, for a page.
+local function problem_of(name)
+  local s = servers[name]
+  return s.problem and describe(s) or nil
+end
+
+local actions = {
+  { key = "enter", label = "on or off", run = function(name)
+    local turn = servers[name].enabled and turn_off or turn_on
+    turn(name)
+    return problem_of(name)
+  end },
+  { key = "ctrl+r", label = "restart", run = function(name)
+    if not servers[name].enabled then fail(name .. " is off; enter turns it on") end
+    restart(name)
+    return problem_of(name)
+  end },
+}
+
+local function list()
+  if config_problem then fail(config_problem) end
+  -- In the TUI, the list shows each change of a state. `den -p` prints it once.
+  if not interactive then settle() end
+  local rows = {}
+  for i, name in ipairs(order) do rows[i] = row_of(servers[name]) end
+  return { title = "MCP servers", empty = "No MCP servers. Add them to " .. config_path(), rows = rows, actions = actions }
 end
 
 local function server_choices()
