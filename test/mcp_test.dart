@@ -66,6 +66,9 @@ class _HttpMcp {
   String? session;
   int? refuse;
 
+  /// The server answers only after this.
+  Future<void>? ready;
+
   String get url => 'http://127.0.0.1:${_server.port}/mcp';
 
   static Future<_HttpMcp> start(String mode) async {
@@ -80,6 +83,7 @@ class _HttpMcp {
     final headers = <String, String>{};
     request.headers.forEach((name, values) => headers[name] = values.join(', '));
     final body = await utf8.decodeStream(request);
+    await ready;
     seen.add((method: request.method, headers: headers, body: body));
     final response = request.response;
     Future<void> end(int status, [String text = '']) {
@@ -319,6 +323,37 @@ void main() {
     expect(text, contains('type sse is not supported'));
     expect(text, contains('it needs a command or a url'));
     expect(text, isNot(contains('abc-123')));
+  });
+
+  test('the tools have the same order whichever server answers first, so the prompt cache holds', () async {
+    final servers = {'one': await _HttpMcp.start('modern'), 'two': await _HttpMcp.start('modern')};
+    final h = _setup({
+      for (final MapEntry(:key, :value) in servers.entries) key: {'url': value.url},
+    });
+    final mirror = h.extension('mirror', '''
+      den.provider({ name = "mirror", context_window = 100000, stream = function(request, emit)
+        emit({ type = "text", text = den.json.encode(request.tools) })
+      end })
+    ''');
+
+    final sent = <Object?>[];
+    for (final (first, second) in [('one', 'two'), ('two', 'one')]) {
+      final free = Completer<void>();
+      servers[first]!.ready = null;
+      servers[second]!.ready = free.future;
+      final core = await h.core(extensions: [mirror], provider: 'mirror');
+      while (!core.registry.tools.containsKey('mcp__${first}__crash')) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      free.complete();
+      final end = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+      core.send({'type': 'prompt', 'text': 'go'});
+      sent.add((await end)['text']);
+      await core.close();
+    }
+
+    expect(sent.first, allOf(contains('mcp__one__echo'), contains('mcp__two__echo')));
+    expect(sent.last, sent.first);
   });
 
   test('den -p waits for the servers before the first call to the model', () async {

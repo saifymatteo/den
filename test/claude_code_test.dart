@@ -1219,15 +1219,20 @@ void main() {
     });
 
     for (final model in ['opus', 'claude-haiku-4-5']) {
-      test('a new day, a memory, a reminder and a reload keep the start of each request: $model', () async {
+      test('a resume, a new day, a reload, a fork and a compaction keep the start of each request: $model', () async {
         final h = Harness.create();
         final up = await FakeUpstream.start([
-          for (var i = 0; i < 4; i++) UpstreamReply(fixture: '$_fixtures/plain.jsonl'),
+          for (var i = 0; i < longSessionRequests; i++) UpstreamReply(fixture: '$_fixtures/plain.jsonl'),
         ]);
         h.vars['DEN_CLAUDE_UPSTREAM'] = up.url;
         final calls = _fakeClaude(
           h,
-          ['plain.jsonl', _plainAfterZeroTurns(h, 1), 'plain.jsonl', _plainAfterZeroTurns(h, 3)],
+          [
+            'plain.jsonl',
+            _plainAfterZeroTurns(h, 1),
+            'plain.jsonl',
+            for (final replayed in [3, 4, 4, 1]) _plainAfterZeroTurns(h, replayed),
+          ],
           requests: 1,
           extra: {'ownBody': true},
         );
@@ -1235,8 +1240,8 @@ void main() {
         await longSession(h, provider: 'claude-code', model: model);
 
         expectStable([for (final r in up.received) jsonDecode(utf8.decode(r.body)) as Map<String, Object?>]);
-        // The reminder went to the warm process of the turn before it. Only the restart and the reload need a new one.
-        expect(pids(calls), hasLength(3));
+        // Only the reminder went to the warm process of the turn before it. All else needs a new one.
+        expect(pids(calls), hasLength(longSessionRequests - 1));
       });
     }
 
@@ -1614,7 +1619,7 @@ void main() {
       final body = jsonDecode((settings['env'] as Map)['CLAUDE_CODE_EXTRA_BODY'] as String) as Map;
       expect([
         for (final t in body['tools'] as List) (t as Map)['name'],
-      ], containsAllInOrder(['mcp__den__probe', 'mcp__den__bare']));
+      ], containsAllInOrder(['mcp__den__bare', 'mcp__den__probe']));
       expect(body['thinking'], {'type': 'disabled'});
       expect(body['context_management'], {'edits': <Object?>[]});
     });

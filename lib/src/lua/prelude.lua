@@ -283,7 +283,8 @@ end
 --- With `received = true` clients show the text as a message that the extension received, not as one of the user.
 --- before_turn gets {prompt, name, first_prompt, sent}: the session name, and the first prompt that the user typed in
 --- this session (each can be nil). A string it returns joins the system prompt: only for text that stays the same, or
---- the prompt cache is lost. {message = text} goes to the model after this prompt and stays there in later turns.
+--- the prompt cache is lost. {parts = {{title, text}, ...}} does the same with several texts, which den joins with a
+--- blank line; /context shows each alone, under its title. {message = text} goes to the model after this prompt and stays there in later turns.
 --- `sent` lists the messages of this extension that the model still has: a compaction takes them away.
 --- before_reply gets {used, limit, compact_at, sent} before each call of the model in a turn: the tokens in the
 --- context, its size, and the tokens at which den compacts. {message = text, label = text} goes to the model at this

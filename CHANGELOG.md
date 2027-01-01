@@ -14,6 +14,8 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - Guides for [each way to change den](https://github.com/saifymatteo/den/blob/main/docs/README.md): settings, themes and keys, instructions and skills, models, MCP servers and extensions.
 - After the name of a command and a space, the popup shows what the command accepts, with a description: type `/mcp ` for its subcommands, then `/mcp off ` for your servers. The commands of den do the same, such as `/theme `, `/thinking ` and `/changelog `. Tab completes and Enter runs. Enter with no row marked runs the command as it stands.
 - `@` in the input opens a popup of the files and directories under the working directory, without those that git ignores. Typing filters, Enter or Tab puts the path into the prompt, and Tab on a directory shows what is in it. `@~/`, `@../` and `@/` complete paths outside the working directory.
+- `/context` has a part for each instruction file, with its path and its tokens, and one for the environment. Enter opens one file alone. The model gets the same text as before.
+- For extension authors: a `before_turn` handler can return `{parts = {{title, text}, …}}`, several texts for the system prompt that `/context` shows apart.
 - When the model reads a skill, the transcript shows it as a block of its own, `▸ ✓ skill tdd`, not inside `Read 3 files`.
 
 ### Changed
@@ -29,6 +31,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 ### Fixed
 
 - A resumed session keeps the size of the context that the model reported. Before, den could show a Claude model with 1M tokens as `260k of 200k` and compact far too early.
+- With several MCP servers, a resumed session or a `/reload` no longer pays for the whole context again when the servers start in another order. The tools now always have the same order.
 - With a provider that does not give the size of its context, den no longer compacts before each reply.
 - A heading inside a list has the style of a heading.
 - A URL that wraps opens as a whole, not only the part on one line.

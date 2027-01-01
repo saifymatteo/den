@@ -872,8 +872,8 @@ class Core {
         ? await _contribute('', preview: true)
         : (system: sent, messages: const <Contribution>[]);
     final parts = contextParts(
-      system: [(extension: 'den', text: systemPrompt), ...system],
-      tools: registry.tools.values.where((t) => _offers(t.name)),
+      system: [(extension: 'den', title: null, text: systemPrompt), ...system],
+      tools: _offeredTools,
       path: log.path,
       next: messages,
     );
@@ -1106,9 +1106,7 @@ class Core {
         {
           'system': system,
           'messages': messages,
-          'tools': stream
-              ? [for (final t in registry.tools.values.where((t) => _offers(t.name))) t.schema]
-              : const <Object?>[],
+          'tools': stream ? [for (final t in _offeredTools) t.schema] : const <Object?>[],
           'purpose': purpose,
           'model': ?_model,
           'level': _level,
@@ -1121,6 +1119,11 @@ class Core {
     }
     return reply;
   }
+
+  /// The tools that the model gets, by name: they stand at the start of a request, and the order in which they
+  /// registered can differ after a resume. MCP servers register theirs when they answer.
+  List<Tool> get _offeredTools =>
+      registry.tools.values.where((t) => _offers(t.name)).toList()..sort((a, b) => a.name.compareTo(b.name));
 
   bool _offers(Object? tool) => options.tools?.contains(tool) ?? true;
 
