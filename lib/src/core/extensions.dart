@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import '../bundled.g.dart' show bundledExtensions, bundledModules, bundledShared;
 import '../lua/host.dart';
 import 'collection.dart';
+import 'commands.dart';
 import 'confine.dart' show expandHome;
 import 'hooks.dart';
 import 'modules.dart';
@@ -384,36 +385,19 @@ class Provider {
 /// A key an extension can take: without a modifier it would take typed text.
 final _keyName = RegExp(r'^(ctrl\+alt\+|ctrl\+|alt\+)[a-z0-9]$');
 
-/// Commands the core runs itself. Extensions cannot register these names.
-const coreCommands = {
-  'compact': 'Compact the session context now',
-  'fork': 'Go on in a copy of this session',
-  'name': '<text> — Name the session',
-  'new': 'Start a new session',
-  'reload': 'Load the extensions and the .env file again',
-  'resume': 'Continue another session of this directory',
-};
-
-/// Commands the TUI runs itself. Extensions cannot register these names either.
-const clientCommands = {
-  'changelog': '[extension] — Show what changed in each release',
-  'context': 'Show what the model gets',
-  'keys': 'Change the key bindings',
-  'extensions': 'Turn extensions on or off',
-  'model': 'Switch the model',
-  'theme': 'Choose the colors',
-  'thinking': 'Set the thinking level',
-  'tree': 'Go to another point of this session',
-  'settings': 'Change the options of den and its extensions',
-  'widgets': 'Order, show and hide the widgets',
-};
+/// A [Command] that an extension registered, with what runs it.
+class ExtensionCommand {
+  final Command command;
+  final Handler run;
+  ExtensionCommand(this.command, this.run);
+}
 
 /// Everything the loaded extensions registered.
 class Registry {
   final tools = <String, Tool>{};
   final providers = <String, Provider>{};
   final handlers = <Event<Object?>, List<Handler>>{};
-  final commands = <String, Handler>{};
+  final commands = <String, ExtensionCommand>{};
 
   /// The `before_turn` handlers that may run without a turn, to show their text in `/context`.
   final previews = <Handler>{};
@@ -424,11 +408,6 @@ class Registry {
   /// For clients: `{key, action, description}` of each of [keys].
   final keyInfo = <Map<String, Object?>>[];
 
-  /// The [commands] that also work inside a prompt, not only at its start.
-  final inlineCommands = <String>{};
-
-  /// The descriptions of [commands] that gave one.
-  final commandDescriptions = <String, String>{};
   final List<LuaExtension> _loaded = [];
 
   /// Serves the `register` host request of [ext].
@@ -457,9 +436,8 @@ class Registry {
         }
         final description = args['description'];
         if (description is! String?) throw HostError('den.command: description must be a string');
-        commands[name] = handler;
-        if (args['inline'] == true) inlineCommands.add(name);
-        if (description != null) commandDescriptions[name] = description;
+        final command = Command(name, description: description, inline: args['inline'] == true);
+        commands[name] = ExtensionCommand(command, handler);
       case 'key':
         if (name == null || !_keyName.hasMatch(name)) {
           throw HostError('den.key: "$name" is no key; use ctrl+, alt+ or both, then a letter or a digit');
@@ -495,15 +473,13 @@ class Registry {
   void drop(LuaExtension ext) {
     tools.removeWhere((_, tool) => tool.run.extension == ext);
     providers.removeWhere((_, provider) => provider.stream.extension == ext);
-    commands.removeWhere((_, handler) => handler.extension == ext);
+    commands.removeWhere((_, command) => command.run.extension == ext);
     keys.removeWhere((_, handler) => handler.extension == ext);
     previews.removeWhere((handler) => handler.extension == ext);
     for (final list in handlers.values) {
       list.removeWhere((handler) => handler.extension == ext);
     }
     keyInfo.removeWhere((info) => !keys.containsKey(info['key']));
-    inlineCommands.removeWhere((name) => !commands.containsKey(name));
-    commandDescriptions.removeWhere((name, _) => !commands.containsKey(name));
   }
 
   /// How many extensions are loaded.

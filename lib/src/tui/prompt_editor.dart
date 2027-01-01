@@ -6,9 +6,10 @@ import 'package:nocterm/nocterm.dart';
 // ignore: implementation_imports
 import 'package:nocterm/src/text/text_layout_engine.dart' show TextLayoutConfig, TextLayoutEngine;
 
+import '../core/commands.dart';
 import 'file_query.dart';
 import 'line.dart';
-import 'menus.dart' show Command, commandsOf;
+import 'menus.dart' show commandsOf;
 import 'picker.dart' show Picker;
 import 'prompt_draft.dart';
 import 'prompt_history.dart';

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import '../lua/host.dart';
+import 'commands.dart';
 import 'confine.dart';
 import 'core_options.dart';
 import 'event_log.dart';
@@ -474,17 +475,11 @@ class Core {
       case 'widgets':
         _preferences.placeWidgets(message['set']);
       case 'commands':
-        final names = [...coreCommands.keys, ...registry.commands.keys]..sort();
+        final all = [...coreCommands.values, for (final c in registry.commands.values) c.command]
+          ..sort((a, b) => a.name.compareTo(b.name));
         _out.add({
           'type': 'commands',
-          'commands': [
-            for (final name in names)
-              {
-                'name': name,
-                'description': ?(coreCommands[name] ?? registry.commandDescriptions[name]),
-                if (registry.inlineCommands.contains(name)) 'inline': true,
-              },
-          ],
+          'commands': [for (final command in all) command.toJson()],
         });
       case 'files':
         unawaited(_sendFiles(message['directory'] as String?));
@@ -899,11 +894,11 @@ class Core {
       } else if (name == 'reload') {
         text = await _reload();
       } else {
-        final handler = registry.commands[name];
-        if (handler == null) {
+        final command = registry.commands[name];
+        if (command == null) {
           _fail('unknown command /$name');
         } else {
-          final result = await handler.call([args]);
+          final result = await command.run.call([args]);
           if (result is String) text = result;
         }
       }
