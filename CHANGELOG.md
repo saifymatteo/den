@@ -12,6 +12,8 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - den can change itself for you. It ships its guides and tells the agent where they are, so you can ask for a theme, a setting, a skill or an extension.
 - Guides for [each way to change den](https://github.com/saifymatteo/den/blob/main/docs/README.md): settings, themes and keys, instructions and skills, models, MCP servers and extensions.
 - `@` in the input opens a popup of the files and directories under the working directory, without those that git ignores. Typing filters, Enter or Tab puts the path into the prompt, and Tab on a directory shows what is in it. `@~/`, `@../` and `@/` complete paths outside the working directory.
+- `/context` has a part for each instruction file, with its path and its tokens, and one for the environment. Enter opens one file alone. The model gets the same text as before.
+- For extension authors: a `before_turn` handler can return `{parts = {{title, text}, …}}`, several texts for the system prompt that `/context` shows apart.
 - When the model reads a skill, the transcript shows it as a block of its own, `▸ ✓ skill tdd`, not inside `Read 3 files`.
 
 ### Changed

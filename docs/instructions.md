@@ -17,7 +17,7 @@ In each directory, den reads `CLAUDE.md` when there is no `AGENTS.md`. A short f
 - Run the tests before you say that a change is done.
 ```
 
-den reads the files when it starts. After a change, use `/reload`. `/context` shows what the model gets.
+den reads the files when it starts. After a change, use `/reload`. `/context` shows each file with its path and its size in tokens, and Enter opens one alone.
 
 ## Skills
 

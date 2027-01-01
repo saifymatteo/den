@@ -856,7 +856,7 @@ class Core {
         ? await _contribute('', preview: true)
         : (system: sent, messages: const <Contribution>[]);
     final parts = contextParts(
-      system: [(extension: 'den', text: systemPrompt), ...system],
+      system: [(extension: 'den', title: null, text: systemPrompt), ...system],
       tools: registry.tools.values.where((t) => _offers(t.name)),
       path: log.path,
       next: messages,

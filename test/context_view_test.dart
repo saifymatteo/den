@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:den/den.dart';
 import 'package:den/src/tui/theme.dart';
 import 'package:nocterm/nocterm.dart' show Color, Size;
@@ -42,7 +44,7 @@ void main() {
 
     final (sentBefore, before) = await _context(core);
     expect(sentBefore, isFalse);
-    expect(before['system · context'], contains('Be kind.'));
+    expect(before['system · context · AGENTS.md'], contains('Be kind.'));
     expect(before['tools · read (1)'], allOf(startsWith('## read\n'), contains('```json\n{')));
     expect(before.keys, isNot(contains('system · memory')));
     expect(before.keys.where((k) => k.startsWith('prompts')), isEmpty);
@@ -63,6 +65,34 @@ void main() {
     core.send({'type': 'command', 'name': 'new'});
     await fresh;
     expect((await _context(core)).$1, isFalse);
+  });
+
+  test('each instruction file is a part with its short path, before the first turn and after it', () async {
+    final h = Harness.create()..file('AGENTS.md', 'Nearest rule.');
+    final home = '${h.root.path}/home';
+    Directory('$home/.agents').createSync(recursive: true);
+    File('$home/.agents/AGENTS.md').writeAsStringSync('Global rule.');
+    File('${h.root.path}/CLAUDE.md').writeAsStringSync('Parent rule.');
+    h.vars.addAll({'HOME': home, 'USERPROFILE': home});
+    final core = await h.core();
+    final slash = Platform.pathSeparator;
+
+    for (final sent in [false, true]) {
+      if (sent) await prompt(core, 'hi');
+      final (wasSent, parts) = await _context(core);
+      expect(wasSent, sent);
+      final ofContext = parts.keys.where((title) => title.startsWith('system · context')).toList();
+      expect(ofContext, [
+        'system · context · environment',
+        'system · context · ~$slash.agents${slash}AGENTS.md',
+        'system · context · ${h.root.path}${slash}CLAUDE.md',
+        'system · context · AGENTS.md',
+      ]);
+      expect(parts[ofContext[0]], allOf(contains('Working directory: '), isNot(contains('rule.'))));
+      for (final (i, rule) in ['Global rule.', 'Parent rule.', 'Nearest rule.'].indexed) {
+        expect(parts[ofContext[i + 1]], allOf(startsWith('Project instructions ('), endsWith('):\n$rule')));
+      }
+    }
   });
 
   test('a part is rendered markdown, then its exact text in colors; the output of a tool is plain', () async {
@@ -97,7 +127,7 @@ void main() {
           for (var i = 0; i < enter; i++) {
             await tester.sendEnter();
           }
-          expect(tester.terminalState.containsText('hidden'), filter == 'system context' && enter == 2);
+          expect(tester.terminalState.containsText('hidden'), filter == 'system context agents' && enter == 2);
           check((text) {
             final at = tester.terminalState.findText(text).first;
             return tester.terminalState.getCellAt(at.x, at.y)!.style.color;
@@ -105,12 +135,12 @@ void main() {
         });
 
     for (final enter in [1, 3]) {
-      await show('system context', enter: enter, (colorOf) {
+      await show('system context agents', enter: enter, (colorOf) {
         expect(colorOf('Rules'), palette.accent);
         expect(colorOf('Use tabs.'), isNull);
       });
     }
-    await show('system context', enter: 2, (colorOf) {
+    await show('system context agents', enter: 2, (colorOf) {
       expect(colorOf('# Rules'), palette.accent);
       expect(colorOf('`tabs`'), palette.code);
     });
@@ -136,7 +166,7 @@ void main() {
       await tester.pump();
       expect(tester.terminalState, containsText('› system · den'));
 
-      await tester.enterText('system context');
+      await tester.enterText('system context agents');
       await tester.sendEnter();
       expect(tester.terminalState, containsText('rule 100'));
       expect(tester.terminalState, isNot(containsText('rule 125')));

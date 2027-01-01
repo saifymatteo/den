@@ -155,6 +155,42 @@ void main() {
     expect(failed.toSet(), {for (final event in combining) 'broken: $event'});
   });
 
+  test('titled parts of before_turn join the system prompt in order, and a wrong one gives an error', () async {
+    final h = Harness.create(context: false);
+    final mirror = h.extension('mirror', '''
+      den.provider({ name = "mirror", context_window = 100000, stream = function(request, emit)
+        emit({ type = "text", text = request.system })
+      end })
+    ''');
+    final rules = h.extension('rules', '''
+      den.on("before_turn", function() return "As one text." end)
+      den.on("before_turn", function() return { parts = {
+        { title = "first", text = "Rule one." }, { title = "empty", text = "" }, { title = "a\\27[31m\\nb", text = "Rule two." },
+      } } end)
+      den.on("before_turn", function() return { parts = {} } end)
+      den.on("before_turn", function() return { parts = { { title = "good", text = "Lost." }, { text = "No title." } } } end)
+      den.on("before_turn", function() return { parts = "text" } end)
+    ''');
+    final core = await h.core(extensions: [mirror, rules], provider: 'mirror');
+
+    final seen = await prompt(core, 'hi');
+
+    expect(seen.last['text'], endsWith('\n\nAs one text.\n\nRule one.\n\nRule two.'));
+    expect(seen.last['text'], isNot(contains('Lost.')));
+    expect([
+      for (final m in seen)
+        if (m['type'] == 'error') m['message'],
+    ], List.filled(2, 'rules: before_turn handler failed: parts must be a list of {title, text}'));
+    final answer = core.messages.firstWhere((m) => m['type'] == 'context');
+    core.send({'type': 'context'});
+    final titles = [for (final part in (await answer)['parts'] as List) '${(part as Map)['title']}'];
+    expect(titles.where((t) => t.startsWith('system · rules')), [
+      'system · rules',
+      'system · rules · first',
+      'system · rules · a [31m b',
+    ]);
+  });
+
   test('session_start says whether a person drives the session', () async {
     for (final interactive in [false, true]) {
       final h = Harness.create();
