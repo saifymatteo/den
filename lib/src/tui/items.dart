@@ -17,7 +17,7 @@ enum ItemPart {
   rule,
 }
 
-/// The id of what the agent does now.
+/// The id of the text in the rule above the input.
 const actionItem = 'den/action';
 
 /// One fact around the conversation: of den itself, a widget of an extension, or a status item. `/widgets` orders
@@ -149,7 +149,7 @@ List<ScreenItem> screenItems({
         short: short(item.text, item.color),
         urgent: item.color == 'bad',
       ),
-    const ScreenItem(actionItem, 'Current action', detail: 'in the line above the input'),
+    const ScreenItem(actionItem, 'Current action', detail: 'a word and the time, in the line above the input'),
   ];
 }
 

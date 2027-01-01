@@ -87,7 +87,7 @@ class Room extends StatelessComponent {
     if (!work.runs) return low + (1 - low) * work.flash;
     final since = work.since;
     if (since == null) return 1;
-    return low + (1 - low) * min(1, DateTime.now().difference(since).inMilliseconds / 600);
+    return low + (1 - low) * min(1, work.now().difference(since).inMilliseconds / 600);
   }
 
   Color _pixel(int x, int y, double power, double seconds, Motion motion, Palette palette) {

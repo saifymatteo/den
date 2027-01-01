@@ -1,6 +1,9 @@
+import 'dart:math' show Random;
+
 import 'package:nocterm/nocterm.dart' show Component;
 
 import 'format.dart';
+import 'glow_rule.dart' show workWords;
 import 'menus.dart' show slowCommands;
 import 'status.dart' show tilde;
 
@@ -186,13 +189,16 @@ typedef TurnEnd = ({DateTime at, Duration took, bool failed});
 /// What the conversation shows: its [blocks], what waits for the core, and
 /// whether work runs. It follows the messages of the core and draws nothing.
 class Transcript {
-  Transcript({this.version, this.home});
+  Transcript({this.version, this.home, this.now = DateTime.now});
 
   /// The version of den, for [Loaded].
   final String? version;
 
   /// The home directory, which [Loaded] shows as `~`.
   final String? home;
+
+  /// The clock.
+  final DateTime Function() now;
 
   final blocks = <Block>[];
 
@@ -216,29 +222,18 @@ class Transcript {
   DateTime? get turnStart => _turnStart;
   DateTime? _turnStart;
 
+  /// The place in [workWords] of the word that the running or the next turn starts with. It changes after each turn.
+  int get firstWord => _firstWord;
+  int _firstWord = _anyWord();
+
+  static int _anyWord() => Random().nextInt(workWords.length);
+
   /// The last turn since the session opened here.
   TurnEnd? get lastTurn => _lastTurn;
   TurnEnd? _lastTurn;
 
   /// What a slow command does; null when none runs.
   String? progress;
-
-  /// What the agent does now, in a few words; null when nothing runs.
-  String? get action {
-    if (!_busy) return progress;
-    return switch (blocks.lastOrNull) {
-      Thinking() => 'thinking',
-      Reply() => 'writing',
-      ToolGroup(:final tools) => switch (tools.where((t) => t.result == null).lastOrNull) {
-        final tool? => '${tool.name} ${callArgument(tool.name, tool.input)}'.replaceAll(
-          RegExp(r'[\x00-\x1f\x7f]'),
-          ' ',
-        ),
-        null => 'working',
-      },
-      _ => 'working',
-    };
-  }
 
   /// Whether each turn ends with a [Stamp].
   bool stamps = true;
@@ -313,7 +308,7 @@ class Transcript {
     if (block == null) return;
     blocks.add(block);
     _busy = true;
-    _turnStart = DateTime.now();
+    _turnStart = now();
   }
 
   /// The user sent the command [name] as [text].
@@ -358,7 +353,7 @@ class Transcript {
         _addExtra(m);
         if (m['steered'] == true) return;
         _begun = _busy = true;
-        _turnStart = DateTime.now();
+        _turnStart = now();
       case 'taken_back':
         if (m['text'] != null) _takenBack();
       case 'text_delta':
@@ -406,11 +401,12 @@ class Transcript {
         _begun = _busy = _cancelled = false;
         final start = _turnStart;
         _turnStart = null;
+        _firstWord = _anyWord();
         if (start == null) return;
-        final now = DateTime.now();
-        final took = now.difference(start);
-        _lastTurn = (at: now, took: took, failed: failed);
-        if (stamps) blocks.add(Stamp(now, took));
+        final end = now();
+        final took = end.difference(start);
+        _lastTurn = (at: end, took: took, failed: failed);
+        if (stamps) blocks.add(Stamp(end, took));
     }
   }
 

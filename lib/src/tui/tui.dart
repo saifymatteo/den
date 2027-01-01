@@ -57,6 +57,7 @@ class DenTui extends StatefulComponent {
     this.home,
     this.version,
     this.opensLinks = false,
+    this.now = DateTime.now,
   });
 
   final Stream<Map<String, Object?>> messages;
@@ -91,13 +92,16 @@ class DenTui extends StatefulComponent {
   /// Whether the terminal opens links; else their URLs show too.
   final bool opensLinks;
 
+  /// The clock for the time of a turn and the words above the input; a test gives its own.
+  final DateTime Function() now;
+
   @override
   State<DenTui> createState() => _DenTuiState();
 }
 
 class _DenTuiState extends State<DenTui> {
   late final StreamSubscription<Map<String, Object?>> _sub;
-  late final _transcript = Transcript(version: component.version, home: component.home);
+  late final _transcript = Transcript(version: component.version, home: component.home, now: component.now);
   final _board = WidgetBoard();
   final _status = StatusItems();
   late final _keymap = component.keymap ?? Keymap.memory();
@@ -507,9 +511,11 @@ class _DenTuiState extends State<DenTui> {
   }
 
   Work get _work => Work(
-    action: _quitting ? 'saving…' : _transcript.action,
+    slow: _quitting ? 'saving…' : _transcript.progress,
     since: _quitting ? null : _transcript.turnStart,
+    firstWord: _transcript.firstWord,
     last: _transcript.lastTurn,
+    now: component.now,
   );
 
   List<ScreenItem> _items() => screenItems(

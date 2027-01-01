@@ -52,6 +52,9 @@ const reply =
 
 final palette = builtInThemes[defaultTheme]!;
 
+/// The rule above the input at the start of a turn: a word and the time.
+final working = matches(RegExp(r'━ [A-Z][a-z]+ · 0s ━━'));
+
 void main() {
   test('consecutive tool calls show as one closed group line', () async {
     final h = Harness.create()
@@ -1198,13 +1201,14 @@ void main() {
 
     Future<void> withTurn(
       String motion,
-      Future<void> Function(NoctermTester tester, Future<void> Function(Map<String, Object?>) receive) body,
-    ) async {
+      Future<void> Function(NoctermTester tester, Future<void> Function(Map<String, Object?>) receive) body, {
+      DateTime Function() now = DateTime.now,
+    }) async {
       final info = {...(await Harness.create().core()).info, 'motion': motion};
       final messages = StreamController<Map<String, Object?>>.broadcast(sync: true);
       addTearDown(messages.close);
       await testNocterm('rule', (tester) async {
-        await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: info));
+        await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: info, now: now));
         await tester.enterText('hi');
         await tester.sendEnter();
         await body(tester, (m) async {
@@ -1236,24 +1240,46 @@ void main() {
       });
     });
 
-    test('it names what the agent does, and how the turn ended', () async {
-      await withTurn('full', (tester, receive) async {
-        expect(tester.terminalState, containsText(' working · 0s ━━'));
-        await receive({'type': 'prompt', 'text': 'hi'});
-        await receive({'type': 'thinking_delta', 'text': 'Hm.'});
-        expect(tester.terminalState, containsText(' thinking · 0s ━━'));
-        await receive({
-          'type': 'tool_call',
-          'id': '1',
-          'name': 'bash',
-          'input': {'command': 'dart\ttest ${'x' * 90}'},
+    for (final motion in ['full', 'off']) {
+      test('it shows a word that changes every few seconds, and the time, with the motion $motion', () async {
+        final start = DateTime(2027);
+        var now = start;
+        await withTurn(motion, now: () => now, (tester, receive) async {
+          await receive({'type': 'prompt', 'text': 'hi'});
+          await receive({
+            'type': 'tool_call',
+            'id': '1',
+            'name': 'bash',
+            'input': {'command': 'dart test'},
+          });
+          // The word of each second.
+          final words = <String>[];
+          for (var second = 0; second < 60; second++) {
+            now = start.add(Duration(seconds: second));
+            await receive({'type': 'tool_output', 'id': '1', 'text': '.'});
+            final shown = RegExp('━ ([A-Z][a-z]+) · ${second}s ━━').firstMatch(tester.terminalState.getText());
+            expect(shown, isNotNull, reason: 'no word and time at $second s, or the rule names the tool');
+            words.add(shown![1]!);
+          }
+          final changes = [
+            for (var i = 1; i < words.length; i++)
+              if (words[i] != words[i - 1]) i,
+          ];
+          expect(changes.length, inInclusiveRange(6, 30));
+          for (var i = 1; i < changes.length; i++) {
+            expect(changes[i] - changes[i - 1], changes.first, reason: 'never the same word twice in a row');
+          }
         });
-        expect(tester.terminalState.getText(), matches(RegExp(r'━━ bash \$ dart test x+… ━━')));
-        await receive({'type': 'tool_result', 'id': '1', 'content': 'ok'});
-        await receive({'type': 'text_delta', 'text': 'Good.'});
-        expect(tester.terminalState, containsText(' writing · 0s ━━'));
+      });
+    }
+
+    test('it tells how the turn ended, and how long it took', () async {
+      var now = DateTime(2027);
+      await withTurn('full', now: () => now, (tester, receive) async {
+        await receive({'type': 'prompt', 'text': 'hi'});
+        now = now.add(const Duration(seconds: 14));
         await receive({'type': 'turn_end', 'text': 'Good.'});
-        expect(tester.terminalState, containsText(' ✓ done · 0s ━━'));
+        expect(tester.terminalState, containsText(' ✓ done · 14s ━━'));
 
         await receive({'type': 'prompt', 'text': 'again'});
         await receive({'type': 'turn_end', 'text': null});
@@ -1268,6 +1294,19 @@ void main() {
         await receive({'type': 'prompt', 'text': 'last'});
         await receive({'type': 'turn_end', 'text': 'Good.'});
         expect(tester.terminalState, containsText(' ✓ done · 0s ━━'));
+      });
+    });
+
+    test('a slow command keeps its own text', () async {
+      await withTurn('full', (tester, receive) async {
+        await receive({'type': 'turn_end', 'text': 'Good.'});
+        for (final (command, text) in [('compact', 'Compacting the context'), ('reload', 'Reloading the extensions')]) {
+          await tester.enterText('/$command');
+          await tester.sendEnter();
+          expect(tester.terminalState, containsText(' $text ━━'));
+          await receive({'type': 'command_end', 'name': command, 'text': null});
+          expect(tester.terminalState, containsText(' ✓ done · 0s ━━'));
+        }
       });
     });
 
@@ -1654,7 +1693,7 @@ void main() {
       await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info, onQuit: () {}));
       await tester.enterText('hi');
       await tester.sendEnter();
-      expect(tester.terminalState, containsText(' working · 0s ━━'));
+      expect(tester.terminalState.getText(), working);
 
       await tester.sendKeyEvent(ctrl(LogicalKey.keyD));
 
@@ -1679,7 +1718,7 @@ void main() {
       final end = core.messages.firstWhere((m) => m['type'] == 'turn_end');
       await tester.enterText('hi there');
       await tester.sendEnter();
-      expect(tester.terminalState, containsText(' working · 0s ━━'));
+      expect(tester.terminalState.getText(), working);
       await end;
       await tester.pump();
       expect(tester.terminalState, containsText(' ✓ done · 0s ━━'));

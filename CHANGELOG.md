@@ -18,6 +18,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ### Changed
 
+- The line above the input shows a changing word and the time while the agent works, such as `Cooking · 12s`. It no longer repeats the command that the transcript shows.
 - The result of a command has no `·` before it. Over a result of several lines stands the command, such as `/jobs`.
 - `/tree` names who wrote each entry, `user:` or `assistant:`, in colors. Tools, notes and summaries are dimmer.
 - `/settings` says what each extension does, not how many options it has.

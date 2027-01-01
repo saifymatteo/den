@@ -381,9 +381,10 @@ void main() {
   });
 
   test('/widgets hides the current action and changes the motion and the icons', () async {
+    final word = matches(RegExp(r'━ [A-Z][a-z]+ · 0s ━━'));
     await _tui(100, _info(), (tester, receive, sent) async {
       await receive({'type': 'prompt', 'text': 'go'});
-      expect(tester.terminalState, containsText(' working · 0s ━━'));
+      expect(tester.terminalState.getText(), word);
       await tester.enterText('/widgets');
       await tester.sendKeyEvent(const KeyboardEvent(logicalKey: LogicalKey.escape));
       await tester.sendEnter();
@@ -400,7 +401,7 @@ void main() {
       await tester.sendArrowUp();
       await tester.sendEnter();
       expect(tester.terminalState, containsText('› [ ] Current action'));
-      expect(tester.terminalState, isNot(containsText('working ·')));
+      expect(tester.terminalState.getText(), isNot(word));
 
       sent.clear();
       await tester.sendKeyEvent(const KeyboardEvent(logicalKey: LogicalKey.escape));
