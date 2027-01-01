@@ -3,8 +3,7 @@ import 'dart:math' show Random;
 import 'package:nocterm/nocterm.dart' show Component;
 
 import 'format.dart';
-import 'glow_rule.dart' show workWords;
-import 'menus.dart' show slowCommands;
+import 'glow_rule.dart' show workTexts, workWords;
 import 'status.dart' show tilde;
 
 /// A rendered part of a block, kept until its key changes. Nocterm skips a component that is the same object, so
@@ -184,6 +183,9 @@ class _Sent {
 
   /// Its block when the transcript has it already; else it shows above the input.
   Prompt? block;
+
+  /// Whether the command runs now, and the rule above the input says so.
+  bool runs = false;
 }
 
 /// How a turn ended. [failed] is also true for a cancelled one.
@@ -235,8 +237,9 @@ class Transcript {
   TurnEnd? get lastTurn => _lastTurn;
   TurnEnd? _lastTurn;
 
-  /// What a slow command does; null when none runs.
-  String? progress;
+  /// The text for what the core does now and [blocks] do not show, such as a compaction; null for nothing.
+  String? get work => _work;
+  String? _work;
 
   /// Whether each turn ends with a [Stamp].
   bool stamps = true;
@@ -311,7 +314,7 @@ class Transcript {
   }
 
   /// Whether the core cannot take a new prompt or command at once.
-  bool get _waits => _busy || progress != null || _sent.isNotEmpty;
+  bool get _waits => _busy || _work != null || _sent.isNotEmpty;
 
   /// The user sent the prompt [text].
   void sentPrompt(String text) {
@@ -325,11 +328,7 @@ class Transcript {
 
   /// The user sent the command [name] as [text].
   void sentCommand(String text, String name) {
-    if (_waits) {
-      _sent.add(_Sent(text, command: name));
-    } else {
-      progress = slowCommands[name];
-    }
+    if (_waits) _sent.add(_Sent(text, command: name));
   }
 
   /// Whether a prompt waits that the user can take back.
@@ -352,7 +351,7 @@ class Transcript {
   /// this step: the reply that streams, with its tool calls. A command waits
   /// for the end of the turn, and what follows it too.
   List<({String text, bool afterTurn})> get queue {
-    final waiting = _sent.where((s) => s.block == null).toList();
+    final waiting = _sent.where((s) => s.block == null && !s.runs).toList();
     final command = waiting.indexWhere((s) => s.command != null);
     return [for (final (i, sent) in waiting.indexed) (text: sent.text, afterTurn: command >= 0 && i >= command)];
   }
@@ -401,8 +400,13 @@ class Transcript {
         _showLoaded(m['loaded']);
       case 'compact':
         blocks.add(Compaction(m, open: _expanded));
+      case 'work':
+        final kind = m['kind'];
+        _work = workTexts[kind];
+        // Inside a turn, den does it by itself.
+        if (kind == null || _busy) return;
+        if (_sent.firstOrNull case final next? when next.command == kind) next.runs = true;
       case 'command_end':
-        progress = null;
         final name = '${m['name']}';
         final command = _sent.where((s) => s.command == name).firstOrNull;
         if (command != null) _sent.remove(command);

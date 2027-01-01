@@ -26,9 +26,6 @@ List<Command> commandsOf(Map<String, Object?> message) => [
   for (final c in (message['commands'] as List? ?? const []).cast<Map>()) Command.fromJson(c),
 ]..sort((a, b) => a.name.compareTo(b.name));
 
-/// The commands that take a while, with the text for the rule above the input.
-const slowCommands = {'compact': 'Compacting the context', 'reload': 'Reloading the extensions'};
-
 /// An option in `/settings`: the extension that has it, and its saved value.
 typedef _Setting = ({String owner, Option option, Object? value});
 
@@ -54,7 +51,6 @@ class Menus {
     required this.themes,
     required this.theme,
     required this.note,
-    required this.onSlow,
   });
 
   final void Function(Map<String, Object?> message) send;
@@ -79,9 +75,6 @@ class Menus {
 
   /// Adds a line to the transcript.
   final void Function(String text, String color) note;
-
-  /// Called when a menu starts work of the core that takes a while, with the text for the rule above the input.
-  final void Function(String label) onSlow;
 
   /// The open [Picker], [LineInput] or [KeyInput]; null when none shows.
   Component? get current => _current;
@@ -438,10 +431,7 @@ class Menus {
         update(() => _pickExtensions(extensions, next));
       },
       onClose: () {
-        update(() {
-          _current = null;
-          if (changes.isNotEmpty) onSlow(slowCommands['reload']!);
-        });
+        update(() => _current = null);
         if (changes.isNotEmpty) send({'type': 'extensions', 'set': changes});
       },
     );
@@ -640,10 +630,7 @@ class Menus {
               PickerItem(id: 'yes', label: 'Go there, and give the model a summary of what I leave'),
             ],
             onSelect: (answer) {
-              update(() {
-                _current = null;
-                if (answer == 'yes') onSlow('Summarizing the branch');
-              });
+              update(() => _current = null);
               send({'type': 'tree', 'go': id, 'summarize': answer == 'yes'});
             },
             onClose: () => update(() => _pickEntry(nodes, leaf, filter: filter, marked: id)),
@@ -772,10 +759,7 @@ class Menus {
       },
       onClose: () {
         if (owner != null) return update(() => _pickSetting(settings, changes: changes, from: owner));
-        update(() {
-          _current = null;
-          if (changes.keys.any((i) => settings[i].owner != 'den')) onSlow(slowCommands['reload']!);
-        });
+        update(() => _current = null);
         if (changes.isEmpty) return;
         send({
           'type': 'settings',

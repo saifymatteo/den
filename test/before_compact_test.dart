@@ -74,6 +74,27 @@ void main() {
     expect(run.requests('turn').last, ['user:${summaryPrefix}mine of 3', 'assistant:reply 2|work', 'tool:worked 2']);
   });
 
+  test('clients learn when a compaction starts inside a turn, and when it ends', () async {
+    final run = await _start(
+      [100, 850, 850, 300],
+      '''
+      local n = 0
+      den.on("before_compact", function(e)
+        n = n + 1
+        if n == 1 then return false end
+        return { summary = "mine", keep = #e.messages - 1 }
+      end)
+    ''',
+    );
+    await prompt(run.core, 'go');
+    final shown = [
+      for (final m in run.seen)
+        if (m['type'] == 'work') '${m['kind'] ?? 'no'} work' else if (m['type'] == 'compact') 'compacted',
+    ];
+    // The handler waits the first time.
+    expect(shown, ['compact work', 'no work', 'compact work', 'compacted', 'no work']);
+  });
+
   test('keep can leave nothing but the summary, and the next compaction by the model takes all', () async {
     final run = await _start(
       [850, 850, 300],

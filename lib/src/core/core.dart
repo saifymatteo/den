@@ -317,7 +317,9 @@ class Core {
   /// `/reload`: loads every extension and the `.env` file again; the session
   /// goes on. The new set loads before the old one stops, so a broken
   /// extension throws here and changes nothing. Returns a line for the client.
-  Future<String> _reload() async {
+  Future<String> _reload() => _showWork('reload', _replaceExtensions);
+
+  Future<String> _replaceExtensions() async {
     final ExtensionSet next;
     try {
       next = await ExtensionSet.load(options, skipBroken: false);
@@ -412,7 +414,9 @@ class Core {
         final kept = {for (final e in pathTo(log.entries, target)) e['id']};
         final left = compactedPath(log.path).where((e) => !kept.contains(e['id'])).toList();
         String? summary;
-        if (summarize && messagesOf(left).isNotEmpty) summary = await _summarize(messagesOf(left));
+        if (summarize && messagesOf(left).isNotEmpty) {
+          summary = await _showWork('summary', () => _summarize(messagesOf(left)));
+        }
         final model = _lastModel(log);
         log.append(EntryType.branch, {'from': log.leaf, 'summary': ?summary}, parent: target);
         // The model stays; the other branch may have ended on another one.
@@ -1084,7 +1088,9 @@ class Core {
   /// message that stays, or postpone: not when the user asked ([manual]) or the context is nearly full.
   /// The `compact` hook can change the summary. Appends one `compact` entry.
   /// Returns false when there was nothing new to compact, or a handler postponed.
-  Future<bool> _compact({bool manual = false}) async {
+  Future<bool> _compact({bool manual = false}) => _showWork('compact', () => _replaceStart(manual: manual));
+
+  Future<bool> _replaceStart({required bool manual}) async {
     final path = compactedPath(log.path);
     final starts = <Entry?>[];
     final before = _meter;
@@ -1234,6 +1240,16 @@ class Core {
       await task.call(const []);
     } on LuaError catch (e) {
       if (owner == registry && _closing == null) _error('${task.extension.name}: task failed: $e');
+    }
+  }
+
+  /// Runs [work] and tells the clients meanwhile what den does: no other message shows it.
+  Future<T> _showWork<T>(String kind, Future<T> Function() work) async {
+    _out.add({'type': 'work', 'kind': kind});
+    try {
+      return await work();
+    } finally {
+      _out.add({'type': 'work'});
     }
   }
 
