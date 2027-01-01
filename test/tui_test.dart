@@ -613,7 +613,11 @@ void main() {
     });
   });
   test('the context meter is a bar that changes color at 50% and 70% (#67)', () async {
-    expect([950, 8622, 159000, 1000000].map(formatTokens), ['950', '8.6k', '159k', '1.0M']);
+    final sizes = {
+      950: '950', 8000: '8k', 8622: '8.6k', 9960: '10k', 159000: '159k', 200000: '200k', //
+      999999: '1M', 1000000: '1M', 1048576: '1M', 1500000: '1.5M',
+    };
+    expect({for (final tokens in sizes.keys) tokens: formatTokens(tokens)}, sizes);
     final core = await Harness.create().core();
     final messages = StreamController<Map<String, Object?>>.broadcast();
 
@@ -2088,7 +2092,7 @@ void main() {
     final h = Harness.create();
     final ext = h.extension('two', r'''
       den.provider({ name = "alpha", context_window = 1000, stream = function() end,
-        models = function() return { { id = "a-fast", name = "Fast" }, { id = "a-deep", context_window = 2000 } } end })
+        models = function() return { { id = "a-fast", name = "Fast" }, { id = "a-deep", context_window = 1048576 } } end })
       den.provider({ name = "beta", context_window = 1000, stream = function() end,
         models = function() return { { id = "b-small", context_window = 500 } } end })
     ''');
@@ -2104,7 +2108,7 @@ void main() {
 
       expect(tester.terminalState, containsText('alpha/a-fast'));
       expect(tester.terminalState, containsText('Fast'));
-      expect(tester.terminalState, containsText('alpha/a-deep'));
+      expect(tester.terminalState.getText(), matches(RegExp(r'alpha/a-deep +1M')));
       expect(tester.terminalState, containsText('beta/b-small'));
 
       await tester.enterText('beta');

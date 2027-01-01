@@ -214,7 +214,7 @@ class Menus {
       loading: loading,
       items: [
         for (final MapEntry(key: id, value: m) in byId.entries)
-          if ([?m['name'] as String?, if (m['context_window'] case final int w) '$w tokens'] case final detail)
+          if ([?m['name'] as String?, if (m['context_window'] case final int w) formatTokens(w)] case final detail)
             (id: id, label: id, detail: detail.isEmpty ? null : detail.join(' · ')),
       ],
       onSelect: (id) {
