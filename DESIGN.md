@@ -106,8 +106,8 @@ Context management is part of the core: it manages the size of the room.
 - **Meter:** the core counts tokens against the context window of the model.
 - **Default compaction:** the core asks the current model for a summary, as Claude Code and Pi do.
 - Compaction appends a `compact` event. The event replaces a range in the derived history. Nothing is deleted.
-- The `compact` hook lets an extension change or replace the default.
-- Deterministic compaction (as in [pi-blackhole](https://github.com/k0valik/pi-blackhole), without its memory workers) is an extension.
+- The `before_compact` hook lets an extension replace the default, without a call of the model ([ADR 0031](docs/adr/0031-compaction-by-extensions.md)). The `compact` hook changes the summary.
+- Deterministic compaction (as in [pi-blackhole](https://github.com/k0valik/pi-blackhole), without its memory workers) is an extension: `checkpact` of den-extensions.
 
 ## Milestones
 

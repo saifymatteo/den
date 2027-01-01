@@ -22,6 +22,7 @@
 - **Derived history**: the message list the core builds from the event log and sends to the model.
 - **Meter**: the core's count of tokens against the model's context window.
 - **Compaction**: shrinking the derived history by appending a `compact` event. The event log keeps everything.
+- **Checkpoint**: what the model notes of its work at a good point to stop, for a compaction to start from: goal, state, decisions and next actions. The extension `checkpact` of den-extensions asks for it. It restores no files.
 - **Model**: the `provider/model` pair a turn uses. `/model` switches it for the next turn; the event log records each switch.
 - **Thinking level**: how much the model reasons before it replies: `off`, `minimal`, `low`, `medium`, `high` or `xhigh`. Each provider maps it to its own API.
 - **Endpoint**: an entry in `~/.den/providers.json`: a named provider reached over HTTP with one API format, such as `openai-completions`. The bundled `http-providers` extension registers one provider for each entry.

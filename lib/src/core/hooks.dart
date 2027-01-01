@@ -9,10 +9,12 @@ enum Event<T> {
   sessionStart<void>('session_start', _ignore),
   prompt<PromptAnswer>('prompt', _replacePrompt, _promptSoFar),
   beforeTurn<TurnContext>('before_turn', _collect),
+  beforeReply<List<Contribution>>('before_reply', _collectMessages),
   steer<void>('steer', _ignore),
   toolCall<String?>('tool_call', _firstBlock),
   toolOutput<String>('tool_output', _lastText, _textSoFar),
   toolResult<Map<String, Object?>>('tool_result', _replaceResult, _resultSoFar),
+  beforeCompact<CompactAnswer?>('before_compact', _firstCompaction),
   compact<String>('compact', _lastText),
   branch<void>('branch', _ignore),
   stop<void>('stop', _ignore),
@@ -37,16 +39,38 @@ enum Event<T> {
 /// message that it received, if any.
 typedef PromptAnswer = ({String text, List<String> notes, String? receiver});
 
+/// How an extension wants to compact: its own `summary`, and `keep`, the number of the first message that stays,
+/// from 1. Null: as den does it. With `postpone`, not before the next reply.
+typedef CompactAnswer = ({bool postpone, String? summary, int? keep});
+
 void _ignore(void soFar, Object? answer, String extension) {}
 
 /// Collect: each text joins the system prompt, and each `{message = text}` the messages.
 TurnContext _collect(TurnContext soFar, Object? answer, String extension) {
   final (:system, :messages) = soFar;
   if (answer is String) return (system: [...system, (extension: extension, text: answer)], messages: messages);
+  return (system: system, messages: _collectMessages(messages, answer, extension));
+}
+
+/// Collect: each `{message = text}`.
+List<Contribution> _collectMessages(List<Contribution> soFar, Object? answer, String extension) {
   final message = answer is Map ? answer['message'] : null;
   // A provider refuses a text block without text.
   if (message is! String || message.trim().isEmpty) return soFar;
-  return (system: system, messages: [...messages, (extension: extension, text: message)]);
+  return [...soFar, (extension: extension, text: message)];
+}
+
+/// First answer wins: false, or a table with `summary`, `keep` or both.
+CompactAnswer? _firstCompaction(CompactAnswer? soFar, Object? answer, String extension) {
+  if (soFar != null) return soFar;
+  if (answer == false) return (postpone: true, summary: null, keep: null);
+  if (answer is! Map) return null;
+  final (summary, keep) = (answer['summary'], answer['keep']);
+  return (
+    postpone: false,
+    summary: summary is String && summary.trim().isNotEmpty ? summary : null,
+    keep: keep is num ? keep.toInt() : null,
+  );
 }
 
 /// First block wins: the reason of the first `{block = reason}`. Null: none.

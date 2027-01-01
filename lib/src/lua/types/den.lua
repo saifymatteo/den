@@ -194,6 +194,12 @@ function den.provider(spec) end
 ---@class den.TurnMessage
 ---@field message string Text for the model after this prompt. It stays there in later turns.
 
+---@class den.event.before_reply
+---@field used integer Tokens in the context
+---@field limit integer The size of the context, 0 when den does not know it
+---@field compact_at integer The tokens at which den compacts
+---@field sent string[] The messages of this extension that the model still has, oldest first
+
 ---@class den.event.steer
 ---@field prompt string
 
@@ -215,6 +221,16 @@ function den.provider(spec) end
 ---@field content string
 ---@field is_error boolean
 ---@field images? den.Image[]
+
+---@class den.event.before_compact
+---@field used integer Tokens in the context
+---@field limit integer The size of the context
+---@field manual boolean Whether the user asked, with /compact
+---@field messages den.Message[] All that the model has
+
+---@class den.Compaction
+---@field summary? string The summary. Without it, the model writes one.
+---@field keep? integer The number of the first message that stays, not one with the role "tool". One more than there are: none stays.
 
 ---@class den.event.compact
 ---@field summary string
@@ -251,10 +267,12 @@ function den.provider(spec) end
 ---@overload fun(event: "session_start", handler: fun(event: den.event.session_start))
 ---@overload fun(event: "prompt", handler: fun(event: den.event.prompt): string|den.PromptAnswer|nil)
 ---@overload fun(event: "before_turn", handler: (fun(event: den.event.before_turn): string|den.TurnMessage|nil), opts?: den.OnOptions)
+---@overload fun(event: "before_reply", handler: fun(event: den.event.before_reply): den.TurnMessage?)
 ---@overload fun(event: "steer", handler: fun(event: den.event.steer))
 ---@overload fun(event: "tool_call", handler: fun(event: den.event.tool_call): den.Block?)
 ---@overload fun(event: "tool_output", handler: fun(event: den.event.tool_output): string?)
 ---@overload fun(event: "tool_result", handler: fun(event: den.event.tool_result): den.ToolResult?)
+---@overload fun(event: "before_compact", handler: fun(event: den.event.before_compact): den.Compaction|false|nil)
 ---@overload fun(event: "compact", handler: fun(event: den.event.compact): string?)
 ---@overload fun(event: "branch", handler: fun(event: den.event.branch))
 ---@overload fun(event: "stop", handler: fun(event: den.event.stop))

@@ -24,7 +24,8 @@ const interruptedResult = 'interrupted: den stopped before this call finished; i
 List<Message> deriveHistory(List<Entry> entries) => messagesOf(compactedPath(entries));
 
 /// The messages of [path], a list of entries in order (see [compactedPath]).
-List<Message> messagesOf(List<Entry> path) {
+/// Fills [starts], if given, with the entry that began each message: null for one that stands for no entry.
+List<Message> messagesOf(List<Entry> path, {List<Entry?>? starts}) {
   final messages = <Message>[];
   // Tool calls of one reply join that reply; their results form one `tool`
   // message after it, even though the log interleaves calls and results.
@@ -93,8 +94,9 @@ List<Message> messagesOf(List<Entry> path) {
           'images': ?data['images'],
         });
     }
+    if (starts != null && starts.length < messages.length) starts.add(entry);
   }
-  _closeInterruptedCalls(messages);
+  _closeInterruptedCalls(messages, starts);
   _dropOldImages(messages);
   return messages;
 }
@@ -132,7 +134,7 @@ void _dropOldImages(List<Message> messages) {
 
 /// Gives an error result to each tool call that has none, because den stopped
 /// while it ran. Providers refuse a history with an unanswered call.
-void _closeInterruptedCalls(List<Message> messages) {
+void _closeInterruptedCalls(List<Message> messages, List<Entry?>? starts) {
   for (var i = 0; i < messages.length; i++) {
     if (messages[i]['role'] != 'assistant') continue;
     final next = i + 1 < messages.length && messages[i + 1]['role'] == 'tool' ? messages[i + 1] : null;
@@ -145,7 +147,10 @@ void _closeInterruptedCalls(List<Message> messages) {
     ];
     if (missing.isEmpty) continue;
     results.addAll(missing);
-    if (next == null) messages.insert(i + 1, {'role': 'tool', 'content': results});
+    if (next == null) {
+      messages.insert(i + 1, {'role': 'tool', 'content': results});
+      starts?.insert(i + 1, null);
+    }
   }
 }
 
