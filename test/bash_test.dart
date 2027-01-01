@@ -196,6 +196,8 @@ void main() {
       var page = '';
       while (!page.contains('\n# up')) {
         page = '${(await act(core, 'jobs', 'enter', '1'))['text']}';
+        // Without a timer in the loop, the output of a slow shell never gets in.
+        await Future<void>.delayed(const Duration(milliseconds: 20));
       }
       expect(
         page,
