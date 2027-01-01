@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Manual check of TUI input that only a real terminal sends (Shift+Enter,
-# Ctrl+J, mouse clicks) and of the tty restore on exit. It drives den in tmux
+# Ctrl+J, mouse clicks), of the keys of lists, and of the tty restore on exit. It drives den in tmux
 # with the echo provider and checks the screen and the event log.
 #
 # Usage: bash tool/tui-check.sh [path/to/den]
@@ -148,6 +148,46 @@ absent '→'
 tmux -L "$sock" send-keys C-c # else the next den restores it as a draft
 wait_for '/ for commands'
 echo "PASS: the command popup opens, moves and completes"
+
+# The keys of a list: Enter and Ctrl+X in /jobs, and Ctrl+R in /mcp.
+start off '[{"tool_calls":[{"id":"j1","name":"bash","input":{"command":"echo one-is-up; sleep 60","background":true}},{"id":"j2","name":"bash","input":{"command":"while [ ! -e go ]; do sleep 0.1; done","background":true}}]},{"text":"Started."},{"text":"Noted."}]'
+tmux -L "$sock" send-keys -l go
+sleep 0.3
+tmux -L "$sock" send-keys Enter
+wait_for 'Started.'
+tmux -L "$sock" send-keys -l /jobs
+sleep 0.3
+tmux -L "$sock" send-keys Enter
+wait_for 'enter output · ctrl+x stop · esc closes'
+wait_for '› ⚙ 1: echo'
+tmux -L "$sock" send-keys Enter
+wait_for '[job 1 still runs'
+tmux -L "$sock" send-keys C-x
+wait_for 'stopped'
+tmux -L "$sock" send-keys C-x
+wait_for 'job 1 is over'
+touch "$tmp/work/go"
+wait_for '✓ 2: while'
+tmux -L "$sock" send-keys -l while
+wait_for '› ✓ 2: while'
+absent '1: echo'
+tmux -L "$sock" send-keys Escape
+sleep 0.3
+absent 'type to filter'
+echo '{"mcpServers": {"gone": {"command": "no-such-program-here"}}}' >"$tmp/data/mcp.json"
+tmux -L "$sock" send-keys -l /reload
+sleep 0.3
+tmux -L "$sock" send-keys Enter
+wait_for 'Reloaded'
+tmux -L "$sock" send-keys -l /mcp
+sleep 0.3
+tmux -L "$sock" send-keys Enter
+wait_for '› ✗ gone: '
+tmux -L "$sock" send-keys C-r
+wait_for 'gone: failed'
+tmux -L "$sock" send-keys Enter
+wait_for '› ○ gone'
+echo "PASS: the keys of /jobs and /mcp run their actions, and the list follows"
 
 # After a scroll up a label shows; Ctrl+End goes back to the end (#70).
 lines=$(printf 'line %s\\n\\n' $(seq 30))
