@@ -1619,7 +1619,7 @@ void main() {
       final body = jsonDecode((settings['env'] as Map)['CLAUDE_CODE_EXTRA_BODY'] as String) as Map;
       expect([
         for (final t in body['tools'] as List) (t as Map)['name'],
-      ], containsAllInOrder(['mcp__den__probe', 'mcp__den__bare']));
+      ], containsAllInOrder(['mcp__den__bare', 'mcp__den__probe']));
       expect(body['thinking'], {'type': 'disabled'});
       expect(body['context_management'], {'edits': <Object?>[]});
     });

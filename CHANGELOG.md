@@ -26,6 +26,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 ### Fixed
 
 - A resumed session keeps the size of the context that the model reported. Before, den could show a Claude model with 1M tokens as `260k of 200k` and compact far too early.
+- With several MCP servers, a resumed session or a `/reload` no longer pays for the whole context again when the servers start in another order. The tools now always have the same order.
 - With a provider that does not give the size of its context, den no longer compacts before each reply.
 - A heading inside a list has the style of a heading.
 - A URL that wraps opens as a whole, not only the part on one line.

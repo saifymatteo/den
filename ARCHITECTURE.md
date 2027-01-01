@@ -156,6 +156,8 @@ The system prompt stays the same bytes in a session, or the prompt cache is lost
 - The payload of `before_turn` has `sent`: the texts of the messages of this extension on the compacted path, so those that the model still has. `context` sends the date when it is not the last one there.
 - Neither the `transcript` nor a client message has the entries of `before_turn`. Those of `before_reply` have a `label`, and clients show them. The meter counts both.
 - A steered prompt gets none, because `before_turn` does not run for it.
+- The tools stand before all that, so they go to the provider sorted by name (`Core._offeredTools`), not in the order in which they registered: MCP servers register theirs when they answer, which differs from start to start.
+- [long_session.dart](test/support/long_session.dart) checks this for both providers over a resume, a new day, a `/reload`, a `/fork` and a `/compact`.
 
 ## Signals
 
