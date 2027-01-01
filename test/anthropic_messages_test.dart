@@ -73,13 +73,14 @@ void main() {
     expect((body['tools'] as List).first, contains('input_schema'));
   });
 
-  test('a new day, a memory, a reminder and a reload keep the start of each request', () async {
+  test('a resume, a new day, a reload, a fork and a compaction keep the start of each request', () async {
     final h = Harness.create();
     final up = await FakeAnthropic.start([
-      for (var i = 0; i < 4; i++)
+      for (var i = 0; i < longSessionRequests; i++)
         ChatReply([
           messageStart(),
-          ...textBlock(0, ['Reply $i.']),
+          ...thinkingBlock(0, 'Thought $i.', 'sig-$i'),
+          ...textBlock(1, ['Reply $i.']),
           ...messageEnd('end_turn'),
         ]),
     ]);

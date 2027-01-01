@@ -17,7 +17,7 @@
 // the model reply, and for the end of stdin before it exits.
 //
 // Config `ownBody`: it makes the request body from the system prompt and the stdin lines that it got, as the real CLI
-// does, in place of a recorded one.
+// does, in place of a recorded one. The fields of `CLAUDE_CODE_EXTRA_BODY` in the settings go over it, such as the tools.
 //
 // Config `overage` bills the reply as overage; `resetsAt` (epoch seconds, null for none) is then the reset time.
 //
@@ -120,6 +120,7 @@ Future<void> main(List<String> args) async {
 
   /// The request for the lines so far. The relay puts the native content of den over the text of the replies.
   Map<String, Object?> ownBody() {
+    final extraBody = ((jsonDecode(settings) as Map)['env'] as Map)['CLAUDE_CODE_EXTRA_BODY'] as String;
     final messages = <Object?>[];
     for (final line in received.where((l) => l['type'] == 'user' || l['type'] == 'assistant')) {
       final message = line['message'] as Map;
@@ -141,6 +142,7 @@ Future<void> main(List<String> args) async {
         {'type': 'text', 'text': File(args[args.indexOf('--system-prompt-file') + 1]).readAsStringSync()},
       ],
       'messages': messages,
+      ...jsonDecode(extraBody) as Map<String, Object?>,
     };
   }
 

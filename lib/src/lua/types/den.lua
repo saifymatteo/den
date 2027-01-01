@@ -194,6 +194,13 @@ function den.provider(spec) end
 ---@class den.TurnMessage
 ---@field message string Text for the model after this prompt. It stays there in later turns.
 
+---@class den.SystemPart
+---@field title string What /context shows, such as the path of a file
+---@field text string Joins the system prompt
+
+---@class den.SystemParts
+---@field parts den.SystemPart[] In the order of the system prompt, which has a blank line between them
+
 ---@class den.event.before_reply
 ---@field used integer Tokens in the context
 ---@field limit integer The size of the context, 0 when den does not know it
@@ -270,7 +277,7 @@ function den.provider(spec) end
 ---Registers a handler of an event.
 ---@overload fun(event: "session_start", handler: fun(event: den.event.session_start))
 ---@overload fun(event: "prompt", handler: fun(event: den.event.prompt): string|den.PromptAnswer|nil)
----@overload fun(event: "before_turn", handler: (fun(event: den.event.before_turn): string|den.TurnMessage|nil), opts?: den.OnOptions)
+---@overload fun(event: "before_turn", handler: (fun(event: den.event.before_turn): string|den.SystemParts|den.TurnMessage|nil), opts?: den.OnOptions)
 ---@overload fun(event: "before_reply", handler: fun(event: den.event.before_reply): den.SteeringMessage?)
 ---@overload fun(event: "steer", handler: fun(event: den.event.steer))
 ---@overload fun(event: "tool_call", handler: fun(event: den.event.tool_call): den.Block?)

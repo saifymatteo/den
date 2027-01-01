@@ -69,6 +69,35 @@ void main() {
     expect(await _system(h), isNot(contains('You run in den')));
   });
 
+  test('the parts give the system prompt the same bytes as one text did', () async {
+    final h = Harness.create()..file('AGENTS.md', 'Nearest rule.\n\n');
+    final home = '${h.root.path}/home';
+    Directory('$home/.agents').createSync(recursive: true);
+    File('$home/.agents/AGENTS.md').writeAsStringSync('');
+    final docs = Directory('docs').absolute.path;
+    h.vars.addAll({'HOME': home, 'USERPROFILE': home, 'DEN_DOCS_DIR': docs});
+    final slash = Platform.pathSeparator;
+
+    expect(
+      await _system(h),
+      'You are an agent working in a project directory. Use the tools to inspect and change it. '
+      'Decide the workflow yourself. Be brief.\n'
+      '\n'
+      'Working directory: ${h.workDir}\n'
+      'Platform: ${Platform.operatingSystem}\n'
+      '\n'
+      'You run in den, an agent harness that its user can change. Before you answer a question about den, or change '
+      'what it does (a setting, theme, key, model, skill, MCP server or instruction, or a new tool, /command, widget '
+      'or hook), read $docs${slash}README.md. It leads to the guide and the file of the smallest change.\n'
+      '\n'
+      'Project instructions ($home$slash.agents${slash}AGENTS.md):\n'
+      '\n'
+      '\n'
+      'Project instructions (${h.workDir}${slash}AGENTS.md):\n'
+      'Nearest rule.\n\n',
+    );
+  });
+
   test('global and parent instructions come before those of the working directory', () async {
     final h = Harness.create()..file('AGENTS.md', 'Nearest rule.');
     Directory('${h.root.path}/home/.agents').createSync(recursive: true);

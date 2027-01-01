@@ -52,8 +52,8 @@ Map<String, Object?> treeOf(Iterable<Entry> entries, String? leaf) {
   return {'nodes': nodes, 'leaf': standIn[leaf]};
 }
 
-/// Text that [extension] gives to the model.
-typedef Contribution = ({String extension, String text});
+/// Text that [extension] gives to the model, with a [title] when it is one of several parts.
+typedef Contribution = ({String extension, String? title, String text});
 
 /// What the `before_turn` handlers add: to the [system] prompt, and as [messages] at this point of the conversation.
 typedef TurnContext = ({List<Contribution> system, List<Contribution> messages});
@@ -78,7 +78,7 @@ List<Map<String, Object?>> contextParts({
   }
 
   for (final part in system) {
-    add('system · ${part.extension}', part.text);
+    add(['system', part.extension, ?part.title].join(' · '), part.text);
   }
   final byExtension = <String, List<Tool>>{};
   for (final tool in tools) {
