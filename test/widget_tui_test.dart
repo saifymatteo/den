@@ -295,10 +295,20 @@ void main() {
       // The popup of the commands takes the first Enter when it is open.
       await tester.sendKeyEvent(const KeyboardEvent(logicalKey: LogicalKey.escape));
       await tester.sendEnter();
-      expect(tester.terminalState, containsText('[x] Session         info   · folder, branch and name'));
-      expect(tester.terminalState, containsText('  [x] Changed files   info   · x'));
-      expect(tester.terminalState, containsText('  [x] Jobs            info   · bash · nothing to show now'));
-      expect(tester.terminalState, containsText('  [x] Bash            status · job 1 runs'));
+      // The list, without the sidebar beside it.
+      final list = [for (final line in _lines(tester)) line.split('│').first.trimRight()];
+      expect(list.skip(list.indexOf(' Info')).take(10), [
+        ' Info',
+        ' › [x] Room            a picture, in the sidebar of a high screen',
+        '   [x] Session         folder, branch and name',
+        '   [x] Model           model and thinking level',
+        '   [x] Context         how full the context is',
+        '   [x] Changed files   x',
+        '   [x] Context         x',
+        '   [x] Jobs            bash · nothing to show now',
+        ' Status',
+        '   [x] Bash            job 1 runs',
+      ]);
 
       Future<void> down(int times) async {
         for (var i = 0; i < times; i++) {
@@ -393,6 +403,15 @@ void main() {
       expect(_lines(tester).last, startsWith(' w · main '));
       await tester.sendEnter();
       expect(tester.terminalState, containsText('› [x] Icons'));
+      final shown = [for (final line in _lines(tester)) line.trim()];
+      final above = shown.indexOf('Above the input');
+      expect(shown.sublist(above, above + 5), [
+        'Above the input',
+        '[x] Current action  a word and the time',
+        'Look',
+        'Motion          full · enter changes it',
+        '› [x] Icons           needs a nerd font',
+      ]);
       expect(_lines(tester).last, startsWith(' \uf07b w · \ue0a0 main '));
       await tester.sendArrowUp();
       expect(tester.terminalState, containsText('›     Motion'));
