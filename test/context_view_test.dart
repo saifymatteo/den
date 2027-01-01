@@ -179,4 +179,28 @@ void main() {
       expect(inputLine(tester), '');
     });
   });
+
+  test('/context cuts the start of a long path, so the tokens of each part still show', () async {
+    final h = Harness.create();
+    final deep = '${h.root.path}/${'a-long-directory-name/' * 4}nearest';
+    Directory('$deep/work').createSync(recursive: true);
+    File('$deep/AGENTS.md').writeAsStringSync('Parent rule.');
+    final core = await h.core(cwd: '$deep/work');
+    await testNocterm('long path', size: const Size(80, 30), (tester) async {
+      await pumpTui(tester, core);
+      final listed = core.messages.firstWhere((m) => m['type'] == 'context');
+      await tester.enterText('/context');
+      await tester.sendEnter();
+      await listed;
+      await tester.pump();
+      final rows = tester.terminalState.getText().split('\n');
+      for (final part in [
+        'system · den',
+        'system · context · environment',
+        'nearest${Platform.pathSeparator}AGENTS.md',
+      ]) {
+        expect(rows.singleWhere((row) => row.contains(part)), matches(r'\d+ +\d+%'), reason: part);
+      }
+    });
+  });
 }
