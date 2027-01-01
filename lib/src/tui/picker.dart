@@ -9,14 +9,17 @@ typedef LabelPart = (String text, String? color);
 
 /// One choice of a [Picker]. The label shows its first line; [detail] shows dimmed after it. Typing filters on both.
 class PickerItem {
-  PickerItem({required this.id, required String label, this.detail, this.group}) : parts = [(label, null)];
+  PickerItem({required this.id, required String label, this.detail, this.group}) : lines = '', parts = [(label, null)];
 
   /// An item whose label has several colors.
-  const PickerItem.parts({required this.id, required this.parts, this.detail, this.group});
+  const PickerItem.parts({required this.id, required this.parts, this.detail, this.group, this.lines = ''});
 
   final String id;
   final List<LabelPart> parts;
   final String? detail;
+
+  /// The lines of a tree before the label. They do not show while a filter is typed, and the filter does not search them.
+  final String lines;
 
   /// The heading over the items of this group, which stand together in the list. Null: no heading.
   final String? group;
@@ -175,7 +178,7 @@ class _PickerState extends State<Picker> {
   /// The sign of the mark, the `•` and the label of [item], filled up to the label column. Text with no color of its own, and
   /// dim text, has the accent color in the [marked] row.
   List<TextSpan> _label(PickerItem item, Palette palette, {required bool marked}) {
-    final line = item.firstLine;
+    final line = [if (_filter.text.isEmpty) (item.lines, null), ...item.firstLine];
     final width = line.fold(0, (width, part) => width + part.$1.length);
     final rowColor = marked ? palette.accent : null;
     return [

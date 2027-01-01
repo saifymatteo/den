@@ -38,7 +38,10 @@ class CoreOptions {
   /// The only tools the model gets. Null: all.
   final Set<String>? tools;
 
-  /// Holds the event logs. Default: [defaultSessionDir] of [dataDir].
+  /// The id of the session that starts this run as a subagent. Null: it is no subagent.
+  final String? parent;
+
+  /// Holds the event logs. Default: [defaultSessionDir] of [dataDir], for a subagent [subagentDir].
   final String sessionDir;
 
   CoreOptions({
@@ -52,12 +55,18 @@ class CoreOptions {
     this.interactive = false,
     this.level,
     this.tools,
+    this.parent,
     String? sessionDir,
     Map<String, String>? env,
   }) : cwd = absolutePath(cwd),
-       sessionDir = sessionDir ?? defaultSessionDir(dataDir),
+       sessionDir = sessionDir ?? (parent == null ? defaultSessionDir(dataDir) : _subagentDir(dataDir)),
        env = env ?? Platform.environment;
 
   /// Where the sessions of the user are.
   static String defaultSessionDir(String dataDir) => '$dataDir${Platform.pathSeparator}sessions';
+
+  static String _subagentDir(String dataDir) => '${defaultSessionDir(dataDir)}${Platform.pathSeparator}agents';
+
+  /// Where the sessions of subagents are, apart from those that `--continue` and the last model come from.
+  String get subagentDir => _subagentDir(dataDir);
 }

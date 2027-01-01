@@ -76,7 +76,7 @@ void main() {
         resume: core.log.sessionId,
       );
       expect(_texts(resumed), ['one', '1:one', 'two', '3:two', 'three', '5:three']);
-      expect((resumed.sessions.single)['id'], old);
+      expect(resumed.sessions.map((s) => s['id']), [core.log.sessionId, old]);
     });
 
     test('a session without a prompt has nothing to fork; a fork of a fork keeps one mark', () async {

@@ -14,6 +14,7 @@ import 'long_column.dart';
 import 'markdown.dart';
 import 'motion.dart';
 import 'picker.dart';
+import 'session_tree.dart';
 import 'source_text.dart';
 import 'theme.dart';
 import 'tree.dart';
@@ -179,23 +180,45 @@ class Menus {
     }
   }
 
-  /// Opens the picker of the sessions in a `sessions` message.
+  /// Opens the picker of the sessions in a `sessions` message, as a tree. Enter on the current one only closes it.
   void _pickSession(List<Object?> sessions) {
-    if (sessions.isEmpty) return note('no other session in this directory', 'dim');
+    final rows = sessionRows([
+      for (final s in sessions.cast<Map>())
+        (
+          id: '${s['id']}',
+          label: '${s['label']}',
+          ts: s['ts'] as String?,
+          parent: s['parent'] as String?,
+          kind: s['kind'] as String?,
+        ),
+    ]);
+    final current = '${session()['id']}';
+    final others = rows.where((row) => row.$1.id != current);
+    if (others.isEmpty) return note('no other session in this directory', 'dim');
     String time(Object? ts) => DateTime.tryParse('$ts')?.toLocal().toString().substring(0, 16) ?? '';
     _current = Picker(
       title: 'resume a session',
+      initial: others.first.$1.id,
+      // A session without a prompt is not in the list.
+      current: others.length < rows.length ? current : null,
       items: [
-        for (final s in sessions.cast<Map>())
-          PickerItem(id: '${s['id']}', label: '${s['label']}', detail: time(s['ts'])),
+        for (final (s, lines) in rows)
+          PickerItem.parts(id: s.id, lines: lines, parts: _sessionLabel(s), detail: time(s.ts)),
       ],
       onSelect: (id) {
         _close();
-        send({'type': 'command', 'name': 'resume', 'args': id});
+        if (id != current) send({'type': 'command', 'name': 'resume', 'args': id});
       },
       onClose: _close,
     );
   }
+
+  /// The label of [s], with what it is to its parent. `/fork` put that into the name of a fork too.
+  static List<LabelPart> _sessionLabel(SessionNode s) => switch (s.kind) {
+    'fork' => [('fork: ', 'accent'), (s.label.replaceFirst(RegExp(r' \(fork\)$'), ''), null)],
+    'subagent' => [('subagent: ', 'info'), (s.label, null)],
+    _ => [(s.label, null)],
+  };
 
   /// The word at the model or level of a new den, for the eye and the filter.
   static const _default = 'default';
