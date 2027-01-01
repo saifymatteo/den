@@ -87,13 +87,34 @@ function den.remove_tool(name) end
 ---@return boolean
 function den.cancelled() end
 
+---@class den.Choice
+---@field value string|number
+---@field description? string One line for the completion popup
+
+---@alias den.Choices string[]|number[]|den.Choice[]|(string|number|den.Choice)[]
+
+---@class den.Argument All that follows the name of a command or a subcommand.
+---@field name string One word. The user sees <name>, or [name] when it is not required.
+---@field description string One line for the completion popup
+---@field required? boolean den refuses the command without it
+---@field choices? den.Choices|fun(): den.Choices The only values that it can have. Without choices, it is free text.
+
+---@class den.Subcommand
+---@field name string One or several words, such as "refresh all". The longest match wins.
+---@field description string One line for the completion popup
+---@field run fun(argument: string): string? Gets "" when the user gave no argument. A text that it returns shows to the user.
+---@field argument? den.Argument
+
 ---@class den.CommandOptions
 ---@field description? string One line for the completion popup
 ---@field inline? boolean Completes the command inside a prompt too. den does not run it there: read the text in a "prompt" handler.
+---@field argument? den.Argument What the user can type after the name. Without it and `subcommands`, nothing.
+---@field subcommands? den.Subcommand[] In place of `argument`, for a command that does several things. `run` of the command is then for the name alone.
 
----Registers the command /name. `run` gets the text after the name. A text that it returns shows to the user.
+---Registers the command /name. `run` gets the argument, or "" without one. A text that it returns shows to the user.
+---den completes what you declare and refuses the rest.
 ---@param name string
----@param run fun(args: string): string?
+---@param run fun(argument: string): string?
 ---@param opts? den.CommandOptions
 function den.command(name, run, opts) end
 

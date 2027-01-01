@@ -104,7 +104,7 @@ void main() {
         await tester.enterText(text);
         await tester.sendEnter();
       }
-      for (final text in ['row two', 'unknown command /nope', 'New things', 'no changelog of other']) {
+      for (final text in ['row two', 'unknown command /nope', 'New things', '/changelog does not accept']) {
         expect(tester.terminalState, containsText(text));
       }
     }
@@ -113,7 +113,7 @@ void main() {
       for (final text in ['┃ first', 'alpha', 'Read it.', '┃ second', 'the script has no reply 3']) {
         expect(tester.terminalState, containsText(text));
       }
-      for (final text in ['row one', '/nope', 'New things', 'no changelog']) {
+      for (final text in ['row one', '/nope', 'New things', '/changelog']) {
         expect(tester.terminalState, isNot(containsText(text)));
       }
     }

@@ -127,5 +127,6 @@ for _, skill in ipairs(skills) do
     if args ~= "" then prompt = prompt .. "\n\n" .. request end
     den.prompt(prompt, { label = "/" .. command .. (args ~= "" and " " .. args or ""), note = note,
       request = args ~= "" and args or nil })
-  end, { description = skill.description, inline = true })
+  end, { description = skill.description, inline = true,
+    argument = { name = "request", description = "What to do with the skill" } })
 end

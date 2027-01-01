@@ -91,7 +91,8 @@ void main() {
   test('den.name keeps a name that is there, and removes control characters', () async {
     final h = Harness.create();
     final ext = h.extension('namer', r'''
-      den.command("call", function(args) return tostring(den.name("a\27]2;b\n" .. args)) end)
+      den.command("call", function(args) return tostring(den.name("a\27]2;b\n" .. args)) end,
+        { argument = { name = "text", description = "The rest of the name" } })
     ''');
     final core = await h.core(extensions: [ext]);
     Future<Object?> call(String args) async {

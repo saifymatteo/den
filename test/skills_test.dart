@@ -122,6 +122,21 @@ void main() {
     expect(sent['request'], 'the plan');
   });
 
+  test('/skill:name declares an optional request as free text', () async {
+    final h = _harness();
+    _skill(h, 'home/.agents/skills', 'grill', '---\nname: grill\ndescription: Ask.\n---\n\nAsk me.\n');
+    final core = await h.core();
+    final reply = core.messages.firstWhere((m) => m['type'] == 'commands');
+    core.send({'type': 'commands'});
+
+    expect(((await reply)['commands'] as List).singleWhere((c) => (c as Map)['name'] == 'skill:grill'), {
+      'name': 'skill:grill',
+      'description': 'Ask.',
+      'inline': true,
+      'argument': {'name': 'request', 'description': 'What to do with the skill'},
+    });
+  });
+
   test('/skill:name inside a prompt adds the instructions once; clients show what was typed', () async {
     Future<Map> sent(String text) async {
       final h = _harness()

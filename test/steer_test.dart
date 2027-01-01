@@ -130,7 +130,8 @@ void main() {
   });
 
   const ask = r"""
-    den.command("ask", function(args) den.prompt("Long text about " .. args, { label = "/ask " .. args }) end)
+    den.command("ask", function(args) den.prompt("Long text about " .. args, { label = "/ask " .. args }) end,
+      { argument = { name = "topic", description = "What to ask about" } })
   """;
 
   test('an extension command can start a turn, headless too', () async {

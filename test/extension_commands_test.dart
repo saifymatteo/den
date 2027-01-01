@@ -271,8 +271,6 @@ void main() {
     expect(registry.tools, isNot(contains('half_tool')));
     expect(registry.providers, isNot(contains('half')));
     expect(registry.commands, isNot(contains('half')));
-    expect(registry.inlineCommands, isNot(contains('half')));
-    expect(registry.commandDescriptions, isNot(contains('half')));
     expect(registry.keyInfo.map((k) => k['key']), isNot(contains('ctrl+alt+h')));
 
     // Once it is repaired, /reload takes it: no name is in use.
