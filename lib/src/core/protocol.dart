@@ -99,9 +99,18 @@ final coreMessages = <String, Fields>{
     // The text of the prompt that `tree` went to, to edit it.
     'draft': _optional(_string),
   },
-  // The other sessions of the directory, the one used last first. ts: the last prompt or name.
+  // The sessions of the directory with the current one, the one used last first. ts: the last prompt or name.
+  // parent: the original of a `fork`, or the session that started a `subagent`, by `kind`. It can be missing in the list.
   'sessions': {
-    'sessions': _listOf(_closed({'id': _string, 'label': _string, 'ts': _optional(_string)})),
+    'sessions': _listOf(
+      _closed({
+        'id': _string,
+        'label': _string,
+        'ts': _optional(_string),
+        'parent': _optional(_string),
+        'kind': _optional(_oneOf(const ['fork', 'subagent'])),
+      }),
+    ),
   },
   // The models of every provider. A provider without a list has one item without a model: its default.
   // loading: the providers that did not answer yet. Another message follows for each; the last one has no `loading`.
