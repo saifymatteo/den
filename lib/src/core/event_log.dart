@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'confine.dart';
+import 'session_lock.dart';
 
 /// One line of the event log.
 typedef Entry = Map<String, Object?>;
@@ -42,28 +43,38 @@ class EventLog {
   final List<Entry> _entries = [];
   final RandomAccessFile _sink;
 
+  /// Held until [close], for a subagent.
+  final SessionLock? _lock;
+
   /// Problems found while loading an existing log, for clients to show.
   final List<String> warnings = [];
 
-  EventLog._(this.sessionId, this.file, this._sink);
+  EventLog._(this.sessionId, this.file, this._sink, [this._lock]);
 
-  /// Creates a new session file in [sessionDir].
-  static EventLog create(String sessionDir) {
+  /// Creates a new session file in [sessionDir]. With [locked], no den can [open] it until [close] or the end of this
+  /// process.
+  static EventLog create(String sessionDir, {bool locked = false}) {
     final now = DateTime.now().toUtc();
     final stamp = now.toIso8601String().replaceAll(RegExp(r'[:.]'), '-');
     final sessionId = '$stamp-${_randomId()}';
     final file = _sessionFile(sessionDir, sessionId);
     file.parent.createSync(recursive: true);
-    return EventLog._(sessionId, file, file.openSync(mode: FileMode.append));
+    // First the lock: another den lists the session as soon as its file is there.
+    final lock = locked ? SessionLock.hold(file) : null;
+    return EventLog._(sessionId, file, file.openSync(mode: FileMode.append), lock);
   }
 
   /// Opens an existing session to append to it. [session] is the id of one in
   /// [sessionDirs] or a path to a log file. A line that is not a JSON entry
-  /// (for example a line cut by a crash) is skipped with a warning.
+  /// (for example a line cut by a crash) is skipped with a warning. Throws
+  /// [StateError] for a subagent that still runs.
   static EventLog open(List<String> sessionDirs, String session) {
     final places = [File(session), for (final dir in sessionDirs) _sessionFile(dir, session)];
     final file = places.where((f) => f.existsSync()).firstOrNull;
     if (file == null) throw StateError('no session "$session" in ${sessionDirs.first}');
+    if (SessionLock.isHeld(file)) {
+      throw StateError('the subagent of session "${_idOf(file)}" still runs; wait for its end, or stop it');
+    }
     final text = file.readAsStringSync();
     final sessionId = _idOf(file);
     final log = EventLog._(sessionId, file, file.openSync(mode: FileMode.append));
@@ -184,7 +195,10 @@ class EventLog {
     return entry;
   }
 
-  void close() => _sink.closeSync();
+  void close() {
+    _sink.closeSync();
+    _lock?.release();
+  }
 }
 
 /// Entries of [entries] from the root to the one with the id [leaf], following `parent`.

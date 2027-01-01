@@ -15,7 +15,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - `/context` has a part for each instruction file, with its path and its tokens, and one for the environment. Enter opens one file alone. The model gets the same text as before.
 - For extension authors: a `before_turn` handler can return `{parts = {{title, text}, …}}`, several texts for the system prompt that `/context` shows apart.
 - When the model reads a skill, the transcript shows it as a block of its own, `▸ ✓ skill tdd`, not inside `Read 3 files`.
-- `--resume` with the id of a subagent opens its session as a normal one, with all tools, so you can ask it more. For this, an extension starts the subagent with the new flag `--parent <session id>`.
+- `--resume` with the id of a subagent opens its session as a normal one, with all tools, so you can ask it more. For this, an extension starts the subagent with the new flag `--parent <session id>`. den refuses a subagent that still runs.
 
 ### Changed
 

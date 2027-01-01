@@ -130,7 +130,9 @@ class Core {
       // Without --provider, a session continues on its own last model, and a
       // new session on the last model of the newest session (as pi does).
       final previous = resume == null && options.provider == null ? EventLog.lastModel(options.sessionDir) : null;
-      final log = resume == null ? EventLog.create(options.sessionDir) : _openLog(options, resume);
+      final log = resume == null
+          ? EventLog.create(options.sessionDir, locked: options.parent != null)
+          : _openLog(options, resume);
       final fixed = previous == null && (resume != null || options.provider != null)
           ? null
           : _modelNamed(loaded.option('model') as String, previous);
