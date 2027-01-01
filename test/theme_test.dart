@@ -100,7 +100,7 @@ void main() {
     await testNocterm('name', (tester) async {
       await pump(tester, h, core);
       await run(tester, '/theme nope');
-      expect(tester.terminalState, containsText('no theme is named nope'));
+      expect(tester.terminalState, containsText('/theme does not accept "nope"; it accepts: den,'));
       final told = core.messages.firstWhere((m) => m['type'] == 'theme');
       await run(tester, '/theme nord');
       expect((await told)['theme'], 'nord');
@@ -108,7 +108,7 @@ void main() {
       write(h, 'mine', {'base': 'nord'});
       final own = core.messages.firstWhere((m) => m['type'] == 'theme');
       await run(tester, '/theme mine');
-      expect(tester.terminalState, isNot(containsText('no theme is named mine')));
+      expect(tester.terminalState, isNot(containsText('does not accept "mine"')));
       expect((await own)['theme'], 'mine');
     });
   });

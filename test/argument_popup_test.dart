@@ -163,5 +163,30 @@ void main() {
         expect(rows(tester), isEmpty);
       });
     });
+
+    test('the commands of den show their values too, and take nothing else', () async {
+      await testPopup((tester, core) async {
+        Future<void> clear() =>
+            tester.sendKeyEvent(const KeyboardEvent(logicalKey: LogicalKey.keyC, modifiers: ModifierKeys(ctrl: true)));
+        await type(tester, core, '/thinking ', until: 'commands');
+        expect(rows(tester).take(2), ['off  Answer without thinking', 'minimal  Think as little as possible']);
+        await type(tester, core, 'hi');
+        final set = core.messages.firstWhere((m) => m['type'] == 'model');
+        await key(tester, core, LogicalKey.enter);
+        expect((await set)['level'], 'high');
+
+        await type(tester, core, '/theme latte', until: 'commands');
+        expect(rows(tester), ['→ catppuccin-latte  for a light terminal']);
+        await clear();
+        await type(tester, core, '/name ', until: 'commands');
+        expect(rows(tester), ['<text>  The name, such as fix the footer']);
+        await clear();
+
+        await type(tester, core, '/model echo');
+        await key(tester, core, LogicalKey.enter);
+        expect(tester.terminalState, containsText('error: /model does not accept "echo"; it takes no argument'));
+        expect(tester.terminalState, isNot(containsText('switch the model')));
+      });
+    });
   });
 }

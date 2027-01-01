@@ -349,7 +349,9 @@ class PromptEditor {
     _query = typed;
     if (!_forFile) {
       if (opens) {
+        // Those of an earlier popup can be old, or of another command.
         _choicesOf = null;
+        _choices = null;
         onCommandsNeeded();
       }
       _askChoices();

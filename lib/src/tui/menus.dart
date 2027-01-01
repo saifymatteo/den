@@ -260,16 +260,7 @@ class Menus {
   }
 
   List<PickerItem> get _themeItems => [
-    for (final name in themes.names)
-      (
-        id: name,
-        label: name,
-        detail: themes.isOwn(name)
-            ? 'from your themes'
-            : lightThemes.contains(name)
-            ? 'for a light terminal'
-            : null,
-      ),
+    for (final name in themes.names) (id: name, label: name, detail: themes.about(name)),
   ];
 
   /// Opens the picker of the themes, on the current one. The screen shows the marked one at once.

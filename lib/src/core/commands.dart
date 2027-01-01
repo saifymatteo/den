@@ -175,16 +175,29 @@ final coreCommands = _byName(const [
   ),
 ]);
 
-/// Commands the TUI runs itself. Extensions cannot register these names either.
+/// Commands the TUI runs itself. Extensions cannot register these names either. The TUI knows the choices of their
+/// arguments.
 final clientCommands = _byName(const [
-  Command('changelog', description: '[extension] — Show what changed in each release'),
+  Command(
+    'changelog',
+    description: 'Show what changed in each release',
+    argument: Argument('extension', description: 'One with a changelog; without it, den', hasChoices: true),
+  ),
   Command('context', description: 'Show what the model gets'),
   Command('extensions', description: 'Turn extensions on or off'),
   Command('keys', description: 'Change the key bindings'),
   Command('model', description: 'Switch the model'),
   Command('settings', description: 'Change the options of den and its extensions'),
-  Command('theme', description: 'Choose the colors'),
-  Command('thinking', description: 'Set the thinking level'),
+  Command(
+    'theme',
+    description: 'Choose the colors',
+    argument: Argument('theme', description: 'The name of a theme', hasChoices: true),
+  ),
+  Command(
+    'thinking',
+    description: 'Set the thinking level',
+    argument: Argument('level', description: 'How much the model reasons', hasChoices: true),
+  ),
   Command('tree', description: 'Go to another point of this session'),
   Command('widgets', description: 'Order, show and hide the widgets'),
 ]);

@@ -2187,10 +2187,13 @@ void main() {
       await tester.sendEnter();
       expect((await typed)['level'], 'low');
 
-      final refused = core.messages.firstWhere((m) => m['type'] == 'error');
       await tester.enterText('/thinking max');
       await tester.sendEnter();
-      expect((await refused)['message'], allOf(contains('max'), contains('xhigh')));
+      await tester.pump();
+      expect(
+        tester.terminalState,
+        containsText('error: /thinking does not accept "max"; it accepts: off, minimal, low'),
+      );
       expect(core.info['level'], 'low');
     });
   });
@@ -2375,7 +2378,7 @@ void main() {
         await type(tester, core, '/');
         final lines = tester.terminalState.getText().split('\n');
         final rule = lines.lastIndexWhere((l) => l.startsWith('─'));
-        expect(lines[rule + 1], matches(RegExp(r'^ → changelog +\[extension\]')));
+        expect(lines[rule + 1], matches(RegExp(r'^ → changelog +Show what changed')));
         expect(tester.terminalState, containsText('Show what the model gets'), reason: '/context runs in the TUI');
 
         await tester.enterText('res');
