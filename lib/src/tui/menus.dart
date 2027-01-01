@@ -168,6 +168,7 @@ class Menus {
       case 'context':
         _showContext(m);
       case 'settings':
+        _descriptions = m['descriptions'] as Map? ?? const {};
         _pickSetting([
           for (final s in (m['settings'] as List? ?? const []).cast<Map>())
             (owner: '${s['extension']}', option: Option.fromJson('${s['key']}', s), value: s['value']),
@@ -184,7 +185,10 @@ class Menus {
     String time(Object? ts) => DateTime.tryParse('$ts')?.toLocal().toString().substring(0, 16) ?? '';
     _current = Picker(
       title: 'resume a session',
-      items: [for (final s in sessions.cast<Map>()) (id: '${s['id']}', label: '${s['label']}', detail: time(s['ts']))],
+      items: [
+        for (final s in sessions.cast<Map>())
+          PickerItem(id: '${s['id']}', label: '${s['label']}', detail: time(s['ts'])),
+      ],
       onSelect: (id) {
         _close();
         send({'type': 'command', 'name': 'resume', 'args': id});
@@ -192,6 +196,9 @@ class Menus {
       onClose: _close,
     );
   }
+
+  /// The word at the model or level of a new den, for the eye and the filter.
+  static const _default = 'default';
 
   /// Opens the menu of [show] at once, and asks for the models: each `models` message draws it again.
   void _openModels(_ShowModels show) {
@@ -205,14 +212,19 @@ class Menus {
   void _pickModel(List<Map<Object?, Object?>> models, String? loading) {
     String label(Map m) => m['model'] == null ? '${m['provider']}' : '${m['provider']}/${m['model']}';
     final byId = {for (final m in models) label(m): m};
+    final now = session();
+    String detail(String id, Map m) => [
+      ?m['name'] as String?,
+      if (m['context_window'] case final int window) formatTokens(window),
+      if (id == now['default_model']) _default,
+    ].join(' · ');
     _current = Picker(
       key: const ValueKey('models'),
       title: 'switch the model',
+      current: now['provider'] == null ? null : label(now),
       loading: loading,
       items: [
-        for (final MapEntry(key: id, value: m) in byId.entries)
-          if ([?m['name'] as String?, if (m['context_window'] case final int w) '$w tokens'] case final detail)
-            (id: id, label: id, detail: detail.isEmpty ? null : detail.join(' · ')),
+        for (final MapEntry(key: id, value: m) in byId.entries) PickerItem(id: id, label: id, detail: detail(id, m)),
       ],
       onSelect: (id) {
         _close();
@@ -239,7 +251,11 @@ class Menus {
     _current = Picker(
       title: 'thinking level',
       initial: '${session()['level']}',
-      items: [for (final level in _levels) (id: level, label: level, detail: null)],
+      current: '${session()['level']}',
+      items: [
+        for (final level in _levels)
+          PickerItem(id: level, label: level, detail: level == session()['default_level'] ? _default : null),
+      ],
       onSelect: (level) {
         _close();
         setLevel(level);
@@ -261,7 +277,7 @@ class Menus {
   }
 
   List<PickerItem> get _themeItems => [
-    for (final name in themes.names) (id: name, label: name, detail: themes.about(name)),
+    for (final name in themes.names) PickerItem(id: name, label: name, detail: themes.about(name)),
   ];
 
   /// Opens the picker of the themes, on the current one. The screen shows the marked one at once.
@@ -277,6 +293,7 @@ class Menus {
       keys: 'enter takes it · esc goes back',
       labelWidth: themes.names.fold<int>(0, (longest, name) => max(longest, name.length)),
       initial: theme(),
+      current: theme(),
       items: _themeItems,
       onMark: (name) => update(() => _markedTheme = name),
       onSelect: (name) {
@@ -307,7 +324,8 @@ class Menus {
       keys: 'enter turns on or off · esc saves',
       labelWidth: '[x] '.length + longestName,
       items: [
-        for (final e in all) (id: '${e['name']}', label: '${on(e) ? '[x]' : '[ ]'} ${e['name']}', detail: detail(e)),
+        for (final e in all)
+          PickerItem(id: '${e['name']}', label: '${on(e) ? '[x]' : '[ ]'} ${e['name']}', detail: detail(e)),
       ],
       onSelect: (id) {
         final extension = byName[id]!;
@@ -360,9 +378,13 @@ class Menus {
       labelWidth: '[x] '.length + longest,
       items: [
         for (final place in places)
-          (id: place.id, label: '${place.visible ? '[x]' : '[ ]'} ${title(place.id)}', detail: detail(place.id)),
-        (id: 'motion', label: '    Motion', detail: '${motion.name} · enter changes it'),
-        (id: 'icons', label: '${icons ? '[x]' : '[ ]'} Icons', detail: 'needs a nerd font'),
+          PickerItem(
+            id: place.id,
+            label: '${place.visible ? '[x]' : '[ ]'} ${title(place.id)}',
+            detail: detail(place.id),
+          ),
+        PickerItem(id: 'motion', label: '    Motion', detail: '${motion.name} · enter changes it'),
+        PickerItem(id: 'icons', label: '${icons ? '[x]' : '[ ]'} Icons', detail: 'needs a nerd font'),
       ],
       onSelect: (id) {
         change(
@@ -422,7 +444,7 @@ class Menus {
       labelWidth: longest,
       items: [
         for (final (i, p) in parts.indexed)
-          (
+          PickerItem(
             id: '$i',
             label: labels[i],
             detail:
@@ -463,11 +485,11 @@ class Menus {
     );
   }
 
-  /// The text of a node of the `tree` message: what it is, then its first line.
+  /// The first line of a node of the `tree` message, after what it is. [_entryLabel] says who wrote a prompt or a
+  /// reply.
   static String _entryText(Map<Object?, Object?> node) {
     final text = '${node['text']}'.split('\n').first;
     return switch (node['kind']) {
-      'prompt' => '> $text',
       'tool' => '${node['tool']} ${callArgument('${node['tool']}', _decoded(text))}',
       'compact' => 'compacted: $text',
       'branch' => 'summary of a branch: $text',
@@ -475,6 +497,16 @@ class Menus {
       _ => text,
     };
   }
+
+  /// The label of [node]: the conversation names who wrote it, and all else is dim. [prefix] are the lines of the tree.
+  static List<LabelPart> _entryLabel(TreeNode node, String prefix) => [
+    (prefix, null),
+    ...switch (node.kind) {
+      'prompt' => [('user: ', 'accent'), (node.text, null)],
+      'reply' => [('assistant: ', 'good'), (node.text, null)],
+      _ => [(node.text, 'dim')],
+    },
+  ];
 
   /// The JSON value [text], or [text] itself when it was cut.
   static Object? _decoded(String text) {
@@ -498,7 +530,7 @@ class Menus {
       initial: marked ?? here,
       items: [
         for (final (node, prefix) in rows)
-          (id: node.id, label: '$prefix${node.text}', detail: node.id == here ? '← here' : null),
+          PickerItem.parts(id: node.id, parts: _entryLabel(node, prefix), detail: node.id == here ? '← here' : null),
       ],
       onKey: (event) {
         if (!event.matches(LogicalKey.keyO, ctrl: true)) return false;
@@ -513,9 +545,9 @@ class Menus {
             key: const ValueKey('summary'),
             title: 'the branch you leave stays in the tree',
             keys: 'enter goes there · esc goes back',
-            items: const [
-              (id: 'no', label: 'Go there', detail: null),
-              (id: 'yes', label: 'Go there, and give the model a summary of what I leave', detail: null),
+            items: [
+              PickerItem(id: 'no', label: 'Go there'),
+              PickerItem(id: 'yes', label: 'Go there, and give the model a summary of what I leave'),
             ],
             onSelect: (answer) {
               update(() {
@@ -531,6 +563,9 @@ class Menus {
       onClose: _close,
     );
   }
+
+  /// What each extension in `/settings` does, by name.
+  Map<Object?, Object?> _descriptions = const {};
 
   /// Opens the picker of the options. With [marked], a position in [settings], it shows the
   /// options of the same owner and starts on that one; else one row for each owner, and typing
@@ -555,6 +590,7 @@ class Menus {
         title: settings[i].option.label,
         keys: 'enter takes it · esc goes back',
         initial: '${now(i)}',
+        current: '${now(i)}',
         loading: loading,
         items: items,
         onSelect: (id) => change(i, id),
@@ -569,7 +605,7 @@ class Menus {
           : now(i) == true || now(i) is String && now(i) != ''
           ? 'set'
           : 'not set';
-      return (id: '$i', label: label, detail: [value, ?option.description].join(' · '));
+      return PickerItem(id: '$i', label: label, detail: [value, ?option.description].join(' · '));
     }
 
     final owner = marked == null ? null : settings[marked].owner;
@@ -584,7 +620,11 @@ class Menus {
         ? [for (final i in groups[owner]!) row(i, settings[i].option.label)]
         : [
             for (final MapEntry(:key, :value) in groups.entries)
-              (id: groupId(key), label: key, detail: value.length == 1 ? '1 option' : '${value.length} options'),
+              PickerItem(
+                id: groupId(key),
+                label: key,
+                detail: _descriptions[key] as String? ?? (value.length == 1 ? '1 option' : '${value.length} options'),
+              ),
           ];
     final deeper = [
       if (owner == null)
@@ -607,7 +647,7 @@ class Menus {
           case 'bool':
             change(i, now(i) != true);
           case 'choice':
-            choose(i, [for (final c in option.choices) (id: c, label: c, detail: null)]);
+            choose(i, [for (final c in option.choices) PickerItem(id: c, label: c)]);
           case 'theme':
             choose(i, _themeItems);
           case 'model':
@@ -619,7 +659,7 @@ class Menus {
                 for (final m in models)
                   if (m['model'] != null) '${m['provider']}/${m['model']}',
               };
-              choose(i, [for (final id in ids) (id: id, label: id, detail: null)], loading: loading);
+              choose(i, [for (final id in ids) PickerItem(id: id, label: id)], loading: loading);
             });
           default:
             final number = option.type == 'number';
@@ -712,7 +752,7 @@ class Menus {
       initial: '$marked',
       items: [
         for (final (i, a) in all.indexed)
-          (
+          PickerItem(
             id: '$i',
             label: name(a),
             detail: [keys(a).isEmpty ? '-' : keys(a), if (a.id.startsWith('/')) a.description else a.id].join(' · '),

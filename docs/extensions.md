@@ -121,7 +121,7 @@ To load the extension in every den, put its directory, or a link to it, into `~/
 | Field | Meaning |
 |---|---|
 | `name` | Required. Small letters, digits, `-` and `_`. It starts with a letter or a digit. |
-| `description` | One line for `/extensions`. |
+| `description` | One line that says what it does, for `/extensions` and `/settings`. |
 | `capabilities` | A list of what the extension may do. See [Functions and capabilities](#functions-and-capabilities). |
 | `settings` | The options that `/settings` shows. |
 | `version` | Such as `"1.2.0"`. See [Publish](#publish). |

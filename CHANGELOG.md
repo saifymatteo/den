@@ -20,6 +20,11 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ### Changed
 
+- The result of a command has no `·` before it. Over a result of several lines stands the command, such as `/jobs`.
+- `/tree` names who wrote each entry, `user:` or `assistant:`, in colors. Tools, notes and summaries are dimmer.
+- `/settings` says what each extension does, not how many options it has.
+- `/model` and `/thinking` mark the current value with `•` and the one of a new den with `default`, which you can type to find it. `/theme` and the lists in `/settings` mark the current value too.
+- Sizes of a context are short everywhere on the screen: `/model` shows `200k` and `1M`, not `1000000 tokens`.
 - `/model` opens at once and adds the models of each provider as they arrive, so a slow provider no longer holds up the others. The list of models in `/settings` does the same.
 - `/context` shows the text of each part as rendered Markdown. Enter again shows the exact text that the model gets, in the colors of Markdown and JSON. The output of tools stays plain.
 - Headings of level 3 and deeper show without their `#`, in replies too. They have the color of a heading, but are not bold.

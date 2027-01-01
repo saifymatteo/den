@@ -30,7 +30,7 @@
 - **Endpoint**: an entry in `~/.den/providers.json`: a named provider reached over HTTP with one API format, such as `openai-completions`. The bundled `http-providers` extension registers one provider for each entry.
 - **API format**: the wire format of an endpoint, its `api` field: `openai-completions` (Chat Completions) or `anthropic-messages` (the Anthropic Messages API). Any other value is an error.
 - **Decision model**: a model that does not chat. It answers typed questions about JSON data with probabilities. It never shows in `/model`.
-- **Picker**: the TUI list to choose one item from; typing filters it. `/resume` and `/model` use it.
+- **Picker**: the TUI list to choose one item from; typing filters it. Every menu, such as `/resume` and `/model`, uses it. It can have **headings** over groups of items.
 - **Steering**: a prompt sent during a turn joins that turn after the running tool calls, so the model can change course.
 - **Prompt label**: the short text a client shows in place of a long prompt, such as `/skill:tdd` for the instructions of that skill.
 - **Background job**: a command that `bash` runs outside the turn. It has a number, and its end sends a prompt.
