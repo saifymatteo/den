@@ -95,9 +95,6 @@ class Command {
     if (subcommands.isNotEmpty) 'subcommands': [for (final s in subcommands) s.toJson()],
   };
 
-  /// Whether it declares nothing: then it gets any text.
-  bool get takesText => argument == null && subcommands.isEmpty;
-
   /// Reads [text], what the user typed after the name. Of the subcommands that start it, the longest wins.
   CommandCall read(String text) {
     final typed = text.trim();
@@ -163,10 +160,19 @@ Map<String, Command> _byName(List<Command> commands) => {for (final command in c
 final coreCommands = _byName(const [
   Command('compact', description: 'Compact the session context now'),
   Command('fork', description: 'Go on in a copy of this session'),
-  Command('name', description: '<text> — Name the session'),
+  Command(
+    'name',
+    description: 'Name the session',
+    argument: Argument('text', description: 'The name, such as fix the footer', required: true),
+  ),
   Command('new', description: 'Start a new session'),
   Command('reload', description: 'Load the extensions and the .env file again'),
-  Command('resume', description: 'Continue another session of this directory'),
+  // Free text: the id of a session that no list shows works too.
+  Command(
+    'resume',
+    description: 'Continue another session of this directory',
+    argument: Argument('session', description: 'The id of a session'),
+  ),
 ]);
 
 /// Commands the TUI runs itself. Extensions cannot register these names either.

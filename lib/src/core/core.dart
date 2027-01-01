@@ -902,32 +902,21 @@ class Core {
     String? text;
     _prompted = _failed = false;
     try {
-      if (name == 'compact') {
-        if (!await _compact(manual: true)) _fail('/compact: nothing to compact');
-      } else if (name == 'new') {
-        await _newSession();
-      } else if (name == 'resume') {
-        await _resume(args.trim());
-      } else if (name == 'fork') {
-        await _fork();
-      } else if (name == 'name') {
-        _name(args.trim());
-      } else if (name == 'reload') {
-        text = await _reload();
+      final extension = registry.commands[name];
+      final command = coreCommands[name] ?? extension?.command;
+      if (command == null) {
+        _fail('unknown command /$name');
       } else {
-        final command = registry.commands[name];
-        if (command == null) {
-          _fail('unknown command /$name');
+        final call = command.read(args);
+        final choices = call.needsChoices ? await extension?.choicesOf(call.subcommand?.name) : null;
+        final problem = call.problem(choices ?? const []);
+        if (problem != null) {
+          _fail(problem);
+        } else if (extension != null) {
+          final result = await extension.execute(call);
+          if (result is String) text = result;
         } else {
-          final call = command.command.read(args);
-          final choices = call.needsChoices ? await command.choicesOf(call.subcommand?.name) : const <Choice>[];
-          final problem = command.command.takesText ? null : call.problem(choices);
-          if (problem != null) {
-            _fail(problem);
-          } else {
-            final result = await command.execute(call);
-            if (result is String) text = result;
-          }
+          text = await _coreCommand(name, call.value);
         }
       }
     } catch (e) {
@@ -942,12 +931,26 @@ class Core {
     });
   }
 
-  /// Names the session: appends a `name` entry and tells clients.
-  void _name(String text) {
-    if (text.isEmpty) return _fail('/name: give a name, as in /name fix the footer');
-    _setName(text);
+  /// Runs one of [coreCommands] with the [argument] that it accepts. Returns a line for the client, or null.
+  Future<String?> _coreCommand(String name, String argument) async {
+    switch (name) {
+      case 'compact':
+        if (!await _compact(manual: true)) _fail('/compact: nothing to compact');
+      case 'new':
+        await _newSession();
+      case 'resume':
+        await _resume(argument);
+      case 'fork':
+        await _fork();
+      case 'name':
+        _setName(argument);
+      case 'reload':
+        return _reload();
+    }
+    return null;
   }
 
+  /// Names the session: appends a `name` entry and tells clients.
   void _setName(String name) {
     log.append(EntryType.name, {'name': name});
     _out.add({'type': 'name', 'name': name});

@@ -20,6 +20,9 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - `/model` opens at once and adds the models of each provider as they arrive, so a slow provider no longer holds up the others. The list of models in `/settings` does the same.
 - `/context` shows the text of each part as rendered Markdown. Enter again shows the exact text that the model gets, in the colors of Markdown and JSON. The output of tools stays plain.
 - Headings of level 3 and deeper show without their `#`, in replies too. They have the color of a heading, but are not bold.
+- A command refuses what it does not accept, and the error lists what it does: `/mcp on nope` names your servers, and `/new foo` no longer starts a session.
+- ⚠ For extension authors: a command that declares no `argument` and no `subcommands` takes no text after its name any more. Declare what your function reads, or the user gets an error.
+- ⚠ The extensions `agents` and `hindsight` of den-extensions need their new version for `/agents stop` and `/hindsight refresh`. Run `den update --extensions`.
 - A link in a reply shows only its text, and a click of the terminal (Ctrl+click in most) opens it. In tmux, screen and terminals that den does not know, the URL still shows after the text.
 
 ### Fixed

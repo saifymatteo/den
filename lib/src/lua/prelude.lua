@@ -324,7 +324,7 @@ end
 --- inside a prompt; the command does not run there, so a prompt handler must read the text.
 --- `opts.argument` = {name, description, required, choices} is what follows the name: `fn` gets it as a text, "" when the
 --- user gave none. `choices` is a list, or a function that returns one: each item a text or {value, description}.
---- Without it, any text will do.
+--- Without `choices`, any text will do. A command that declares no argument takes none.
 --- `opts.subcommands` = {{name, description, run, argument}, ...} instead: `/name <subcommand>` calls its `run`, and
 --- `fn` runs when the user gave no subcommand. A name can have several words; the longest match wins.
 --- den completes, checks and explains all of this.

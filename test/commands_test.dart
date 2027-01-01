@@ -138,6 +138,20 @@ void main() {
       }
     });
 
+    test('a command that declares nothing takes no argument, also one of den', () async {
+      final h = Harness.create();
+      final ext = h.extension('hello', 'den.command("hello", function(text) return "hi" .. text end)');
+      final core = await h.core(extensions: [ext]);
+      expect(await run(core, 'hello', ' '), 'hi');
+      for (final name in ['hello', 'compact', 'fork', 'new', 'reload', 'jobs', 'claude-code-status']) {
+        final error = core.messages.firstWhere((m) => m['type'] == 'error');
+        final end = core.messages.firstWhere((m) => m['type'] == 'command_end');
+        core.send({'type': 'command', 'name': name, 'args': 'now'});
+        expect((await error)['message'], '/$name does not accept "now"; it takes no argument');
+        expect((await end)['failed'], true);
+      }
+    });
+
     test('a client gets the choices of now, also during a turn', () async {
       final h = Harness.create()
         ..script([

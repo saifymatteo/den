@@ -730,7 +730,10 @@ void main() {
   });
   test('a /command shows its result and not itself, as in pi', () async {
     final h = Harness.create();
-    final ext = h.extension('hello', 'den.command("hello", function(args) return "hi " .. args end)');
+    final ext = h.extension(
+      'hello',
+      'den.command("hello", function(args) return "hi " .. args end, { argument = { name = "who", description = "Whom to greet" } })',
+    );
     final core = await h.core(extensions: [ext]);
 
     await testNocterm('command', (tester) async {

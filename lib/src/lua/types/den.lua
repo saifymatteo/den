@@ -91,11 +91,13 @@ function den.cancelled() end
 ---@field value string|number
 ---@field description? string One line for the completion popup
 
+---@alias den.Choices string[]|number[]|den.Choice[]|(string|number|den.Choice)[]
+
 ---@class den.Argument All that follows the name of a command or a subcommand.
 ---@field name string One word. The user sees <name>, or [name] when it is not required.
 ---@field description string One line for the completion popup
 ---@field required? boolean den refuses the command without it
----@field choices? (string|number|den.Choice)[]|fun(): (string|number|den.Choice)[] The only values that it can have. Without choices, it is free text.
+---@field choices? den.Choices|fun(): den.Choices The only values that it can have. Without choices, it is free text.
 
 ---@class den.Subcommand
 ---@field name string One or several words, such as "refresh all". The longest match wins.
