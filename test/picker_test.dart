@@ -42,4 +42,45 @@ void main() {
       expect(colorOf('hello'), palette.accent);
     });
   });
+
+  test('headings stand over the items of a group; the mark skips them, and a filter hides them', () async {
+    await testNocterm('headings', (tester) async {
+      final chosen = await _pump(tester, [
+        PickerItem(id: 'loose', label: 'loose'),
+        PickerItem(id: 'a', label: 'apple', group: 'Fruit'),
+        PickerItem(id: 'b', label: 'banana', group: 'Fruit'),
+        PickerItem(id: 'c', label: 'carrot', group: 'Roots'),
+      ]);
+      expect(_rows(tester), ['› loose', 'Fruit', '  apple', '  banana', 'Roots', '  carrot']);
+      for (final id in ['a', 'b', 'c']) {
+        await tester.sendArrowDown();
+        await tester.sendEnter();
+        expect(chosen.last, id);
+      }
+
+      await tester.enterText('r');
+      expect(_rows(tester), ['› carrot']);
+      await tester.sendBackspace();
+      await tester.enterText('roots');
+      expect(_rows(tester), ['  no match'], reason: 'a heading is no text to find');
+    });
+  });
+
+  test('a long list with headings keeps the marked item on the screen, in the same number of rows', () async {
+    await testNocterm('long list', (tester) async {
+      await _pump(tester, [
+        for (var i = 0; i < 24; i++) PickerItem(id: '$i', label: 'item $i', group: 'Group ${i ~/ 4}'),
+      ]);
+      expect(_rows(tester), hasLength(Picker.rows));
+      for (var i = 1; i < 24; i++) {
+        await tester.sendArrowDown();
+        expect(_rows(tester), allOf(hasLength(Picker.rows), contains('› item $i')));
+      }
+      for (var i = 22; i >= 0; i--) {
+        await tester.sendArrowUp();
+        expect(_rows(tester), contains('› item $i'));
+      }
+      expect(_rows(tester).first, 'Group 0');
+    });
+  });
 }
