@@ -29,7 +29,7 @@ start() {
     "DEN_ECHO_SCRIPT='$tmp/script.json' '$den' --provider echo --data-dir '$tmp/data' --cwd '$tmp/work'"
   tmux -L "$sock" set -g extended-keys "$1"
   tmux -L "$sock" set -g extended-keys-format csi-u 2>/dev/null || true
-  wait_for '% of 200k'
+  wait_for 'echo • medium'
 }
 
 # wait_for <text>: waits up to 5 s for the text on the tmux screen.
@@ -127,7 +127,7 @@ wait_for 'one'
 tmux -L "$sock" kill-server 2>/dev/null || true
 tmux -L "$sock" -f /dev/null new-session -d -x 100 -y 20 \
   "DEN_ECHO_SCRIPT='$tmp/script.json' '$den' --provider echo --data-dir '$tmp/data' --cwd '$tmp/work'"
-wait_for '% of 200k'
+wait_for 'echo • medium'
 tmux -L "$sock" send-keys Up
 wait_for 'remember me'
 tmux -L "$sock" send-keys Down
@@ -145,6 +145,8 @@ wait_for '→ new'
 tmux -L "$sock" send-keys Tab
 wait_for '/new'
 absent '→'
+tmux -L "$sock" send-keys C-c # else the next den restores it as a draft
+wait_for '/ for commands'
 echo "PASS: the command popup opens, moves and completes"
 
 # After a scroll up a label shows; Ctrl+End goes back to the end (#70).
@@ -170,7 +172,7 @@ for quit in 'C-c C-c' C-d TERM; do
   tmux -L "$sock" -f /dev/null new-session -d -x 100 -y 20 "bash --norc"
   sleep 0.5
   tmux -L "$sock" send-keys "DEN_ECHO_SCRIPT='$tmp/script.json' '$den' --provider echo --data-dir '$tmp/data' --cwd '$tmp/work'" Enter
-  wait_for '% of 200k'
+  wait_for 'echo • medium'
   if [[ $quit == TERM ]]; then
     pkill -TERM -f "^$den --provider echo --data-dir $tmp/data" || true
   else
