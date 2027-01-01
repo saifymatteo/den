@@ -198,6 +198,52 @@ void main() {
     expect(await _ask(core, 'three'), startsWith('[{"role":"user"'));
   });
 
+  /// `wide` registers 60 tokens. Its replies report 1,000,000, and with [listed] its model list does too.
+  String wide({bool reports = true, bool listed = false}) =>
+      '''
+    den.provider({ name = "wide", context_window = 60,
+      ${listed ? 'models = function() return { { id = "w", context_window = 1000000 } } end,' : ''}
+      stream = function(request, emit)
+        if request.purpose == "compact" then return emit({ type = "text", text = "SUMMARY" }) end
+        emit({ type = "text", text = "ok" })
+        emit({ type = "usage", input = 50, output = 5, ${reports ? 'context_window = 1000000' : ''} })
+      end })
+  ''';
+  Iterable<Object?> windows(Harness h) =>
+      h.entries.where((e) => e['type'] == 'model').map((e) => (e['data'] as Map)['context_window']);
+
+  test('a resumed session keeps the context window that a reply reported', () async {
+    final h = Harness.create();
+    final exts = [h.extension('wide', wide())];
+    final old = await h.core(provider: 'wide', model: 'w', extensions: exts);
+    await _ask(old, 'one');
+    await _ask(old, 'two');
+    expect(windows(h), [null, 1000000], reason: 'logged once, not after each reply');
+
+    final core = await h.core(extensions: exts, resume: old.log.sessionId);
+    final meter = core.messages.firstWhere((m) => m['type'] == 'meter');
+    await _ask(core, 'three');
+
+    expect((await meter)['limit'], 1000000);
+    expect(h.entries.where((e) => e['type'] == 'compact'), isEmpty);
+  });
+
+  test('a resumed session without a logged window takes it from the model list before the next prompt', () async {
+    final h = Harness.create();
+    final exts = [h.extension('wide', wide(reports: false, listed: true))];
+    final old = await h.core(provider: 'wide', model: 'w', extensions: exts);
+    await _ask(old, 'one');
+    expect(windows(h), [null]);
+
+    final core = await h.core(extensions: exts, resume: old.log.sessionId);
+    final meter = core.messages.firstWhere((m) => m['type'] == 'meter');
+    await _ask(core, 'two');
+
+    expect((await meter)['limit'], 1000000);
+    expect(windows(h), [null, 1000000]);
+    expect(h.entries.where((e) => e['type'] == 'compact'), isEmpty);
+  });
+
   test('a resumed session whose provider is gone stays on the chosen provider with a warning', () async {
     final h = Harness.create();
     final old = await h.core(provider: 'big', extensions: [h.extension('listed', _listed)]);

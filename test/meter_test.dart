@@ -58,6 +58,14 @@ void meterTable() {
   final prompt = _entry(EntryType.user, {'text': 'next step'});
 
   final cases = <String, (List<Entry>, int)>{
+    'a model entry between a reply and its calls does not count the calls twice': (
+      [
+        reply,
+        _entry(EntryType.model, {'model': 'm'}),
+        call,
+      ],
+      100,
+    ),
     'no entries': ([], 0),
     'the reply usage alone': ([reply], 100),
     'entries after the reply add an estimate': ([reply, call, result, prompt], 113),
