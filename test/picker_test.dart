@@ -1,6 +1,6 @@
 import 'package:den/src/tui/picker.dart';
 import 'package:den/src/tui/theme.dart';
-import 'package:nocterm/nocterm_test.dart';
+import 'package:nocterm/nocterm.dart';
 import 'package:test/test.dart';
 
 /// Shows [items] in a picker; the returned list gets the id of each choice.
@@ -8,6 +8,20 @@ Future<List<String>> _pump(NoctermTester tester, List<PickerItem> items) async {
   final chosen = <String>[];
   await tester.pumpComponent(Picker(title: 'things', items: items, onSelect: chosen.add, onClose: () {}));
   return chosen;
+}
+
+/// Builds again when its `setState` runs, as the TUI does.
+class _Stateful extends StatefulComponent {
+  const _Stateful(this.builder);
+  final Component Function(void Function(void Function()) setState) builder;
+
+  @override
+  State<_Stateful> createState() => _StatefulState();
+}
+
+class _StatefulState extends State<_Stateful> {
+  @override
+  Component build(BuildContext context) => component.builder(setState);
 }
 
 /// The rows under the filter line, without the space at their ends.
@@ -63,6 +77,38 @@ void main() {
       await tester.sendBackspace();
       await tester.enterText('roots');
       expect(_rows(tester), ['  no match'], reason: 'a heading is no text to find');
+    });
+  });
+
+  test('the mark stays on its item when the items change, also with a filter', () async {
+    await testNocterm('new items', (tester) async {
+      var ids = ['a', 'b', 'c'];
+      late void Function(void Function()) update;
+      await tester.pumpComponent(
+        _Stateful((setState) {
+          update = setState;
+          return Picker(
+            title: 'things',
+            items: [for (final id in ids) PickerItem(id: id, label: 'item $id')],
+            onSelect: (_) {},
+            onClose: () {},
+          );
+        }),
+      );
+      Future<List<String>> change(List<String> next) async {
+        update(() => ids = next);
+        await tester.pump();
+        return _rows(tester);
+      }
+
+      await tester.sendArrowDown();
+      expect(await change(['new', 'a', 'b', 'c']), ['  item new', '  item a', '› item b', '  item c']);
+      expect(await change(['b', 'new', 'a', 'c']), contains('› item b'));
+      expect(await change(['new', 'a', 'c']), contains('› item new'), reason: 'its item is gone, so it stays in place');
+
+      await tester.enterText('item');
+      await tester.sendArrowDown();
+      expect(await change(['c', 'new', 'a']), ['  item c', '  item new', '› item a']);
     });
   });
 

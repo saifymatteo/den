@@ -87,8 +87,7 @@ class Picker extends StatefulComponent {
   /// Gets the id of the marked item after each key that can move the mark.
   final void Function(String id)? onMark;
 
-  /// What the list still waits for, under its rows; null when it is complete. New items must come after the others, so
-  /// the mark stays on its item.
+  /// What the list still waits for, under its rows; null when it is complete.
   final String? loading;
 
   /// Rows of items and headings that show at once.
@@ -102,12 +101,25 @@ class _PickerState extends State<Picker> {
   final _filter = TextEditingController();
   late var _marked = component.items.indexWhere((i) => i.id == component.initial).clamp(0, component.items.length);
 
-  List<PickerItem> get _shown {
+  List<PickerItem> get _shown => _shownOf(component);
+
+  List<PickerItem> _shownOf(Picker picker) {
     final words = _filter.text.toLowerCase().split(' ').where((w) => w.isNotEmpty);
     return [
-      for (final item in [...component.items, if (words.isNotEmpty) ...component.deeper])
+      for (final item in [...picker.items, if (words.isNotEmpty) ...picker.deeper])
         if (words.every('${item.label} ${item.detail ?? ''}'.toLowerCase().contains)) item,
     ];
+  }
+
+  /// The mark stays on its item, wherever the new list has it.
+  @override
+  void didUpdateComponent(Picker old) {
+    super.didUpdateComponent(old);
+    final before = _shownOf(old);
+    if (before.isEmpty) return;
+    final id = before[_marked.clamp(0, before.length - 1)].id;
+    final now = _shown.indexWhere((item) => item.id == id);
+    if (now >= 0) _marked = now;
   }
 
   @override
@@ -133,7 +145,8 @@ class _PickerState extends State<Picker> {
       final next = _marked + step;
       // In a filtered list the neighbours are not those of the whole list.
       if (step != 0 && _filter.text.isEmpty && next >= 0 && next < shown.length) {
-        if (move(shown[_marked].id, step)) setState(() => _marked = next);
+        // The mark follows its item in the list that this gives.
+        move(shown[_marked].id, step);
       }
       if (step != 0) return true;
     }
