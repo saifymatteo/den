@@ -40,6 +40,40 @@ String _tuned(Harness h, {String init = ''}) {
   return dir;
 }
 
+/// An extension with options that hold several names. `/show` returns the values of `colors` and `times`.
+String _named(Harness h, {String init = ''}) {
+  final dir = h.extension('named', '''
+    $init
+    local colors, times = den.setting("colors"), {}
+    for name, number in pairs(den.setting("times")) do times[#times + 1] = name .. "=" .. number end
+    table.sort(times)
+    den.command("show", function() return table.concat(colors, ",") .. " / " .. table.concat(times, ",") end)
+  ''');
+  File('$dir/extension.json').writeAsStringSync(
+    jsonEncode({
+      'name': 'named',
+      'settings': {
+        'colors': {
+          'type': 'list',
+          'label': 'Colors',
+          'choices': ['red', 'blue'],
+          'default': ['red'],
+        },
+        'times': {
+          'type': 'numbers',
+          'label': 'Times',
+          'default': {'one': 5},
+          'max': 9,
+        },
+        'others': {'type': 'list', 'label': 'Others', 'default': <String>[], 'from': 'extensions'},
+        'hosts': {'type': 'numbers', 'label': 'Hosts', 'default': <String, int>{}, 'from': 'providers'},
+        'plain': {'type': 'text', 'label': 'Plain', 'default': ''},
+      },
+    }),
+  );
+  return dir;
+}
+
 /// Sends [message] and returns the text of its `command_end` and the errors.
 Future<(Object?, List<Object?>)> _send(Core core, Map<String, Object?> message) async {
   final errors = <Object?>[];
@@ -348,6 +382,222 @@ void main() {
           contains('unknown type: odd'),
           contains('"label" has the wrong type'),
         ),
+      );
+    });
+  });
+
+  group('options with names', () {
+    Future<Map<Object?, Object?>> option(Core core, String key) async {
+      final listed = core.messages.firstWhere((m) => m['type'] == 'settings');
+      core.send({'type': 'settings'});
+      return ((await listed)['settings'] as List).cast<Map>().singleWhere(
+        (s) => s['extension'] == 'named' && s['key'] == key,
+      );
+    }
+
+    test('a list and numbers reach the extension as tables; the file has an array and an object', () async {
+      final h = Harness.create();
+      final core = await h.core(extensions: [_named(h)]);
+      expect(await _show(core), 'red / one=5');
+
+      expect((await _send(core, _set('named', 'colors', ['blue', 'gone']))).$2, isEmpty);
+      expect((await _send(core, _set('named', 'times', {'two': 7, 'one': 1}))).$2, isEmpty);
+      expect(await _show(core), 'blue,gone / one=1,two=7');
+      expect(saved(h), {
+        'named': {
+          'colors': ['blue', 'gone'],
+          'times': {'two': 7, 'one': 1},
+        },
+      });
+
+      expect((await _send(core, _set('named', 'colors', <String>[]))).$2, isEmpty);
+      expect((await _send(core, _set('named', 'times', <String, int>{}))).$2, isEmpty);
+      expect(await _show(core), ' / ', reason: 'empty is a value of its own, not the default');
+
+      await _send(core, _set('named', 'colors', ['red']));
+      await _send(core, _set('named', 'times', {'one': 5}));
+      expect(saved(h), isNull, reason: 'a default is not kept');
+    });
+
+    test('refuse a value that does not fit', () async {
+      final h = Harness.create();
+      final core = await h.core(extensions: [_named(h)]);
+      for (final (key, value) in [
+        ('colors', 'red, blue'),
+        ('colors', [1]),
+        ('colors', ['']),
+        ('times', {'one': 10}),
+        ('times', {'one': 'x'}),
+        ('times', {'': 1}),
+      ]) {
+        expect((await _send(core, _set('named', key, value))).$2.single, contains('does not fit'), reason: '$value');
+      }
+    });
+
+    test('read the text with commas of an older den', () async {
+      final h = Harness.create();
+      File(
+        '${h.dataDir}/settings.json',
+      ).writeAsStringSync('{"options": {"named": {"colors": "blue, gone", "times": "two=7, wrong, a/b = 3, one=99"}}}');
+      expect(await _show(await h.core(extensions: [_named(h)])), 'blue,gone / a/b=3,two=7');
+    });
+
+    test('read other separators of an older den, and leave out only the entries that are wrong', () async {
+      final h = Harness.create();
+      final file = File('${h.dataDir}/settings.json');
+      file.writeAsStringSync('{"options": {"named": {"colors": "blue; gone"}}}');
+      expect(await _show(await h.core(extensions: [_named(h)])), 'blue,gone / one=5');
+      file.writeAsStringSync(
+        '{"options": {"named": {"colors": ["blue", "", 1], "times": {"two": 7, "one": "5", "big": 10}}}}',
+      );
+      expect(await _show(await h.core(extensions: [_named(h)])), 'blue / two=7');
+    });
+
+    test('take their names from the extension, or from den', () async {
+      final h = Harness.create();
+      final core = await h.core(
+        extensions: [_named(h, init: 'den.setting("times", { choices = { "found", "one", "found" } })')],
+      );
+      expect((await option(core, 'colors'))['choices'], ['red', 'blue']);
+      expect((await option(core, 'times'))['choices'], ['found', 'one']);
+      expect(
+        (await option(core, 'others'))['choices'],
+        allOf(contains('bash'), isNot(contains('named')), isNot(contains('echo'))),
+      );
+      expect((await option(core, 'hosts'))['choices'], containsAll(['claude-code', 'echo']));
+    });
+
+    /// Opens `/settings` with [_named] and the saved [options], and runs [body] in the group of the extension. Then it
+    /// saves, and returns what the file has.
+    Future<Object?> inGroup(Map<String, Object?> options, Future<void> Function(NoctermTester tester) body) async {
+      final h = Harness.create();
+      final file = File('${h.dataDir}/settings.json')
+        ..writeAsStringSync(
+          jsonEncode({
+            'options': {'named': options},
+          }),
+        );
+      final core = await h.core(extensions: [_named(h)]);
+      await testNocterm('names', (tester) async {
+        await pumpTui(tester, core);
+        final listed = core.messages.firstWhere((m) => m['type'] == 'settings');
+        await tester.enterText('/settings');
+        await tester.sendEnter();
+        await listed;
+        await tester.pump();
+        await tester.enterText('named');
+        await tester.sendEnter();
+        await body(tester);
+        await tester.sendEscape();
+        final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+        await tester.sendEscape();
+        await done;
+      });
+      return ((jsonDecode(file.readAsStringSync()) as Map)['options'] as Map?)?['named'];
+    }
+
+    test('a list is a checklist: enter turns a name on or off, and a name that is not found stays', () async {
+      final left = await inGroup(
+        {
+          'colors': ['red', 'gone', 'old'],
+        },
+        (tester) async {
+          String screen() => tester.terminalState.getText();
+          expect(screen(), matches(RegExp(r'› Colors +1 on, 3 off')));
+          await tester.sendEnter();
+          expect(screen(), allOf(contains('› [x] blue'), contains('  [ ] red')));
+          expect(screen(), matches(RegExp(r'\[ \] gone +not found here')));
+
+          await tester.sendEnter();
+          expect(screen(), contains('› [ ] blue'));
+          await tester.enterText('old');
+          await tester.sendEnter();
+          expect(screen(), matches(RegExp(r'› \[x\] old +not found here')), reason: 'it can be turned off again');
+          for (var i = 0; i < 'old'.length; i++) {
+            await tester.sendBackspace();
+          }
+          expect(screen(), contains('[ ] blue'), reason: 'the change stays');
+          await tester.sendEscape();
+          expect(screen(), matches(RegExp(r'› Colors +0 on, 3 off')));
+        },
+      );
+      expect(left, {
+        'colors': ['red', 'gone', 'blue'],
+      });
+    });
+
+    test('numbers have a row for each name: enter changes one, empty removes it, and a name can be added', () async {
+      final left = await inGroup(
+        {
+          'hosts': {'echo/big': 2, 'gone': 3},
+        },
+        (tester) async {
+          String screen() => tester.terminalState.getText();
+          await tester.enterText('hosts');
+          expect(screen(), matches(RegExp(r'› Hosts +echo/big 2, gone 3')));
+          await tester.sendEnter();
+          expect(screen(), matches(RegExp(r'› claude-code +not set')));
+          expect(screen(), matches(RegExp(r'echo/big +2 *\n')), reason: 'its provider is there');
+          expect(screen(), matches(RegExp(r'gone +3 · not found here')));
+
+          await tester.sendEnter();
+          await tester.enterText('50');
+          await tester.sendEnter();
+          expect(screen(), matches(RegExp(r'› claude-code +50')));
+
+          await tester.enterText('gone');
+          await tester.sendEnter();
+          await tester.sendBackspace();
+          await tester.enterText('x');
+          await tester.sendEnter();
+          expect(screen(), contains('a whole number, please'));
+          await tester.sendBackspace();
+          await tester.sendEnter();
+          expect(screen(), matches(RegExp(r'› gone +not set')));
+
+          await tester.enterText('add');
+          await tester.sendEnter();
+          await tester.enterText('router/gpt');
+          await tester.sendEnter();
+          await tester.enterText('25');
+          await tester.sendEnter();
+          expect(screen(), matches(RegExp(r'› router/gpt +25')));
+          await tester.sendEscape();
+        },
+      );
+      expect(left, {
+        'hosts': {'echo/big': 2, 'claude-code': 50, 'router/gpt': 25},
+      });
+    });
+
+    test('a wrong declaration says what is wrong', () async {
+      final h = Harness.create();
+      final dir = _named(
+        h,
+        init: '''
+        local function try(key, declaration) return select(2, pcall(den.setting, key, declaration)) end
+        local errors = {
+          try("nope", { choices = { "a" } }),
+          try("colors", { choices = { 1 } }),
+          try("a", { type = "list", default = "x, y" }),
+          try("b", { type = "list", default = {}, from = "files" }),
+          try("c", { type = "text", default = "", from = "providers" }),
+          try("plain", { choices = { "a" } }),
+        }
+        den.command("errors", function() return table.concat(errors, "|") end)
+      ''',
+      );
+      final (text, _) = await _send(await h.core(extensions: [dir]), {'type': 'command', 'name': 'errors'});
+      expect(
+        text,
+        allOf([
+          contains('no setting "nope"'),
+          contains('a field of "colors" has the wrong type'),
+          contains('"a" has a wrong default'),
+          contains('"b" has an unknown from: files'),
+          contains('"c" cannot have from'),
+          contains('"plain" is there already'),
+        ]),
       );
     });
   });

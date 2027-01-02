@@ -32,8 +32,14 @@ class ExtensionSet {
   /// The extensions that loaded, without the hidden ones: the name, and `bundled` or the source.
   final loadedItems = <Map<String, Object?>>[];
 
-  /// The options that extensions declared while they loaded, by extension.
-  final declaredOptions = <String, List<Option>>{};
+  /// The options that extensions declared, or gave names for, while they loaded, by extension.
+  final _declaredOptions = <String, List<Option>>{};
+
+  /// The options of [manifest], then those that the extension declared while it loaded.
+  List<Option> optionsOf(Manifest manifest) {
+    final declared = {for (final option in _declaredOptions[manifest.name] ?? const <Option>[]) option.key: option};
+    return [for (final option in manifest.options) declared.remove(option.key) ?? option, ...declared.values];
+  }
 
   /// Null while the extensions load.
   CoreFunctions? core;
@@ -144,11 +150,11 @@ class ExtensionSet {
     return images.add(resolvePath(path, cwd));
   }
 
-  /// The value of the option [key] that `extension.json` declares, or that [declaration] declares now.
+  /// The value of the option [key] that `extension.json` declares, or that [declaration] declares now. A [declaration]
+  /// with only `choices` gives the names for a `list` or `numbers` of `extension.json`.
   Object? setting(Manifest manifest, Object? key, Object? declaration) {
     if (declaration != null) _declare(manifest, key, declaration);
-    final options = [...manifest.options, ...?declaredOptions[manifest.name]];
-    final option = options.where((o) => o.key == key).firstOrNull;
+    final option = optionsOf(manifest).where((o) => o.key == key).firstOrNull;
     if (option == null) throw HostError('den.setting: extension.json has no setting "$key"');
     return _settingsAtLoad.valueOf(manifest.name, option);
   }
@@ -156,12 +162,16 @@ class ExtensionSet {
   void _declare(Manifest manifest, Object? key, Object? declaration) {
     if (core != null) throw HostError('den.setting: declare "$key" while the extension loads');
     if (key is! String || declaration is! Map) throw HostError('den.setting: expected a key and a table');
-    final declared = declaredOptions.putIfAbsent(manifest.name, () => []);
-    if ([...manifest.options, ...declared].any((o) => o.key == key)) {
+    final declared = _declaredOptions.putIfAbsent(manifest.name, () => []);
+    final inManifest = manifest.options.where((o) => o.key == key).firstOrNull;
+    final onlyNames = declaration.length == 1 && declaration.containsKey('choices');
+    if (onlyNames && inManifest == null) throw HostError('den.setting: extension.json has no setting "$key"');
+    final takesNames = onlyNames && inManifest!.hasNames;
+    if (inManifest != null && !takesNames || declared.any((o) => o.key == key)) {
       throw HostError('den.setting: the setting "$key" is there already');
     }
     try {
-      declared.add(Option.fromJson(key, declaration));
+      declared.add(takesNames ? inManifest.withChoices(declaration['choices']) : Option.fromJson(key, declaration));
     } on FormatException catch (e) {
       throw HostError('den.setting: ${e.message}');
     } on TypeError {

@@ -166,9 +166,46 @@ Each name in `settings` is a key for `den.setting`. This is `greet/extension.jso
 | `number` | A whole number | `min`, `max` |
 | `choice` | One of `choices` | `choices` |
 | `model` | `"<provider>/<model>"`, or `"last"` for no choice | |
+| `list` | The names that are off, as a list. The user sees a checklist. | `choices` or `from` |
+| `numbers` | A table with a whole number for each name. The user sees one row for each name. | `choices` or `from`, `min`, `max` |
 | `secret` | A key or a token. It is `""` when the user set none. | |
 
 Every type except `secret` needs a `default`. den keeps a secret in `auth.json`, which only the user can read. A change of a setting loads the extensions again, so read settings once, at the top of `init.lua`.
+
+For several names, use `list`. For a number for each name, use `numbers`. Use `text` only for one value, never for names with commas between them: the user would have to know and type each name.
+
+This is `alarm/extension.json`, with both types:
+
+```json
+{
+  "name": "alarm",
+  "settings": {
+    "off": { "type": "list", "label": "Sounds", "choices": ["bell", "horn"], "default": [] },
+    "minutes": { "type": "numbers", "label": "Minutes", "from": "providers", "default": { "openai": 25 }, "min": 1 }
+  }
+}
+```
+
+This is `alarm/init.lua`:
+
+```lua
+local rings = { bell = true, horn = true }
+for _, name in ipairs(den.setting("off")) do rings[name] = nil end
+local minutes = den.setting("minutes")
+
+den.command("alarm", function()
+  local sound = rings.bell and "bell" or rings.horn and "horn" or "no sound"
+  return sound .. " after " .. (minutes.openai or 0) .. " minutes"
+end, { description = "Show when the alarm rings" })
+```
+
+The rows of both types come from one of these places:
+
+- `choices`: the names that you know.
+- `from`: names that den knows. `"extensions"` gives the other extensions, and `"providers"` gives the providers.
+- `den.setting("off", { choices = names })` in `init.lua`: names that you find while the extension loads. `extension.json` still declares the option. The call also returns the value.
+
+A saved name can be missing from the rows, such as that of a removed extension. Your code still gets it, so ignore a name that you do not know. In `numbers`, the user can also add a name.
 
 Some options are known only when the extension runs, such as a key for each server in a file of the user. Declare such an option in `init.lua`, with the same fields: `den.setting("home", { type = "secret", label = "Key of home" })`. The call also returns the value. You can declare an option only while the extension loads, and once for each key.
 

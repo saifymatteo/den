@@ -85,8 +85,11 @@
               "choice",
               "secret",
               "model",
-              "theme"
-            ]
+              "theme",
+              "list",
+              "numbers"
+            ],
+            "description": "For several names use list, a checklist whose value is the names that are off. For a number for each name use numbers. text is for one value."
           },
           "label": {
             "type": "string",
@@ -101,10 +104,17 @@
           },
           "choices": {
             "type": "array",
-            "description": "What a choice can be",
+            "description": "What a choice can be, or the names of a list or of numbers",
             "items": {
               "type": "string"
             }
+          },
+          "from": {
+            "enum": [
+              "extensions",
+              "providers"
+            ],
+            "description": "For a list or numbers: den gives the names, in place of choices"
           },
           "min": {
             "type": "integer",
@@ -184,6 +194,42 @@
                 "properties": {
                   "default": {
                     "type": "string"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "list"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "default": {
+                    "type": "array"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "numbers"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "default": {
+                    "type": "object"
                   }
                 }
               }

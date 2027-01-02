@@ -181,6 +181,8 @@ final coreMessages = <String, Fields>{
         'description': _optional(_string),
         'default': _any,
         'choices': _optional(_listOf(_string)),
+        // What den filled the choices with: `extensions` or `providers`.
+        'from': _optional(_string),
         'min': _optional(_int),
         'max': _optional(_int),
         'value': _any,

@@ -643,16 +643,21 @@ class Menus {
   /// position) at once, because an option of an extension needs a reload. [from]: the owner to start on.
   void _pickSetting(List<_Setting> settings, {Map<int, Object?> changes = const {}, int? marked, String? from}) {
     Object? now(int i) => changes.containsKey(i) ? changes[i] : settings[i].value;
-    String shown(Object? value) => switch (value) {
+    String shown(int i) => switch (now(i)) {
       true => 'on',
       false => 'off',
       '' => '(not set)',
-      _ => '$value',
+      final List<Object?> off => [
+        '${settings[i].option.choices.where((name) => !off.contains(name)).length} on',
+        if (off.isNotEmpty) '${off.length} off',
+      ].join(', '),
+      final Map<Object?, Object?> numbers when numbers.isEmpty => '(not set)',
+      final Map<Object?, Object?> numbers => [for (final e in numbers.entries) '${e.key} ${e.value}'].join(', '),
+      final value => '$value',
     };
     void open(int i, [Map<int, Object?>? next]) =>
         update(() => _pickSetting(settings, changes: next ?? changes, marked: i));
-    void change(int i, Object? value) =>
-        open(i, value == settings[i].value ? ({...changes}..remove(i)) : {...changes, i: value});
+    void change(int i, Object? value) => open(i, _withChange(settings, changes, i, value));
     void choose(int i, List<PickerItem> items, {String? loading}) => update(
       () => _current = Picker(
         key: const ValueKey('choice'),
@@ -670,7 +675,7 @@ class Menus {
     PickerItem row(int i, String label) {
       final option = settings[i].option;
       final value = option.type != 'secret'
-          ? shown(now(i))
+          ? shown(i)
           : now(i) == true || now(i) is String && now(i) != ''
           ? 'set'
           : 'not set';
@@ -717,6 +722,10 @@ class Menus {
             change(i, now(i) != true);
           case 'choice':
             choose(i, [for (final c in option.choices) PickerItem(id: c, label: c)]);
+          case 'list':
+            update(() => _pickNames(settings, changes, i));
+          case 'numbers':
+            update(() => _pickNumbers(settings, changes, i));
           case 'theme':
             choose(i, _themeItems);
           case 'model':
@@ -739,10 +748,7 @@ class Menus {
                 title: [option.label, if (secret) 'empty removes it', ?option.description].join(' · '),
                 text: secret ? '' : '${now(i)}',
                 hidden: secret,
-                check: (text) => option.accepts(parse(text))
-                    ? null
-                    : 'a whole number${option.min == null ? '' : ' from ${option.min}'}'
-                          '${option.max == null ? '' : ' to ${option.max}'}, please',
+                check: (text) => option.accepts(parse(text)) ? null : _numberPlease(option),
                 onSubmit: (text) => change(i, parse(text)),
                 onClose: () => open(i),
               ),
@@ -761,6 +767,120 @@ class Menus {
           ],
         });
       },
+    );
+  }
+
+  /// [changes] with [value] for the option at [i]; without it when that is the saved value.
+  Map<int, Object?> _withChange(List<_Setting> settings, Map<int, Object?> changes, int i, Object? value) =>
+      Option.same(value, settings[i].value) ? ({...changes}..remove(i)) : {...changes, i: value};
+
+  String _numberPlease(Option option) =>
+      'a whole number${option.min == null ? '' : ' from ${option.min}'}'
+      '${option.max == null ? '' : ' to ${option.max}'}, please';
+
+  static const _notFound = 'not found here';
+
+  /// The choices of an option, then the other [names], each part in the order of the alphabet.
+  List<String> _rowNames(Option option, Iterable<Object?> names) {
+    final others = {...names.cast<String>()}.difference(option.choices.toSet());
+    return [...option.choices.toList()..sort(), ...others.toList()..sort()];
+  }
+
+  /// Opens the checklist of the `list` at [i] of [settings]: Enter turns the marked name on or off, and Esc goes back.
+  /// A saved name that is not among the choices shows in the color of a warning. It stays until the user turns it on.
+  void _pickNames(List<_Setting> settings, Map<int, Object?> changes, int i) {
+    final (owner: _, :option, value: saved) = settings[i];
+    final off = ((changes[i] ?? saved) as List).cast<String>();
+    // With those of the saved value, a name that the user just turned on does not go away.
+    final names = _rowNames(option, [...saved as List, ...off]);
+    PickerItem row(String name) {
+      final found = option.choices.contains(name);
+      final color = !found
+          ? 'warning'
+          : off.contains(name)
+          ? 'dim'
+          : null;
+      return PickerItem.parts(
+        id: name,
+        parts: [('${off.contains(name) ? '[ ]' : '[x]'} $name', color)],
+        detail: found ? null : _notFound,
+      );
+    }
+
+    _current = Picker(
+      key: const ValueKey('names'),
+      title: option.label,
+      keys: 'enter turns on or off · esc goes back',
+      labelWidth: '[x] '.length + names.fold(0, (longest, name) => max(longest, name.length)),
+      empty: 'nothing to turn on or off',
+      items: [for (final name in names) row(name)],
+      onSelect: (name) {
+        final next = off.contains(name) ? [...off.where((other) => other != name)] : [...off, name];
+        update(() => _pickNames(settings, _withChange(settings, changes, i, next), i));
+      },
+      onClose: () => update(() => _pickSetting(settings, changes: changes, marked: i)),
+    );
+  }
+
+  /// Opens the names of the `numbers` at [i] of [settings], on [marked]: Enter changes the number of a name, and Esc goes
+  /// back. The last row adds a name.
+  void _pickNumbers(List<_Setting> settings, Map<int, Object?> changes, int i, {String? marked}) {
+    final (owner: _, :option, value: saved) = settings[i];
+    final numbers = ((changes[i] ?? saved) as Map).cast<String, Object?>();
+    final names = _rowNames(option, [...(saved as Map).keys, ...numbers.keys]);
+    // A name of a provider can go on with the start of a model. Without choices, den does not know which names are right.
+    bool found(String name) =>
+        option.choices.isEmpty ||
+        option.choices.contains(name) ||
+        option.from == 'providers' && option.choices.contains(name.split('/').first);
+    // A space keeps the last row apart from a name.
+    const add = ' add';
+    void back({String? marked}) => update(() => _pickNumbers(settings, changes, i, marked: marked));
+
+    void ask(String name) => update(
+      () => _current = LineInput(
+        key: const ValueKey('number'),
+        title: [name, 'empty removes it', ?option.description].join(' · '),
+        text: '${numbers[name] ?? ''}',
+        check: (text) => text.isEmpty || option.accepts({name: int.tryParse(text)}) ? null : _numberPlease(option),
+        onSubmit: (text) {
+          final next = {...numbers, name: int.tryParse(text)}..removeWhere((_, number) => number == null);
+          update(() => _pickNumbers(settings, _withChange(settings, changes, i, next), i, marked: name));
+        },
+        onClose: () => back(marked: name),
+      ),
+    );
+
+    _current = Picker(
+      key: const ValueKey('numbers'),
+      title: option.label,
+      keys: 'enter changes · esc goes back',
+      labelWidth: names.fold<int>(0, (longest, name) => max(longest, name.length)),
+      initial: marked,
+      items: [
+        for (final name in names)
+          PickerItem.parts(
+            id: name,
+            parts: [(name, found(name) ? null : 'warning')],
+            detail: ['${numbers[name] ?? 'not set'}', if (!found(name)) _notFound].join(' · '),
+          ),
+        PickerItem(id: add, label: '+ add a name'),
+      ],
+      onSelect: (id) {
+        if (id != add) return ask(id);
+        final example = option.from == 'providers' ? 'a provider, or <provider>/<start of a model>' : 'the new name';
+        update(
+          () => _current = LineInput(
+            key: const ValueKey('name'),
+            title: example,
+            text: '',
+            check: (text) => text.isEmpty ? 'a name, please' : null,
+            onSubmit: ask,
+            onClose: () => back(marked: add),
+          ),
+        );
+      },
+      onClose: () => update(() => _pickSetting(settings, changes: changes, marked: i)),
     );
   }
 

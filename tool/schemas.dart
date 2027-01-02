@@ -65,6 +65,14 @@ Json _option(Option option) => {
     'bool' => {'type': 'boolean'},
     'number' => {'type': 'integer', 'minimum': ?option.min, 'maximum': ?option.max},
     'choice' => {'enum': option.choices},
+    'list' => {
+      'type': 'array',
+      'items': {'type': 'string', 'minLength': 1, if (option.choices.isNotEmpty) 'examples': option.choices},
+    },
+    'numbers' => {
+      'type': 'object',
+      'additionalProperties': {'type': 'integer', 'minimum': ?option.min, 'maximum': ?option.max},
+    },
     'model' => {
       'type': 'string',
       'pattern': '^($lastUsed|[^/]+/.+)\$',
@@ -374,12 +382,19 @@ final _extension = _object(
           'An option',
           {
             'type': {
-              'enum': ['bool', 'text', 'number', 'choice', 'secret', 'model', 'theme'],
+              'enum': Option.types,
+              'description':
+                  'For several names use list, a checklist whose value is the names that are off. '
+                  'For a number for each name use numbers. text is for one value.',
             },
             'label': _text('Its name in /settings'),
             'description': _text('One line about it'),
             'default': {'description': 'Its value until the user changes it. Every type but secret needs one.'},
-            'choices': _list({'type': 'string'}, 'What a choice can be'),
+            'choices': _list({'type': 'string'}, 'What a choice can be, or the names of a list or of numbers'),
+            'from': {
+              'enum': ['extensions', 'providers'],
+              'description': 'For a list or numbers: den gives the names, in place of choices',
+            },
             'min': {'type': 'integer', 'description': 'The lowest number'},
             'max': {'type': 'integer', 'description': 'The highest number'},
           },
@@ -396,6 +411,8 @@ final _extension = _object(
             _defaultOf(['bool'], 'boolean'),
             _defaultOf(['number'], 'integer'),
             _defaultOf(['text', 'choice', 'model', 'theme'], 'string'),
+            _defaultOf(['list'], 'array'),
+            _defaultOf(['numbers'], 'object'),
           ],
         },
       },
