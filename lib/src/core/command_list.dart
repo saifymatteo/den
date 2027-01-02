@@ -14,8 +14,17 @@ class CommandList {
 
   CommandList._(this.json, this._actions);
 
-  /// Checks what a command of [ext] returned. Throws [HostError].
+  /// Checks what a command of [ext] returned. Throws [HostError], and then frees its functions.
   factory CommandList.from(LuaExtension ext, Object? given) {
+    try {
+      return CommandList._checked(ext, given);
+    } catch (_) {
+      ext.release(_functionsIn(ext, given).map((function) => function.id));
+      rethrow;
+    }
+  }
+
+  factory CommandList._checked(LuaExtension ext, Object? given) {
     final fields = fieldsOf('the list', given, const {'actions', 'empty', 'rows', 'title'});
     final rows = [for (final row in listOf('rows', fields['rows'] ?? const [])) _row(row)];
     final ids = <Object?>{};
@@ -39,6 +48,23 @@ class CommandList {
       'rows': _byGroup(rows),
       'actions': [for (final action in listOf('actions', fields['actions'] ?? const [])) actionOf(action)],
     }, functions);
+  }
+
+  static Iterable<Handler> _functionsIn(LuaExtension ext, Object? given) {
+    if (functionOf(ext, given) case final function?) return [function];
+    final parts = switch (given) {
+      Map() => given.values,
+      List() => given,
+      _ => const <Object?>[],
+    };
+    return parts.expand((part) => _functionsIn(ext, part));
+  }
+
+  /// Frees the functions of the actions, when a newer list replaces this one.
+  void release() {
+    for (final function in _actions.values) {
+      function.extension.release([function.id]);
+    }
   }
 
   static Map<String, Object?> _row(Object? given) {

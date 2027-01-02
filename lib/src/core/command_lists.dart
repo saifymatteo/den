@@ -31,7 +31,12 @@ class CommandLists {
     final choices = call.needsChoices ? await extension.choicesOf(call.subcommand?.name) : const <Choice>[];
     if (call.problem(choices) case final problem?) throw CommandProblem(problem);
     final answer = await extension.execute(call);
-    if (answer is CommandList) _last[extension.command.name] = (args: args, list: answer);
+    if (answer is CommandList) {
+      final name = extension.command.name;
+      // Not before: after a wrong list, the clients go on with the one before.
+      _last[name]?.list.release();
+      _last[name] = (args: args, list: answer);
+    }
     return answer;
   }
 

@@ -204,6 +204,49 @@ void main() {
     expect((answer['command'], answer['problem']), ('lamps', null));
   });
 
+  test('a wrong list after an action leaves the one before, and its actions still run', () async {
+    final h = Harness.create();
+    final ext = h.extension('fuse', '''
+      local broken = false
+      den.command("fuse", function()
+        return { title = "fuse", rows = broken and { {} } or { { id = 1, label = "whole" } }, actions = {
+          { key = "ctrl+x", label = "breaks", run = function() broken = true end },
+          { key = "enter", label = "mends", run = function() broken = false end } } }
+      end)
+    ''');
+    final core = await h.core(extensions: [ext]);
+    await command(core, 'fuse');
+    for (var i = 0; i < 2; i++) {
+      final failed = await act(core, 'fuse', 'ctrl+x', '1');
+      expect((failed['problem'], failed['list']), ('a row needs an id: a text or a number', null));
+    }
+    final mended = await act(core, 'fuse', 'enter', '1');
+    expect(mended['problem'], isNull);
+    expect(labels(mended), ['whole']);
+  });
+
+  test('den frees the functions of a list that it does not show', () async {
+    final h = Harness.create();
+    // A state has 64 MB, and each list here takes 4 MB while den holds its function.
+    final ext = h.extension('big', '''
+      local runs = 0
+      den.command("big", function()
+        runs = runs + 1
+        local data = (tostring(runs) .. "-"):rep(4 * 1024 * 1024 // 2)
+        return { title = "big", rows = runs % 2 == 0 and { {} } or { { id = 1, label = "run " .. runs } },
+          actions = { { key = "enter", label = "size", run = function() return tostring(#data) end } } }
+      end)
+    ''');
+    final core = await h.core(extensions: [ext]);
+    await command(core, 'big');
+    for (var run = 2; run < 40; run++) {
+      final wrong = run.isEven;
+      final list = core.messages.firstWhere((m) => m['type'] == 'list');
+      core.send({'type': 'list', 'command': 'big'});
+      expect((await list)['problem'], wrong ? startsWith('a row needs an id') : isNull, reason: 'run $run');
+    }
+  });
+
   test('after /reload, the list comes from the new extension', () async {
     final h = Harness.create();
     final dir = h.extension('lamps', _lamps);
