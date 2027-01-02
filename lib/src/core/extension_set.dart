@@ -141,6 +141,9 @@ class ExtensionSet {
   /// Whether the client can show a form.
   bool get showsForms => _options.forms;
 
+  /// Whether the client can also show a form that no turn waits for.
+  bool get showsBackgroundForms => _options.forms && _options.backgroundForms;
+
   /// The secrets of every extension.
   Map<String, Object?> get secrets => _settingsAtLoad.secrets;
 

@@ -441,6 +441,7 @@ class _Place {
       },
       interactive: test?.interactive ?? false,
       forms: test?.forms ?? false,
+      backgroundForms: test?.forms ?? false,
       env: {for (final MapEntry(:key, :value) in env.entries) key: ?value},
     );
   }

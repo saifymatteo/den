@@ -216,7 +216,9 @@ The system prompt stays the same bytes in a session, or the prompt cache is lost
 - A prompt comes from a client (`prompt` message) or from an extension (`den.prompt`). Its `user` entry is `{text, label, from}`: `label` is what clients show for a long text, `from` the extension. The derived history has only the text.
 - `prompt` handlers run before a prompt enters the history, steered or not. A string they return is what the model gets; what was sent becomes the `label`.
 - A prompt that arrives during a turn waits in `_waiting`. After the tool calls of a reply, `_steer` appends each one as a `user` entry and fires `steer`; `before_turn` does not run for it. Without a further tool call, it starts the next turn. After a cancel too.
-- A prompt behind a queued command (`/new`, `/model`) never joins the running turn: it waits for the command.
+- A prompt behind a queued command (`/new`, `/model`) never joins the running turn: it waits for the command. One with a `record` does join, because it belongs to this session.
+- A prompt with `starts_turn = false` starts no turn. `_steer` takes it during a turn, and at the start of one, right after its prompt.
+- `_dropUnrecorded` removes the prompts that wait and have a `record`, right before `session_start` and `branch`. So an extension that misses the record there can send the prompt again, and it never arrives twice.
 - `notes` in the `user` entry names what extensions added, such as `skill grilling`: from `{text, note}` of a `prompt` handler, or `note` of `den.prompt`. `request` is the part of an extension's prompt that the user typed.
 - The TUI shows a prompt of an extension, and each addition, as a closed block of its own (`▸ skill grilling`), not as a prompt of the user. A click or Ctrl+O shows the text.
 - A prompt or a command that the core did not take yet shows above the input, under one title for each group: `queued, after this step` (the prompt joins the running turn) or `queued, after this turn`. The `prompt` message moves it to the transcript, to the place where the model got it. A queued `/compact` or `/reload` leaves it at its `work` message.
@@ -240,6 +242,8 @@ The system prompt stays the same bytes in a session, or the prompt cache is lost
 - `Core._cancel` closes the forms of the turn. A `form_answer` with `cancel` calls it for the turn of the form.
 - `Core._finishStops` closes all forms before it waits for the `stop` handlers, because one of these can wait for a form. `/new`, `/resume`, `/fork`, `/tree`, `/reload` and `den.session.open` call it. What opens after that closes right before `session_start` or `branch`.
 - At the exit, a turn that waits for a form is cancelled, and a new form closes at once.
+- A form in the background has no turn. `_whenFormEnds` gives its end to the function of the extension and puts that work into `_stops`, so a change of the session and the exit wait for it. Without that, the record of an answer could land in the next session.
+- `CoreOptions.backgroundForms` says whether the client shows forms in the background. In the TUI, `DenTui` holds the answers so far (`FormAnswer`), so a form that the user sets aside keeps them.
 - The `session` message has the open `forms`, so a client that joins can show them.
 
 ## Images
@@ -321,7 +325,7 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
 - One session is one file: `<data-dir>/sessions/<UTC start time>-<random id>.jsonl`. The default data dir is `~/.den`.
 - Each line is one entry: `{id, parent, type, ts, data}`. `ts` is UTC ISO 8601.
 - Entry types: `session_start`, `user`, `assistant`, `tool_call`, `tool_result`, `inner_call`, `inner_result`, `compact`, `branch`, `error`, `name`, `model`, `record`, `message`, `image`, `shown_image`.
-- **Records** ([ADR 0014](docs/adr/0014-records-of-extensions.md)): `den.record(data)` appends a `record` entry `{extension, data}`. The extension gets its own records of the active branch as `records` in `session_start` and `branch`. The derived history, the meter and the `transcript` leave them out. `claude-code` and `http-providers` keep there what the start of the next request depends on, so the prompt cache holds after a restart, `/reload`, `/fork` and `/tree`.
+- **Records** ([ADR 0014](docs/adr/0014-records-of-extensions.md)): `den.record(data)` appends a `record` entry `{extension, data}`. The extension gets its own records of the active branch as `records` in `session_start` and `branch`. The derived history, the meter and the `transcript` leave them out. A prompt of an extension and a tool result can have a record in the field `record` of their own line (`recordOf`), so a crash never leaves one without the other. `claude-code` and `http-providers` keep there what the start of the next request depends on, so the prompt cache holds after a restart, `/reload`, `/fork` and `/tree`.
 - The core appends and flushes each entry. It never rewrites the file. A cut line is skipped with a warning.
 - Everything that the model gets, the meter and the transcript come from `EventLog.path`, the active branch. The name and the prompt list of `/resume` come from the whole file.
 - [history.dart](lib/src/core/history.dart) derives the model history: the path from the root to the last entry, with each `compact` entry in place of its range. Compactions nest. It ignores `name`, `model`, `record`, `inner_call` and `inner_result` entries.

@@ -33,7 +33,7 @@ abstract final class EntryType {
   static const branch = 'branch';
 
   /// Something an extension wrote for itself: `{extension, data}`. Neither the
-  /// model nor a client gets it.
+  /// model nor a client gets it. A `user`, `tool_result` or `inner_result` entry can have one in its field `record`.
   static const record = 'record';
 
   /// Text of an extension for the model at this point of the conversation: `{extension, text, label}`. One with a
@@ -306,6 +306,21 @@ List<Entry> pathTo(List<Entry> entries, Object? leaf) {
   }
   return path.reversed.toList();
 }
+
+/// The record `{extension, data}` that [entry] is, or that stands in the same line, or null.
+Map<Object?, Object?>? recordOf(Entry entry) {
+  final data = entry['data'] as Map;
+  return entry['type'] == EntryType.record ? data : data['record'] as Map?;
+}
+
+/// [entry] as clients get it.
+Entry withoutRecord(Entry entry) => switch (entry['data']) {
+  final Map<Object?, Object?> data when data.containsKey('record') => {
+    ...entry,
+    'data': {...data}..remove('record'),
+  },
+  _ => entry,
+};
 
 /// The ids of the images that the tool results in [entries] name, each once.
 Set<String> imagesNamedIn(Iterable<Entry> entries) => {

@@ -19,10 +19,12 @@ Map<String, Object?> _form(
     {'value': 'b', 'label': 'Blue', 'description': 'Like the sky', 'recommended': true},
   ],
   bool multiple = false,
+  bool background = false,
 }) => {
   'type': 'form',
   'id': id,
   'from': 'asker',
+  if (background) 'background': true,
   'title': ?title,
   'questions': [
     {'id': 'color', 'prompt': prompt, if (multiple) 'multiple': true, 'options': options},
@@ -208,6 +210,66 @@ void main() {
       await receive({'type': 'form_closed', 'id': 'f3'});
       expect(_rows(tester), ['']);
       expect(sent, isEmpty);
+    });
+  });
+
+  const altA = KeyboardEvent(logicalKey: LogicalKey.keyA, modifiers: ModifierKeys(alt: true));
+
+  test(
+    'a form in the background waits above the input, and alt+a opens it and sets it aside with its answers',
+    () async {
+      await _tui((tui) async {
+        final (:tester, :receive, :sent, expectQuit: _) = tui;
+        await tester.enterText('hel');
+        await receive(_form('f1', multiple: true, background: true));
+        await tester.enterText('lo 1');
+        expect(inputLine(tester), 'hello 1');
+        expect(tester.terminalState, containsText('a question waits for you · alt+a to answer · asker: Paint'));
+
+        await tester.sendKeyEvent(altA);
+        expect(_keys(tester), contains('alt+a sets it aside · esc cancels'));
+        expect(tester.terminalState, isNot(containsText('waits for you')));
+        await tester.enterText('2');
+        await tester.enterText('n');
+        await tester.enterText('Dark');
+        await tester.sendKeyEvent(altA);
+        expect(inputLine(tester), 'hello 1');
+
+        await tester.sendKeyEvent(altA);
+        expect(_page(tester), containsAllInOrder(['2 [x] Blue', 'note: Dark']));
+        expect(sent, isEmpty);
+      });
+    },
+  );
+
+  test('forms in the background show one after another, and a later one waits again', () async {
+    await _tui((tui) async {
+      final (:tester, :receive, :sent, expectQuit: _) = tui;
+      await receive(_form('f1', title: 'One', background: true));
+      await receive(_form('f2', title: 'Two', background: true));
+      expect(tester.terminalState, containsText('2 forms wait for you · alt+a to answer · asker: One'));
+      await tester.sendKeyEvent(altA);
+      await tester.sendEnter();
+      expect(_rows(tester).first, startsWith('asker: Two'));
+      await tester.sendEscape();
+      expect(_rows(tester), ['']);
+      expect(sent, [
+        _choice('f1', 'r'),
+        {'type': 'form_answer', 'id': 'f2', 'action': 'cancel'},
+      ]);
+      await receive(_form('f3', background: true));
+      expect(_rows(tester), ['']);
+    });
+  });
+
+  test('a form that a turn waits for shows at once, also when one in the background is older', () async {
+    await _tui((tui) async {
+      final (:tester, :receive, sent: _, expectQuit: _) = tui;
+      await receive(_form('f1', title: 'Later', background: true));
+      await receive(_form('f2', title: 'Now'));
+      expect(_rows(tester).first, startsWith('asker: Now'));
+      expect(_keys(tester), isNot(contains('aside')));
+      expect(tester.terminalState, containsText('a question waits for you'));
     });
   });
 

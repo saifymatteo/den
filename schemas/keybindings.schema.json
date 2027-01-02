@@ -107,6 +107,15 @@
       "description": "Take back the last queued prompt to edit it",
       "default": "alt+up"
     },
+    "app.form.answer": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/keys"
+        }
+      ],
+      "description": "Answer the questions that wait, or set them aside",
+      "default": "alt+a"
+    },
     "app.draft.save": {
       "allOf": [
         {
