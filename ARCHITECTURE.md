@@ -114,6 +114,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/core/capabilities.dart](lib/src/core/capabilities.dart) | The capability gate before each host function. |
 | [lib/src/core/hooks.dart](lib/src/core/hooks.dart) | The events of `den.on`, each with the rule that combines the answers of its handlers, and the one loop that calls handlers. |
 | [lib/src/core/tool_calls.dart](lib/src/core/tool_calls.dart) | The tool calls that run now, and the inner calls that they make. See "Inner calls". |
+| [lib/src/core/tool_facts.dart](lib/src/core/tool_facts.dart) | Checks the words and the subject of `den.tool`. See "Facts about tools". Pure functions. |
 | [lib/src/core/files.dart](lib/src/core/files.dart) | `den.fs.read`, `write`, `list` and `temp`, and `den.session.read`. |
 | [lib/src/core/extension_ui.dart](lib/src/core/extension_ui.dart) | `den.ui`: checks and keeps the status items, the look, the widgets and what the extensions loaded, and sends each change but the last. |
 | [lib/src/core/colors.dart](lib/src/core/colors.dart) | The color names that an extension can use, and the check of a color. |
@@ -190,6 +191,15 @@ A tool calls other tools with `call.run` and `call.run_all` while it runs ([ADR 
 - `Core._requestTools` leaves the deferred tools out of the request while an offered tool has `finds_deferred`. `/context` shows the same list. `Core._offeredTools` has all that can be called.
 - `den.deferred_tools` runs the handlers of the event `deferred_tools` before it reads the list, so they can wait for a server.
 - `den test` runs `test.tool` through `RunningCalls` too, so a tool can make inner calls there.
+
+## Facts about tools
+
+An extension says with `den.tool` how the calls of its tool show ([ADR 0044](docs/adr/0044-facts-about-a-tool.md)).
+
+- `Tool.facts` holds them. `Tool.schema` (the request) and `Tool.info` (`den.tools()`) leave them out, so the model never gets them.
+- The `session` message has the `tools`: all loaded ones by name, also those that `--tools` leaves out, because an old session can have their calls.
+- `Registry.onToolsChanged` tells the core when a tool comes or goes. The core waits for the end of the work at hand (`Timer.run`), then sends one `tools` message with all of them. `/reload` sends one too.
+- The event log has no facts, so a resumed session shows those of the tools that are loaded now.
 
 ## The system prompt and messages
 
