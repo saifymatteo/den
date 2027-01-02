@@ -152,6 +152,15 @@ void commandTests() {
     expect(out, 'hello world\n');
   });
 
+  test('den -p runs a command whose text starts on the next line', () async {
+    final h = Harness.create()..script([]);
+    final ext = h.extension(
+      'cmd',
+      'den.command("say", function(text) return "said " .. text end, { argument = { name = "text", description = "What" } })',
+    );
+    expect(await h.cli(['--provider', 'echo', '-e', ext, '-p', '/say\nhello\nyou']), (0, 'said hello\nyou\n', ''));
+  });
+
   test('den -p "/unknown" goes to the model as a prompt', () async {
     final h = Harness.create()
       ..script([

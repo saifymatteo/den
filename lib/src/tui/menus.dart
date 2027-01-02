@@ -114,33 +114,29 @@ class Menus {
 
   void _close() => update(() => _current = _page = null);
 
-  /// Runs the command in [text]; false when it opens no menu.
-  bool run(String text) {
-    switch (text) {
-      case '/resume':
+  /// Runs the command [name] with [args], which it accepts; false when it opens no menu.
+  bool run(String name, String args) {
+    switch (name) {
+      case 'resume' when args.isEmpty:
         send({'type': 'sessions'});
-      case '/model':
+      case 'model':
         _openModels(_pickModel);
-      case '/thinking':
-        _pickLevel();
-      case _ when text.startsWith('/thinking '):
-        setLevel(text.substring('/thinking '.length).trim());
-      case '/theme':
-        _pickTheme();
-      case _ when text.startsWith('/theme '):
-        _setTheme(text.substring('/theme '.length).trim());
-      case '/extensions':
+      case 'thinking':
+        args.isEmpty ? _pickLevel() : setLevel(args);
+      case 'theme':
+        args.isEmpty ? _pickTheme() : _setTheme(args);
+      case 'extensions':
         send({'type': 'extensions'});
-      case '/keys':
+      case 'keys':
         _keysDue = true;
         send({'type': 'commands'});
-      case '/tree':
+      case 'tree':
         send({'type': 'tree'});
-      case '/context':
+      case 'context':
         send({'type': 'context'});
-      case '/settings':
+      case 'settings':
         send({'type': 'settings'});
-      case '/widgets':
+      case 'widgets':
         _pickItem(placesOf(items(), board.places));
       default:
         return false;

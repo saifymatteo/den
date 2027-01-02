@@ -50,6 +50,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - A heading inside a list has the style of a heading.
 - A URL that wraps opens as a whole, not only the part on one line.
 - Text that you select with the mouse is marked while you drag, not only after you release the button.
+- A command takes its text also from the next line: `/name`, a new line, then the name. Before, den called it an unknown command.
 
 ## [0.5.0] - 2026-12-31
 

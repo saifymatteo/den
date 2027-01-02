@@ -149,6 +149,29 @@ void main() {
       });
     });
 
+    test('a newline after the name ends it too, for a command of an extension and one of den', () async {
+      await testPopup((tester, core) async {
+        final end = core.messages.firstWhere((m) => m['type'] == 'command_end');
+        await type(tester, core, '/say');
+        // As from the key for a new line.
+        await tester.sendKeyEvent(
+          const KeyboardEvent(logicalKey: LogicalKey.keyJ, modifiers: ModifierKeys(ctrl: true)),
+        );
+        await type(tester, core, 'hello');
+        await key(tester, core, LogicalKey.enter);
+        expect((await end)['text'], 'said hello');
+
+        final level = core.messages.firstWhere((m) => m['type'] == 'model');
+        await type(tester, core, '/thinking');
+        await tester.sendKeyEvent(
+          const KeyboardEvent(logicalKey: LogicalKey.keyJ, modifiers: ModifierKeys(ctrl: true)),
+        );
+        await type(tester, core, 'high');
+        await key(tester, core, LogicalKey.enter);
+        expect((await level)['level'], 'high');
+      });
+    });
+
     test('choices that fail close the popup and show the error', () async {
       await testPopup((tester, core) async {
         await type(tester, core, '/broken ', until: 'choices');

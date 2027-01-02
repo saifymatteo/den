@@ -10,9 +10,9 @@ class CommandQuery {
 
   /// Reads [text], which starts with `/`. Null while the name has no space after it, and for an unknown command.
   static CommandQuery? read(String text, List<Command> commands) {
-    final match = RegExp(r'^/(\S+)\s+([\s\S]*)$').firstMatch(text);
-    final command = commands.where((c) => c.name == match?[1]).firstOrNull;
-    return command == null ? null : CommandQuery._(command.read(match![2]!), match[2]!);
+    final (:name, :rest) = splitCommand(text)!;
+    final command = commands.where((c) => c.name == name).firstOrNull;
+    return command == null || rest == null ? null : CommandQuery._(command.read(rest), rest);
   }
 
   final CommandCall _call;
