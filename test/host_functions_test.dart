@@ -38,6 +38,7 @@ final rows = <String, Row>{
   'cancelled': row(null, 'den.cancelled()', false, loading: false),
   'tool.output': row(null, 'raw("tool.output", { id = "t", text = "out\\n" })', null, loading: false),
   'tools': row(null, 'type(den.tools()[1].name)', 'string', loading: false),
+  'deferred_tools': row(null, '#den.deferred_tools("none")', 0, loading: false),
   // Outside a tool call the core answers with this error.
   'tool.run': row(
     'tools',

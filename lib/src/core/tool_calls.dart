@@ -17,12 +17,12 @@ class RunningCalls {
   final _running = <Object?, _RunningCall>{};
 
   /// Runs [tool] for the call [id] and returns its result. Waits for the inner calls that the tool left behind, so
-  /// none goes on after the call that made it.
-  Future<ToolResultData> run(Tool tool, Object? input, Object? id) async {
+  /// none goes on after the call that made it. [parent] is the id of the outer call when [id] is an inner one.
+  Future<ToolResultData> run(Tool tool, Object? input, Object? id, {Object? parent}) async {
     final call = _running[id] = _RunningCall(tool.run.extension);
     final ToolResultData result;
     try {
-      result = await callTool(tool, input, id);
+      result = await callTool(tool, input, id, parent);
     } finally {
       _running.remove(id);
     }

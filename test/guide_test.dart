@@ -238,6 +238,7 @@ void main() {
         den.tool({ name = "look", run = function(_, call)
           call.output("out\\n")
           call.run("deep")
+          den.deferred_tools()
           den.prompt("join") -- joins the running turn: steer
           return { content = "in", images = { den.fs.image("dot.png") } }
         end })

@@ -42,6 +42,7 @@
 - **Image entry**: an entry of the event log with the bytes of an image that the model saw. Each image has one in a session. It is in no branch (ADR 0038).
 - **Prompt history**: the prompts sent in one working directory, which the TUI browses with Up and Down. The TUI keeps it in `<data-dir>/history/`; it is not part of the event log.
 - **Inner call**: a tool call that a tool makes with `call.run` while it runs. Its **parent** is the call of that tool. The transcript shows it under its parent, and the model does not get it (ADR 0040).
+- **Deferred tool**: a tool that the request leaves out while the model has another tool that finds and calls it, such as `codemode`. Its **group** is what it belongs to, such as an MCP server (ADR 0040).
 - **Tool group**: tool calls in a row, shown in the TUI as one line that opens into one line per call. A call that reads a skill has a group of its own.
 - **Look**: how the TUI draws the session. den has one look of its own (ADR 0018); extensions change parts of it with `den.ui.style`.
 - **Theme**: a named set of colors by role, chosen with `/theme`. It changes no layout.

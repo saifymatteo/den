@@ -171,7 +171,7 @@ A `cancel` message kills the processes and closes the HTTP streams that the runn
 
 An `error` that ended a turn, also a cancelled one, has `ends_turn: true`, in the message and in the event log. Of the errors in a log, the TUI replays only these: the others were of a command or a handler. Logs from before this mark show none.
 
-[`runHandlers`](lib/src/core/hooks.dart) calls the handlers of every event, one after another in load order. A handler error becomes an `error` message; the other handlers still run. The enum `Event` in the same file holds the rule of each event: collect (`before_turn`: texts and messages apart), messages (`before_reply`), first block wins (`tool_call`), first answer wins (`before_compact`), last text wins (`compact`), replace (`prompt`, `tool_output`, `tool_result`: the next handler gets the changed value), or no answer. A new event is one entry there.
+[`runHandlers`](lib/src/core/hooks.dart) calls the handlers of every event, one after another in load order. A handler error becomes an `error` message; the other handlers still run. The enum `Event` in the same file holds the rule of each event: collect (`before_turn`: texts and messages apart), messages (`before_reply`), texts (`deferred_tools`), first block wins (`tool_call`), first answer wins (`before_compact`), last text wins (`compact`), replace (`prompt`, `tool_output`, `tool_result`: the next handler gets the changed value), or no answer. A new event is one entry there.
 
 ## Inner calls
 
@@ -180,6 +180,8 @@ A tool calls other tools with `call.run` and `call.run_all` while it runs ([ADR 
 - `Core._runTool` runs them too, so the handlers, `--tools` and a cancel count as for a call of the model. All calls of one `call.run_all` run at the same time. The id is that of the parent with a number, such as `c1.2`.
 - Their entries are `inner_call` and `inner_result`: the data of `tool_call` and `tool_result`, with `parent`. Nothing that den derives for the model reads these types. The client messages are `tool_call` and `tool_result`, with `parent`.
 - `RunningCalls` knows the call of each tool that runs. It refuses inner calls for one that is over, or of another extension. A call ends only after its inner calls, so these stand between its two entries.
+- `Core._requestTools` leaves the deferred tools out of the request while an offered tool has `finds_deferred`. `/context` shows the same list. `Core._offeredTools` has all that can be called.
+- `den.deferred_tools` runs the handlers of the event `deferred_tools` before it reads the list, so they can wait for a server.
 - `den test` runs `test.tool` through `RunningCalls` too, so a tool can make inner calls there.
 
 ## The system prompt and messages
@@ -286,7 +288,7 @@ A function made with `HostFunction.ofCore` needs the running core, so it fails w
 | `secrets` | `den.secrets` (the secrets of every extension; its own ones an extension gets from `den.setting`) |
 | `session.open` | `den.session.open` (only in a command that the user runs) |
 | `tools` | `call.run` and `call.run_all` of a running tool |
-| none | `den.tool`, `den.remove_tool`, `den.tools`, `den.cancelled`, `den.provider`, `den.on`, `den.command`, `den.key`, `den.ui.status`, `den.ui.style`, `den.ui.widget`, `den.ui.loaded`, `den.ui.list_changed`, `den.ui.insert`, `den.ui.form`, `den.ui.shows_forms`, `den.setting`, `den.platform`, `den.executable`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, `den.record`, `den.name`, `den.session.history`, `den.task`, tool output, provider `emit` |
+| none | `den.tool`, `den.remove_tool`, `den.tools`, `den.deferred_tools`, `den.cancelled`, `den.provider`, `den.on`, `den.command`, `den.key`, `den.ui.status`, `den.ui.style`, `den.ui.widget`, `den.ui.loaded`, `den.ui.list_changed`, `den.ui.insert`, `den.ui.form`, `den.ui.shows_forms`, `den.setting`, `den.platform`, `den.executable`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, `den.record`, `den.name`, `den.session.history`, `den.task`, tool output, provider `emit` |
 
 With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` for an extension with `"confinable": true` in its `extension.json`: `read`, `write` and `edit`. `bash` stays free, so this is no sandbox ([ADR 0015](docs/adr/0015-confine-file-tools.md)).
 
