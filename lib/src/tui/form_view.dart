@@ -10,6 +10,9 @@ import 'prompt_editor.dart';
 import 'prompt_history.dart';
 import 'theme.dart';
 
+/// The extension that asks, and the title of its [form].
+String formTitle(Map<Object?, Object?> form) => ['${form['from']}', ?form['title']].join(': ');
+
 /// The rows of one thing that can have the mark, or of the question over the options.
 typedef _Block = List<List<LinePart>>;
 
@@ -24,6 +27,8 @@ class FormView extends StatefulComponent {
   const FormView({
     super.key,
     required this.form,
+    required this.answers,
+    required this.asideKey,
     required this.width,
     required this.maxRows,
     required this.marksFirst,
@@ -35,6 +40,12 @@ class FormView extends StatefulComponent {
 
   /// The `form` message.
   final Map<Object?, Object?> form;
+
+  /// One for each question. They outlive this view, so the user can set a form aside and go on later.
+  final List<FormAnswer> answers;
+
+  /// The key that sets the form aside; null for one that a turn waits for.
+  final String? asideKey;
   final int width;
 
   /// The rows that it can take. The marked row is always among them, and a long text in the text field can take more.
@@ -59,9 +70,7 @@ class FormView extends StatefulComponent {
 }
 
 class FormViewState extends State<FormView> {
-  late final _answers = [
-    for (final question in component.form['questions'] as List) FormAnswer(question as Map<Object?, Object?>),
-  ];
+  List<FormAnswer> get _answers => component.answers;
 
   /// The index of the question that shows; after the last one comes the review.
   int _page = 0;
@@ -93,6 +102,7 @@ class FormViewState extends State<FormView> {
 
   @override
   void dispose() {
+    _field?.save(_editor.text);
     _editor.dispose();
     super.dispose();
   }
@@ -295,8 +305,8 @@ class FormViewState extends State<FormView> {
 
   /// The title and what each key does now, the keys that matter most first.
   List<String> get _keys {
-    final title = ['${component.form['from']}', ?component.form['title']].join(': ');
-    const ends = ['esc cancels', 'ctrl+n declines'];
+    final title = formTitle(component.form);
+    final ends = [if (component.asideKey case final key?) '$key sets it aside', 'esc cancels', 'ctrl+n declines'];
     if (_field case final field?) {
       return [
         title,

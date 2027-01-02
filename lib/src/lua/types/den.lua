@@ -82,6 +82,7 @@ den = {}
 ---@field content? string What the model gets
 ---@field is_error? boolean
 ---@field images? den.Image[]
+---@field record? table Only of a tool: comes back in `records`, as from den.record. The model does not get it.
 
 ---@class den.ToolSpec
 ---@field name string
@@ -247,6 +248,7 @@ function den.provider(spec) end
 ---@field level den.Level
 ---@field history den.Message[] Empty for a new session
 ---@field records table[] What this extension wrote with den.record, oldest first
+---@field reloaded? boolean true after /reload
 
 ---@class den.event.prompt
 ---@field text string
@@ -376,6 +378,8 @@ function den.on(event, handler, opts) end
 ---@field note? string The title to show when the text is an addition, such as "skill grilling"
 ---@field request? string With `note`: the part of the text that the user typed
 ---@field session? string The id of the session that the prompt is for
+---@field record? table Comes back in `records` once the prompt is in the conversation. Never write a secret.
+---@field starts_turn? boolean false: the prompt joins the running turn or the next one. Default: true.
 
 ---Sends a prompt, as the user does. Returns at once. Needs `prompt`.
 ---@param text string
@@ -507,8 +511,9 @@ function den.ui.list_changed(name) end
 function den.ui.insert(text, opts) end
 
 ---Whether the client can show a form. It stays the same while den runs.
+---@param opts? {background?: boolean} background: whether it can show one in the background
 ---@return boolean
-function den.ui.shows_forms() end
+function den.ui.shows_forms(opts) end
 
 ---@class den.Preview What the user sees beside an option
 ---@field text string Shows also in place of an image that the client cannot show
@@ -554,9 +559,11 @@ function den.ui.shows_forms() end
 
 ---Asks the user and waits for the end of the form. Raises when the client cannot show forms. Never ask for a secret.
 ---In `session_start`, call it inside den.task.
+---With `background`, it returns nil at once, and no turn waits for the form. den calls the function when the form is over.
 ---@param form den.Form
+---@param opts? {background?: fun(result: den.FormResult)}
 ---@return den.FormResult
-function den.ui.form(form) end
+function den.ui.form(form, opts) end
 
 ---Shows the user a PNG, JPEG, GIF or WebP file at this place of the conversation, and returns its absolute path. The
 ---model gets nothing of it. Raises when the file is missing, no image or larger than 50 MB. Needs `fs` or `fs:cwd`.
