@@ -18,8 +18,10 @@
 #include <unistd.h>
 #endif
 
-#include "lauxlib.h"
 #include "lua.h"
+
+#include "lauxlib.h"
+#include "lstate.h" /* internal: the fields that charge changes */
 #include "lualib.h"
 
 #ifdef _WIN32
@@ -62,6 +64,12 @@ static void charge(lua_State *L, int instructions) {
     /* A pcall may swallow this error; fire again on the next instruction so
      * the error also escapes outside any pcall. */
     lua_sethook(L, budget_hook, LUA_MASKCOUNT, 1);
+    /* Lua runs a hook with the hooks off, and an error that leaves the hook
+     * keeps them off for the message handler of xpcall and, in a coroutine that
+     * ends with it, for __close. Code there would have no budget. So turn the
+     * hooks on again, and call no handler: it could not run one instruction. */
+    L->allowhook = 1;
+    L->errfunc = 0;
     luaL_error(L, "instruction budget exceeded");
   }
 }
@@ -252,8 +260,8 @@ DEN_API int den_resume(lua_State *L, lua_State *T, const char *data, size_t len,
 
 /* Ends task T and drops its registry anchor, so the GC can free it. A task that
  * failed can have variables to close; lua_closethread calls their __close
- * protected and on what is left of the budget. After a budget error the hooks
- * of T can be off, so then nothing is closed. */
+ * protected and on what is left of the budget. With none left, nothing is
+ * closed: no __close could run. */
 DEN_API void den_release(lua_State *L, lua_State *T, int ref) {
   void *ud;
   lua_getallocf(L, &ud);

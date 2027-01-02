@@ -77,6 +77,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 - A reply of Claude can take longer than 3 minutes. den stopped it, also while it still wrote. Now den stops a reply only after 3 minutes without any data, and one of another provider after 10.
 - Esc no longer waits for a slow text search in an extension: den stops a pattern that runs too long.
+- An endless loop in an extension can no longer freeze den when the message handler of `xpcall` or a `__close` has it: den stops it, as any other.
 - No process stays behind when den closes while it starts one, such as an MCP server.
 - For extension authors: a process that ended keeps its output and its exit until you read them. Before, a late `read` failed with `no process`.
 - Several tools of one MCP server can run at the same time. Some of these calls failed with `StreamSink is bound to a stream`.
