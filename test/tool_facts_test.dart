@@ -106,14 +106,14 @@ void main() {
     const wrong = {
       'words = "searched"': 'den.tool: words must be a table with names',
       'words = { "searched", "time", "times" }': 'den.tool: words must be a table with names',
-      'words = { verb = "searched", one = "time" }': 'den.tool: words.many must be a text of one line',
-      'words = { verb = "a\\nb", one = "time", many = "times" }': 'den.tool: words.verb must be a text of one line',
+      'words = { verb = "searched", one = "time" }': 'den.tool: words needs a many: a text of one line',
+      'words = { verb = "a\\nb", one = "time", many = "times" }': 'den.tool: words needs a verb: a text of one line',
       'words = { verb = "a", one = "b", many = "c", two = "d" }': 'den.tool: words has an unknown field "two"',
       'subject = 1': 'den.tool: subject must be a template of one line, or a list of them',
       'subject = {}': 'den.tool: subject must be a template of one line, or a list of them',
       'subject = { "{a}", "" }': 'den.tool: subject must be a template of one line, or a list of them',
-      'top_level = "yes"': 'den.tool: top_level must be true or false',
-      'open = 1': 'den.tool: open must be true or false',
+      'top_level = "yes"': 'top_level must be true or false',
+      'open = 1': 'open must be true or false',
     };
     for (final MapEntry(key: field, value: problem) in wrong.entries) {
       final ext = h.extension('wrong', 'den.tool({ name = "x", $field, run = function() end })');
