@@ -433,4 +433,263 @@ void main() {
     final result = h.entries.singleWhere((e) => e['type'] == 'tool_result')['data'] as Map;
     expect(result['content'], startsWith('echo: hi'));
   });
+
+  group('with a tool that finds deferred tools,', () {
+    /// A tool that runs the Lua source in its input, as `codemode` of den-extensions does.
+    String finder(Harness h) => h.extension(
+      'finder',
+      '''
+      den.tool({ name = "finder", finds_deferred = true, run = function(input, call)
+        return tostring(load(input.lua, "=lua", "t", { call = call, den = den, table = table, ipairs = ipairs })())
+      end })
+    ''',
+      capabilities: ['tools'],
+    );
+
+    /// Runs [lua] in the finder and returns the result.
+    Future<Object?> find(Harness h, Core core, String lua) async {
+      await _call(h, core, 'finder', {'lua': lua});
+      final result = h.entries.lastWhere((e) => e['type'] == 'tool_result');
+      return (result['data'] as Map)['content'];
+    }
+
+    /// Answers each prompt with the system prompt, the names of the tools and the messages in the request.
+    String mirror(Harness h) => h.extension('mirror', '''
+      den.provider({ name = "mirror", context_window = 100000, stream = function(request, emit)
+        emit({ type = "text", text = den.json.encode({ request.system, request.tools, request.messages }) })
+      end })
+    ''');
+
+    /// The request of a turn: the system prompt, the names of the tools, and the last message.
+    Future<({String system, List<Object?> tools, String last, String start})> request(Core core) async {
+      final end = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+      core.send({'type': 'prompt', 'text': 'go'});
+      final [system, tools, messages] = jsonDecode('${(await end)['text']}') as List;
+      return (
+        system: '$system',
+        tools: [for (final tool in tools as List) (tool as Map)['name']],
+        last: jsonEncode((messages as List).last),
+        start: jsonEncode([system, tools]),
+      );
+    }
+
+    test('the system prompt has one line for each server in place of its tools', () async {
+      final h = _setup({
+        'docs': {..._stdio(null, 'modern'), 'description': 'Search the docs.\nAnd more.'},
+        'shown': {..._stdio(null, 'modern'), 'direct': true},
+        'bare': _stdio(null, 'modern'),
+        'off': {..._stdio(null, 'modern'), 'enabled': false},
+      });
+      final core = await h.core(extensions: [finder(h), mirror(h)], provider: 'mirror', disabled: {'context'});
+      final sent = await request(core);
+      expect(
+        sent.system,
+        endsWith(
+          '# MCP servers\n'
+          'The tools of these servers are not in your list of tools. Use `finder` to look them up and to call them.\n'
+          '- bare\n'
+          '- docs: Search the docs. And more.',
+        ),
+      );
+      expect(sent.tools.where((name) => '$name'.startsWith('mcp__')), hasLength(5));
+      expect(sent.tools, contains('mcp__shown__echo'));
+
+      final context = core.messages.firstWhere((m) => m['type'] == 'context');
+      core.send({'type': 'context'});
+      final titles = [for (final part in (await context)['parts'] as List) (part as Map)['title']];
+      expect(titles, containsAll(['system · mcp', 'tools · mcp (5)']));
+    });
+
+    test('a server that connects late, or drops, changes nothing in the request', () async {
+      final http = await _HttpMcp.start('modern');
+      final ready = Completer<void>();
+      http.ready = ready.future;
+      final h = _setup({
+        'web': {'url': http.url},
+        'fake': _stdio(null, 'modern'),
+      });
+      final core = await h.core(extensions: [finder(h), mirror(h)], provider: 'mirror');
+      final watch = Stopwatch()..start();
+      final before = await request(core);
+      expect(watch.elapsed, lessThan(const Duration(seconds: 8)), reason: 'the first prompt does not wait');
+      expect(core.registry.tools, isNot(contains('mcp__web__echo')));
+
+      ready.complete();
+      expect(await _mcp(core), isNotEmpty);
+      while (!core.registry.tools.containsKey('mcp__web__echo')) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect((await request(core)).start, before.start);
+
+      http.refuse = 401;
+      await _mcp(core, 'restart web');
+      expect(core.registry.tools, isNot(contains('mcp__web__echo')));
+      final after = await request(core);
+      expect(after.start, before.start);
+      expect(after.last, isNot(contains('MCP')));
+    });
+
+    test('/mcp off and on leave the system prompt, and tell the model in a message', () async {
+      final h = _setup({'a': _stdio(null, 'modern'), 'b': _stdio(null, 'modern')});
+      final core = await h.core(extensions: [finder(h), mirror(h)], provider: 'mirror');
+      final before = await request(core);
+      expect(before.last, isNot(contains('MCP')));
+      await _mcp(core, 'off a');
+      final off = await request(core);
+      expect(off.start, before.start);
+      expect(off.last, contains(r'The MCP servers changed. `finder` now has the tools of these:\n- b"'));
+      expect((await request(core)).last, isNot(contains('MCP')), reason: 'the model knows it');
+      await _mcp(core, 'off b');
+      expect((await request(core)).last, contains('There are no MCP servers any more.'));
+      await _mcp(core, 'on a');
+      await _mcp(core, 'on b');
+      final on = await request(core);
+      expect(on.start, before.start);
+      expect(on.last, contains(r'these:\n- a\n- b"'));
+    });
+
+    test('--tools decides which servers the model hears of', () async {
+      final h = _setup({'a': _stdio(null, 'modern'), 'b-c': _stdio(null, 'modern')});
+      final extensions = ['-e', finder(h), '-e', mirror(h)];
+      Future<String> sent(String tools) async {
+        final (code, out, err) = await h.cli([...extensions, '--provider', 'mirror', '--tools', tools, '-p', 'go']);
+        expect((code, err), (0, ''));
+        return out;
+      }
+
+      expect(await sent('read,finder'), isNot(contains('MCP')));
+      expect(await sent('finder,mcp__b_c__echo'), allOf(contains(r'call them.\n- b-c'), isNot(contains('- a'))));
+      // Without the finder, the tools are in the request.
+      expect(await sent('read,mcp__a__echo'), allOf(contains('The echo tool'), isNot(contains('MCP servers'))));
+    });
+
+    test('a call and a lookup wait for a server that still starts', () async {
+      final h = _setup({});
+      Future<Core> start({int? refuse}) async {
+        final http = await _HttpMcp.start('modern');
+        final ready = Completer<void>();
+        http
+          ..ready = ready.future
+          ..refuse = refuse;
+        _config(h).writeAsStringSync(
+          jsonEncode({
+            'mcpServers': {
+              'web': {'url': http.url},
+            },
+          }),
+        );
+        final core = await h.core(extensions: [finder(h)]);
+        core.messages.firstWhere((m) => m['type'] == 'tool_call').then((_) async {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          ready.complete();
+        }).ignore();
+        return core;
+      }
+
+      Future<Object?> result(String lua, {int? refuse}) async {
+        final core = await start(refuse: refuse);
+        final found = await find(h, core, lua);
+        await core.close();
+        Directory('${h.dataDir}/sessions').deleteSync(recursive: true);
+        return found;
+      }
+
+      const call = 'return call.run("mcp__web__echo", { text = "hi" }).content';
+      const lookup = '''
+        local tools, notes = den.deferred_tools("web")
+        return #tools .. " " .. table.concat(notes)''';
+      expect(await result(call), startsWith('echo: hi'));
+      expect(await result(lookup), '5 ');
+      expect(await result(call, refuse: 401), startsWith('blocked: web did not start: HTTP 401: set a token'));
+      expect(await result(lookup, refuse: 401), startsWith('0 web did not start: HTTP 401: set a token'));
+    });
+
+    test('a cancel ends the wait for a server', () async {
+      final http = await _HttpMcp.start('modern')
+        ..ready = Completer<void>().future;
+      final h = _setup({
+        'web': {'url': http.url},
+      });
+      final core = await h.core(extensions: [finder(h)]);
+      for (final lua in ['call.run("mcp__web__echo")', 'den.deferred_tools("web")', 'den.deferred_tools()']) {
+        final started = core.messages.firstWhere((m) => m['type'] == 'tool_call');
+        final result = find(h, core, 'return $lua');
+        await started;
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        final watch = Stopwatch()..start();
+        core.send({'type': 'cancel'});
+        await result;
+        expect(watch.elapsed, lessThan(const Duration(seconds: 5)), reason: lua);
+      }
+    });
+
+    test('a call and a lookup say that a server is off or shown', () async {
+      final h = _setup({
+        'off': {..._stdio(null, 'modern'), 'enabled': false},
+        'shown': {..._stdio(null, 'modern'), 'direct': true},
+      });
+      final core = await h.core(extensions: [finder(h)]);
+      expect(
+        await find(h, core, 'return call.run("mcp__off__echo").content'),
+        'blocked: off is turned off; the user can turn it on with /mcp',
+      );
+      const notes = '''
+        local _, off = den.deferred_tools("off")
+        local _, shown = den.deferred_tools("shown")
+        local _, all = den.deferred_tools()
+        return off[1] .. "; " .. shown[1] .. "; " .. #all''';
+      expect(
+        await find(h, core, notes),
+        'off is turned off; the user can turn it on with /mcp; the tools of shown are in your list of tools: call them from there; 0',
+      );
+      expect(await find(h, core, 'return call.run("mcp__shown__nope").content'), 'unknown tool "mcp__shown__nope"');
+    });
+
+    test('servers whose tools have the same name do not mix', () async {
+      final h = _setup({
+        for (final name in ['a', 'b']) name: _stdio(null, 'modern', env: {'SECRET': 'of $name'}),
+      });
+      final core = await h.core(extensions: [finder(h)]);
+      final texts = await find(h, core, '''
+        local out = {}
+        for i, name in ipairs({ "a", "b" }) do out[i] = call.run("mcp__" .. name .. "__env").content end
+        return table.concat(out, "|") .. "|" .. #den.deferred_tools() .. "|" .. #den.deferred_tools("b")''');
+      expect('$texts'.split('|'), [startsWith('of a '), startsWith('of b '), '10', '5']);
+    });
+
+    test('calls at the same time to one stdio server get their own answers', () async {
+      final h = _setup({'fake': _stdio(null, 'modern')});
+      final core = await h.core(extensions: [finder(h)]);
+      // The server answers the first two only after it got the third.
+      expect(
+        await find(h, core, '''
+          local calls = {}
+          for i, text in ipairs({ "hold", "hold", "3", "4", "5", "6", "7", "8" }) do
+            calls[i] = { name = "mcp__fake__echo", input = { text = text } }
+          end
+          calls[2].name = "mcp__fake__env"
+          local out = {}
+          for i, result in ipairs(call.run_all(calls)) do out[i] = result.content:match("^[^\\n]*") end
+          return table.concat(out, "|")'''),
+        allOf(startsWith('echo: hold|'), endsWith('|echo: 3|echo: 4|echo: 5|echo: 6|echo: 7|echo: 8')),
+      );
+    });
+
+    test('a long result reaches a script whole, and the model cut', () async {
+      final h = _setup({'fake': _stdio(null, 'modern')});
+      final core = await h.core(extensions: [finder(h)]);
+      await _mcp(core);
+      Future<Object?> size(int bytes) => find(h, core, '''
+        local result = call.run("mcp__fake__echo", { text = "big $bytes" })
+        return result.is_error and result.content or #den.json.decode(result.content).data''');
+      expect(await size(1000000), '999989');
+      expect(await size(4 * 1024 * 1024), '${4 * 1024 * 1024 - 11}');
+      expect(
+        await size(4 * 1024 * 1024 + 1),
+        'fake: the result has 4194305 bytes, and a script can get 4194304. Ask for less',
+      );
+      final direct = (await _call(h, core, 'mcp__fake__echo', {'text': 'big 1000000'}))['content'];
+      expect(direct, endsWith('\n[cut: the first 51200 of 1000000 bytes]'));
+    });
+  });
 }

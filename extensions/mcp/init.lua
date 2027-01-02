@@ -1,8 +1,12 @@
 -- Bundled `mcp` extension: tools of Model Context Protocol servers, as `mcp__<server>__<tool>`.
 -- Servers stand in <data dir>/mcp.json, in the format of other clients: {"mcpServers": {name: entry}}.
---   stdio: command, args, env, cwd.   HTTP: url, headers.   Both: enabled, timeout (seconds).
+--   stdio: command, args, env, cwd.   HTTP: url, headers.
+--   Both: enabled, timeout (seconds), description (one line for the model), direct.
 -- `env` and `headers` values may hold ${NAME}, or be one "!command".
 -- /mcp shows the servers as a list, whose keys turn one on or off and restart it. /mcp on|off|restart <server> too.
+--
+-- The tools are deferred (ADR 0040), except those of a server with `direct`. So while the model has a tool that finds
+-- them, such as `codemode`, the system prompt has one line for each server in place of its tools.
 --
 -- Two kinds of server exist. A modern one (protocol 2026-07-28) has no handshake: each request names
 -- its version in `_meta`. A legacy one (2025-11-25 and before) wants `initialize` first. den asks with
@@ -21,14 +25,20 @@ local PROBE_TIMEOUT = 3000
 -- The first start of an `npx` or `uvx` server downloads it.
 local CONNECT_TIMEOUT = 120000
 local TURN_WAIT = 10000
+-- How long a call, or a lookup in one server, waits for its start.
+local CALL_WAIT = 60000
 local EXIT_WAIT = 500
 -- claude-code refuses a longer name, and one bad name fails the whole turn.
 local MAX_NAME = 50
 local MAX_RESULT = 50 * 1024
+-- A script filters a long result, and JSON with an end cut off is of no use to it. Lua has 64 MB for all.
+local MAX_SCRIPT_RESULT = 4 * 1024 * 1024
+local MAX_DESCRIPTION = 300
 
 local windows = den.platform() == "windows"
 local servers, order = {}, {}
 local config_problem, data_dir, interactive
+local allowed -- the names of --tools; nil: all
 
 local function fail(message) error(message, 0) end
 
@@ -385,7 +395,7 @@ local function parameter_headers(tool, input)
   return headers
 end
 
-local function result_text(result)
+local function result_text(result, for_script)
   local parts = {}
   for _, item in ipairs(type(result.content) == "table" and result.content or {}) do
     if item.type == "text" then
@@ -400,14 +410,17 @@ local function result_text(result)
   end
   if #parts == 0 and result.structuredContent ~= nil then parts[1] = json.encode(result.structuredContent) end
   local text = table.concat(parts, "\n")
-  if #text <= MAX_RESULT then return text end
+  if for_script and #text > MAX_SCRIPT_RESULT then
+    fail("the result has " .. #text .. " bytes, and a script can get " .. MAX_SCRIPT_RESULT .. ". Ask for less")
+  end
+  if for_script or #text <= MAX_RESULT then return text end
   local start = cut.head(text, MAX_RESULT)
   return start .. "\n[cut: the first " .. #start .. " of " .. #text .. " bytes]"
 end
 
 local connect
 
-local function call(s, tool, input)
+local function call(s, tool, input, for_script)
   -- A server that stopped starts again. The call that was running then is lost: it may have had an effect.
   if s.state ~= "on" then connect(s) end
   if s.state ~= "on" then return { content = s.name .. ": " .. tostring(s.problem or s.state), is_error = true } end
@@ -431,7 +444,8 @@ local function call(s, tool, input)
   if reply.result.resultType == "input_required" then
     return { content = s.name .. ": the tool asks the user for input, which den does not support", is_error = true }
   end
-  return { content = result_text(reply.result), is_error = reply.result.isError == true }
+  local fits, text = pcall(result_text, reply.result, for_script)
+  return { content = fits and text or s.name .. ": " .. clean(s, text), is_error = not fits or reply.result.isError == true }
 end
 
 local taken = {}
@@ -471,7 +485,9 @@ function refresh(s)
     if ok and not taken[name] then
       local entry = { name = tool.name, parameters = parameters }
       den.tool({ name = name, description = tool.description or tool.title or "", parameters = schema,
-        run = function(input) return call(s, entry, input) end })
+        deferred = not s.config.direct and s.name or nil,
+        -- A call with a parent comes from a tool, such as one that runs a script.
+        run = function(input, this) return call(s, entry, input, this.parent ~= nil) end })
       taken[name] = true
       s.tools[#s.tools + 1] = name
     else
@@ -601,30 +617,137 @@ local function save_enabled(name, enabled)
 end
 
 ---------------------------------------------------------------- session
-local function busy()
-  for _, s in pairs(servers) do
+-- The start of the names of the tools of a server.
+local function prefix_of(s) return ("mcp__" .. s.name .. "__"):gsub("[^%w_]", "_"):sub(1, MAX_NAME - 9) end
+
+-- Whether --tools lets this den call a tool of the server.
+local function is_allowed(s)
+  for _, name in ipairs(allowed or { prefix_of(s) }) do
+    if name:sub(1, #prefix_of(s)) == prefix_of(s) then return true end
+  end
+  return false
+end
+
+-- A line for each server whose tools are deferred, for the model. Only the config decides it, not the state of a
+-- server: a change of the system prompt costs the whole prompt cache.
+local function server_lines()
+  local lines = {}
+  for _, name in ipairs(order) do
+    local s = servers[name]
+    if s.enabled and not s.config.direct and is_allowed(s) then
+      local about = type(s.config.description) == "string" and s.config.description:gsub("%s+", " ") or ""
+      lines[#lines + 1] = "- " .. name .. (about ~= "" and ": " .. cut.chars(about, MAX_DESCRIPTION) or "")
+    end
+  end
+  return table.concat(lines, "\n")
+end
+
+-- The lines in the system prompt: those of the start of the session.
+local prompt_servers = ""
+
+-- The name of the tool through which the model reaches deferred tools, or nil.
+local function finder()
+  for _, tool in ipairs(den.tools()) do
+    if tool.finds_deferred then return tool.name end
+  end
+end
+
+local function busy(list)
+  for _, s in pairs(list) do
     if s.state == "connecting" or s.state == "waiting" then return true end
   end
   return false
 end
 
-local function settle()
-  local deadline = den.now() + TURN_WAIT
-  while busy() and den.now() < deadline and not den.cancelled() do den.sleep(20) end
+-- Waits until each server of `list` started or failed, at most `limit` ms.
+local function settle(list, limit)
+  local deadline = den.now() + limit
+  while busy(list) and den.now() < deadline and not den.cancelled() do den.sleep(20) end
 end
 
 -- /new and /resume fire session_start again; the servers stay.
 den.on("session_start", function(event)
-  if data_dir then return end
-  data_dir, interactive = event.data_dir, event.interactive
+  if data_dir then
+    if not event.resumed then prompt_servers = server_lines() end
+    return
+  end
+  data_dir, interactive, allowed = event.data_dir, event.interactive, event.tools
   load_config()
+  prompt_servers = server_lines()
   show()
   for _, name in ipairs(order) do
     if servers[name].enabled then den.task(function() connect(servers[name]) end) end
   end
 end)
 
-den.on("before_turn", function() settle() end)
+-- The request has the tools of these servers, so it waits for them.
+den.on("before_turn", function()
+  local found = finder()
+  local in_request = {}
+  for _, s in pairs(servers) do
+    if s.config.direct or not found then in_request[#in_request + 1] = s end
+  end
+  settle(in_request, TURN_WAIT)
+end)
+
+den.on("before_turn", function()
+  local name = prompt_servers ~= "" and finder()
+  if not name then return end
+  return "# MCP servers\nThe tools of these servers are not in your list of tools. Use `" .. name
+    .. "` to look them up and to call them.\n" .. prompt_servers
+end, { preview = true })
+
+-- Tells the model of `/mcp on` and `/mcp off` after its prompt, because the system prompt stays as it is.
+den.on("before_turn", function(event)
+  local now = server_lines()
+  local last = event.sent[#event.sent]
+  if not last and now == prompt_servers then return end
+  local name = finder()
+  if not name then return end
+  local text = now == "" and "There are no MCP servers any more."
+    or "The MCP servers changed. `" .. name .. "` now has the tools of these:\n" .. now
+  if text ~= last then return { message = text } end
+end)
+
+-- Why the tools of a server are not there, or nil.
+local function why_missing(s)
+  if not s.enabled then return s.name .. " is turned off; the user can turn it on with /mcp" end
+  if s.state == "failed" then return s.name .. " did not start: " .. tostring(s.problem) end
+  if busy({ s }) then return s.name .. " still starts; try again later" end
+end
+
+-- A call for a tool that is not there yet waits for its server. This handler runs before den looks for the tool.
+den.on("tool_call", function(event)
+  local named = {}
+  for _, name in ipairs(order) do
+    local s = servers[name]
+    local is_named = event.name:sub(1, #prefix_of(s)) == prefix_of(s)
+    if is_named and is_allowed(s) then named[#named + 1] = s end
+  end
+  if #named == 0 or taken[event.name] then return end
+  settle(named, CALL_WAIT)
+  if taken[event.name] then return end
+  for _, s in ipairs(named) do
+    local why = why_missing(s)
+    if why then return { block = why } end
+  end
+end)
+
+den.on("deferred_tools", function(event)
+  local asked = {}
+  for _, name in ipairs(order) do
+    local s = servers[name]
+    local is_asked = event.group == name or event.group == nil and s.enabled and not s.config.direct
+    if is_asked and is_allowed(s) then asked[#asked + 1] = s end
+  end
+  settle(asked, event.group and CALL_WAIT or TURN_WAIT)
+  local notes = {}
+  for _, s in ipairs(asked) do
+    notes[#notes + 1] = why_missing(s)
+      or s.config.direct and "the tools of " .. s.name .. " are in your list of tools: call them from there" or nil
+  end
+  return #notes > 0 and table.concat(notes, "\n") or nil
+end)
 
 -- The protocol ends a stdio server by closing its input, and an HTTP session with DELETE. The core
 -- kills what is left.
@@ -733,7 +856,7 @@ local actions = {
 local function list()
   if config_problem then fail(config_problem) end
   -- In the TUI, the list shows each change of a state. `den -p` prints it once.
-  if not interactive then settle() end
+  if not interactive then settle(servers, TURN_WAIT) end
   local rows = {}
   for i, name in ipairs(order) do rows[i] = row_of(servers[name]) end
   return { title = "MCP servers", empty = "No MCP servers. Add them to " .. config_path(), rows = rows, actions = actions }
