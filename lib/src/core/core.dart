@@ -1326,6 +1326,9 @@ class _CoreFunctions implements CoreFunctions {
   bool get cancelled => _core._cancelled;
 
   @override
+  List<Map<String, Object?>> get tools => [for (final tool in _core._offeredTools) tool.schema];
+
+  @override
   Future<List<ToolResultData>> runTools(HostCall call) async {
     if (_core._cancelled) throw HostError('cancelled');
     final results = await _core.calls.runInner(call, _core._runTool);

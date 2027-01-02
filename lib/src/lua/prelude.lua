@@ -263,6 +263,10 @@ end
 --- no longer sees it from the next provider call.
 function den.remove_tool(name) host("unregister", { name = name }) end
 
+--- The tools that `call.run` can call now, of every extension, sorted by name: {{name, description, parameters}, ...}.
+--- `--tools` limits them. An extension can add tools later, such as `mcp` when a server answers. Needs no capability.
+function den.tools() return host("tools") end
+
 --- Whether the user cancelled the running turn. A tool that waits with den.sleep must ask it.
 function den.cancelled() return host("cancelled") end
 

@@ -96,6 +96,10 @@ function den.tool(spec) end
 ---@param name string
 function den.remove_tool(name) end
 
+---The tools of every extension that `call.run` can call now, sorted by name. Does not work while the extension loads.
+---@return den.ToolSchema[]
+function den.tools() end
+
 ---Whether the user cancelled the running turn. Does not work while the extension loads.
 ---@return boolean
 function den.cancelled() end

@@ -37,6 +37,7 @@ final rows = <String, Row>{
   'sleep': row(null, 'den.sleep(1)', null, loading: false),
   'cancelled': row(null, 'den.cancelled()', false, loading: false),
   'tool.output': row(null, 'raw("tool.output", { id = "t", text = "out\\n" })', null, loading: false),
+  'tools': row(null, 'type(den.tools()[1].name)', 'string', loading: false),
   // Outside a tool call the core answers with this error.
   'tool.run': row(
     'tools',

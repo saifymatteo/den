@@ -260,6 +260,7 @@ In `extension.json`, name each capability that you use. The user sees the list b
 |---|---|---|---|
 | `den.tool(spec)` | | yes | Registers a [tool](#tools) |
 | `den.remove_tool(name)` | | yes | Takes away a tool of this extension |
+| `den.tools()` | | no | The tools that you can [call](#calls-of-other-tools), sorted by name: `{name, description, parameters}` |
 | `den.command(name, run, opts)` | | yes | Registers a [command](#commands-and-keys) |
 | `den.key(key, run, opts)` | | yes | Registers a [key](#commands-and-keys) |
 | `den.on(event, handler, opts)` | | yes | Registers a handler of an [event](#events) |
@@ -397,6 +398,7 @@ These rules hold for such calls:
 - A tool that fails, is blocked or is not there gives a result with `is_error`. The flag `--tools` takes tools away here too.
 - After a cancel of the turn, both functions raise the error `cancelled`. Let it end your tool.
 - They work only while your tool runs. den waits for the calls that a `den.task` of yours still makes when your tool returns.
+- `den.tools()` lists the tools that you can call now. The list can grow: a server of `mcp` adds its tools when it answers.
 - den does not limit how many calls run at the same time. Do it yourself when the model chooses them.
 
 ## Commands and keys

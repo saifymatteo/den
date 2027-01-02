@@ -232,6 +232,32 @@ void main() {
     expect((await end)['text'], endsWith('call.run: this tool call is over'));
   });
 
+  test('den.tools lists the tools that an extension can call, by name', () async {
+    final h = Harness.create();
+    final ext = h.extension('lister', '''
+      den.tool({ name = "zoom", description = "Zooms", parameters = { type = "object", required = den.json.decode("[]") },
+        run = function() end })
+      den.tool({ name = "bare", run = function() end })
+      den.tool({ name = "hidden", run = function() end })
+      den.command("tools", function() return den.json.encode(den.tools()) end)
+    ''');
+
+    final (code, out, err) = await h.cli([
+      ...['--provider', 'echo', '--extension', ext],
+      ...['--tools', 'zoom,bare', '-p', '/tools'],
+    ]);
+
+    expect(code, 0, reason: err);
+    expect(jsonDecode(out), [
+      {'name': 'bare', 'description': '', 'parameters': null},
+      {
+        'name': 'zoom',
+        'description': 'Zooms',
+        'parameters': {'type': 'object', 'required': <Object?>[]},
+      },
+    ]);
+  });
+
   test('a wrong call raises an error and runs nothing', () async {
     final h = Harness.create()..script(script);
     final ext = h.extension(
