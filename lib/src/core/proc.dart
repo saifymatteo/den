@@ -57,7 +57,7 @@ class Processes {
   }
 
   Future<void> closeStdin(Object owner, Map<String, Object?> args) async {
-    await _find(owner, args).process.stdin.close().catchError((_) {});
+    await _find(owner, args).closeStdin();
   }
 
   /// Kills the process `args.id` of [owner].
@@ -225,7 +225,19 @@ class _Proc {
     return _events.removeFirst();
   }
 
-  Future<void> write(String data) async {
+  /// The last write. Each one waits for the one before: stdin refuses data during a flush.
+  Future<void> _written = Future.value();
+
+  Future<void> write(String data) {
+    final write = _written.then((_) => _write(data));
+    _written = write.catchError((_) {});
+    return write;
+  }
+
+  /// Closes stdin after the writes that still wait.
+  Future<void> closeStdin() => _written.then((_) => process.stdin.close()).catchError((_) {});
+
+  Future<void> _write(String data) async {
     try {
       process.stdin.add(utf8.encode(data));
       await process.stdin.flush();
