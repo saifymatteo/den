@@ -216,7 +216,7 @@ These rules hold for every extension:
 - den runs `init.lua` when it starts and at each `/reload`. There you register tools, commands and handlers. den calls them later.
 - Each extension has its own Lua 5.4 state. Two extensions never share a variable.
 - You have the libraries `string`, `table`, `math`, `utf8` and `coroutine`. There is no `io`, `os`, `debug`, `package`, `dofile` or `loadfile`. For files, processes and time, use `den`.
-- Do not use `print`. It writes over the screen of den.
+- Do not use `print`. It writes to stderr, over the screen of den.
 - An extension has 64 MB of memory. It may run 200 million Lua instructions between two calls of a `den` function. Above a limit, den raises an error.
 - A failed call never stops den. The user sees an error, and all else goes on.
 

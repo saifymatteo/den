@@ -41,7 +41,7 @@ void main() {
 
     final seen = await prompt(core, 'go');
 
-    expect(seen.last, {'type': 'turn_end', 'text': 'Still here.'});
+    expect(seen.last, {'type': 'turn_end', 'text': 'Still here.', 'stop_reason': 'end_turn'});
     final results = toolResults(h);
     expect(results[0]['content'], contains('caught=true'));
     expect(results[0]['content'], contains('needs the "fs" capability'));
@@ -332,7 +332,7 @@ void main() {
 
     final seen = await prompt(core, 'go');
 
-    expect(seen.last, {'type': 'turn_end', 'text': 'Survived.'});
+    expect(seen.last, {'type': 'turn_end', 'text': 'Survived.', 'stop_reason': 'end_turn'});
     final results = toolResults(h);
     expect(results[0]['is_error'], true);
     expect(results[0]['content'], contains('not enough memory'));

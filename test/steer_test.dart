@@ -49,7 +49,7 @@ void main() {
     ]);
 
     expect(_types(h), ['user', 'assistant', 'tool_call', 'tool_result', 'user', 'assistant']);
-    expect(seen.last, {'type': 'turn_end', 'text': 'Changed course.'});
+    expect(seen.last, {'type': 'turn_end', 'text': 'Changed course.', 'stop_reason': 'end_turn'});
     expect(seen.where((m) => m['type'] == 'prompt'), [
       {'type': 'prompt', 'text': 'start', 'steered': false},
       {'type': 'prompt', 'text': 'stop that', 'steered': true},

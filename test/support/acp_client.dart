@@ -39,6 +39,9 @@ class AcpClient {
   /// The updates so far of all chats, each with the id of its session.
   final updates = <(String, Map<String, Object?>)>[];
 
+  /// The ids of the chats that [open] opened.
+  final chats = <String>[];
+
   /// What den wrote to stderr.
   final errors = StringBuffer();
 
@@ -68,10 +71,10 @@ class AcpClient {
   }
 
   /// Starts `den acp` as a process of its own.
-  static Future<(AcpClient, Process)> spawn(Harness h) async {
+  static Future<(AcpClient, Process)> spawn(Harness h, {List<String> args = const []}) async {
     final process = await Process.start(Platform.resolvedExecutable, [
       'test/support/den_process.dart',
-      ...['--data-dir', h.dataDir, '--provider', 'echo', 'acp'],
+      ...['--data-dir', h.dataDir, '--provider', 'echo', ...args, 'acp'],
     ], environment: h.env);
     final client = AcpClient._(process.stdin);
     final started = Completer<int>();
@@ -97,8 +100,12 @@ class AcpClient {
   });
 
   /// Opens a chat in [cwd] and returns the id of its session.
-  Future<String> open(String cwd) async =>
-      (await request('session/new', {'cwd': cwd, 'mcpServers': <Object?>[]}))['sessionId']! as String;
+  Future<String> open(String cwd) async {
+    final answer = await request('session/new', {'cwd': cwd, 'mcpServers': <Object?>[]});
+    final id = answer['sessionId']! as String;
+    chats.add(id);
+    return id;
+  }
 
   /// Sends [text] to the chat [session] and returns why the turn stopped.
   Future<Object?> prompt(String session, String text) async => (await request('session/prompt', {

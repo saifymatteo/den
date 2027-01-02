@@ -8,17 +8,23 @@ const _noProvider =
     'den has no model yet. In a terminal, run `claude auth login`, or add a provider to ~/.den/providers.json. '
     'Then run `den` there and choose a model with /model. After that, open a new chat here.';
 
+/// Why a reply can stop before its end, by the same name in den and ACP.
+const _stopReasons = {'max_tokens', 'refusal'};
+
 /// One chat of the editor: a client of its own [Core]. It turns the messages of the core into updates of ACP.
 class Chat {
-  Chat(this._core, {required void Function(Map<String, Object?> update) update, required void Function(String) warn})
-    : id = _core.info['id']! as String,
-      _update = update,
-      _warn = warn {
-    _core.messages.listen(_received);
-  }
+  /// [_messages] are all that [_core] sent from its start on. It keeps them until [start].
+  Chat(
+    this._core,
+    this._messages, {
+    required void Function(Map<String, Object?> update) update,
+    required void Function(String) warn,
+  }) : _update = update,
+       _warn = warn;
 
   final Core _core;
-  final String id;
+  final Stream<Map<String, Object?>> _messages;
+  StreamSubscription<void>? _listening;
   final void Function(Map<String, Object?> update) _update;
 
   /// Takes the errors that are not the end of a turn. ACP has no place for them.
@@ -30,12 +36,18 @@ class Chat {
   /// Whether a turn runs. An extension can start one too.
   var _inTurn = false;
 
+  /// Whether the core has a provider for the next turn.
+  var _hasProvider = false;
+
   /// Why the turn that ends now failed.
   String? _failure;
 
+  /// Starts to send updates.
+  void start() => _listening ??= _messages.listen(_received);
+
   /// Sends [text] to the core and returns why its turn stopped, when it did. A prompt during a turn joins that turn.
   Future<String> prompt(String text) {
-    final prompt = _Prompt();
+    final prompt = _Prompt(text);
     _prompts.add(prompt);
     _core.send({'type': 'prompt', 'text': text});
     return prompt.stopReason.future;
@@ -54,6 +66,8 @@ class Chat {
   Future<void> close() async {
     cancel();
     await _core.terminate();
+    // Work that den gave up on can still send. The editor must get nothing after the answer.
+    await _listening?.cancel();
     for (final prompt in _prompts) {
       prompt.stopReason.complete('cancelled');
     }
@@ -78,10 +92,12 @@ class Chat {
         _update({'sessionUpdate': 'tool_call_update', 'toolCallId': id, 'status': isError ? 'failed' : 'completed'});
       case {'type': 'prompt'}:
         _inTurn = true;
-        // An extension can send a prompt of its own, or take over one of the user.
-        if (message['from'] == null || message['received'] == true) {
-          _prompts.where((p) => !p.taken).firstOrNull?.taken = true;
-        }
+        final waiting = _prompts.where((p) => !p.taken);
+        // An extension can send a prompt of its own. It can also take over one, and then the label is the text before.
+        final taken = message['from'] == null ? waiting : waiting.where((p) => p.text == message['label']);
+        taken.firstOrNull?.taken = true;
+      case {'type': 'session' || 'model'}:
+        _hasProvider = message['provider'] != null;
       case {'type': 'taken_back', 'text': String _}:
         final prompt = _prompts.lastWhere((p) => p.cancelled && !p.taken);
         _prompts.remove(prompt);
@@ -89,7 +105,7 @@ class Chat {
       case {'type': 'error', 'message': final String text}:
         message['ends_turn'] == true ? _failure = text : _warn(text);
       case {'type': 'turn_end'}:
-        _endTurn();
+        _endTurn(message['stop_reason']);
     }
   }
 
@@ -99,17 +115,18 @@ class Chat {
   });
 
   /// Answers the prompts that the turn took. The turn of an extension can end while a prompt still waits for its own.
-  void _endTurn() {
+  void _endTurn(Object? stopReason) {
     // A turn that fails at its start does not say which prompt it took.
     if (!_inTurn) _prompts.firstOrNull?.taken = true;
-    final failure = _core.info['provider'] == null ? _noProvider : _failure;
+    final failure = _hasProvider ? _failure : _noProvider;
     for (final prompt in _prompts.where((p) => p.taken)) {
       if (prompt.cancelled) {
         prompt.stopReason.complete('cancelled');
       } else if (failure != null) {
         prompt.stopReason.completeError(RpcError.internal(failure));
       } else {
-        prompt.stopReason.complete('end_turn');
+        // The other reasons of a provider have no name in ACP.
+        prompt.stopReason.complete(stopReason is String && _stopReasons.contains(stopReason) ? stopReason : 'end_turn');
       }
     }
     _prompts.removeWhere((p) => p.taken);
@@ -120,6 +137,9 @@ class Chat {
 
 /// A prompt of the editor that waits for the end of its turn.
 class _Prompt {
+  _Prompt(this.text);
+
+  final String text;
   final stopReason = Completer<String>();
 
   /// Whether a turn has it.

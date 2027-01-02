@@ -24,7 +24,7 @@ void main() {
     await _errorOf(core, {'type': 'command'});
 
     final seen = await prompt(core, 'hello').timeout(const Duration(seconds: 5));
-    expect(seen.last, {'type': 'turn_end', 'text': 'Still here.'});
+    expect(seen.last, {'type': 'turn_end', 'text': 'Still here.', 'stop_reason': 'end_turn'});
     await core.close().timeout(const Duration(seconds: 5));
   });
 

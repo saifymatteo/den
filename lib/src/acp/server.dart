@@ -10,14 +10,17 @@ import 'rpc.dart';
 /// The version of ACP that den speaks.
 const _protocolVersion = 1;
 
+/// Starts the core of a chat in the directory [cwd]. [onMessage] gets each of its messages, from the start on.
+typedef StartCore = Future<Core> Function(String cwd, {void Function(Map<String, Object?> message)? onMessage});
+
 /// The ACP agent: an editor drives den over [input] and [out] (ADR 0042). [out] gets only messages of ACP, and [err]
-/// the warnings. [startCore] starts the core of a chat in a directory. Returns the exit code when the editor ends.
+/// the warnings. Returns the exit code when the editor ends.
 Future<int> serveAcp({
   required Stream<List<int>> input,
   required StringSink out,
   required StringSink err,
   required String version,
-  required Future<Core> Function(String cwd) startCore,
+  required StartCore startCore,
   Stream<ProcessSignal> Function(ProcessSignal signal)? watchSignal,
 }) async {
   final ended = Completer<void>();
@@ -27,20 +30,12 @@ Future<int> serveAcp({
 
   final signals = onEndSignal((_) => end(), interrupt: true, watch: watchSignal);
   final server = _Server(out, err, version, startCore);
-  stdout.done.ignore(); // The same error as in the zone.
-  // A write to an editor that crashed fails in the zone that wrote, where nobody can catch it, and would end den before
-  // its processes.
-  final outer = Zone.current;
-  final lines = runZonedGuarded(
+  final lines = survivingClosedOutput(
     () => input
         .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen(server.receive, onDone: end, onError: (_) => end()),
-    (error, stack) {
-      // Only stdout and stderr have no path.
-      if (error case FileSystemException(path: '')) return end();
-      outer.handleUncaughtError(error, stack);
-    },
+    onGone: end,
   );
   await ended.future;
   // The signals stay caught until the end: a second one must not end den before its processes.
@@ -59,21 +54,39 @@ class _Server {
 
   final StringSink _err;
   final String _version;
-  final Future<Core> Function(String cwd) _startCore;
+  final StartCore _startCore;
   late final Rpc _rpc;
 
   /// The open chats by the id of their session.
   final _chats = <String, Chat>{};
 
-  /// The chats that start.
-  final _starting = <Future<void>>{};
+  /// The chats that open now, and those that close.
+  final _opening = <Future<void>>{};
+  final _closing = <Future<void>>{};
   var _initialized = false;
 
   void receive(String line) => unawaited(_rpc.receive(line));
 
+  /// Closes all chats. An extension that hangs at the start of its chat must not keep den open.
   Future<void> close() async {
-    await Future.wait(List.of(_starting));
-    await Future.wait([for (final chat in _chats.values) chat.close()]);
+    await Future.wait(_opening).timeout(terminateTimeout, onTimeout: () => const []);
+    for (final id in List.of(_chats.keys)) {
+      unawaited(_close(id));
+    }
+    await Future.wait(_closing);
+  }
+
+  Future<void> _close(String id) async {
+    final chat = _chats.remove(id);
+    if (chat != null) await _during(_closing, chat.close());
+  }
+
+  /// Keeps [work] in [running] until it ends.
+  Future<T> _during<T>(Set<Future<void>> running, Future<T> work) {
+    final ended = work.then<void>((_) {}, onError: (_) {});
+    running.add(ended);
+    unawaited(ended.whenComplete(() => running.remove(ended)));
+    return work;
   }
 
   Future<Map<String, Object?>> _handle(String method, Map<String, Object?> params) async {
@@ -92,11 +105,7 @@ class _Server {
           'authMethods': <Object?>[],
         };
       case 'session/new':
-        final start = _open(_directory(params));
-        final done = start.then<void>((_) {}, onError: (_) {});
-        _starting.add(done);
-        unawaited(done.whenComplete(() => _starting.remove(done)));
-        return {'sessionId': await start};
+        return {'sessionId': await _during(_opening, _open(_directory(params)))};
       case 'session/prompt':
         final chat = _chat(params);
         return {'stopReason': await chat.prompt(_text(params['prompt']))};
@@ -104,7 +113,7 @@ class _Server {
         _chat(params).cancel();
         return const {};
       case 'session/close':
-        await _chats.remove(_string(params, 'sessionId'))?.close();
+        await _close(_string(params, 'sessionId'));
         return const {};
       default:
         throw RpcError.unknownMethod(method);
@@ -113,23 +122,29 @@ class _Server {
 
   /// Opens a chat and returns the id of its session.
   Future<String> _open(String cwd) async {
+    final messages = StreamController<Map<String, Object?>>();
     final Core core;
     try {
-      core = await _startCore(cwd);
+      core = await _startCore(cwd, onMessage: messages.add);
     } on StateError catch (e) {
       throw RpcError.internal(e.message);
     }
-    for (final warning in core.info['warnings']! as List<Object?>) {
-      _warn('$warning');
+    final asked = core.messages.firstWhere((m) => m['type'] == 'session');
+    core.send({'type': 'session'});
+    final session = await asked;
+    final id = session['id']! as String;
+    for (final warning in session['warnings']! as List<Object?>) {
+      _warn('warning: $warning');
     }
-    late final Chat chat;
-    chat = Chat(
+    final chat = _chats[id] = Chat(
       core,
-      update: (update) => _rpc.notify('session/update', {'sessionId': chat.id, 'update': update}),
+      messages.stream,
+      update: (update) => _rpc.notify('session/update', {'sessionId': id, 'update': update}),
       warn: _warn,
     );
-    _chats[chat.id] = chat;
-    return chat.id;
+    // The editor knows the chat only after the answer, so the updates come after it.
+    Timer.run(chat.start);
+    return id;
   }
 
   void _warn(String message) => _err.writeln('den: $message');

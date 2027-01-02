@@ -221,6 +221,71 @@ void main() {
     expect(await editor.prompt(other, 'x'), 'end_turn');
   });
 
+  for (final reason in ['max_tokens', 'refusal']) {
+    test('a reply that stops by $reason says so', () async {
+      h.script([
+        {'text': 'Cut', 'stop': reason},
+      ]);
+      final editor = await AcpClient.ready(h);
+
+      expect(await editor.prompt(await editor.open(h.workDir), 'x'), reason);
+    });
+  }
+
+  test('a turn that starts before the chat is open loses no text and answers no other prompt', () async {
+    final starts = h.extension(
+      'starts',
+      '''
+      den.on("session_start", function() den.prompt("early") end)
+      den.provider({ name = "starts", context_window = 1000, stream = function(request, emit)
+        emit({ type = "text", text = "Saw " .. request.messages[#request.messages].content[1].text:match("%a+") })
+      end })
+    ''',
+      capabilities: ['prompt'],
+    );
+    final slow = h.extension('slow', 'den.on("session_start", function() den.sleep(300) end)');
+    final editor = await AcpClient.ready(h, args: ['-e', starts, '-e', slow, '--provider', 'starts']);
+    final chat = await editor.open(h.workDir);
+
+    expect(await editor.prompt(chat, 'mine'), 'end_turn');
+
+    expect(editor.chunks(chat, 'agent_message_chunk'), ['Saw early', 'Saw mine']);
+  });
+
+  test('a prompt of an extension that another one takes over does not answer the user', () async {
+    final starts = h.extension(
+      'starts',
+      '''
+      den.on("session_start", function() den.prompt("early") end)
+      den.provider({ name = "starts", context_window = 1000, stream = function(request, emit)
+        local text = request.messages[#request.messages].content[1].text
+        if text:find("taken") then den.sleep(300) end
+        emit({ type = "text", text = text:find("taken") and "theirs" or "mine" })
+      end })
+    ''',
+      capabilities: ['prompt'],
+    );
+    final takes = h.extension('takes', '''
+      den.on("prompt", function(e) if e.text == "early" then return { text = "taken", received = true } end end)
+    ''');
+    final editor = await AcpClient.ready(h, args: ['-e', starts, '-e', takes, '--provider', 'starts']);
+    final begun = editor.nextUpdate('agent_message_chunk');
+    final chat = await editor.open(h.workDir);
+
+    expect(await editor.prompt(chat, 'my prompt'), 'end_turn');
+
+    await begun;
+    expect(editor.chunks(chat, 'agent_message_chunk'), ['theirs', 'mine']);
+  });
+
+  test('den ends although an extension hangs at the start of a chat', () async {
+    final hangs = h.extension('hangs', 'den.on("session_start", function() den.sleep(20000) end)');
+    final editor = await AcpClient.ready(h, args: ['-e', hangs, '--provider', 'echo']);
+    editor.open(h.workDir).ignore();
+
+    expect(await editor.end().timeout(const Duration(seconds: 10)), 0);
+  });
+
   test('a failed turn gives its reason, and the chat goes on', () async {
     h.script([]);
     final editor = await AcpClient.ready(h);
@@ -295,9 +360,30 @@ void main() {
   });
 
   group('as a process', () {
+    test('print of an extension does not reach stdout', () async {
+      final prints = h.extension('prints', 'print("loud", 1)');
+      h.script([
+        {'text': 'Fine.'},
+      ]);
+      final (editor, _) = await AcpClient.spawn(h, args: ['-e', prints]);
+      await editor.initialize();
+
+      expect(await editor.prompt(await editor.open(h.workDir), 'x'), 'end_turn');
+
+      await editor.end();
+      expect('${editor.errors}', contains('loud\t1'));
+    });
+
     for (final (how, end) in <(String, void Function(AcpClient, Process))>[
       ('the editor ends', (editor, _) => unawaited(editor.end())),
       ('the editor crashes', (editor, _) => unawaited(editor.crash())),
+      (
+        'the editor ends while a chat closes',
+        (editor, _) {
+          editor.request('session/close', {'sessionId': editor.chats.single}).ignore();
+          unawaited(editor.end());
+        },
+      ),
       ('a signal ends den', (_, process) => process.kill()),
     ]) {
       test('no process stays behind when $how', () async {

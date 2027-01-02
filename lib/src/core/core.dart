@@ -651,8 +651,9 @@ class Core {
       if (prompt.notes.isNotEmpty) 'notes': prompt.notes,
       'request': ?prompt.request,
     };
-    log.append(EntryType.user, data);
+    // First the message: when the log cannot be written, a client must still know whose turn fails.
     _out.add({'type': 'prompt', ...data, 'steered': steered, if (prompt.received) 'received': true});
+    log.append(EntryType.user, data);
   }
 
   /// Sends a `models` message at once, and one more after each provider answered. They ask at the same time, and a
@@ -846,6 +847,7 @@ class Core {
       }
       final system = [systemPrompt, for (final part in context.system) part.text].join('\n\n');
       var text = '';
+      String? stopReason;
       while (true) {
         if (!_cancelled) await _beforeReply();
         if (!_cancelled) await _autoCompact();
@@ -868,7 +870,10 @@ class Core {
         await _pin(reply.model);
         _keepWindow();
         await _sendMeter();
-        if (reply.toolCalls.isEmpty) break;
+        if (reply.toolCalls.isEmpty) {
+          stopReason = reply.stopReason;
+          break;
+        }
         for (final call in reply.toolCalls) {
           if (_cancelled) break;
           await _runTool(call);
@@ -877,7 +882,7 @@ class Core {
         await _steer();
       }
       if (_cancelled) _error('cancelled', endsTurn: true);
-      _out.add({'type': 'turn_end', 'text': text});
+      _out.add({'type': 'turn_end', 'text': text, 'stop_reason': ?stopReason});
       _stop({'text': text});
     } catch (e) {
       _error('$e', endsTurn: true);

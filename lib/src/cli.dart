@@ -175,7 +175,7 @@ Future<int> runCli(
   final extraDirs = opts.multiOption('extension');
   final vars = env ?? Platform.environment;
   final otherDataDir = dataDir == _defaultDataDir(vars) ? null : dataDir;
-  Future<Core> startCore(String cwd) => Core.start(
+  Future<Core> startCore(String cwd, {void Function(Map<String, Object?>)? onMessage}) => Core.start(
     CoreOptions(
       dataDir: dataDir,
       cwd: cwd,
@@ -192,6 +192,7 @@ Future<int> runCli(
       terminal: prompt == null && !isAcp,
       env: env,
     ),
+    onMessage: onMessage,
   );
   final List<String> moved;
   final Core core;
@@ -310,16 +311,10 @@ List<String> resumeCommand(
 /// Closes [core] after a signal, then leaves the terminal and the process.
 void _terminateTui(Core core) => core.terminate().whenComplete(shutdownApp);
 
-/// Runs [tui]. A write to a closed terminal fails in the zone that wrote first, where nobody can
-/// catch it, and would end den before [core] closed its processes. So this zone catches it.
+/// Runs [tui], and closes [core] when the terminal is gone.
 Future<int> _survivingHangup(Core core, Future<int> Function() tui) {
   final code = Completer<int>();
-  stdout.done.ignore(); // The same error again.
-  runZonedGuarded(() => code.complete(tui()), (error, stack) {
-    // Only stdout has no path.
-    if (error case FileSystemException(path: '')) return _terminateTui(core);
-    Zone.root.handleUncaughtError(error, stack);
-  });
+  survivingClosedOutput(() => code.complete(tui()), onGone: () => _terminateTui(core));
   return code.future;
 }
 

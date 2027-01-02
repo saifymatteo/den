@@ -186,10 +186,10 @@ The system prompt stays the same bytes in a session, or the prompt cache is lost
 
 ## Signals
 
-- SIGTERM and SIGHUP (a closed terminal), and SIGINT in `den -p`, call `Core.terminate`. Windows has no SIGTERM. In the TUI, SIGINT stays Ctrl+C.
-- `terminate` cancels the running turn, drops the prompts that wait, and waits up to 5 s for the turn and the `stop` handlers. Then it runs `shutdown` (up to 3 s) and kills every process. `den -p` prints no answer then, and exits with 128 plus the number of the signal.
+- SIGTERM and SIGHUP (a closed terminal), and SIGINT in `den -p` and `den acp`, call `Core.terminate`. Windows has no SIGTERM. In the TUI, SIGINT stays Ctrl+C.
+- `terminate` cancels the running turn, drops the prompts that wait, and waits up to 5 s for the turn and the `stop` handlers. Then it runs `shutdown` (up to 3 s) and kills every process. `den -p` prints no answer then, and exits with 128 plus the number of the signal. `den acp` exits with 0.
 - A signal that den was started to ignore stays ignored, so `nohup den -p` survives a logout.
-- After a hangup each write to the terminal fails. The TUI catches that error, because it would end den before the core closed.
+- After a hangup each write to the terminal fails. The TUI and `den acp` catch that error (`survivingClosedOutput`), because it would end den before the core closed.
 - A signal while den still starts ends it at once.
 
 ## Prompts and steering
@@ -313,10 +313,13 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
 `den acp` ([ADR 0042](docs/adr/0042-den-in-an-editor.md)) serves an editor over stdin and stdout.
 
 - Each `session/new` starts a core with `interactive: true` and `terminal: false`. `session/close` calls `Core.terminate`. So do the end of stdin, a signal and a closed stdout, for all chats.
-- `Chat` knows which prompts a turn took: a `prompt` message without `from`, or with `received`, stands for the oldest one that waits. `turn_end` answers only the prompts that were taken, because an extension can have started the turn.
+- `Chat` gets the messages of its core from the start on, but sends updates only after the answer to `session/new`: the editor does not know the chat before.
+- The end of den waits for chats that close, and at most 5 s for those that start.
+- `Chat` knows which prompts a turn took: a `prompt` message without `from` stands for the oldest one that waits. One with `from` can be a prompt of the user that an extension took over: then its `label` is the text. `turn_end` answers only the prompts that were taken, because an extension can have started the turn.
 - A turn that fails before its `prompt` message, as without a provider, answers the oldest prompt.
 - `session/cancel` sends `take_back` for each prompt that waits, then `cancel`. So it also stops a prompt whose turn has not started.
-- Only `Rpc` writes to stdout. An error that does not end a turn goes to stderr.
+- `turn_end` has the `stop_reason` of the provider. `max_tokens` and `refusal` reach the editor.
+- Only `Rpc` writes to stdout, and `print` in Lua goes to stderr. An error that does not end a turn goes to stderr.
 
 ### What clients ask for
 
