@@ -73,8 +73,8 @@ final clientMessages = <String, Fields>{
   // Asks for `extensions`. With `set`, such as `{"web": true}`: turns them on or off and reloads. Ends with `command_end`.
   'extensions': {'set': _optional(_mapOf(_bool))},
   // Asks for `settings`. With `set`: saves these options, and reloads for one of an extension. Ends with `command_end`.
-  // With `apply: false`, for a menu that is still open: only saves, and gives nothing. Send all of them again without it
-  // when the menu closes.
+  // With `apply: false`, for a menu that is still open: only saves, and gives nothing, except `tools` after a change of
+  // the top-level tools. Send all of them again without it when the menu closes.
   'settings': {
     'set': _optional(_listOf(_object({'extension': _string, 'key': _string, 'value': _present}))),
     'apply': _optional(_bool),
@@ -353,8 +353,8 @@ final coreMessages = <String, Fields>{
   'reload': {},
   // After `/reload`.
   'keys': {'keys': _keys},
-  // All loaded tools, after some came or went, such as those of an MCP server, and after `/reload`. It can follow the
-  // first call of a new tool.
+  // All loaded tools, after some came or went, such as those of an MCP server, after the user chose other top-level
+  // tools, and after `/reload`. It can follow the first call of a new tool.
   'tools': {'tools': _tools},
   // What loaded, after `/reload`. Null: the user turned it off, so what a client shows of it goes.
   'loaded': {'loaded': _optional(_loaded)},
@@ -381,8 +381,8 @@ final _keys = _listOf(_closed({'key': _string, 'action': _string, 'description':
 /// How the calls of each loaded tool show, by the name of the tool (ADR 0044). words: for a count of calls, such as
 /// `searched the web`, `time`, `times`. subject: templates for what a call is about. `{name}` stands for the first line
 /// of that argument, and the first template whose arguments are all there wins. top_level: its calls
-/// always show at the left edge of their group, and no count has them. open: the result of such a call starts open. A tool
-/// without a field has no wish.
+/// always show at the left edge of their group, and no count has them; this is the choice of the user, else that of the
+/// extension. open: the result of such a call starts open. A tool without a field has no wish.
 final _tools = _mapOf(
   _closed({
     'words': _optional(_closed({'verb': _string, 'one': _string, 'many': _string})),

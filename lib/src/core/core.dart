@@ -215,7 +215,7 @@ class Core {
     });
   }
 
-  void _sendTools() => _out.add({'type': 'tools', 'tools': registry.toolInfo});
+  void _sendTools() => _out.add({'type': 'tools', 'tools': _preferences.toolFacts});
 
   /// Opens the session [id] of the user or of a subagent.
   static EventLog _openLog(CoreOptions options, String id) =>
@@ -947,7 +947,7 @@ class Core {
     'widget_places': _preferences.places,
     ..._preferences.look,
     'keys': registry.keyInfo,
-    'tools': registry.toolInfo,
+    'tools': _preferences.toolFacts,
     'loaded': _whatLoaded,
     'forms': _forms.open,
     'meter': _meter,

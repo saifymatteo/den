@@ -12,7 +12,8 @@ class Option {
   /// `bool`, `text`, `number` (whole), `choice` (one of [choices]), `secret` (a
   /// text in `auth.json`, which no client sees; see ADR 0012), `model`
   /// (`<provider>/<model>` or `last`), `theme` (a name; the client has the list), `list` (the names that are off, of
-  /// [choices]), or `numbers` (a whole number for each name). See ADR 0035.
+  /// [choices]), or `numbers` (a whole number for each name). See ADR 0035. Only den itself has one of the type
+  /// `tools`: a yes or no for each tool. [choices] has the loaded ones, and [byDefault] those with yes (ADR 0044).
   final String type;
   final String label;
   final String? description;
@@ -41,10 +42,11 @@ class Option {
   static const _withNames = ['list', 'numbers'];
   static const _sources = ['extensions', 'providers'];
 
-  /// Throws [FormatException] when the declaration is wrong.
-  factory Option.fromJson(String key, Map<Object?, Object?> json) {
+  /// Throws [FormatException] when the declaration is wrong. [ofDen]: it comes from the core, not from an extension.
+  factory Option.fromJson(String key, Map<Object?, Object?> json, {bool ofDen = false}) {
     final type = json['type'];
-    if (!types.contains(type)) throw FormatException('setting "$key" has an unknown type: $type');
+    final isKnown = types.contains(type) || ofDen && type == 'tools';
+    if (!isKnown) throw FormatException('setting "$key" has an unknown type: $type');
     final from = json['from'];
     if (from != null && !_sources.contains(from)) throw FormatException('setting "$key" has an unknown from: $from');
     if (from != null && !_withNames.contains(type)) {
@@ -83,13 +85,14 @@ class Option {
     _ => value,
   };
 
-  /// This option with [names] as its [choices]. Throws [TypeError] when they are no list of texts.
-  Option withChoices(Object? names) => Option(
+  /// This option with [names] as its [choices], and with another default when [byDefault] is there. Throws [TypeError]
+  /// when the names are no list of texts.
+  Option withChoices(Object? names, {Object? byDefault}) => Option(
     key,
     type,
     label,
     description: description,
-    byDefault: byDefault,
+    byDefault: byDefault ?? this.byDefault,
     choices: _names(names),
     from: from,
     min: min,
@@ -106,6 +109,7 @@ class Option {
     'number' => _inLimits(value),
     'list' => value is List && value.every((name) => name is String && name.isNotEmpty),
     'numbers' => value is Map && value.entries.every((e) => e.key is String && e.key != '' && _inLimits(e.value)),
+    'tools' => value is Map && value.entries.every((e) => e.key is String && e.key != '' && e.value is bool),
     'choice' => choices.contains(value),
     'model' => value == lastUsed || value is String && RegExp(r'^[^/]+/.+').hasMatch(value),
     _ => value is String,
@@ -132,6 +136,13 @@ class Option {
         for (final MapEntry(:key, value: number) in saved.entries)
           if (accepts({key: number})) key: number,
       },
+      // The file has only what the user changed.
+      'tools' => {
+        ...byDefault as Map<Object?, Object?>,
+        if (saved is Map)
+          for (final MapEntry(:key, value: on) in saved.entries)
+            if (accepts({key: on})) key: on,
+      },
       _ => saved,
     };
     if (!accepts(value)) return byDefault;
@@ -148,6 +159,19 @@ class Option {
       for (final MapEntry(key: name, value: number) in numbers.entries)
         if (endsWithSlash(name)) '$name'.substring(0, '$name'.length - 1): number,
     };
+  }
+
+  /// What the file keeps of [value]: null when it is the default, and of `tools` only those that differ from it. den
+  /// does not know the default of a tool that is not loaded, so that one stays.
+  Object? toSave(Object? value) {
+    if (type == 'tools') {
+      final changed = {
+        for (final MapEntry(key: name, value: on) in (value as Map).entries)
+          if (!choices.contains(name) || on != ((byDefault as Map)[name] ?? false)) name: on,
+      };
+      return changed.isEmpty ? null : changed;
+    }
+    return same(value, byDefault) ? null : value;
   }
 
   /// Whether [a] and [b] are the same value: the order of names does not count.
@@ -176,6 +200,9 @@ String schemaUrl(String name) => 'https://raw.githubusercontent.com/saifymatteo/
 
 /// The value of a core option that means: as in the last session.
 const lastUsed = 'last';
+
+/// The key of the core option for the tools whose calls always show.
+const topLevelTools = 'top_level_tools';
 
 /// The options of the core, under the name `den`.
 const denOptions = [
@@ -210,6 +237,13 @@ const denOptions = [
     'Show what loaded',
     byDefault: true,
     description: 'A new session starts with the version of den and its context files, skills and extensions',
+  ),
+  Option(
+    topLevelTools,
+    'tools',
+    'Top-level tools',
+    byDefault: <String, bool>{},
+    description: 'Tools whose calls always show, at the left edge of a tool group',
   ),
   Option(
     'compact_at',
@@ -347,12 +381,13 @@ class Settings {
       option.read((option.type == 'secret' ? _secrets : _options)[owner]?[option.key]);
 
   /// Sets [option] of [owner]. A value that is the default is not kept, so it
-  /// follows a later den that changes the default.
+  /// follows a later den that changes the default. See [Option.toSave].
   void setOption(String owner, Option option, Object? value) {
     final all = option.type == 'secret' ? _secrets : _options;
     if (option.type == 'secret') _secretsChanged = true;
     final values = all.putIfAbsent(owner, () => {});
-    Option.same(value, option.byDefault) ? values.remove(option.key) : values[option.key] = value;
+    final kept = option.toSave(value);
+    kept == null ? values.remove(option.key) : values[option.key] = kept;
     if (values.isEmpty) all.remove(owner);
   }
 

@@ -414,11 +414,9 @@ final _keyName = RegExp(r'^(ctrl\+alt\+|ctrl\+|alt\+)[a-z0-9]$');
 class Registry {
   final tools = <String, Tool>{};
 
-  /// Runs after an extension added or removed one of [tools]. Null while the extensions load.
+  /// Runs after an extension added or removed one of [tools], or the user chose others as top level. Null while the
+  /// extensions load.
   void Function()? onToolsChanged;
-
-  /// For clients: the facts of each of [tools], by name.
-  Map<String, Object?> get toolInfo => {for (final tool in tools.values) tool.name: tool.facts};
   final providers = <String, Provider>{};
   final handlers = <Event<Object?>, List<Handler>>{};
   final commands = <String, ExtensionCommand>{};

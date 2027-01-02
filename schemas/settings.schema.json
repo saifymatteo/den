@@ -72,6 +72,14 @@
               "description": "Show what loaded. A new session starts with the version of den and its context files, skills and extensions",
               "default": true
             },
+            "top_level_tools": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "boolean"
+              },
+              "description": "Top-level tools. Only what differs from the default: true or false for each name. Tools whose calls always show, at the left edge of a tool group",
+              "default": {}
+            },
             "compact_at": {
               "type": "integer",
               "minimum": 20,

@@ -1,11 +1,15 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:den/den.dart';
+import 'package:nocterm/nocterm.dart' show Size;
 import 'package:nocterm/nocterm_test.dart' hide isEmpty, isNotEmpty;
 import 'package:test/test.dart';
 
 import 'core_test.dart' show prompt;
 import 'inner_calls_tui_test.dart' show lines;
 import 'support/harness.dart';
-import 'tui_test.dart' show ctrlO, pumpTui, submit;
+import 'tui_test.dart' show ctrl, ctrlO, pumpTui, submit;
 
 /// A reply with a call of [name] for each of [inputs], then one without.
 List<Map<String, Object?>> callsOf(String name, List<Map<String, Object?>> inputs) => [
@@ -267,6 +271,200 @@ void main() {
       expect(tester.terminalState, containsText('Searched the web 2 times'));
       await ctrlO(tester);
       expect(tester.terminalState, containsText('late number 7'));
+    });
+  });
+
+  group('the option Top-level tools', () {
+    const key = 'top_level_tools';
+    const tools = '''
+      den.tool({ name = "ask", top_level = true, run = function() return "yes" end })
+      den.tool({ name = "plain", run = function() return "ok" end })
+    ''';
+
+    File file(Harness h) => File('${h.dataDir}/settings.json');
+
+    /// What `settings.json` has for the option.
+    Object? saved(Harness h) => switch (jsonDecode(file(h).readAsStringSync())) {
+      {'options': {'den': {key: final value}}} => value,
+      _ => null,
+    };
+
+    void save(Harness h, Map<String, bool> value) => file(h).writeAsStringSync(
+      jsonEncode({
+        'options': {
+          'den': {key: value},
+        },
+      }),
+    );
+
+    Map<String, Object?> set(Object? value, {bool apply = true}) => {
+      'type': 'settings',
+      'set': [
+        {'extension': 'den', 'key': key, 'value': value},
+      ],
+      'apply': apply,
+    };
+
+    Future<Map<Object?, Object?>> option(Core core) async {
+      final listed = core.messages.firstWhere((m) => m['type'] == 'settings');
+      core.send({'type': 'settings'});
+      return ((await listed)['settings'] as List).cast<Map<Object?, Object?>>().singleWhere((s) => s['key'] == key);
+    }
+
+    bool topLevel(Map<Object?, Object?> tools, String name) => (tools[name] as Map)['top_level'] == true;
+
+    test('has every loaded tool, and the defaults of the extensions', () async {
+      final h = Harness.create();
+      final ext = h.extension(
+        'mine',
+        '$tools den.key("alt+a", function() den.tool({ name = "late", run = print }) end)',
+      );
+      final core = await h.core(extensions: [ext]);
+      expect(
+        await option(core),
+        allOf(
+          containsPair('type', 'tools'),
+          containsPair('choices', allOf(containsAll(['ask', 'plain', 'read', 'bash']), isNot(contains('late')))),
+          containsPair('default', {'ask': true}),
+          containsPair('value', {'ask': true}),
+        ),
+      );
+      final came = core.messages.firstWhere((m) => m['type'] == 'tools');
+      core.send({'type': 'key', 'key': 'alt+a'});
+      await came;
+      expect((await option(core))['choices'], contains('late'), reason: 'as the tools of an MCP server');
+    });
+
+    test('the choice of the user wins, and clients get it at once, also while the menu is open', () async {
+      final h = Harness.create();
+      final core = await h.core(extensions: [h.extension('mine', tools)]);
+      for (final apply in [false, true]) {
+        final changed = core.messages.firstWhere((m) => m['type'] == 'tools');
+        core.send(set({'ask': apply, 'plain': !apply}, apply: apply));
+        final now = (await changed.timeout(const Duration(seconds: 10)))['tools'] as Map;
+        expect((topLevel(now, 'ask'), topLevel(now, 'plain')), (apply, !apply));
+        expect(topLevel(await toolsOf(core), 'plain'), !apply);
+      }
+    });
+
+    test('a saved choice counts at the start, and a change by hand after another change', () async {
+      final h = Harness.create();
+      save(h, {'ask': false, 'plain': true});
+      final core = await h.core(extensions: [h.extension('mine', tools)]);
+      final now = await toolsOf(core);
+      expect((topLevel(now, 'ask'), topLevel(now, 'plain')), (false, true));
+      expect((await option(core))['value'], {'ask': false, 'plain': true});
+
+      save(h, {'ask': false});
+      final changed = core.messages.firstWhere((m) => m['type'] == 'tools');
+      core.send({
+        'type': 'settings',
+        'set': [
+          {'extension': 'den', 'key': 'icons', 'value': true},
+        ],
+      });
+      expect(topLevel((await changed.timeout(const Duration(seconds: 10)))['tools'] as Map, 'plain'), isFalse);
+    });
+
+    test('the file holds only what differs from the default, and keeps a tool that is not loaded', () async {
+      final h = Harness.create();
+      save(h, {'gone': false, 'away': true});
+      final core = await h.core(extensions: [h.extension('mine', tools)]);
+      expect((await option(core))['value'], {'ask': true, 'gone': false, 'away': true});
+
+      core.send(set({'ask': false, 'plain': true, 'read': false, 'gone': false, 'away': true}, apply: false));
+      expect(saved(h), {'ask': false, 'plain': true, 'gone': false, 'away': true});
+      core.send(set({'ask': true, 'plain': false, 'gone': false, 'away': true}, apply: false));
+      expect(saved(h), {'gone': false, 'away': true});
+      core.send(set({'ask': true}, apply: false));
+      expect(saved(h), isNull);
+    });
+
+    test('refuses a value that does not fit, and leaves out wrong entries of the file', () async {
+      final h = Harness.create();
+      file(h).writeAsStringSync('{"options": {"den": {"$key": {"ask": "no", "plain": true, "": true}}}}');
+      final core = await h.core(extensions: [h.extension('mine', tools)]);
+      expect((await option(core))['value'], {'ask': true, 'plain': true});
+      for (final wrong in [
+        ['ask'],
+        {'ask': 1},
+        {'': true},
+      ]) {
+        final error = core.messages.firstWhere((m) => m['type'] == 'error');
+        core.send(set(wrong, apply: false));
+        expect((await error)['message'], contains('does not fit Top-level tools'));
+      }
+    });
+
+    test('an extension cannot have an option of this type', () async {
+      final h = Harness.create();
+      final ext = h.extension('mine', 'den.setting("x", { type = "tools", default = {} })');
+      expect('${(await h.core(extensions: [ext])).info['warnings']}', contains('unknown type: tools'));
+    });
+
+    test('/settings shows a checklist; a change moves the rows at once, and the file follows', () async {
+      final h = Harness.create();
+      save(h, {'gone': true});
+      h.script(callsOf('plain', [<String, Object?>{}, <String, Object?>{}]));
+      final core = await h.core(extensions: [h.extension('mine', tools)]);
+      await testNocterm('checklist', size: const Size(80, 50), (tester) async {
+        String screen() => tester.terminalState.getText();
+        Future<void> press(Future<void> Function() key) async {
+          final changed = core.messages.firstWhere((m) => m['type'] == 'tools');
+          await key();
+          await changed.timeout(const Duration(seconds: 10));
+          await tester.pump();
+        }
+
+        Future<void> clear(String typed) async {
+          for (var i = 0; i < typed.length; i++) {
+            await tester.sendBackspace();
+          }
+        }
+
+        await pumpTui(tester, core);
+        await submit(tester, core, 'go');
+        expect(screen(), contains('Called 2 tools'));
+
+        final listed = core.messages.firstWhere((m) => m['type'] == 'settings');
+        await tester.enterText('/settings');
+        await tester.sendEnter();
+        await listed;
+        await tester.pump();
+        await tester.enterText('top-level');
+        expect(screen(), matches(RegExp(r'› den · Top-level tools +ask, gone')));
+        await tester.sendEnter();
+        expect(screen(), allOf(contains('[x] ask'), contains('[ ] bash'), contains('enter turns on or off')));
+
+        await tester.enterText('plain');
+        await press(tester.sendEnter);
+        expect(screen(), allOf(contains('› [x] plain'), contains('✓ plain {}'), isNot(contains('Called 2 tools'))));
+        expect(saved(h), {'gone': true, 'plain': true});
+        await press(tester.sendEnter);
+        expect(screen(), allOf(contains('› [ ] plain'), contains('Called 2 tools')));
+        expect(saved(h), {'gone': true});
+
+        await clear('plain');
+        await tester.enterText('ask');
+        await press(tester.sendEnter);
+        expect(saved(h), {'gone': true, 'ask': false});
+
+        await clear('ask');
+        await tester.enterText('gone');
+        expect(screen(), matches(RegExp(r'› \[x\] gone +tool not loaded')));
+        await tester.sendKeyEvent(ctrl(LogicalKey.keyD));
+        expect(screen(), contains('ctrl+d again removes gone'));
+        await tester.sendKeyEvent(ctrl(LogicalKey.keyD));
+        expect(saved(h), {'ask': false});
+
+        await tester.sendEscape();
+        expect(screen(), matches(RegExp(r'› Top-level tools +none')));
+        final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+        await tester.sendEscape();
+        await tester.sendEscape();
+        expect((await done)['text'], 'Saved the settings.', reason: 'no reload');
+        expect(saved(h), {'ask': false});
+      });
     });
   });
 }

@@ -92,6 +92,22 @@ class Preferences {
     }
   }
 
+  /// [option] of [owner] with the names and the defaults that only den knows.
+  Option _filled(String owner, Option option) {
+    if (option.type == 'tools') {
+      final tools = loaded().registry.tools.values;
+      return option.withChoices(
+        [for (final tool in tools) tool.name],
+        byDefault: {
+          for (final tool in tools)
+            if (tool.facts['top_level'] == true) tool.name: true,
+        },
+      );
+    }
+    final from = option.from;
+    return from == null ? option : option.withChoices(_namesFrom(from, owner));
+  }
+
   /// The names that den fills the choices of an option of [owner] with; see [Option.from].
   List<String> _namesFrom(String from, String owner) => switch (from) {
     // The extension itself is out: it cannot do without itself.
@@ -115,19 +131,17 @@ class Preferences {
             if (e.loads) e.name: ?e.source!.manifest.description,
         },
         'settings': [
-          for (final (owner, option) in _all)
-            {
-              'extension': owner,
-              ...switch (option.from) {
-                null => option,
-                final from => option.withChoices(_namesFrom(from, owner)),
-              }.toJson(),
-              'value': switch (settings.valueOf(owner, option)) {
-                // Clients learn only whether there is one.
-                final String secret when option.type == 'secret' => secret.isNotEmpty,
-                final value => value,
+          for (final (owner, declared) in _all)
+            if (_filled(owner, declared) case final option)
+              {
+                'extension': owner,
+                ...option.toJson(),
+                'value': switch (settings.valueOf(owner, option)) {
+                  // Clients learn only whether there is one.
+                  final String secret when option.type == 'secret' => secret.isNotEmpty,
+                  final value => value,
+                },
               },
-            },
         ],
       });
     } catch (e) {
@@ -139,8 +153,8 @@ class Preferences {
   /// the user wrote into the file.
   final _edited = <(String, String)>{};
 
-  /// Saves [changes], a list of `{extension, key, value}`. Nothing uses them before [applyOptions]. Returns whether it
-  /// saved them; it saves none when one is wrong.
+  /// Saves [changes], a list of `{extension, key, value}`. Nothing uses them before [applyOptions], except the
+  /// choice of top-level tools. Returns whether it saved them; it saves none when one is wrong.
   bool saveOptions(List<Object?> changes) {
     try {
       final next = _checked(changes);
@@ -150,11 +164,33 @@ class Preferences {
           settings.setOption(owner, option, value);
         }
       });
+      // The transcript follows each change while the menu is open.
+      _tellTools(() {
+        for (final MapEntry(key: (owner, option), :value) in next.entries) {
+          if (option.type == 'tools') loaded().settings.setOption(owner, option, value);
+        }
+      });
       return true;
     } catch (e) {
       onError('/settings: $e');
       return false;
     }
+  }
+
+  /// Runs [change] on the settings in use. When the user has another choice of top-level tools then, the clients get the
+  /// tools again.
+  void _tellTools(void Function() change) {
+    final before = loaded().option(topLevelTools);
+    change();
+    if (!Option.same(before, loaded().option(topLevelTools))) loaded().registry.onToolsChanged?.call();
+  }
+
+  /// For clients: how the calls of each loaded tool show, by name. The choice of the user wins over the extension.
+  Map<String, Object?> get toolFacts {
+    final chosen = loaded().option(topLevelTools) as Map;
+    return {
+      for (final tool in loaded().registry.tools.values) tool.name: {...tool.facts, 'top_level': ?chosen[tool.name]},
+    };
   }
 
   /// [changes] by option. Throws [StateError] when one is wrong.
@@ -166,7 +202,7 @@ class Preferences {
       if (!found.$2.accepts(value)) {
         throw StateError('${found.$2.type == 'secret' ? 'the value' : '"$value"'} does not fit ${found.$2.label}');
       }
-      next[found] = value;
+      next[(found.$1, _filled(found.$1, found.$2))] = value;
     }
     return next;
   }
@@ -187,7 +223,7 @@ class Preferences {
         ];
         _edited.clear();
         if (changed.isEmpty) {
-          loaded().settings = file;
+          _tellTools(() => loaded().settings = file);
           text = 'Saved the settings.';
         } else {
           try {
