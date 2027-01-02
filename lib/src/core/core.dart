@@ -13,6 +13,7 @@ import 'extension_set.dart';
 import 'extension_ui.dart';
 import 'extensions.dart';
 import 'file_list.dart';
+import 'forms.dart';
 import 'git.dart';
 import 'history.dart';
 import 'hooks.dart';
@@ -26,6 +27,7 @@ import 'protocol.dart';
 import 'session_request.dart';
 import 'session_views.dart';
 import 'settings.dart';
+import 'tool_calls.dart';
 
 const systemPrompt =
     '''You are an agent working in a project directory. Use the tools to inspect and change it. Decide the workflow yourself. Be brief.''';
@@ -95,6 +97,7 @@ class Core {
   final _stops = <Future<void>>[];
 
   late final _ui = ExtensionUi(_out.add);
+  late final _forms = Forms(_out.add);
   late final _commandLists = CommandLists((name) => registry.commands[name], (message) {
     // den can exit while a command still makes its list.
     if (!_out.isClosed) _out.add(message);
@@ -106,6 +109,9 @@ class Core {
     send: _out.add,
     onError: _error,
   );
+
+  /// The tool calls that run now.
+  final calls = RunningCalls();
 
   /// The model and thinking level of the next provider call. A resumed session
   /// starts on its last `model` entry.
@@ -285,6 +291,8 @@ class Core {
 
   Future<void> _fireSessionStart({required bool resumed}) async {
     _systemParts = null;
+    // Those that the old session or the old extensions opened since [_finishStops].
+    _forms.close();
     final payload = _sessionStart(resumed: resumed);
     await _handle(Event.sessionStart, null, (extension) => {...payload, 'records': _recordsOf(extension)});
     await _tell(Event.meter, _meter);
@@ -348,7 +356,7 @@ class Core {
       await next.close();
       throw StateError('provider "${_provider!.name}" is gone; the old extensions stay');
     }
-    await Future.wait(List.of(_stops));
+    await _finishStops();
     // Before the old extensions stop: an error of theirs is one of this reload.
     _out.add({'type': 'reload'});
     await _fireShutdown('reload');
@@ -367,11 +375,17 @@ class Core {
     return ['Reloaded ${next.registry.count} extensions.', ...next.warnings].join('\n');
   }
 
+  /// Waits for the `stop` work of the session that ends, so it cannot reach the next one. Nobody answers its forms any
+  /// more, and that work can wait for one.
+  Future<void> _finishStops() {
+    _forms.close();
+    return Future.wait(List.of(_stops));
+  }
+
   /// `/new`: closes the current log and starts a new session in the same
   /// working directory. Sends a new `session` message.
   Future<void> _newSession() async {
-    // `stop` work of the old session finishes first, so it cannot reach the new log.
-    await Future.wait(List.of(_stops));
+    await _finishStops();
     await _begin(EventLog.create(options.sessionDir));
   }
 
@@ -396,7 +410,7 @@ class Core {
     if (prompt != null) await _commandIn(prompt);
     final listed = model == null ? null : await _listed(model.provider, model.name);
     if (model == null && _provider == null && request.sends) throw HostError(_noProvider);
-    await Future.wait(List.of(_stops));
+    await _finishStops();
     final next = EventLog.create(options.sessionDir);
     if (model != null) {
       _provider = registry.providers[model.provider];
@@ -473,7 +487,7 @@ class Core {
   Future<void> _resume(String id) async {
     if (id.isEmpty) return _fail('/resume: give a session id');
     final next = _openLog(options, id);
-    await Future.wait(List.of(_stops));
+    await _finishStops();
     _log.close();
     _log = next;
     _restoreModel(_lastModel(next), next.warnings);
@@ -488,7 +502,7 @@ class Core {
   Future<void> _fork() async {
     final first = log.path.where((e) => e['type'] == EntryType.user).firstOrNull?['data'] as Map?;
     if (first == null) return _fail('/fork: the session has no prompt yet');
-    await Future.wait(List.of(_stops));
+    await _finishStops();
     final title = '${log.name ?? first['label'] ?? first['text']}'.split('\n').first;
     final short = title.length > 60 ? '${title.substring(0, 60).trimRight()}…' : title;
     final next = log.fork(options.sessionDir);
@@ -516,7 +530,7 @@ class Core {
       if (target == log.leaf) {
         text = 'Already at this point.';
       } else {
-        await Future.wait(List.of(_stops));
+        await _finishStops();
         final kept = {for (final e in pathTo(log.entries, target)) e['id']};
         final left = compactedPath(log.path).where((e) => !kept.contains(e['id'])).toList();
         String? summary;
@@ -527,6 +541,8 @@ class Core {
         log.append(EntryType.branch, {'from': log.leaf, 'summary': ?summary}, parent: target);
         // The model stays; the other branch may have ended on another one.
         if (model != null && '${_lastModel(log)}' != '$_modelData') log.append(EntryType.model, _modelData);
+        // One can have opened while the model summed up.
+        _forms.close();
         final payload = {'session_id': log.sessionId, 'history': _history};
         await _handle(Event.branch, null, (extension) => {...payload, 'records': _recordsOf(extension)});
         await _tell(Event.meter, _meter);
@@ -634,15 +650,34 @@ class Core {
       case 'action':
         final (command, key, row) = (message['command'], message['key'], message['row']);
         unawaited(_commandLists.act(command as String, key as String, row as String));
+      case 'form_answer':
+        _answerForm(message);
       case 'files':
         unawaited(_sendFiles(message['directory'] as String?));
       case 'cancel':
-        if (_procs.turn == null) return;
-        _cancelled = true;
-        _procs.cancel();
-        _http.cancel();
+        _cancel();
       default:
         _error('unknown client message ${message['type']}');
+    }
+  }
+
+  /// Stops the running turn, if any.
+  void _cancel() {
+    final turn = _procs.turn;
+    if (turn == null) return;
+    _cancelled = true;
+    _forms.close(turn: turn);
+    _procs.cancel();
+    _http.cancel();
+  }
+
+  /// Ends a form. A cancel stops the turn that waits for it too, so every client does the same.
+  void _answerForm(Map<String, Object?> message) {
+    try {
+      final turn = _forms.answer(message);
+      if (message['action'] == 'cancel' && turn != null && identical(turn, _procs.turn)) _cancel();
+    } on HostError catch (e) {
+      _error('client message form_answer: ${e.message}');
     }
   }
 
@@ -888,6 +923,7 @@ class Core {
     ..._preferences.look,
     'keys': registry.keyInfo,
     'loaded': _whatLoaded,
+    'forms': _forms.open,
     'meter': _meter,
     if (_resumed) 'transcript': _transcript,
     'warnings': log.warnings,
@@ -921,6 +957,9 @@ class Core {
   final _giveUp = Completer<void>();
 
   Future<void> _close(String reason) async {
+    // Nobody is there to answer.
+    if (_forms.waits(_procs.turn)) _cancel();
+    _forms.close();
     var finished = false;
     Future<void> finish() async {
       await _queue;
@@ -1305,8 +1344,11 @@ class Core {
 
   bool _offers(Object? tool) => options.tools?.contains(tool) ?? true;
 
-  Future<void> _runTool(Map<String, Object?> call) async {
-    log.append(EntryType.toolCall, call);
+  /// Runs a call of the model, or an inner call, which has a `parent`: the handlers and the limits are the same. Only
+  /// the entry types differ, so that nothing takes an inner call for a part of the conversation (ADR 0040).
+  Future<ToolResultData> _runTool(ToolCallData call) async {
+    final parent = call['parent'];
+    log.append(parent == null ? EntryType.toolCall : EntryType.innerCall, call);
     _out.add({'type': 'tool_call', ...call});
     final blocked = await _handle(Event.toolCall, null, (_) => call);
     final tool = _offers(call['name']) ? registry.tools[call['name']] : null;
@@ -1315,13 +1357,22 @@ class Core {
       result = {'content': 'blocked: $blocked', 'is_error': true};
     } else if (tool == null) {
       result = {'content': 'unknown tool "${call['name']}"', 'is_error': true};
+    } else if (_cancelled) {
+      // The cancel came while the handlers ran.
+      result = {'content': 'cancelled', 'is_error': true};
     } else {
-      result = await callTool(tool, call['input'], call['id']);
+      result = await calls.run(tool, call['input'], call['id']);
     }
-    result = await _handle(Event.toolResult, {'id': call['id'], ...result}, (_) => {'name': call['name']});
-    _keepImages(imageIds(result['images']));
-    log.append(EntryType.toolResult, result);
-    _out.add({'type': 'tool_result', ...result});
+    result = await _handle(Event.toolResult, {
+      'id': call['id'],
+      ...result,
+    }, (_) => {'name': call['name'], 'parent': ?parent});
+    final data = {'id': call['id'], 'parent': ?parent, ...result};
+    // The model sees an image of an inner call only when the outer result names it too.
+    if (parent == null) _keepImages(imageIds(result['images']));
+    log.append(parent == null ? EntryType.toolResult : EntryType.innerResult, data);
+    _out.add({'type': 'tool_result', ...data});
+    return result..remove('id');
   }
 
   /// Puts the images [ids] into the log, if it does not have them. One that is gone stays out.
@@ -1480,10 +1531,35 @@ class _CoreFunctions implements CoreFunctions {
   }
 
   @override
+  Future<Object?> form(HostCall call) async {
+    if (!call.set.showsForms) {
+      throw HostError('den.ui.form: this client cannot show forms; ask den.ui.shows_forms() first');
+    }
+    final form = checkForm(call.args['form']);
+    final turn = call.set.procs.turnOfCaller;
+    final closing = _core._closing != null;
+    if (closing && turn != null) _core._cancel();
+    if (closing || isReplaced(call) || turn != null && _core._cancelled) return Forms.closed;
+    return _core._forms.ask(call.ext.name, form, turn: turn);
+  }
+
+  @override
   bool get cancelled => _core._cancelled;
 
   @override
   String? imageData(String id) => _core.log.imageData(id);
+
+  @override
+  List<Map<String, Object?>> get tools => [for (final tool in _core._offeredTools) tool.schema];
+
+  @override
+  Future<List<ToolResultData>> runTools(HostCall call) async {
+    if (_core._cancelled) throw HostError('cancelled');
+    final results = await _core.calls.runInner(call, _core._runTool);
+    // The tool that asked must stop too.
+    if (_core._cancelled) throw HostError('cancelled');
+    return results;
+  }
 
   @override
   Future<void> toolOutput(HostCall call) async {

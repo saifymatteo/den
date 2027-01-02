@@ -240,11 +240,20 @@ den = { json = json, fs = {}, proc = {} }
 --- `run` returns a string, or {content = string, is_error = bool, images = {reference, ...}} with
 --- references from den.fs.image. A provider finds them in the `images` of a tool_result block.
 --- `call.id` is the tool call id; `call.output(text)` streams partial output to clients.
+--- `call.run(name, input)` calls another tool and returns its {content, is_error, images}; only this tool gets that,
+--- not the model. Handlers of tool_call and tool_result run as for a call of the model. `call.run_all({{name, input},
+--- ...})` makes several calls at the same time and returns their results in the same order. A tool that fails, is
+--- blocked or is not there gives a result with is_error. Both raise "cancelled" after a cancel of the turn, and an
+--- error once this call is over. They need the `tools` capability.
 function den.tool(spec)
   local tool_run = spec.run
   if type(tool_run) ~= "function" then error("den.tool: run must be a function", 2) end
   local function run(input, id)
-    return tool_run(input, { id = id, output = function(text) host("tool.output", { id = id, text = text }) end })
+    local call = { id = id }
+    function call.output(text) host("tool.output", { id = id, text = text }) end
+    function call.run_all(calls) return host("tool.run", { id = id, calls = calls }) end
+    function call.run(name, args) return call.run_all({ { name = name, input = args } })[1] end
+    return tool_run(input, call)
   end
   host("register", { kind = "tool", name = spec.name, description = spec.description,
     parameters = spec.parameters, handler = handler(run) })
@@ -253,6 +262,10 @@ end
 --- Takes away a tool that this extension registered. No error when there is none. The model
 --- no longer sees it from the next provider call.
 function den.remove_tool(name) host("unregister", { name = name }) end
+
+--- The tools that `call.run` can call now, of every extension, sorted by name: {{name, description, parameters}, ...}.
+--- `--tools` limits them. An extension can add tools later, such as `mcp` when a server answers. Needs no capability.
+function den.tools() return host("tools") end
 
 --- Whether the user cancelled the running turn. A tool that waits with den.sleep must ask it.
 function den.cancelled() return host("cancelled") end
@@ -299,11 +312,12 @@ end
 --- optional: a summary in place of that of the model, and the number of the first message that stays. false waits
 --- until the next reply; den ignores it for /compact (manual) and when the context is nearly full.
 --- A compact handler gets {summary, messages, from, to}; a string it returns replaces the summary.
---- A tool_call handler gets {id, name, input}; returning {block = "reason"} stops the call: the tool does
+--- A tool_call handler gets {id, name, input, parent}: `parent` is there only for a call that a tool made with
+--- call.run, and is the id of the call of that tool. Returning {block = "reason"} stops the call: the tool does
 --- not run and the model gets an error result with the reason.
 --- A tool_output handler gets {id, text} for each piece of output a tool streams; a string it returns
 --- replaces the text ("" sends none). It does not run for tools of its own extension.
---- A tool_result handler gets {id, name, content, is_error, images}; returning a table {content, is_error}
+--- A tool_result handler gets {id, name, parent, content, is_error, images}; returning a table {content, is_error}
 --- replaces the result (the log and the model see the new one). Its images stay unless the table has `images`.
 --- `opts.preview = true` on a before_turn handler: it only returns text and changes nothing, so /context may
 --- run it before the first turn.
@@ -416,6 +430,21 @@ function den.ui.list_changed(name) host("ui.list_changed", { command = name }) e
 
 --- Puts text into the input of the client, at the cursor. Needs no capability.
 function den.ui.insert(text) host("ui.insert", { text = text }) end
+
+--- Whether the client can show a form. Ask it before you register a tool that needs one. Works while the extension
+--- loads, and stays the same while den runs. Needs no capability.
+function den.ui.shows_forms() return host("ui.shows_forms") end
+
+--- Asks the user and waits for the end of the form. Raises when the client cannot show forms.
+--- form = {title, questions = {{id, label, prompt, multiple, options = {{value, label, description, recommended,
+--- preview = {text, image}}, ...}}, ...}}. Required: id, prompt, options and value.
+--- Returns {action, answers, clarify, closed}. action: "submit", "decline" (go on without an answer) or "cancel", which
+--- also stops the turn. closed: den closed the form, not the user. answers, only for "submit", has for each question that
+--- the user answered, by its id: {values, own, note, option_notes}. values: the chosen options, a list that can be
+--- empty. own: the user's own words; own, note and each option note are {text, images = {{path}, ...}}. clarify: the
+--- user wants an explanation first. Never ask for a secret. In session_start, call it inside den.task.
+--- Needs no capability.
+function den.ui.form(form) return host("ui.form", { form = form }) end
 
 --- Changes parts of the look of the TUI. Each section of `style` replaces the same section of earlier calls:
 --- prompt = {background, color} (the band of each sent prompt), code = {color} (the text of code blocks),

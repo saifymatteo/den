@@ -244,4 +244,25 @@ void main() {
     expect(_sentImages(up), [base64.encode(large), base64.encode(red)]);
     expect(resumed.log.warnings.single, contains('is not a valid entry'));
   });
+
+  test('an image of an inner call is in the session only when the result of the tool names it', () async {
+    final call = ChatReply([toolChunk(0, id: 'o1', name: 'both', arguments: '{}'), finishChunk('tool_calls')]);
+    final up = await _model(h, [call, _says]);
+    final both = h.extension(
+      'both',
+      '''
+      den.tool({ name = "both", description = "", parameters = { type = "object" }, run = function(_, call)
+        local red = call.run("read", { path = "red.png" })
+        call.run("read", { path = "blue.png" })
+        return { content = "only red", images = red.images }
+      end })
+    ''',
+      capabilities: ['tools'],
+    );
+
+    await prompt(await h.core(provider: 'local', extensions: [both]), 'look');
+
+    expect(_sentImages(up), [base64.encode(red)]);
+    expect([for (final image in _images(h.logFile)) image['data']], [base64.encode(red)]);
+  });
 }

@@ -11,6 +11,9 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - For extension authors: two types of options for several names. `list` is a checklist in `/settings`, and `numbers` has a number for each name. The names come from you or from den. Use them in place of a `text` with commas; den still reads the old text.
 - For extension authors: a command declares its `argument` or its `subcommands`, with descriptions and choices. den then completes them, checks them and explains a mistake.
 - For extension authors: a command can return a list with rows and actions, which den shows as a menu. `den.ui.list_changed` tells den that the rows changed. In `den test`, `test.command` gives the list as data and `test.action` runs an action. An action that deletes uses `ctrl+d` and sets `confirm = true`: den then asks for a second press of the key.
+- When a tool calls other tools, the transcript shows these calls under it: those that run at once, and all of them after a click on the call.
+- For extension authors: a tool can call other tools with `call.run` and `call.run_all`, several at the same time. This needs the new capability `tools`. Handlers of `tool_call` and `tool_result` run for these calls too, and get the id of the calling tool call as `parent`. The model gets only what your tool returns. `den.tools()` lists the tools with their descriptions and parameters.
+- For extension authors: `den.ui.form` asks the user a question with options and waits for the answer. The user chooses with the arrow keys and Enter, declines with Ctrl+N, or cancels with Esc, which also stops the turn. `den.ui.shows_forms()` is false in `den -p`, so you can leave out a tool that needs a form. In `den test`, the option `forms` and `test.answers` answer the forms.
 - For extension authors: `den.prompt` takes the id of a `session`. It sends nothing when another session is open by then.
 - For extension authors: `before_compact` replaces the summary of the model, chooses what stays and can wait for one more reply. `before_reply` gives the model a text in the middle of a turn, which the transcript shows.
 - For extension authors: `den.session.open` opens a new session from a command, with a model, a thinking level, a first prompt such as `/skill:tdd fix it`, and a record for the new session. `/resume` shows it under its `parent`. It needs the new capability `session.open`.
@@ -27,6 +30,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 ### Changed
 
 - A session file holds the images that the model saw. You can copy it alone to another machine, and it goes on with them. den no longer writes to `~/.den/images`. An older session takes its images from there when you open it, so keep that directory while you have older sessions. When an image is gone, the model gets a note and the session goes on.
+- Images that you paste with Alt+V go to the temp directory of the system, where only you can read them. den writes nothing to `~/.den/clipboard` any more.
 - In `/settings`, Ctrl+D removes an API key, a number or a name that is no longer there. Press it twice. An empty line no longer deletes an API key.
 - `/settings` saves each change at once, not only when you leave it. The changes still take effect when you leave, with one reload.
 - `/settings` shows your skills as a checklist: `[x]` is on, and Enter turns one on or off. Before, you typed the names of those that are off. den keeps your old choice.
@@ -54,6 +58,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - A resumed session keeps the size of the context that the model reported. Before, den could show a Claude model with 1M tokens as `260k of 200k` and compact far too early.
 - With several MCP servers, a resumed session or a `/reload` no longer pays for the whole context again when the servers start in another order. The tools now always have the same order.
 - With a provider that does not give the size of its context, den no longer compacts before each reply.
+- A prompt in the input keeps its pasted images after `/reload`.
 - A heading inside a list has the style of a heading.
 - A URL that wraps opens as a whole, not only the part on one line.
 - Text that you select with the mouse is marked while you drag, not only after you release the button.

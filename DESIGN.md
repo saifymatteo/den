@@ -51,6 +51,7 @@ Both transports use the same extension API.
 | API | Pi equivalent | Uses in Matteo's Pi packages |
 |---|---|---|
 | `den.tool(...)` | `registerTool` | 13 |
+| `call.run(...)` in a tool | calls of codemode | new |
 | `den.command(...)` | `registerCommand` | 21 |
 | `den.on(event, fn)` | `pi.on` | 115 |
 | `den.emit` / `den.on("ext:<name>")` (planned) | `pi.events` | 26 |
@@ -64,6 +65,7 @@ Both transports use the same extension API.
 | `den.ui.loaded(...)` | the start screen | new |
 | `den.key(...)` | `registerShortcut` | 9 |
 | `den.ui.insert(...)` | `ctx.ui.pasteToEditor` | new |
+| `den.ui.form(...)` | `ctx.ui.custom` of pi-agent-ask | new |
 | `den.setting(...)` | settings of packages | new |
 | `den.record(...)` | `pi.appendEntry` | new |
 | `den.name(...)` | `pi.setSessionName` | new |
@@ -72,6 +74,7 @@ Both transports use the same extension API.
   - The system prompt stays the same in a session, so the prompt cache holds. A `before_turn` handler returns a text for it, or several titled parts that `/context` shows apart, and text that can change as `{message = text}`: the model gets it after the prompt of that turn, and the user sees it in `/context` ([ADR 0024](docs/adr/0024-stable-system-prompt.md)).
   - A `tool_call` handler that returns `{block = "reason"}` blocks the call: the tool does not run and the model gets an error result with the reason. The first block wins.
   - A `tool_result` handler that returns a table `{content, is_error}` replaces the result, but keeps its images; later handlers see the replacement.
+- A tool can call other tools with `call.run`, which needs the capability `tools`. Handlers and `--tools` count as for a call of the model, and the model gets only what the calling tool returns ([ADR 0040](docs/adr/0040-an-extension-calls-a-tool.md)).
 - Host functions: the [capabilities table](ARCHITECTURE.md#capabilities) lists all, with the capability each needs. [ADR 0007](docs/adr/0007-host-functions-for-daily-extensions.md) gives the reasons for the newer ones.
 - Each extension declares the capabilities it needs. The core grants nothing else. For an extension from git, the user approves them first ([ADR 0008](docs/adr/0008-extension-settings-and-installs.md)). A directory that the user puts into `~/.den/extensions`, or names in `settings.json`, loads without a question ([ADR 0028](docs/adr/0028-extensions-without-an-install.md)).
 - An extension can have several Lua files and loads them with `require`. den ships a few modules for every extension: `den.paths`, `den.sse`, `den.frontmatter`, `den.text` and `den.mask`. A collection is a directory with several extensions and the modules they share ([ADR 0021](docs/adr/0021-extension-modules-and-collections.md)).
@@ -81,6 +84,7 @@ Both transports use the same extension API.
 - An extension that is not bundled can have a `version` in `extension.json` and a `CHANGELOG.md`. After an update, the TUI shows what changed, as for den itself. `/changelog` shows all releases of den, `/changelog <name>` those of an extension ([ADR 0020](docs/adr/0020-changelogs.md)).
 - A command declares its argument or its subcommands, with descriptions and choices. den completes them, refuses the rest and explains a mistake, so an extension has no parser ([ADR 0034](docs/adr/0034-declared-arguments.md)). The commands of den do the same.
 - A command can return a list with actions as data. den draws it as its own menus: typing filters, and a key runs an action on the marked row ([ADR 0034](docs/adr/0034-declared-arguments.md)).
+- An extension asks the user with a form, which is data too ([ADR 0039](docs/adr/0039-forms.md)). `den -p` has no forms, and an extension knows that when it registers its tools.
 - A command can open a new session with a model, a thinking level, a parent and a first prompt ([ADR 0037](docs/adr/0037-open-a-session.md)).
 - Custom TUI overlays are out of version 1: an extension gives data, and the client draws it.
 
@@ -164,6 +168,7 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md), [AD
 - A table is a grid with a line between the rows; long cells wrap. The buttons `copy table` (markdown), `TSV` and `CSV` stand in its top border, so a small table gets a wider last column. A narrow screen keeps only the first of them. When the columns fit no grid, each cell gets a line of its own: `Header: cell`.
 - **What loaded** ([ADR 0027](docs/adr/0027-show-what-loaded.md)): a new session starts with the version of den, then a line for each kind: context files, skills, MCP servers, extensions. A click or Ctrl+O shows all names, under the directory, file or source that they come from. It shows after `/new` and `/reload` too, but not in a session that goes on. The option `show_loaded` turns it off.
 - A list that a command of an extension returns is a menu as all others. Its top line names the keys, a key runs its action on the marked row, and the list stays open and shows the new state. A text that an action gives shows as a page, as in `/context`. Its error stands under the rows.
+- A form of an extension ([ADR 0039](docs/adr/0039-forms.md)) stands in place of the input, and the typed text comes back after it. Up and Down move the mark, Enter answers, Ctrl+N declines and Esc cancels, which also stops the turn. `recommended` stands under an option and selects nothing. The keys that scroll the transcript still work. When the input has text, no option is marked at first, so an Enter for that text answers nothing. Several forms show one after another, and a form waits for an open menu. The screen shows one question with a single choice so far.
 - The result of a command is grey, with no sign before it. The command, such as `/hindsight`, stands over a result of several lines.
 - The last line of a turn is `14:32 · 3.1s`.
 - Replies render as markdown: headings without `#` (h1 underlined and bold, h2 bold, the others only in color), `- ` bullets, inline code and headings in color, one blank line between blocks, one column of left padding. A link is an OSC 8 link of the terminal and shows only its text; the URL follows it where the terminal is not known to open links, or cannot open that target. den renders it itself (`lib/src/tui/markdown.dart`), because Nocterm's `MarkdownText` cannot change bullets or spacing. Thinking text and tool output stay plain text, but a file that `read` shows has the colors of its language ([ADR 0025](docs/adr/0025-colors-in-blocks.md)).
@@ -173,6 +178,7 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md), [AD
   - A mouse click on a call line opens or closes the full output of that call.
   - Ctrl+O opens or closes all groups and calls.
   - A failed call always shows its line, also in a closed group.
+  - The calls that a tool made itself stand under its line, one step to the right ([ADR 0040](docs/adr/0040-an-extension-calls-a-tool.md)). While the tool runs, those that run or failed always show; after its end, a click on the call shows all of them. The group counts only the calls of the model.
   - A `read` of a `SKILL.md` leaves the group and gets a block of its own, `▸ ✓ skill tdd`, in the colors of `/skill:tdd`. So the user sees each skill that the model uses.
   - The sign `▸` shows only on a block that hides something.
 - The input sits between two rules, next to the sidebar: no sides, no prompt sign, no placeholder. Its text is in line with the replies. During a turn, the rule above it shows a word that changes every few seconds, and the time: `Cooking · 12s`, then `✓ done · 14s` or `✗ stopped · 14s` ([ADR 0032](docs/adr/0032-words-above-the-input.md)). It has the real text for what the transcript does not show, such as `Compacting the context`, also when that happens inside a turn. Esc cancels.
@@ -260,6 +266,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 - `claude-code` shows the Claude usage (`Claude 5h 45% ↻2h18m · 7d 90% ↻3d4h`, with the time to each reset; orange from 75%, red from 90%) as a status item, only while it is the current provider.
 - `den.ui.widget(id, {title, count, summary, rows, …})`: a widget as structured rows; the TUI places and draws it (ADR 0017).
 - `den.ui.loaded(kind, names)`: what an extension loaded, for the block at the start of a session (ADR 0027).
+- `den.ui.form(form)`: questions to the user; it returns the answer (ADR 0039).
 - Not built: `den.ui.message`, custom renderers.
 
 #### Terminal status

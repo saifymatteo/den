@@ -14,6 +14,7 @@ den runs every example on this page in its own tests. The page has these parts:
 - [Messages and content blocks](#messages-and-content-blocks)
 - [Providers](#providers)
 - [Status items, widgets and style](#status-items-widgets-and-style)
+- [Forms](#forms)
 - [Files](#files)
 - [Processes](#processes)
 - [HTTP](#http)
@@ -253,6 +254,7 @@ In `extension.json`, name each capability that you use. The user sees the list b
 | `prompt` | Send prompts to the model |
 | `secrets` | Read the keys and tokens of every extension. For your own, use `den.setting`. |
 | `session.open` | Open a new session with any model, and send prompts and commands there |
+| `tools` | Call the tools of every extension, such as `bash`. See [Calls of other tools](#calls-of-other-tools). |
 
 "While loading" says whether a function works at the top of `init.lua` or of a module. The others raise an error there. Call them in a handler, such as that of `session_start`.
 
@@ -260,6 +262,7 @@ In `extension.json`, name each capability that you use. The user sees the list b
 |---|---|---|---|
 | `den.tool(spec)` | | yes | Registers a [tool](#tools) |
 | `den.remove_tool(name)` | | yes | Takes away a tool of this extension |
+| `den.tools()` | | no | The tools that you can [call](#calls-of-other-tools), sorted by name: `{name, description, parameters}` |
 | `den.command(name, run, opts)` | | yes | Registers a [command](#commands-and-keys) |
 | `den.key(key, run, opts)` | | yes | Registers a [key](#commands-and-keys) |
 | `den.on(event, handler, opts)` | | yes | Registers a handler of an [event](#events) |
@@ -283,6 +286,8 @@ In `extension.json`, name each capability that you use. The user sees the list b
 | `den.ui.loaded(kind, names)` | | no | Tells the user [what you loaded](#what-you-loaded) |
 | `den.ui.list_changed(name)` | | no | Tells den that the [list](#lists) of a command changed |
 | `den.ui.insert(text)` | | no | Puts text into the input, at the cursor |
+| `den.ui.shows_forms()` | | yes | Whether the client can show a [form](#forms) |
+| `den.ui.form(form)` | | no | Asks the user with a [form](#forms) and waits for the answer |
 | `den.prompt(text, opts)` | `prompt` | no | Sends a prompt. See below. |
 | `den.session.open(spec)` | `session.open` | no | Opens a [new session](#open-a-session) and gives its id |
 | `den.env(name)` | `env` | yes | A variable or nil. Without a name: a table of all. |
@@ -326,16 +331,82 @@ den does not check the input against the schema. Check what you need.
 
 An error in `run` becomes a result with `is_error`, so the model can try again.
 
-`call` has two fields:
+`call` has these fields:
 
 - `call.output(text)` shows output while the tool runs. The model does not get it. [Processes](#processes) has an example.
 - `call.id` is the id of the tool call.
+- `call.run(name, input)` and `call.run_all(calls)` call [other tools](#calls-of-other-tools).
 
 To give the model an image, put what `den.fs.image(path)` returned into `images`. The function takes PNG, JPEG, GIF and WebP. It returns nil when the file is missing or no image. It raises an error when the image is larger than 50 MB or den cannot decode it.
 
 When a tool result names the image, den writes it into the session file, where it stays. Before that, den keeps it only until `/reload` or the exit, so do not save such a value for later.
 
 When the user cancels the turn, den kills the processes and requests of the turn. A tool that waits with `den.sleep` must ask `den.cancelled()` itself.
+
+### Calls of other tools
+
+A tool can call other tools while it runs, also those of other extensions. This needs the capability `tools`.
+
+| Function | What it does |
+|---|---|
+| `call.run(name, input)` | Calls one tool and returns its result: `{content, is_error, images}` |
+| `call.run_all(calls)` | Makes several calls at the same time. `calls` is a list of `{name, input}`. Returns their results in the same order. |
+
+This extension has a tool that compares two files. It is `compare/extension.json`:
+
+```json
+{ "name": "compare", "description": "Tool: compares two files", "capabilities": ["tools"] }
+```
+
+And `compare/init.lua`:
+
+```lua
+den.tool({
+  name = "compare",
+  description = "Tell whether two files have the same text",
+  parameters = {
+    type = "object",
+    properties = { a = { type = "string" }, b = { type = "string" } },
+    required = { "a", "b" },
+  },
+  run = function(input, call)
+    local results = call.run_all({
+      { name = "read", input = { path = input.a } },
+      { name = "read", input = { path = input.b } },
+    })
+    for _, result in ipairs(results) do
+      if result.is_error then return result end
+    end
+    return results[1].content == results[2].content and "the same" or "not the same"
+  end,
+})
+```
+
+`compare/test/compare_test.lua` brings a `read` of its own, because a test has no other tools:
+
+```lua
+local test = require("den.test")
+
+local files = { a = "1", b = "1", c = "2" }
+local function read(input) return files[input.path] or error("no file " .. input.path, 0) end
+
+test("compares two files", function()
+  den.tool({ name = "read", run = read })
+  test.equal(test.tool("compare", { a = "a", b = "b" }).content, "the same")
+  test.equal(test.tool("compare", { a = "a", b = "c" }).content, "not the same")
+  test.equal(test.tool("compare", { a = "a", b = "d" }), { content = "no file d", is_error = true })
+end)
+```
+
+These rules hold for such calls:
+
+- The model gets only what your tool returns. The user sees each call in the transcript, under the call of your tool.
+- `tool_call` and `tool_result` handlers run as for a call of the model. So they can block the call or change its result.
+- A tool that fails, is blocked or is not there gives a result with `is_error`. The flag `--tools` takes tools away here too.
+- After a cancel of the turn, both functions raise the error `cancelled`. Let it end your tool.
+- They work only while your tool runs. den waits for the calls that a `den.task` of yours still makes when your tool returns.
+- `den.tools()` lists the tools that you can call now. The list can grow: a server of `mcp` adds its tools when it answers.
+- den does not limit how many calls run at the same time. Do it yourself when the model chooses them.
 
 ## Commands and keys
 
@@ -599,9 +670,9 @@ The user can choose another key in `/keys`. `action` is the name of the action i
 | `before_turn` | At the start of a turn, after `prompt` | `prompt`, `name`, `first_prompt`, `sent` |
 | `before_reply` | Before each call of the model in a turn, the first one too | `used`, `limit`, `compact_at`, `sent` |
 | `steer` | A prompt joined the running turn. `before_turn` does not run for it. | `prompt` |
-| `tool_call` | Before a tool runs | `id`, `name`, `input` |
+| `tool_call` | Before a tool runs | `id`, `name`, `input`, `parent` |
 | `tool_output` | A tool of another extension called `call.output` | `id`, `text` |
-| `tool_result` | After a tool ran, or was blocked | `id`, `name`, `content`, `is_error`, `images` |
+| `tool_result` | After a tool ran, or was blocked | `id`, `name`, `parent`, `content`, `is_error`, `images` |
 | `before_compact` | Before a compaction | `used`, `limit`, `manual`, `messages` |
 | `compact` | A summary is ready, which will replace old messages | `summary`, `messages`, `from`, `to` |
 | `branch` | The user went to another point with `/tree` | `session_id`, `history`, `records` |
@@ -636,6 +707,7 @@ What the fields mean:
 - `first_prompt` is the first prompt that the user typed in the session. `name` is the session name. Both can be nil.
 - `sent` lists the messages that your `before_turn` and `before_reply` handlers gave and that the model still has, the oldest first. A compaction takes messages away, and `/tree` can go to a point before them.
 - `images` is there only when the result has some.
+- `parent` is there only when [another tool made the call](#calls-of-other-tools). It is the id of the call of that tool. Several such calls can run at the same time, so keep what you remember of a call by its `id`.
 - `used` is the number of tokens in the context, `limit` its size, and `compact_at` the number at which den compacts. `limit` and `compact_at` are 0 when den does not know the size.
 - `manual` is true when the user typed `/compact`.
 - `from` and `to` are the ids of the first and last entry in the session file that the summary replaces.
@@ -935,6 +1007,102 @@ A widget without rows does not show, but `/widgets` lists it. So register yours 
 Extensions can share a kind. A later call replaces only your own names, and an empty list removes them.
 
 In place of a name you can give `{ name = "greeting", from = path }`. Then den also shows the directory or file `path` when the user opens the list.
+
+## Forms
+
+`den.ui.form(form)` asks the user and returns when the form is over. den draws the form, and an editor that works with den can show a simpler one. ⚠ Never ask for a password, a key or a token: what the user types reaches your extension as plain text. Use a [setting](#settings) of the type `secret`.
+
+`den -p` and subagents have nobody to ask. There `den.ui.shows_forms()` is false and `den.ui.form` raises an error. Ask it while your extension loads, and register a tool only when it can work. The answer stays the same while den runs.
+
+This extension lets the model ask where to deploy. It is `deploy/extension.json`:
+
+```json
+{ "name": "deploy", "description": "Tool: asks the user where to deploy" }
+```
+
+`deploy/init.lua`:
+
+```lua
+local question = {
+  id = "target",
+  prompt = "Where should this version go?",
+  options = {
+    { value = "staging", label = "Staging", description = "Only the team sees it", recommended = true },
+    { value = "production", label = "Production" },
+  },
+}
+
+if den.ui.shows_forms() then
+  den.tool({
+    name = "deploy_target",
+    description = "Ask the user where to deploy. Call it before each deploy.",
+    parameters = { type = "object" },
+    run = function()
+      local result = den.ui.form({ title = "Deploy", questions = { question } })
+      if result.action ~= "submit" then return "The user gave no answer. Do not deploy." end
+      local answer = result.answers.target
+      if not answer then return "The user left the question open. Do not deploy." end
+      if answer.own and answer.own.text then return "The user wrote: " .. answer.own.text end
+      return "The user chose: " .. (answer.values[1] or "nothing")
+    end,
+  })
+end
+```
+
+`deploy/test/deploy_test.lua`:
+
+```lua
+local test = require("den.test")
+
+test("gives the choice to the model", { forms = true }, function()
+  test.answers({ { answers = { target = { values = { "staging" } } } }, { action = "decline" } })
+  test.equal(test.tool("deploy_target").content, "The user chose: staging")
+  test.equal(test.tool("deploy_target").content, "The user gave no answer. Do not deploy.")
+end)
+```
+
+A form has an optional `title` and a list of `questions`.
+
+| Field of a question | Meaning |
+|---|---|
+| `id` | Required. The answer has it. |
+| `prompt` | Required. The question, in one or more lines. |
+| `label` | A short name for the question |
+| `multiple` | `true`: the user can choose several options |
+| `options` | Required: at least one |
+
+| Field of an option | Meaning |
+|---|---|
+| `value` | Required. The answer has it. |
+| `label` | What the user sees. Default: the value. |
+| `description` | What the choice means |
+| `recommended` | `true` marks the option. The user still has to choose. |
+| `preview` | `{text, image}`: what the user sees beside the option. `image` is the path of a file. `text` is required, because a client without images shows it in place of the image. |
+
+⚠ For now, the screen of den shows only a form with one question and a single choice. It does not show a `preview` yet. It cancels a form with several questions or with `multiple`.
+
+`den.ui.form` returns a table with an `action`:
+
+| `action` | What happened |
+|---|---|
+| `"submit"` | The user sent the form. `answers` has an answer for each question that the user answered, by the `id` of the question. `clarify` is true when the user wants an explanation first. |
+| `"decline"` | The user does not answer. Go on without the answer. |
+| `"cancel"` | The user closed the form, which also stops the turn. `closed` is true when den closed it. |
+
+| Field of an answer | Meaning |
+|---|---|
+| `values` | The list of the chosen options. It can be empty. |
+| `own` | The answer in the user's own words. A client can offer this for every question, so always read it. |
+| `note` | A note to the question |
+| `option_notes` | Notes to options, by the `value` of the option. The user can write one to an option without choosing it. |
+
+`own` and each note are a table `{text, images}`. Each image is `{path}`. One of the two can be missing.
+
+These rules hold for forms:
+
+- A form that opens during a turn belongs to that turn. When the turn is cancelled, den closes the form.
+- den closes every open form at `/reload`, at the exit, and when the user goes to another session or another point of `/tree`.
+- ⚠ den waits for a `session_start` handler. So ask inside `den.task` there, or den cannot start.
 
 ## Files
 
@@ -1253,6 +1421,7 @@ In the root of a collection, `den new <name>` makes one more extension. It does 
 | `env` | Variables. `den.json.null` removes one, such as `HOME`. |
 | `settings` | Values of your settings, also of secrets |
 | `interactive` | `true`: as in den with its screen. Default: as in `den -p`. |
+| `forms` | `true`: the client can show [forms](#forms), as den with its screen. Default: as in `den -p`. |
 | `provider` | Who answers. Default: `"echo"`. |
 | `timeout` | Milliseconds. Default: 30000. |
 
@@ -1260,11 +1429,12 @@ In the root of a collection, `den new <name>` makes one more extension. It does 
 
 | Function | What it does |
 |---|---|
-| `test.tool(name, input)` | Calls a tool and returns `{content, is_error, images}`. No event handler runs. |
+| `test.tool(name, input)` | Calls a tool and returns `{content, is_error, images}`. No event handler runs for this call. Handlers run for the [calls that the tool makes](#calls-of-other-tools). |
 | `test.event(name, data)` | Sends an event to your handlers and returns what their answers combine to. den adds nothing to `data`. |
 | `test.command(name, args)` | Runs a command and returns its text, or its [list](#lists) as data: `{title, empty, rows, actions}`. There the id of a row is a text, and each of its `values` is `{text, color}`. `args` is what the user types after the name, such as `"remove Ada"`. The commands of den work too, such as `"reload"`. Raises when it fails, also for an argument that it does not accept. |
 | `test.action(name, key, id)` | Runs an action of the list that `test.command(name)` gave last, on the row with this id. Returns its text or nil, and the list after it. Raises when it fails. |
 | `test.replies(list)` | Adds replies of the model, one for each call: `{text, thinking, tool_calls, usage}` |
+| `test.answers(list)` | Adds answers to [forms](#forms), one for each form in the order in which they open: `{action, answers, clarify}`, as `den.ui.form` returns them. The default of `action` is `"submit"`. It needs the option `forms`. |
 | `test.prompt(text)` | Sends a prompt, waits for the end of the turn and returns the last text of the model. Raises when the turn fails, or a handler in it, such as `before_turn`. `stop` handlers run after the turn: use `test.event`. |
 | `test.messages(type)` | What den sent to its client, such as `"status"`, `"widget"`, `"prompt"` or `"error"`. [protocol.dart](https://github.com/saifymatteo/den/blob/main/lib/src/core/protocol.dart) lists all. |
 | `test.write(path, text)` | Writes a file |

@@ -25,6 +25,6 @@ Status: accepted (2026-12-29)
 
 ## Consequences
 
-- With the option on, `read` cannot open a skill outside the working directory, such as one in `~/.agents/skills`. `/skill:<name>` still adds its `SKILL.md`, because the `skills` extension reads that itself, but not the files that it refers to. The same holds for images that the `clipboard` extension puts into the data dir.
+- With the option on, `read` cannot open a skill outside the working directory, such as one in `~/.agents/skills`. `/skill:<name>` still adds its `SKILL.md`, because the `skills` extension reads that itself, but not the files that it refers to. The same holds for images that the `clipboard` extension puts into the temp directory.
 - The model sees the error `is outside the working directory`, and can turn to `bash`.
 - A subagent reads the same settings, so it is confined to its own working directory.

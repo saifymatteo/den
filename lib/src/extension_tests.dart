@@ -90,6 +90,7 @@ class _Test {
   final Map<String, String?> env;
   final Map<Option, Object?> settings;
   final bool interactive;
+  final bool forms;
   final String provider;
   final Duration timeout;
 
@@ -100,6 +101,7 @@ class _Test {
     required this.env,
     required this.settings,
     required this.interactive,
+    required this.forms,
     required this.provider,
     required this.timeout,
   });
@@ -107,7 +109,7 @@ class _Test {
   /// Throws [HostError] for an option that is unknown or has a wrong value.
   factory _Test.from(Map<String, Object?> args, Manifest manifest) {
     final options = (args['options'] as Map).cast<String, Object?>();
-    const known = ['files', 'env', 'settings', 'interactive', 'provider', 'timeout'];
+    const known = ['files', 'env', 'settings', 'interactive', 'forms', 'provider', 'timeout'];
     for (final key in options.keys) {
       if (!known.contains(key)) throw HostError('unknown option "$key" of a test; known: ${known.join(', ')}');
     }
@@ -137,6 +139,7 @@ class _Test {
       env: texts('env'),
       settings: settings,
       interactive: value('interactive', 'true or false', false),
+      forms: value('forms', 'true or false', false),
       provider: value('provider', 'a name', 'echo'),
       timeout: Duration(milliseconds: value<num>('timeout', 'a number', _defaultTimeout).toInt()),
     );
@@ -235,7 +238,13 @@ class _Calls {
   final List<Map<String, Object?>> _messages;
   final _replies = <Object?>[];
   var _calls = 0;
-  _Calls(this._core, this._place, this._messages);
+
+  /// The answers that no form got yet, and the forms that got one.
+  final _answers = <Map<Object?, Object?>>[];
+  final _answered = <Object?>{};
+  _Calls(this._core, this._place, this._messages) {
+    _core.messages.where((m) => m['type'] == 'form').listen((_) => _answerForms());
+  }
 
   late final Map<String, Future<Object?> Function(Map<String, Object?> args)> _functions = {
     'test.tool': _tool,
@@ -244,6 +253,7 @@ class _Calls {
     'test.action': _action,
     'test.prompt': _prompt,
     'test.replies': _addReplies,
+    'test.answers': _addAnswers,
     'test.messages': (args) async {
       await _pump();
       return _messages.where((m) => m['type'] == args['type']).toList();
@@ -261,7 +271,7 @@ class _Calls {
     if (tool == null) {
       throw HostError('no tool "${args['name']}"; known: ${_core.registry.tools.keys.join(', ')}');
     }
-    return callTool(tool, args['input'], 'test-${++_calls}');
+    return _core.calls.run(tool, args['input'], 'test-${++_calls}');
   }
 
   Future<Object?> _event(Map<String, Object?> args) async {
@@ -347,6 +357,24 @@ class _Calls {
     return null;
   }
 
+  Future<Object?> _addAnswers(Map<String, Object?> args) async {
+    final answers = args['answers'];
+    if (answers is! List || answers.any((a) => a is! Map)) throw HostError('test.answers: expected a list of answers');
+    _answers.addAll(answers.cast());
+    await _pump();
+    _answerForms();
+    return null;
+  }
+
+  /// Gives each open form the next answer.
+  void _answerForms() {
+    for (final form in _core.info['forms'] as List) {
+      final id = (form as Map)['id'];
+      if (_answers.isEmpty || !_answered.add(id)) continue;
+      _core.send({'type': 'form_answer', 'action': 'submit', ..._answers.removeAt(0).cast(), 'id': id});
+    }
+  }
+
   /// The next message of [type]. It can come never: then nobody waits for it.
   Future<Map<String, Object?>> _next(String type) => _core.messages.firstWhere((m) => m['type'] == type)..ignore();
 
@@ -410,6 +438,7 @@ class _Place {
           if (source.manifest.name != 'echo') source.manifest.name,
       },
       interactive: test?.interactive ?? false,
+      forms: test?.forms ?? false,
       env: {for (final MapEntry(:key, :value) in env.entries) key: ?value},
     );
   }

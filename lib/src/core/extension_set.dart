@@ -138,6 +138,9 @@ class ExtensionSet {
 
   String get cwd => _options.cwd;
 
+  /// Whether the client can show a form.
+  bool get showsForms => _options.forms;
+
   /// The secrets of every extension.
   Map<String, Object?> get secrets => _settingsAtLoad.secrets;
 

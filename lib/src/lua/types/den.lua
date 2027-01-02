@@ -60,9 +60,22 @@ den = {}
 
 ---------------------------------------------------------------- tools, commands and keys
 
+---A call of another tool.
+---@class den.InnerCall
+---@field name string The name of the tool
+---@field input? table
+
+---What another tool gave. A tool can return it as its own result.
+---@class den.InnerResult: den.ToolResult
+---@field content string
+---@field is_error boolean Also true when a handler blocked the call, or there is no such tool
+---@field images? den.Image[]
+
 ---@class den.ToolCall
 ---@field id string
 ---@field output fun(text: string) Shows a part of the output while the tool runs. The model does not get it.
+---@field run fun(name: string, input?: table): den.InnerResult Calls another tool. Raises after a cancel. Needs `tools`.
+---@field run_all fun(calls: den.InnerCall[]): den.InnerResult[] Makes several calls at the same time. The results have the same order. Raises after a cancel. Needs `tools`.
 
 ---@class den.ToolResult
 ---@field content? string What the model gets
@@ -82,6 +95,10 @@ function den.tool(spec) end
 ---Takes away a tool that this extension registered. No error when there is none.
 ---@param name string
 function den.remove_tool(name) end
+
+---The tools of every extension that `call.run` can call now, sorted by name. Does not work while the extension loads.
+---@return den.ToolSchema[]
+function den.tools() end
 
 ---Whether the user cancelled the running turn. Does not work while the extension loads.
 ---@return boolean
@@ -257,6 +274,7 @@ function den.provider(spec) end
 ---@field id string
 ---@field name string
 ---@field input table
+---@field parent? string For a call that a tool made: the id of the call of that tool
 
 ---@class den.Block
 ---@field block string The reason, which the model gets
@@ -268,6 +286,7 @@ function den.provider(spec) end
 ---@class den.event.tool_result
 ---@field id string
 ---@field name string
+---@field parent? string For a call that a tool made: the id of the call of that tool
 ---@field content string
 ---@field is_error boolean
 ---@field images? den.Image[]
@@ -456,6 +475,54 @@ function den.ui.list_changed(name) end
 ---Puts text into the input, at the cursor.
 ---@param text string
 function den.ui.insert(text) end
+
+---Whether the client can show a form. It stays the same while den runs.
+---@return boolean
+function den.ui.shows_forms() end
+
+---@class den.Preview What the user sees beside an option
+---@field text string Shows also in place of an image that the client cannot show
+---@field image? string The path of an image
+
+---@class den.FormOption
+---@field value string What the answer has
+---@field label? string What the user sees. Default: the value.
+---@field description? string
+---@field recommended? boolean A mark. The user still has to choose.
+---@field preview? den.Preview
+
+---@class den.Question
+---@field id string
+---@field label? string A short name for the question
+---@field prompt string The question itself
+---@field multiple? boolean Whether the user can choose several options
+---@field options den.FormOption[]
+
+---@class den.Form
+---@field title? string
+---@field questions den.Question[]
+
+---@class den.Words What the user wrote. One of the two can be missing.
+---@field text? string
+---@field images? {path: string}[]
+
+---@class den.Answer
+---@field values string[] The chosen options. Empty when the user chose none.
+---@field own? den.Words The answer in the user's own words
+---@field note? den.Words
+---@field option_notes? table<string, den.Words> By the value of the option, also of one that is not chosen
+
+---@class den.FormResult
+---@field action "submit"|"decline"|"cancel" "decline": go on without an answer. "cancel": the turn stops.
+---@field answers? table<string, den.Answer> Only for "submit", by the id of the question. A question without an answer is missing.
+---@field clarify? boolean The user wants an explanation first
+---@field closed? boolean den closed the form, not the user
+
+---Asks the user and waits for the end of the form. Raises when the client cannot show forms. Never ask for a secret.
+---In `session_start`, call it inside den.task.
+---@param form den.Form
+---@return den.FormResult
+function den.ui.form(form) end
 
 ---@class den.BandStyle
 ---@field background? den.Color

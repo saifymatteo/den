@@ -11,7 +11,7 @@ ADR 0007 had a good reason to keep the bytes apart: they must never pass through
 ## Decision
 
 - **An image is an entry of its own in the event log**: `image`, with `{id, media_type, bytes, data}`. `data` is the base64 text and `id` the hash of the content, as before. Tool results keep the short reference `{id, media_type, bytes}`.
-- **The core writes it just before the tool result that names it**, once for each session. An image that no result names never enters the log.
+- **The core writes it just before the tool result that names it**, once for each session. An image that no result names never enters the log. The result of an inner call ([ADR 0040](0040-an-extension-calls-a-tool.md)) does not count, because the model does not see it.
 - **Image entries stand beside the branches.** Their `parent` is the entry before them, but no entry has an image as its parent. So `/tree` finds an image from any branch, and no compaction takes one away.
 - **The data stays on disk.** den remembers only where the line of an image is. It reads the data when `den.http.open` replaces `den-image:<id>`, so the bytes never go through Lua, into a client message or into the derived history.
 - **Until a result names it, an image is a temp file.** `den.fs.image` writes the scaled copy into a private temp directory, which den deletes at `/reload` and at its exit.

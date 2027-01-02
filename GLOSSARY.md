@@ -15,10 +15,11 @@
 - **Subcommand**: a part of a command with a name and a function of its own, such as `on` in `/mcp on <server>`.
 - **Command list**: a list that a command returns as data, such as that of `/jobs`: rows, and actions for them. The client draws it as a **picker** (ADR 0034).
 - **Action**: something that the user can do with the marked row of a command list, with a key, such as Ctrl+X to stop a job.
+- **Form**: questions of an extension to the user, as data. The client draws it, and the user submits, declines or cancels it. Declined: the agent goes on. Cancelled: the turn stops. The answer in the user's own words stands apart from the chosen options (ADR 0039).
 - **Hook**: a handler that an extension registers with `den.on` for a core event, such as `before_turn` or `stop`.
 - **Transport**: how an extension talks to the core. Today that is Lua, in-process. A process transport (JSON-RPC over stdio) is planned.
 - **Host function**: a core function that Lua extensions call, such as `den.proc`, `den.fs` or `den.http`.
-- **Capability**: a permission that an extension declares to use a host function, such as `fs`, `proc`, `http`, `prompt` or `http.serve` (the loopback server of `den.http.serve`).
+- **Capability**: a permission that an extension declares to use a host function, such as `fs`, `proc`, `http`, `prompt`, `tools` or `http.serve` (the loopback server of `den.http.serve`).
 - **Client**: a UI that talks to the core through the client protocol. The TUI is the first client.
 - **Client protocol**: the messages between the core and a client. [protocol.dart](lib/src/core/protocol.dart) defines them.
 - **Event log**: the append-only JSONL file of a session. Entries link by `id` and `parent`.
@@ -40,6 +41,7 @@
 - **Image reference**: `{id, media_type, bytes}` of an image (`bytes` is its size) in the event log. Tool results, Lua and clients hold references, never image bytes.
 - **Image entry**: an entry of the event log with the bytes of an image that the model saw. Each image has one in a session. It is in no branch (ADR 0038).
 - **Prompt history**: the prompts sent in one working directory, which the TUI browses with Up and Down. The TUI keeps it in `<data-dir>/history/`; it is not part of the event log.
+- **Inner call**: a tool call that a tool makes with `call.run` while it runs. Its **parent** is the call of that tool. The transcript shows it under its parent, and the model does not get it (ADR 0040).
 - **Tool group**: tool calls in a row, shown in the TUI as one line that opens into one line per call. A call that reads a skill has a group of its own.
 - **Look**: how the TUI draws the session. den has one look of its own (ADR 0018); extensions change parts of it with `den.ui.style`.
 - **Theme**: a named set of colors by role, chosen with `/theme`. It changes no layout.

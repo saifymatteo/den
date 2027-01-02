@@ -62,6 +62,10 @@
           {
             "const": "session.open",
             "description": "open a new session with any model, and send prompts and commands there"
+          },
+          {
+            "const": "tools",
+            "description": "call the tools of every extension, such as bash"
           }
         ]
       }

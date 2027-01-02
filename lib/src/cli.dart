@@ -179,6 +179,7 @@ Future<int> runCli(
         extensionDirs: extraDirs,
         disabled: disabled,
         interactive: prompt == null,
+        forms: prompt == null,
         env: env,
       ),
     );

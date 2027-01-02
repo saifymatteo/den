@@ -1,0 +1,189 @@
+import 'dart:async';
+
+import '../lua/host.dart' show HostError;
+import 'control_characters.dart';
+import 'given.dart';
+
+/// How a form ended, for the extension: `{action, answers, clarify, closed}`.
+typedef FormResult = Map<String, Object?>;
+
+/// The forms that wait for an answer of the user (ADR 0039). Each `form` message is followed by one `form_closed`,
+/// whatever ended it.
+class Forms {
+  Forms(this._send);
+
+  /// Sends a message to the clients.
+  final void Function(Map<String, Object?> message) _send;
+
+  final _open = <String, _OpenForm>{};
+  var _count = 0;
+
+  /// What a form gives that den closed, or that nobody can answer any more.
+  static FormResult get closed => {'action': 'cancel', 'closed': true};
+
+  /// The open forms, oldest first, for a client that joins.
+  List<Map<String, Object?>> get open => [for (final form in _open.values) form.data];
+
+  /// Shows [form], as [checkForm] gives it, and waits for its end. [turn] is the turn that it belongs to, if any.
+  Future<FormResult> ask(String extension, Map<String, Object?> form, {Object? turn}) {
+    final id = 'form-${++_count}';
+    final data = {'id': id, 'from': extension, ...form};
+    final result = (_open[id] = _OpenForm(data, turn)).result;
+    _send({'type': 'form', ...data});
+    return result.future;
+  }
+
+  /// Ends the form that the `form_answer` [message] names, and returns the turn that it belongs to. Ignores an answer
+  /// to a form that is closed. Throws [HostError] for an answer that does not fit, and the form stays open.
+  Object? answer(Map<String, Object?> message) {
+    final form = _open[message['id']];
+    if (form == null) return null;
+    final action = message['action'];
+    _end(form, {
+      'action': action,
+      if (action == 'submit') ...{
+        'answers': _answers(form.data, message['answers'] as Map? ?? const {}),
+        if (message['clarify'] == true) 'clarify': true,
+      },
+    });
+    return form.turn;
+  }
+
+  /// Whether [turn] has an open form.
+  bool waits(Object? turn) => turn != null && _open.values.any((form) => identical(form.turn, turn));
+
+  /// Closes the forms of [turn], or all of them.
+  void close({Object? turn}) {
+    for (final form in _open.values.toList()) {
+      if (turn == null || identical(form.turn, turn)) _end(form, closed);
+    }
+  }
+
+  void _end(_OpenForm form, FormResult result) {
+    _open.remove(form.data['id']);
+    _send({'type': 'form_closed', 'id': form.data['id']});
+    form.result.complete(result);
+  }
+}
+
+class _OpenForm {
+  _OpenForm(this.data, this.turn);
+
+  /// The fields of the `form` message.
+  final Map<String, Object?> data;
+  final Object? turn;
+  final result = Completer<FormResult>();
+}
+
+/// Checks the form that an extension gave to `den.ui.form` and returns it for the clients: `{title, questions}`, as
+/// `protocol.dart` defines them. Throws [HostError].
+Map<String, Object?> checkForm(Object? given) {
+  try {
+    final form = fieldsOf('the form', given, const {'questions', 'title'});
+    final questions = [for (final question in listOf('questions', form['questions'])) _question(question)];
+    if (questions.isEmpty) throw HostError('the form needs a question');
+    _checkUnique('questions have the id', questions.map((q) => q['id']));
+    return {'title': ?_line('title', form['title']), 'questions': questions};
+  } on HostError catch (e) {
+    throw HostError('den.ui.form: ${e.message}');
+  }
+}
+
+Map<String, Object?> _question(Object? given) {
+  final question = fieldsOf('a question', given, const {'id', 'label', 'multiple', 'options', 'prompt'});
+  final options = [for (final option in listOf('options', question['options'])) _option(option)];
+  if (options.isEmpty) throw HostError('a question needs an option');
+  _checkUnique('options have the value', options.map((o) => o['value']));
+  return {
+    'id': _key('a question needs an id', question['id']),
+    'label': ?_line('label', question['label']),
+    'prompt': _text('prompt', question['prompt']) ?? (throw HostError('a question needs a prompt')),
+    if (flagOf('multiple', question)) 'multiple': true,
+    'options': options,
+  };
+}
+
+Map<String, Object?> _option(Object? given) {
+  final option = fieldsOf('an option', given, const {'description', 'label', 'preview', 'recommended', 'value'});
+  final value = _key('an option needs a value', option['value']);
+  return {
+    'value': value,
+    'label': _line('label', option['label']) ?? oneLine(value),
+    'description': ?_text('description', option['description']),
+    if (flagOf('recommended', option)) 'recommended': true,
+    if (option['preview'] != null) 'preview': _preview(option['preview']),
+  };
+}
+
+/// The text is required: it stands in the place of an image that a client cannot show.
+Map<String, Object?> _preview(Object? given) {
+  final preview = fieldsOf('a preview', given, const {'image', 'text'});
+  return {
+    'text': _text('text of a preview', preview['text']) ?? (throw HostError('a preview needs a text')),
+    if (preview['image'] != null) 'image': _key('image must be a path', preview['image']),
+  };
+}
+
+void _checkUnique(String what, Iterable<Object?> keys) {
+  final seen = <Object?>{};
+  for (final key in keys) {
+    if (!seen.add(key)) throw HostError('two $what "$key"');
+  }
+}
+
+/// A text that comes back as it is, such as an id.
+String _key(String problem, Object? value) =>
+    value is String && value.isNotEmpty ? value : throw HostError('$problem: a text');
+
+/// [value] for one line; null for none and for a blank one.
+String? _line(String name, Object? value) => switch (_text(name, value)) {
+  null => null,
+  final text => oneLine(text),
+};
+
+/// [value] with its lines; null for none and for a blank one. A model wrote it, so den cleans it and does not refuse it.
+String? _text(String name, Object? value) {
+  if (value is! String?) throw HostError('$name must be a text');
+  final text = plainLines(value ?? '').trim();
+  return text.isEmpty ? null : text;
+}
+
+/// The [given] answers of the client to [form], by the id of the question, without those that say nothing.
+Map<String, Object?> _answers(Map<String, Object?> form, Map<Object?, Object?> given) {
+  final questions = {for (final q in (form['questions'] as List).cast<Map<String, Object?>>()) q['id']: q};
+  final answers = <String, Object?>{};
+  for (final MapEntry(key: id, value: answer as Map) in given.entries) {
+    final question = questions[id];
+    if (question == null) throw HostError('answers.$id: the form has no such question');
+    final known = {for (final option in question['options'] as List) (option as Map)['value']};
+    final values = {...?answer['values'] as List?};
+    final notes = {
+      for (final MapEntry(key: value, value: note) in (answer['option_notes'] as Map? ?? const {}).entries)
+        value: ?_words(note),
+    };
+    for (final value in [...values, ...notes.keys]) {
+      if (!known.contains(value)) throw HostError('answers.$id: the question has no option "$value"');
+    }
+    if (values.length > 1 && question['multiple'] != true) throw HostError('answers.$id: choose one option');
+    final (own, note) = (_words(answer['own']), _words(answer['note']));
+    if (values.isEmpty && own == null && note == null && notes.isEmpty) continue;
+    answers['$id'] = {
+      'values': values.toList(),
+      'own': ?own,
+      'note': ?note,
+      if (notes.isNotEmpty) 'option_notes': notes,
+    };
+  }
+  return answers;
+}
+
+/// What the user wrote, `{text, images}`; null when it has neither.
+Map<String, Object?>? _words(Object? given) {
+  if (given is! Map) return null;
+  final text = given['text'] as String? ?? '';
+  final images = [
+    for (final image in given['images'] as List? ?? const []) {'path': (image as Map)['path']},
+  ];
+  if (text.trim().isEmpty && images.isEmpty) return null;
+  return {if (text.trim().isNotEmpty) 'text': text, if (images.isNotEmpty) 'images': images};
+}

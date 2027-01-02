@@ -7,6 +7,7 @@ import 'extension_ui.dart';
 import 'extensions.dart';
 import 'files.dart';
 import 'http.dart';
+import 'tool_calls.dart';
 
 /// One call of a host function, after the gate checked it.
 class HostCall {
@@ -33,7 +34,14 @@ abstract interface class CoreFunctions {
   void listChanged(HostCall call);
   bool nameSession(HostCall call);
   bool get cancelled;
+
+  /// The tools that an extension can call, by name: `{name, description, parameters}`.
+  List<Map<String, Object?>> get tools;
+
+  /// Makes the inner calls that a running tool asks for, and returns their results.
+  Future<List<ToolResultData>> runTools(HostCall call);
   Future<void> toolOutput(HostCall call);
+  Future<Object?> form(HostCall call);
 
   /// The base64 data of the image [id] in the log of the session, or null.
   String? imageData(String id);
@@ -82,6 +90,8 @@ final hostFunctions = <String, HostFunction>{
   'sleep': HostFunction.ofCore((_, call) => _sleep(call.args['ms'])),
   'cancelled': HostFunction.ofCore((core, _) => core.cancelled),
   'tool.output': HostFunction.ofCore((core, call) => core.toolOutput(call)),
+  'tools': HostFunction.ofCore((core, _) => core.tools),
+  'tool.run': HostFunction.ofCore((core, call) => core.runTools(call), capability: 'tools'),
   'prompt': HostFunction.ofCore((core, call) => core.prompt(call), capability: 'prompt'),
   'session.open': HostFunction.ofCore((core, call) => core.openSession(call), capability: 'session.open'),
 
@@ -94,6 +104,8 @@ final hostFunctions = <String, HostFunction>{
   ),
   'ui.list_changed': HostFunction.ofCore((core, call) => core.listChanged(call)),
   'ui.insert': HostFunction.ofCore((core, call) => core.ui.insert(call.args)),
+  'ui.shows_forms': HostFunction((call) => call.set.showsForms),
+  'ui.form': HostFunction.ofCore((core, call) => core.form(call)),
   'ui.style': HostFunction.ofCore((core, call) => core.ui.style(call.args)),
 
   'env': HostFunction((call) => call.set.env(call.args['name']), capability: 'env'),
