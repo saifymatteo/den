@@ -148,11 +148,21 @@ class ToolGroup extends Block implements Foldable {
   /// Whether the group has a line that counts its calls. For a lone call it would say the same thing twice.
   bool get hasLine => tools.length > 1;
 
-  /// The calls that show while the group is closed.
-  Iterable<ToolCall> get urgent => tools.where((t) => t.isUrgent);
+  /// The calls that stand under the line of the open group, in call order.
+  List<ToolCall> get indented => hasLine && open ? tools : const [];
+
+  /// The calls that stand at the left edge, in the order of their rows: those that run come last.
+  List<ToolCall> get atEdge {
+    final calls = !hasLine
+        ? tools
+        : open
+        ? const <ToolCall>[]
+        : tools.where((t) => t.isUrgent);
+    return [...calls.where((t) => t.result != null), ...calls.where((t) => t.result == null)];
+  }
 
   /// Whether the group hides a call while it is closed.
-  bool get folds => urgent.length < tools.length;
+  bool get folds => hasLine && tools.any((t) => !t.isUrgent);
 
   @override
   bool open;

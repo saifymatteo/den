@@ -269,9 +269,9 @@ class BlockView extends StatelessComponent {
     );
   }
 
-  /// The rows of a group: its line, then the calls that show. A lone call is one row, with no group line. The bar
-  /// tells whether a call runs or failed. A skill, `▸ ✓ skill tdd`, has the colors of a message of an extension, as
-  /// `/skill:tdd` does.
+  /// The rows of a group: its line, then the calls that show. A lone call is a row at the left edge,
+  /// with no group line. The bar tells whether a call runs or failed. A skill, `▸ ✓ skill tdd`, has the colors of a
+  /// message of an extension, as `/skill:tdd` does.
   /// A click anywhere on a row counts, also right of its text. The click areas lie side by side: of two
   /// nested ones, Nocterm would run both.
   Component _group(ToolGroup group) {
@@ -284,18 +284,13 @@ class BlockView extends StatelessComponent {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (!group.hasLine)
-            _tool(group.tools.single, background, atEdge: true)
-          else ...[
-            _groupLine(group),
-            for (final tool in group.open ? group.tools : group.urgent)
-              Padding(
-                padding: const EdgeInsets.only(left: 2),
-                child: group.open
-                    ? _cell(() => _callActions([tool]), _tool(tool, background))
-                    : _tool(tool, background),
-              ),
-          ],
+          if (group.hasLine) _groupLine(group),
+          for (final tool in group.indented)
+            Padding(
+              padding: const EdgeInsets.only(left: 2),
+              child: _cell(() => _callActions([tool]), _tool(tool, background)),
+            ),
+          for (final tool in group.atEdge) _tool(tool, background, atEdge: true),
         ],
       ),
     );
@@ -329,7 +324,7 @@ class BlockView extends StatelessComponent {
               style: TextStyle(color: _toolColor, fontWeight: FontWeight.bold),
             ),
             // A call that shows its own line needs no second one here.
-            if (!group.open && group.urgent.isEmpty)
+            if (!group.open && group.atEdge.isEmpty)
               TextSpan(text: '  ${callArgument(last.name, last.input)}', style: _grey),
           ],
         ),

@@ -115,4 +115,47 @@ void main() {
       expect(rows(tester), contains('▸ ✓ read a.txt'), reason: 'still closed');
     });
   });
+
+  test('a closed group has failed calls at the left edge; open, all calls stand in their order', () async {
+    final calls = [
+      readCall('c1', 'a.txt'),
+      {...readCall('c2', 'a.txt'), 'name': 'nope'},
+      readCall('c3', 'b.txt'),
+    ];
+    await liveAndResumed(calls, (tester) async {
+      expect(rows(tester), ['▸ ✗ Read 2 files, called 1 tool', '  ✗ nope a.txt', '    unknown tool "nope"']);
+      await click(tester, 'Read 2 files');
+      expect(rows(tester), [
+        '▾ ✗ Read 2 files, called 1 tool',
+        '  ▸ ✓ read a.txt',
+        '    ✗ nope a.txt',
+        '      unknown tool "nope"',
+        '  ▸ ✓ read b.txt',
+      ]);
+      await click(tester, 'Read 2 files');
+      expect(rows(tester), hasLength(3));
+    });
+  });
+
+  test('a closed group shows the calls that run below those that failed; open, they keep their place', () async {
+    await withMessages((tester, send) async {
+      await send([
+        starts('a.txt'),
+        starts('b.txt'),
+        starts('c.txt'),
+        ends('b.txt', 'no'),
+        ends('c.txt', 'no', isError: true),
+      ]);
+      expect(rows(tester), ['▸ … Read 3 files', '  ✗ read c.txt', '    no', '  … read a.txt', '    running…']);
+      await click(tester, 'Read 3 files');
+      expect(rows(tester), [
+        '▾ … Read 3 files',
+        '    … read a.txt',
+        '      running…',
+        '  ▸ ✓ read b.txt',
+        '    ✗ read c.txt',
+        '      no',
+      ]);
+    });
+  });
 }

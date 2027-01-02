@@ -1035,7 +1035,7 @@ void main() {
         {'type': 'tool_call', ...readCall('c2', 'two.txt')},
         result('c2', 'gone\nfor good', error: true),
       ]);
-      expect(screen, contains('  ▸ ✗ read two.txt'));
+      expect(screen, contains('┃ ▸ ✗ read two.txt'));
       expect(screen, contains('┃   ✗ Read 2 files'));
       screen = await screenAfter([
         {'type': 'tool_call', ...readCall('c3', 'three.txt')},

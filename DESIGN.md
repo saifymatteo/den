@@ -189,7 +189,7 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md), [AD
   - A mouse click on a group line opens or closes its call lines.
   - A mouse click on a call line opens or closes the full output of that call.
   - Ctrl+O opens or closes all groups and calls.
-  - A failed call always shows its line, also in a closed group.
+  - An open group shows all its calls in call order, one step to the right. A closed one shows those that matter at the left edge: first the failed ones with the first line of their error, then those that run.
   - The calls that a tool made itself stand under its line, one step to the right ([ADR 0040](docs/adr/0040-an-extension-calls-a-tool.md)). While the tool runs, those that run or failed always show; after its end, a click on the call shows all of them. The group counts only the calls of the model.
   - A `read` of a `SKILL.md` leaves the group and gets a block of its own, `▸ ✓ skill tdd`, in the colors of `/skill:tdd`. So the user sees each skill that the model uses.
   - The sign `▸` shows only on a block that hides something.
