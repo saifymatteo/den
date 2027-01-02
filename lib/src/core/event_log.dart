@@ -56,41 +56,71 @@ class EventLog {
   final List<Entry> _entries = [];
   final RandomAccessFile _sink;
 
-  /// Held until [close], for a subagent.
-  final SessionLock? _lock;
+  /// Held until [close], so no other den can open this session.
+  final SessionLock _lock;
 
-  /// Problems found while loading an existing log, for clients to show.
+  /// Problems with the log or its lock, for clients to show.
   final List<String> warnings = [];
 
-  EventLog._(this.sessionId, this.file, this._sink, [this._lock]);
+  EventLog._(this.sessionId, this.file, this._sink, this._lock) {
+    if (_lock.problem case final problem?) {
+      warnings.add('another den can open this session too, and mix up its history: cannot lock it ($problem)');
+    }
+  }
 
-  /// Creates a new session file in [sessionDir]. With [locked], no den can [open] it until [close] or the end of this
-  /// process.
-  static EventLog create(String sessionDir, {bool locked = false}) {
+  /// Creates a new session file in [sessionDir].
+  static EventLog create(String sessionDir) {
     final now = DateTime.now().toUtc();
     final stamp = now.toIso8601String().replaceAll(RegExp(r'[:.]'), '-');
     final sessionId = '$stamp-${_randomId()}';
     final file = _sessionFile(sessionDir, sessionId);
     file.parent.createSync(recursive: true);
     // First the lock: another den lists the session as soon as its file is there.
-    final lock = locked ? SessionLock.hold(file) : null;
-    return EventLog._(sessionId, file, file.openSync(mode: FileMode.append), lock);
+    final lock = SessionLock.take(file)!; // Nobody knows the new id.
+    try {
+      return EventLog._(sessionId, file, file.openSync(mode: FileMode.append), lock);
+    } catch (_) {
+      lock.release();
+      rethrow;
+    }
   }
 
   /// Opens an existing session to append to it. [session] is the id of one in
   /// [sessionDirs] or a path to a log file. A line that is not a JSON entry
   /// (for example a line cut by a crash) is skipped with a warning. Throws
-  /// [StateError] for a subagent that still runs.
+  /// [StateError] for a session that is open already.
   static EventLog open(List<String> sessionDirs, String session) {
     final places = [File(session), for (final dir in sessionDirs) _sessionFile(dir, session)];
     final file = places.where((f) => f.existsSync()).firstOrNull;
     if (file == null) throw StateError('no session "$session" in ${sessionDirs.first}');
-    if (!SessionLock.clearStale(file)) {
-      throw StateError('the subagent of session "${_idOf(file)}" still runs; wait for its end, or stop it');
+    final lock = SessionLock.take(file);
+    if (lock == null) throw StateError(_whyOpen(file));
+    try {
+      return _read(file, lock);
+    } catch (_) {
+      lock.release();
+      rethrow;
     }
+  }
+
+  /// Why nobody can open the session [file] now, and what to do.
+  static String _whyOpen(File file) {
+    final entries = file.readAsLinesSync().map(_decode).nonNulls;
+    // A subagent that gets a follow-up starts again, without a parent. So does one that the user opened. A fork of it
+    // has its starts too, and then one of its own.
+    final origins = [
+      for (final e in entries)
+        if (e case {'type': EntryType.sessionStart, 'data': final Map<String, Object?> data})
+          if (data['subagent_of'] != null || data['forked_from'] != null) data,
+    ];
+    return origins.lastOrNull?['subagent_of'] != null
+        ? 'the subagent of session "${_idOf(file)}" still runs, or is open in another den; wait for its end, or stop it'
+        : 'session "${_idOf(file)}" is already open; close it there first, with /new or the exit of that den';
+  }
+
+  static EventLog _read(File file, SessionLock lock) {
     final text = file.readAsStringSync();
-    final sessionId = _idOf(file);
-    final log = EventLog._(sessionId, file, file.openSync(mode: FileMode.append));
+    final log = EventLog._(_idOf(file), file, file.openSync(mode: FileMode.append), lock);
     // End a cut line, so the next entry starts on a line of its own.
     if (text.isNotEmpty && !text.endsWith('\n')) log._sink.writeStringSync('\n');
     for (final (i, line) in const LineSplitter().convert(text).indexed) {
@@ -191,9 +221,14 @@ class EventLog {
   /// Starts a new session with a copy of [path].
   static EventLog fork(String sessionDir, List<Entry> path) {
     final log = create(sessionDir);
-    log._sink
-      ..writeStringSync([for (final entry in path) '${jsonEncode(entry)}\n'].join())
-      ..flushSync();
+    try {
+      log._sink
+        ..writeStringSync([for (final entry in path) '${jsonEncode(entry)}\n'].join())
+        ..flushSync();
+    } catch (_) {
+      log.close();
+      rethrow;
+    }
     log._entries.addAll(path);
     return log;
   }
@@ -216,7 +251,7 @@ class EventLog {
 
   void close() {
     _sink.closeSync();
-    _lock?.release();
+    _lock.release();
   }
 }
 

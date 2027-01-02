@@ -26,6 +26,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ### Changed
 
+- A session opens in one den at a time. `--resume`, `--continue` and `/resume` refuse one that is open in another den, and say so. Before, both wrote to it and mixed up its history. After a crash, the session is free again.
 - In `/settings`, Ctrl+D removes an API key, a number or a name that is no longer there. Press it twice. When there is nothing to remove, den says why. An empty line no longer deletes an API key.
 - `/settings` saves each change at once, not only when you leave it. The changes still take effect when you leave, with one reload.
 - `/settings` shows your skills as a checklist: `[x]` is on, and Enter turns one on or off. Before, you typed the names of those that are off. den keeps your old choice.

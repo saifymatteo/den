@@ -70,6 +70,7 @@ void main() {
       expect(File('${h.dataDir}/sessions/$old.jsonl').readAsStringSync(), before);
 
       // The file stands alone, and it is the session used last.
+      await core.close();
       final resumed = await h.core(
         extensions: ['${h.root.path}/ext/mirror'],
         provider: 'mirror',

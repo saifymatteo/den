@@ -81,6 +81,7 @@ void main() {
     await prompt(old, 'read a.txt');
     final oldId = old.log.sessionId;
     final oldLog = old.log.file;
+    await old.close();
     final core = await h.core();
     expect(core.info['level'], 'medium');
 
