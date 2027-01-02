@@ -3,7 +3,7 @@
 - **Core**: the den process that runs the agent loop, the event log, the meter, compaction and the extension host. It has no provider and no tools.
 - **Room**: the environment the core gives the agent. Extensions furnish it.
 - **Extension**: any unit that adds tools, providers, hooks, commands or UI points. Bundled tools are extensions too.
-- **Bundled extension**: an extension in `extensions/` that the binary embeds through `lib/src/bundled.g.dart`. It loads before any `--extension` directory; a directory extension of the same name replaces it.
+- **Bundled extension**: an extension in `extensions/` that the binary embeds through `lib/src/bundled.g.dart`. Another extension of the same name replaces it: an installed one, a local one, or one from `--extension`.
 - **Module**: a Lua file that an extension loads with `require`. It has the capabilities of that extension.
 - **den module**: a module that den ships for every extension, such as `den.sse`. The prefix `den.` is reserved for them.
 - **Test file**: a Lua file `test/<name>_test.lua` of an extension. `den test` runs it; a normal den never loads it.
@@ -16,7 +16,7 @@
 - **Command list**: a list that a command returns as data, such as that of `/jobs`: rows, and actions for them. The client draws it as a **picker** (ADR 0034).
 - **Action**: something that the user can do with the marked row of a command list, with a key, such as Ctrl+X to stop a job.
 - **Hook**: a handler that an extension registers with `den.on` for a core event, such as `before_turn` or `stop`.
-- **Transport**: how an extension talks to the core. Either Lua (in-process) or process (JSON-RPC over stdio).
+- **Transport**: how an extension talks to the core. Today that is Lua, in-process. A process transport (JSON-RPC over stdio) is planned.
 - **Host function**: a core function that Lua extensions call, such as `den.proc`, `den.fs` or `den.http`.
 - **Capability**: a permission that an extension declares to use a host function, such as `fs`, `proc`, `http`, `prompt` or `http.serve` (the loopback server of `den.http.serve`).
 - **Client**: a UI that talks to the core through the client protocol. The TUI is the first client.
@@ -28,9 +28,9 @@
 - **Compaction**: shrinking the derived history by appending a `compact` event. The event log keeps everything.
 - **Checkpoint**: what the model notes of its work at a good point to stop, for a compaction to start from: goal, state, decisions and next actions. The extension `checkpact` of den-extensions asks for it. It restores no files.
 - **Model**: the `provider/model` pair a turn uses. `/model` switches it for the next turn; the event log records each switch.
-- **Thinking level**: how much the model reasons before it replies: `off`, `minimal`, `low`, `medium`, `high` or `xhigh`. Each provider maps it to its own API.
+- **Thinking level**: how much the model reasons before it replies: `off`, `minimal`, `low`, `medium`, `high` or `xhigh`.
 - **Endpoint**: an entry in `~/.den/providers.json`: a named provider reached over HTTP with one API format, such as `openai-completions`. The bundled `http-providers` extension registers one provider for each entry.
-- **API format**: the wire format of an endpoint, its `api` field: `openai-completions` (Chat Completions) or `anthropic-messages` (the Anthropic Messages API). Any other value is an error.
+- **API format**: the wire format of an endpoint, its `api` field: `openai-completions` (Chat Completions) or `anthropic-messages` (the Anthropic Messages API).
 - **Decision model**: a model that does not chat. It answers typed questions about JSON data with probabilities. It never shows in `/model`.
 - **Picker**: the TUI list to choose one item from; typing filters it. Every menu, such as `/resume` and `/model`, uses it. It can have **headings** over groups of items.
 - **Steering**: a prompt sent during a turn joins that turn after the running tool calls, so the model can change course.

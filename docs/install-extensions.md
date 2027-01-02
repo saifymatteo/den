@@ -4,6 +4,8 @@ Type `/extensions` in den to turn extensions on or off. Enter changes one, Esc s
 
 ⚠ An extension can read and change the whole session. Read its Lua files before you install it.
 
+These commands list, install, update and remove extensions:
+
 ```bash
 den list                                  # every extension and its state
 den install git:github.com/user/repo@v1   # a git repository; the tag, branch or commit is optional
@@ -15,11 +17,13 @@ den update --all                          # update den and the extensions
 den remove <name>
 ```
 
-den shows what an extension can access and asks before it installs it. It asks again when an update from git wants more. Use `/reload` in a running den after a change.
+Before den installs an extension, it shows what the extension can access and asks you. It asks again when an update from git wants more. Use `/reload` in a running den after a change.
 
 The collection [den-extensions](https://github.com/saifymatteo/den-extensions) has `web`, `agents` (subagents), `hindsight` (memory), `redact` (masks secrets) and widgets for the sidebar.
 
 ## Load an extension without an install
+
+⚠ den loads a directory without a question, so name only code that you trust.
 
 Put the directory of an extension, or a link to it, into `~/.den/extensions`. Or name it in `~/.den/settings.json`, where `den install` keeps its sources too:
 
@@ -36,8 +40,6 @@ Put the directory of an extension, or a link to it, into `~/.den/extensions`. Or
 
 A path is absolute or starts with `~/`. `:web` is the directory of one extension in a collection; without it, all of them load. A tag, branch or commit goes before it: `git:github.com/user/repo@v1:web`. After you add a git source by hand, run `den update --extensions`.
 
-⚠ den loads a directory without a question, so name only code that you trust.
-
 An extension of yours with the name of a bundled one replaces it. So you can change even `bash` or `read`.
 
 ## Collections
@@ -50,4 +52,4 @@ When you installed the whole collection, an update asks before it adds a new ext
 
 ## See what an update changed
 
-After an update of den or of an extension, the next start shows what changed. `/changelog` shows all releases of den, `/changelog <name>` those of an installed extension.
+After an update of den or of an extension, the next start shows what changed. `/changelog` shows all releases of den, and `/changelog <name>` shows those of an installed extension.

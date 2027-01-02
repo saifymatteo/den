@@ -1,5 +1,7 @@
 # Settings, themes and keys
 
+Change the options, colors, keys and sidebar of den with a command, or edit their files:
+
 - [Settings](#settings)
 - [Themes](#themes)
 - [Keys](#keys)
@@ -8,7 +10,7 @@
 
 ## Settings
 
-Type `/settings` to change the options of den and of the extensions that are on. Each has a group, with what it does: Enter opens it, or type to find an option in any group. Enter changes an option, Esc goes back, and Esc in the list of groups saves.
+Type `/settings` to change the options of den and of the extensions that are on. Each of them has a group, which says what it does. Enter opens a group, or type to find an option in any group. Enter changes an option, Esc goes back, and Esc in the list of groups saves.
 
 The options are in `~/.den/settings.json`, by extension. `den` has those of den itself:
 
@@ -71,7 +73,7 @@ Type `/widgets` to order them and to turn one off. An extension adds its own: se
 
 ## Schemas
 
-Each file that you can edit has a JSON schema, so your editor completes the names and marks mistakes. Put `$schema` first in the file, as in the examples here. den ignores that line and keeps it. A new `settings.json` or `keybindings.json` has it already.
+Each JSON file that you can edit has a schema, so your editor completes the names and marks mistakes. Put `$schema` first in the file, as in the examples here. den ignores that line and keeps it. A new `settings.json` or `keybindings.json` has it already.
 
 | File | Schema |
 |---|---|

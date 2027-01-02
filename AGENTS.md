@@ -1,6 +1,6 @@
 # AGENTS.md
 
-den is a minimal agent harness in Dart. Read `DESIGN.md` before any change: it holds every settled decision and the milestone order. A change that contradicts it needs a new ADR in `docs/adr/` first.
+den is a minimal agent harness in Dart. Read `DESIGN.md` before any change: it holds every settled decision. A change that contradicts it needs a new ADR in `docs/adr/` first.
 
 Core rule: the core stays a room. A feature that one extension can supply (a tool, a provider, a UI point) belongs in an extension, not in the core.
 
@@ -28,7 +28,7 @@ Learned on milestone 1. Each rule has its reason after the dash.
 
 ## Commands
 
-- Check: `bash tool/check.sh` runs format, analyze and `dart test`, as CI does. It must exit 0 before you report done. `mise.toml` pins the Dart version; without an active mise, use `mise exec -- bash tool/check.sh`.
+- Check: `bash tool/check.sh` runs format, analyze and `dart test`, as CI does. It must exit 0 before you report done. In a new worktree, run `dart pub get` first: without it, the format step counts almost every file as changed and fails. `mise.toml` pins the Dart version; without an active mise, use `mise exec -- bash tool/check.sh`.
 - Test on macOS: `bash tool/mac-test.sh` runs `dart test` over SSH on `$DEN_MAC_HOST` (default `mac`); CI does not test on macOS, only the release build runs there.
 - Build: `dart build cli -t bin/den.dart`; the binary is in `build/cli/<os>_<arch>/bundle/bin/`.
 - Install: `bash tool/install.sh` builds den and replaces the `den` on PATH. Never `cp` over an installed den: that rewrites `libden_lua.so` inside every running den, you included, and kills it with SIGBUS.
@@ -51,8 +51,8 @@ Keep skill names in agent documents; human-facing docs state the rule itself.
 
 ### Issue tracker
 
-Issues live in GitHub Issues of `saifymatteo/den`. See `docs/agents/issue-tracker.md`.
+Read `docs/agents/issue-tracker.md` before you create, read, link or close an issue of `saifymatteo/den`.
 
 ### Domain docs
 
-Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+Read `docs/agents/domain.md` before you name a concept or contradict an ADR.

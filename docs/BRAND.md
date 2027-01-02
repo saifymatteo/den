@@ -17,6 +17,8 @@ The brand of den is **Lamplight**: a lit doorway at night, with the agent at wor
 | [icon.svg](brand/icon.svg), [icon.png](brand/icon.png) (512 px) | A square place: an avatar, an app icon, a browser tab |
 | [social.png](brand/social.png) (1280 x 640), from [social.svg](brand/social.svg) | The preview of a shared link |
 
+When you use the logo or the icon:
+
 - The doorway is the letter "n" of the logo. Do not put a second doorway next to the logo as a symbol. The large one on the social card is a picture, not a part of the logo.
 - The letters are drawn, not typed. Do not type the logo in a font.
 - Keep free space around the logo, at least as wide as the doorway.
@@ -42,6 +44,8 @@ Do not use Lamp for text on Paper: its contrast is 2.0:1. Ember has 4.6:1 there,
 Use the font of the system for text and its monospace font for commands. The social card uses Avenir Next.
 
 ## Voice
+
+Text about den follows these rules:
 
 - Short, plain and calm. Say what den does, then how to try it.
 - State limits and risks openly, as the README does.

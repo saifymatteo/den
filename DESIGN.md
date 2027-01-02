@@ -2,7 +2,7 @@
 
 `den` is a minimal agent harness: a room where an agent works. The core supplies the room. Extensions supply everything the agent uses in it.
 
-Status: milestone 1 passed on 2026-12-12: den ran a real task in another repository (unit tests for a shell script) through the TUI, the `claude-code` provider and Hindsight. Its follow-ups #21, #24 and #25 are done. Milestone 2 (the TUI) is planned below.
+Status: milestone 1 passed on 2026-12-12: den ran a real task in another repository (unit tests for a shell script) through the TUI, the `claude-code` provider and Hindsight. Its follow-ups #21, #24 and #25 are done. Milestone 2 (the TUI) is done too: Matteo closed it on 2027-01-02. No further milestone is planned. New work comes from what the daily use of den shows, as GitHub issues.
 
 ## Why den exists
 
@@ -35,14 +35,14 @@ Linux and macOS are first class. Windows is supported.
 
 - The core runs headless. The TUI talks to it through the client protocol over an in-memory stream.
 - `den` starts the core and the TUI in one process.
-- `den serve` (planned, later milestone) exposes the same protocol on a socket for other clients.
+- `den serve` (planned, no date) exposes the same protocol on a socket for other clients.
 
 ## Extensions
 
 A compiled Dart binary cannot load Dart code at runtime ([dart-lang/sdk#50406](https://github.com/dart-lang/sdk/issues/50406)). Extensions therefore use one of two transports:
 
-1. **Lua, in-process.** Real Lua 5.4 through FFI. This is the default way to write an extension. Milestone 0 must prove it first (see [ADR 0001](docs/adr/0001-lua-extensions-gated-by-spike.md)).
-2. **Process, JSON-RPC over stdio (planned, later milestone).** For code in other languages. Same pattern as LSP and MCP.
+1. **Lua, in-process.** Real Lua 5.4 through FFI. This is the default way to write an extension. Milestone 0 proved it ([ADR 0001](docs/adr/0001-lua-extensions-gated-by-spike.md)).
+2. **Process, JSON-RPC over stdio (planned, no date).** For code in other languages. Same pattern as LSP and MCP.
 
 Both transports use the same extension API.
 
@@ -67,11 +67,11 @@ Both transports use the same extension API.
 | `den.record(...)` | `pi.appendEntry` | new |
 | `den.name(...)` | `pi.setSessionName` | new |
 
-- Events: `session_start`, `prompt` (changes the text the model gets), `before_turn` (adds to the system prompt, or a message to the conversation), `steer` (a prompt joined the running turn), `tool_call`, `tool_result`, `compact`, `branch` (after `/tree`), `meter` (the context use changed), `stop` (the agent stops; for example retain to memory).
+- Events: the enum `Event` in [hooks.dart](lib/src/core/hooks.dart) has them all, and [docs/extensions.md](docs/extensions.md) says what each is for.
   - The system prompt stays the same in a session, so the prompt cache holds. A `before_turn` handler returns a text for it, or several titled parts that `/context` shows apart, and text that can change as `{message = text}`: the model gets it after the prompt of that turn, and the user sees it in `/context` ([ADR 0024](docs/adr/0024-stable-system-prompt.md)).
   - A `tool_call` handler that returns `{block = "reason"}` blocks the call: the tool does not run and the model gets an error result with the reason. The first block wins.
   - A `tool_result` handler that returns a table `{content, is_error}` replaces the result, but keeps its images; later handlers see the replacement.
-- Host functions: `den.proc` (start a process, stream its output), `den.fs` (with `den.fs.list`, `den.fs.image` and `den.fs.temp`), `den.http`, `den.task` (work that goes on after a call returns). Small ones: `den.env`, `den.sleep`, `den.cwd`, `den.date`, `den.now`, `den.platform`, `den.executable` and `den.proc.which`. The [capabilities table](ARCHITECTURE.md#capabilities) lists all, with the capability each needs. [ADR 0007](docs/adr/0007-host-functions-for-daily-extensions.md) gives the reasons for the newer ones.
+- Host functions: the [capabilities table](ARCHITECTURE.md#capabilities) lists all, with the capability each needs. [ADR 0007](docs/adr/0007-host-functions-for-daily-extensions.md) gives the reasons for the newer ones.
 - Each extension declares the capabilities it needs. The core grants nothing else. For an extension from git, the user approves them first ([ADR 0008](docs/adr/0008-extension-settings-and-installs.md)). A directory that the user puts into `~/.den/extensions`, or names in `settings.json`, loads without a question ([ADR 0028](docs/adr/0028-extensions-without-an-install.md)).
 - An extension can have several Lua files and loads them with `require`. den ships a few modules for every extension: `den.paths`, `den.sse`, `den.frontmatter`, `den.text` and `den.mask`. A collection is a directory with several extensions and the modules they share ([ADR 0021](docs/adr/0021-extension-modules-and-collections.md)).
 - `den new <name>` makes an extension with a tool, a test and the types for editors. In the root of a collection, the types go there. It refuses the name of a bundled extension and a name that Windows reserves, and never changes a file that exists.
@@ -86,9 +86,9 @@ Both transports use the same extension API.
 
 den bundles what a new den needs to work without the network, and all of it is on. The hidden `echo` plays a script, for the tests of den and of extensions. The other extensions of den are in the collection [den-extensions](https://github.com/saifymatteo/den-extensions) ([ADR 0022](docs/adr/0022-den-extensions-repository.md)). After the update, den shows the install command for each of them that was on, and installs nothing itself.
 
-- `bash`, `read`, `edit`, `write`: Lua scripts on top of the host functions. If `edit` is hard to write in Lua, the API is wrong. `bash` also runs background jobs: the footer shows them, `/jobs` lists them with a key for the output and one to stop, and a prompt tells the model when one ends. `read` also shows images.
+- `bash`, `read`, `edit`, `write`: Lua scripts on top of the host functions. If `edit` is hard to write in Lua, the API is wrong. `bash` also runs background jobs: a widget and a status item show them, `/jobs` lists them with a key for the output and one to stop, and a prompt tells the model when one ends. `read` also shows images.
 - `context`: tells the model the date, in a message when it is new, and adds the working directory, platform and the instructions to the system prompt: the global `AGENTS.md` (or `CLAUDE.md`) of `~/.den`, else of `~/.agents`, then those of the parent directories and of the working directory. It also names the directory of the guides that den ships, so the agent can change den for its user ([ADR 0030](docs/adr/0030-docs-for-the-agent.md)).
-- `skills`: lists [Agent Skills](https://agentskills.io) in the system prompt and adds `/skill:<name>` for each, which also works inside a prompt. It reads `.agents/skills` of the project, `~/.den/skills` and `~/.agents/skills`. An option turns off global skills by name ([ADR 0023](docs/adr/0023-no-files-of-other-harnesses.md)).
+- `skills`: lists [Agent Skills](https://agentskills.io) in the system prompt and adds `/skill:<name>` for each, which also works inside a prompt. It reads the skills of the project, then those of `~/.den` and `~/.agents`. An option turns off global skills by name ([ADR 0023](docs/adr/0023-no-files-of-other-harnesses.md)).
 - `mcp`: the tools of MCP servers, from `~/.den/mcp.json` ([ADR 0009](docs/adr/0009-mcp-servers.md)). `/mcp` lists the servers, and a key turns one on or off or restarts it.
 - `clipboard`: Alt+V puts the image on the clipboard into the prompt as `[Image #1]`, as often as needed.
 
@@ -139,7 +139,7 @@ Then run one real task in another repository with den.
 
 ### Milestone 2: daily driver TUI
 
-Scope: the TUI and the APIs it needs. `den serve`, the process transport and `den.emit` wait for a later milestone.
+Scope: the TUI and the APIs it needs. `den serve`, the process transport and `den.emit` are not part of it.
 
 Done when Matteo uses den instead of pi for one full working day, with no switch to pi. Each switch to pi becomes an issue. Then the day starts again.
 
@@ -213,13 +213,13 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 | Ctrl+Up, Ctrl+Down | Scroll to the prompt before or after |
 | Ctrl+Home | Go to the oldest text |
 | Ctrl+End | Go to the newest text; a label shows the key while the view is scrolled up |
-| Ctrl+O | Open or close all tool groups and calls |
+| Ctrl+O | Open or close all that hides text: tool groups and calls, thinking, messages of extensions, summaries |
 | Ctrl+T | Open or close only the thinking text |
 | Ctrl+P | Show or hide the sidebar; on a narrow screen, the panel |
 
 - den keeps the prompt history per working directory in the data dir.
 - den saves the unsent prompt while you type, as Matteo's `pi-draft` does. After a quit or a crash, the next den in the same directory puts it back. `✎ draft saved` shows while it is on disk, and Alt+S saves it at once. Of two dens in one directory, the text typed last stays.
-- Out of milestone 2: external editor, draft save, session finder.
+- Out of milestone 2: external editor, session finder.
 
 #### Sessions
 
@@ -242,12 +242,12 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 - **Thinking level:** `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, as in pi. Each provider maps the level to its own API. The default is `medium`. `/thinking` opens a picker of them, `/thinking high` sets one (the popup offers them too), and Shift+Tab sets the next.
 - den reads `~/.den/.env` at the start (`.env` in the data dir), in the format of pi's `.env`. The variables reach extensions and every child process, bash calls included; a variable already set in the environment wins. The file is for what those commands need. Keys and tokens of den go through `/settings` into `~/.den/auth.json` ([ADR 0012](docs/adr/0012-secrets-in-auth-json.md)): the token of `claude-code` there makes `claude auth login` unnecessary. `DEN_PROVIDER` and `DEN_MODEL` work only from the real environment.
 - `claude-code` stays its own extension. Its models show in `/model`.
-- A new bundled extension, `http-providers`, reads `~/.den/providers.json`:
+- The bundled extension `http-providers` reads `~/.den/providers.json`:
   - Each `providers.<name>` has `api`, `baseUrl`, `apiKey`, `headers` and `models`. den reads no other file for providers ([ADR 0023](docs/adr/0023-no-files-of-other-harnesses.md)).
-  - Two APIs in milestone 2: `openai-completions` and `anthropic-messages`. Any other `api` gives a clear error.
+  - Two APIs: `openai-completions` and `anthropic-messages`. Any other `api` gives a clear error.
   - `apiKey` takes `$NAME` (an environment variable) or `!command` (the output of a command). It never takes a literal key. A key from `/settings` wins over it ([ADR 0029](docs/adr/0029-options-declared-at-load.md)).
   - The model list comes from `GET <baseUrl>/models`. A `models` list in the entry replaces it.
-  - A model with `"type": "classifier"` (a decision model) loads and is skipped. It runs in a later milestone.
+  - A model with `"type": "classifier"` (a decision model) loads and is skipped. den cannot run it yet.
   - The sample is `docs/examples/providers.json`, with one entry for each API.
 
 #### Look APIs
@@ -257,23 +257,16 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 - `claude-code` shows the Claude usage (`Claude 5h 45% ↻2h18m · 7d 90% ↻3d4h`, with the time to each reset; orange from 75%, red from 90%) as a status item, only while it is the current provider.
 - `den.ui.widget(id, {title, count, summary, rows, …})`: a widget as structured rows; the TUI places and draws it (ADR 0017).
 - `den.ui.loaded(kind, names)`: what an extension loaded, for the block at the start of a session (ADR 0027).
-- Later milestones: `den.ui.message`, custom renderers.
+- Not built: `den.ui.message`, custom renderers.
 
 #### Terminal status
 
 - The TUI tells the terminal its title, its state (OSC 7501) and the command that reopens the session (OSC 7577), as pi does. The Herdr GUI then lists den as an agent and reopens the session after a restart.
 
-#### Tests and order
+#### Tests
 
 - Each feature gets a `nocterm_test` test in `test/tui_test.dart` or a new test file.
-- Keys that only a real terminal sends (Shift+Enter, mouse clicks) get one manual check script, `tool/tui-check.sh`. It drives den in tmux. Run it before the milestone closes.
-- Order of the work:
-  1. Input editor, markdown, #23.
-  2. Default look and tool groups.
-  3. `/new`, `/resume`, `/name`.
-  4. Thinking level, `/model`, provider switch, `http-providers`.
-  5. Look APIs, `den-look`, Claude usage.
-  6. The done-day.
+- Keys that only a real terminal sends (Shift+Enter, mouse clicks) get one manual check script, `tool/tui-check.sh`. It drives den in tmux. Run it after a change of how den reads keys or the mouse.
 
 ## Open items
 
