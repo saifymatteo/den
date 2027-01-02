@@ -1462,7 +1462,7 @@ class Core {
     }
   }
 
-  /// Runs [work] and tells the clients meanwhile what den does: no other message shows it.
+  /// Runs [work] and tells the clients meanwhile what den does.
   Future<T> _showWork<T>(String kind, Future<T> Function() work) async {
     _out.add({'type': 'work', 'kind': kind});
     try {
