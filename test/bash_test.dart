@@ -152,7 +152,7 @@ void main() {
       await run(await h.core(interactive: true, terminal: false), turns: 2);
 
       expect(data(h, 'tool_result').single['content'], '[job 1 started]');
-      expect(data(h, 'user').last['label'], 'Background job 1 ended [exit code 0]');
+      expect(data(h, 'user').last['label'], matches(RegExp(r'^Background job 1 ended after \d+ s: \[exit code 0\]$')));
     });
 
     test('the footer shows the running jobs, and /jobs lists all', () async {
