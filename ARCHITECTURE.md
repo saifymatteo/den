@@ -413,7 +413,10 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
   - `den -p` refuses background jobs, because it exits at the end of the turn.
 - **skills** ([extensions/skills/init.lua](extensions/skills/init.lua)): reads each `<place>/<name>/SKILL.md` once per load. Places in order, the first skill of a name wins: `.agents/skills` from the working directory up to the repository root, `~/.den/skills`, `~/.agents/skills`. The option `off` names global skills that do not load; it never turns off one of the project. `/skill:<name>` inside a prompt adds the instructions after the text (a `prompt` handler).
 - **mcp** ([extensions/mcp/init.lua](extensions/mcp/init.lua), [ADR 0009](docs/adr/0009-mcp-servers.md)): connects in tasks from `session_start`; `before_turn` waits up to 10 s for servers that still start. A stdio server is a `background` process, so a cancel stops the call and not the server. One that stopped starts again at the next call; den never repeats a call that was running. `shutdown` closes the input of each server and waits 500 ms. `/mcp` is a command list: each change of a state calls `den.ui.list_changed`, so the TUI opens it at once. In `den -p` it waits for the servers as a turn does.
-- **clipboard** ([extensions/clipboard/init.lua](extensions/clipboard/init.lua)): on Alt+V a clipboard program writes a PNG to `<data-dir>/clipboard/`, and `[Image #<n>] ` goes into the input. A `prompt` handler adds the path of each image the prompt still names, and the model uses `read`. The numbers live until `/reload` or the exit.
+- **clipboard** ([extensions/clipboard/init.lua](extensions/clipboard/init.lua)): on Alt+V a clipboard program writes a PNG to the temp directory of the system, and `[Image #<n>] ` goes into the input. A `prompt` handler adds the path of each image the prompt still names, and the model uses `read`.
+  - On Linux and macOS, `mktemp -d` makes a directory for each image that only the user can enter. On Windows, the temp directory belongs to the user.
+  - den never deletes the images, so they are not from `den.fs.temp`. The system cleans up.
+  - The numbers live until `/reload` or the exit.
 
 ## Program status
 

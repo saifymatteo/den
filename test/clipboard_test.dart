@@ -28,6 +28,11 @@ Future<Map> _send(Harness h, Core core, String text) async {
   return core.log.entries.lastWhere((e) => e['type'] == 'user')['data'] as Map;
 }
 
+/// The paths of the images that the model gets with the prompt [sent].
+List<String> _paths(Map sent) => [
+  for (final m in RegExp(r'^Image #\d: (.*)$', multiLine: true).allMatches('${sent['text']}')) m[1]!,
+];
+
 void main() {
   test('each Alt+V adds an image; the prompt gets the paths of the images it still names', () async {
     final h = Harness.create()
@@ -50,12 +55,28 @@ void main() {
     final sent = await _send(h, core, text);
 
     expect(sent['label'], text);
-    final paths = RegExp(r'^Image #\d: (.*)$', multiLine: true).allMatches('${sent['text']}').map((m) => m[1]!);
-    expect(paths.map((p) => File(p).readAsBytesSync()), [shots[0], shots[2]]);
+    expect(_paths(sent).map((p) => File(p).readAsBytesSync()), [shots[0], shots[2]]);
     // From the prompt history, also after /new.
     core.send({'type': 'command', 'name': 'new'});
     expect((await _send(h, core, 'Again [Image #2]'))['text'], contains('Image #2: '));
     expect(await _send(h, core, 'About [Image #9]'), {'text': 'About [Image #9]'});
+  }, testOn: 'linux');
+
+  test('a pasted image goes to a temp directory that only the user can enter, not to the data directory', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Seen.'},
+      ]);
+    _wlPaste(h, img.encodePng(img.Image(width: 8, height: 8)));
+    final core = await h.core();
+    await _paste(core);
+
+    final path = _paths(await _send(h, core, 'Look at [Image #1]')).single;
+
+    final dir = File(path).parent;
+    expect(dir.parent.path, h.root.path, reason: 'TMPDIR of the harness');
+    expect(dir.statSync().modeString(), 'rwx------');
+    expect(Directory('${h.dataDir}/clipboard').existsSync(), isFalse);
   }, testOn: 'linux');
 
   test('Alt+V without an image on the clipboard says so and inserts nothing', () async {
