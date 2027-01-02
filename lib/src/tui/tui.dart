@@ -161,6 +161,9 @@ class _DenTuiState extends State<DenTui> {
   /// The open forms, oldest first. The first one shows in place of the input, once no menu is open.
   final _forms = <Map<Object?, Object?>>[];
 
+  /// The view of each form that showed, by the id of the form.
+  final _formKeys = <Object?, GlobalKey<FormViewState>>{};
+
   final _scroll = TranscriptScroll();
 
   /// Whether the transcript follows new output: true at its end, false after
@@ -226,14 +229,19 @@ class _DenTuiState extends State<DenTui> {
     _setKeys(info['keys']);
     _transcript.start(info);
     _forms.clear();
+    _formKeys.clear();
     ((info['forms'] as List?) ?? const []).cast<Map<Object?, Object?>>().forEach(_forms.add);
   }
 
-  void _closeForm(Object? id) => _forms.removeWhere((form) => form['id'] == id);
+  void _closeForm(Object? id) {
+    _forms.removeWhere((form) => form['id'] == id);
+    _formKeys.remove(id);
+  }
 
-  void _answerForm(Object? id, Map<String, Object?> answer) {
-    _closeForm(id);
-    component.send({'type': 'form_answer', 'id': id, ...answer});
+  /// Puts [text] into the text field that has the focus.
+  void _insert(String text, String? image) {
+    final form = _formKeys.values.map((key) => key.currentState).nonNulls.firstOrNull;
+    if (form == null || !form.insert(text, image: image)) _editor.insert(text);
   }
 
   void _receive(Map<String, Object?> m) {
@@ -263,7 +271,7 @@ class _DenTuiState extends State<DenTui> {
       case 'form_closed':
         _closeForm(m['id']);
       case 'insert':
-        _editor.insert('${m['text']}');
+        _insert('${m['text']}', m['image'] as String?);
       case 'taken_back':
         if (m['text'] case final String text) _editor.takeBack(text);
       case 'commands':
@@ -413,11 +421,14 @@ class _DenTuiState extends State<DenTui> {
     return _editor.onKey(event) ?? _keymap.isIdle(event);
   }
 
-  /// The keys that a form does not use: those that read the conversation work.
-  void _onFormKey(KeyboardEvent event) {
+  /// The keys that a form does not use: those that read the conversation work, and in its text field those of
+  /// extensions, which can insert something.
+  void _onFormKey(KeyboardEvent event, {required bool inField}) {
     const reading = {'app.tools.expand', 'app.thinking.toggle', 'app.widgets.toggle'};
     final action = _keymap.actionOf(event);
-    if (action != null && (reading.contains(action) || action.startsWith('tui.altScreen.'))) _act(action);
+    if (action == null) return;
+    final reads = reading.contains(action) || action.startsWith('tui.altScreen.');
+    if (reads || inField && _extensionKeys.containsKey(action)) _act(action);
   }
 
   /// Work of the turn before, such as a memory retain, can hold the exit for seconds.
@@ -575,7 +586,7 @@ class _DenTuiState extends State<DenTui> {
     final form = _forms.firstOrNull;
     if (form == null) return null;
     return FormView(
-      key: ValueKey('form ${form['id']}'),
+      key: _formKeys.putIfAbsent(form['id'], GlobalKey.new),
       form: form,
       width: width,
       // The conversation above it has what the question is about.
@@ -583,7 +594,8 @@ class _DenTuiState extends State<DenTui> {
       // The user can press Enter for the text that they type when the form opens.
       marksFirst: _editor.text.trim().isEmpty,
       keymap: _keymap,
-      onAnswer: (answer) => setState(() => _answerForm(form['id'], answer)),
+      // The form stays until `form_closed`: the core can refuse the answer.
+      onAnswer: (answer) => component.send({'type': 'form_answer', 'id': form['id'], ...answer}),
       onKey: _onFormKey,
       onQuit: _quit,
     );

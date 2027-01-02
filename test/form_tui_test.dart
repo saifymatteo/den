@@ -76,14 +76,19 @@ typedef _Tui = ({
   void Function() expectQuit,
 });
 
-Future<void> _tui(Future<void> Function(_Tui tui) body, {Size size = const Size(80, 25)}) async {
+/// [info] are more fields of the `session` message.
+Future<void> _tui(
+  Future<void> Function(_Tui tui) body, {
+  Size size = const Size(80, 25),
+  Map<String, Object?> info = const {},
+}) async {
   final core = await Harness.create().core();
   await testNocterm('form', size: size, (tester) async {
     final messages = StreamController<Map<String, Object?>>.broadcast(sync: true);
     final sent = <Map<String, Object?>>[];
     var quits = 0;
     await tester.pumpComponent(
-      DenTui(messages: messages.stream, send: sent.add, info: core.info, onQuit: () => quits++),
+      DenTui(messages: messages.stream, send: sent.add, info: {...core.info, ...info}, onQuit: () => quits++),
     );
     await body((
       tester: tester,
@@ -151,6 +156,7 @@ void main() {
       expect(_page(tester)[2], '› 2 ( ) Blue');
       await tester.sendEnter();
       expect(sent, [_choice('f1', 'b')]);
+      await receive({'type': 'form_closed', 'id': 'f1'});
       expect(_rows(tester), [''], reason: 'the input is back');
     });
   });
@@ -161,6 +167,7 @@ void main() {
       await receive(_form('f1', title: null));
       expect(_rows(tester).first, startsWith('asker · enter sends'));
       await tester.sendKeyEvent(ctrl(LogicalKey.keyN));
+      await receive({'type': 'form_closed', 'id': 'f1'});
       await receive(_form('f2'));
       await tester.sendEscape();
       expect(sent, [
@@ -188,6 +195,7 @@ void main() {
       await tester.sendArrowDown();
       await tester.sendEnter();
       expect(sent, [_choice('f1', 'r')]);
+      await receive({'type': 'form_closed', 'id': 'f1'});
       expect(inputLine(tester), 'hello');
     });
   });
@@ -451,6 +459,7 @@ void main() {
         expect(sent, isEmpty);
         await tester.sendEnter();
         expect(sent.removeLast(), _choice('f1', 'r'));
+        await receive({'type': 'form_closed', 'id': 'f1'});
 
         await receive(_form('f2', multiple: true));
         await tester.sendEnter();
@@ -537,6 +546,134 @@ void main() {
       expect(_page(tester).last, '›');
       await tester.sendKeyEvent(ctrl(LogicalKey.keyC));
       expectQuit();
+    });
+  });
+
+  /// A form whose text field takes what the key of an extension inserts.
+  final info = {
+    'keys': [
+      {'key': 'alt+v', 'action': 'app.clipboard.pasteImage', 'description': 'Paste'},
+    ],
+  };
+  const altV = KeyboardEvent(logicalKey: LogicalKey.keyV, modifiers: ModifierKeys(alt: true));
+  Map<String, Object?> image(int n) => {'type': 'insert', 'text': '[Image #$n] ', 'image': '/tmp/$n.png'};
+
+  test('an image goes into the text field of the form, and the answer and each note have their own', () async {
+    await _tui(info: info, (tui) async {
+      final (:tester, :receive, :sent, expectQuit: _) = tui;
+      await receive(_three);
+      await tester.enterText('3');
+      await tester.sendKeyEvent(altV);
+      expect(sent, [
+        {'type': 'key', 'key': 'alt+v'},
+      ]);
+      sent.clear();
+      await receive(image(1));
+      await tester.sendEnter();
+      await tester.enterText('N');
+      await tester.enterText('like ');
+      await receive(image(3));
+      await tester.enterText('or ');
+      await receive(image(2));
+      await tester.sendEnter();
+      expect(_page(tester), contains('note: like [Image #3] or [Image #2]'));
+      await tester.enterText('n');
+      await receive(image(4));
+      await receive(image(5));
+      for (var i = 0; i < '[Image #5] '.length; i++) {
+        await tester.sendBackspace();
+      }
+      await tester.sendEnter();
+      expect(_page(tester), contains('note: [Image #4]'), reason: 'the user removed the last one');
+      await tester.sendKeyEvent(_shiftTab);
+      await tester.sendKeyEvent(_shiftTab);
+      expect(
+        _page(tester),
+        containsAllInOrder([
+          '✓ Color: "[Image #1]"',
+          'note: like [Image #3] or [Image #2]',
+          'note to Kitchen: [Image #4]',
+        ]),
+      );
+      await tester.sendTab();
+      await tester.sendKeyEvent(_shiftTab);
+      await tester.sendEnter();
+      expect(sent.single['answers'], {
+        'color': {
+          'own': {
+            'images': [
+              {'path': '/tmp/1.png'},
+            ],
+          },
+        },
+        'rooms': {
+          'note': {
+            'text': 'like [Image #3] or [Image #2]',
+            'images': [
+              {'path': '/tmp/3.png', 'mark': '[Image #3]'},
+              {'path': '/tmp/2.png', 'mark': '[Image #2]'},
+            ],
+          },
+          'option_notes': {
+            'k': {
+              'images': [
+                {'path': '/tmp/4.png'},
+              ],
+            },
+          },
+        },
+      });
+    });
+  });
+
+  test('without an open text field, a key of an extension does nothing, and a late insert goes to the input', () async {
+    await _tui(info: info, (tui) async {
+      final (:tester, :receive, :sent, expectQuit: _) = tui;
+      await receive(_form('f1'));
+      await tester.sendKeyEvent(altV);
+      expect(sent, isEmpty);
+      await receive(image(1));
+      expect(_rows(tester).first, startsWith('asker: Paint'));
+      await receive({'type': 'form_closed', 'id': 'f1'});
+      expect(inputLine(tester), '[Image #1]');
+    });
+  });
+
+  test('esc asks before it drops an image, and a cancelled form sends none', () async {
+    await _tui(info: info, (tui) async {
+      final (:tester, :receive, :sent, expectQuit: _) = tui;
+      await receive(_form('f1'));
+      await tester.enterText('n');
+      await receive(image(1));
+      await tester.sendEscape();
+      await tester.sendEscape();
+      expect(_keys(tester), startsWith('esc again drops your answers'));
+      await tester.sendEscape();
+      expect(sent, [
+        {'type': 'form_answer', 'id': 'f1', 'action': 'cancel'},
+      ]);
+    });
+  });
+
+  test('a form whose answer the core refuses stays, so the user can correct it', () async {
+    await _tui((tui) async {
+      final (:tester, :receive, :sent, expectQuit: _) = tui;
+      await receive(_form('f1'));
+      await tester.enterText('3');
+      await receive(image(1));
+      await tester.sendEnter();
+      await receive({'type': 'error', 'message': 'the image /tmp/1.png is gone'});
+      expect(tester.terminalState, containsText('the image /tmp/1.png is gone'));
+      await tester.sendKey(LogicalKey.space);
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyC));
+      await tester.enterText('Green');
+      await tester.sendEnter();
+      expect(sent, hasLength(2));
+      expect(sent.last['answers'], {
+        'color': {
+          'own': {'text': 'Green'},
+        },
+      });
     });
   });
 

@@ -48,17 +48,17 @@ class FormView extends StatefulComponent {
   final Keymap keymap;
   final void Function(Map<String, Object?> answer) onAnswer;
 
-  /// Gets the keys that the form does not use.
-  final void Function(KeyboardEvent event) onKey;
+  /// Gets the keys that the form does not use. inField: the text field is open, so [FormViewState.insert] works.
+  final void Function(KeyboardEvent event, {required bool inField}) onKey;
 
   /// Called on the second Ctrl+C in a row.
   final void Function() onQuit;
 
   @override
-  State<FormView> createState() => _FormViewState();
+  State<FormView> createState() => FormViewState();
 }
 
-class _FormViewState extends State<FormView> {
+class FormViewState extends State<FormView> {
   late final _answers = [
     for (final question in component.form['questions'] as List) FormAnswer(question as Map<Object?, Object?>),
   ];
@@ -95,6 +95,15 @@ class _FormViewState extends State<FormView> {
   void dispose() {
     _editor.dispose();
     super.dispose();
+  }
+
+  /// Puts [text] into the open text field, at the cursor. It stands for the image at the path [image], if given. False
+  /// when no field is open.
+  bool insert(String text, {String? image}) {
+    if (_field == null) return false;
+    if (image != null) _answer.images[text.trim()] = image;
+    setState(() => _editor.insert(text));
+    return true;
   }
 
   bool get _several => _answers.length > 1;
@@ -226,7 +235,7 @@ class _FormViewState extends State<FormView> {
     } else if (_keyAction(event) case final action?) {
       setState(action);
     } else {
-      component.onKey(event);
+      component.onKey(event, inField: false);
     }
     return true;
   }
@@ -277,7 +286,7 @@ class _FormViewState extends State<FormView> {
       default:
         final action = component.keymap.actionOf(event);
         if (action == null) return _editor.onKey(event) ?? component.keymap.isIdle(event);
-        action.startsWith('tui.editor.') ? _editor.edit(action) : component.onKey(event);
+        action.startsWith('tui.editor.') ? _editor.edit(action) : component.onKey(event, inField: true);
     }
     return true;
   }

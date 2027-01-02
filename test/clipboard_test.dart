@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:den/den.dart';
 import 'package:image/image.dart' as img;
+import 'package:nocterm/nocterm_test.dart' hide isEmpty;
 import 'package:test/test.dart';
 
 import 'support/harness.dart';
@@ -79,6 +80,57 @@ void main() {
     expect(dir.parent.path, h.root.path, reason: 'TMPDIR of the harness');
     expect(dir.statSync().modeString(), 'rwx------');
     expect(Directory('${h.dataDir}/clipboard').existsSync(), isFalse);
+  }, testOn: 'linux');
+
+  test('Alt+V in the text field of a form: the image alone is the answer, and it reaches the model', () async {
+    final h = Harness.create(context: false)
+      ..script([
+        {
+          'text': '',
+          'tool_calls': [
+            {'id': 'c1', 'name': 'ask', 'input': <String, Object?>{}},
+          ],
+        },
+        {'text': 'Nice color.'},
+      ]);
+    final shot = img.encodePng(img.Image(width: 8, height: 8));
+    _wlPaste(h, shot);
+    final ext = h.extension(
+      'asker',
+      '''
+      den.tool({ name = "ask", run = function()
+        local options = { { value = "r", label = "Red" } }
+        local result = den.ui.form({ questions = { { id = "color", prompt = "Which color?", options = options } } })
+        return { content = "color", images = { den.fs.image(result.answers.color.own.images[1].path) } }
+      end })
+    ''',
+      capabilities: ['fs'],
+    );
+    final core = await h.core(extensions: [ext], forms: true);
+    Future<void> message(String type) => core.messages.firstWhere((m) => m['type'] == type);
+
+    await testNocterm('form', (tester) async {
+      await tester.pumpComponent(DenTui(messages: core.messages, send: core.send, info: core.info));
+      final form = message('form');
+      await tester.enterText('go');
+      await tester.sendEnter();
+      await form;
+      await tester.pump();
+      await tester.enterText('2');
+      final inserted = message('insert');
+      await tester.sendKeyEvent(const KeyboardEvent(logicalKey: LogicalKey.keyV, modifiers: ModifierKeys(alt: true)));
+      await inserted;
+      await tester.pump();
+      expect(tester.terminalState, containsText('› [Image #1]'));
+      final end = message('turn_end');
+      await tester.sendEnter();
+      await end;
+    });
+
+    final result = h.entries.singleWhere((e) => e['type'] == 'tool_result')['data'] as Map;
+    expect(result['images'], [
+      {'id': isA<String>(), 'media_type': 'image/png', 'bytes': shot.length},
+    ]);
   }, testOn: 'linux');
 
   test('a pasted image works after /reload, in a sent prompt and in one that waits in the input', () async {
