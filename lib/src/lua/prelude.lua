@@ -275,8 +275,9 @@ function den.provider(spec)
 end
 
 --- Registers an event handler for session_start, prompt, before_turn, before_reply, steer, tool_call, tool_output,
---- tool_result, before_compact, compact, branch, stop, shutdown, model or meter. session_start gets {session_id, cwd, data_dir, interactive, resumed, provider, model, level, history};
---- interactive is false for `den -p`. stop gets {text} after each turn, and {error} after a failed one.
+--- tool_result, before_compact, compact, branch, stop, shutdown, model or meter. session_start gets {session_id, cwd, data_dir, interactive, terminal, resumed, provider, model, level, history};
+--- interactive: someone drives the session, and den goes on after a turn. terminal: den owns the terminal, as in the TUI.
+--- Both are false for `den -p`. stop gets {text} after each turn, and {error} after a failed one.
 --- shutdown gets {reason}: "quit", "signal" (SIGTERM) or "reload"; den waits for it a few seconds at most.
 --- prompt gets {text} of each prompt before the model does; a string it returns replaces the text, and clients
 --- go on showing what the user sent. It may return {text, note} too: clients show the note, such as "skill grilling".

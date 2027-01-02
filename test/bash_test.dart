@@ -140,6 +140,20 @@ void main() {
       expect(notice['text'], isNot(contains('built\n')));
     });
 
+    test('a job runs where someone drives a den that owns no terminal', () async {
+      final h = Harness.create()
+        ..script([
+          call('b1', {'command': 'sleep 0.5; echo built', 'background': true}),
+          {'text': 'Waiting.'},
+          {'text': 'It is built.'},
+        ]);
+
+      await run(await h.core(interactive: true, terminal: false), turns: 2);
+
+      expect(data(h, 'tool_result').single['content'], '[job 1 started]');
+      expect(data(h, 'user').last['label'], 'Background job 1 ended [exit code 0]');
+    });
+
     test('the footer shows the running jobs, and /jobs lists all', () async {
       final h = Harness.create()
         ..script([

@@ -28,9 +28,13 @@ class CoreOptions {
   /// Names of extensions that do not load in this run, such as `web`. The settings can turn off more.
   final Set<String> disabled;
 
-  /// True when a person drives the session (the TUI); false for `den -p`. Extensions get it in
-  /// `session_start`, so one that claims the terminal (herdr) can stay quiet in a headless run.
+  /// True when someone drives the session, and den goes on after a turn; false for `den -p`.
+  /// Extensions get it in `session_start`, so one can work in the background between turns.
   final bool interactive;
+
+  /// True when den owns the terminal (the TUI). Default: [interactive]. A client without a terminal sets it to
+  /// false. Extensions get it in `session_start`, so one that claims the terminal (herdr) can stay quiet.
+  final bool terminal;
 
   /// The thinking level to start on. Null: the one of the session or of `/settings`.
   final String? level;
@@ -53,12 +57,14 @@ class CoreOptions {
     this.extensionDirs = const [],
     this.disabled = const {},
     this.interactive = false,
+    bool? terminal,
     this.level,
     this.tools,
     this.parent,
     String? sessionDir,
     Map<String, String>? env,
   }) : cwd = absolutePath(cwd),
+       terminal = terminal ?? interactive,
        sessionDir = sessionDir ?? (parent == null ? defaultSessionDir(dataDir) : _subagentDir(dataDir)),
        env = env ?? Platform.environment;
 

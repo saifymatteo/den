@@ -208,7 +208,8 @@ function den.provider(spec) end
 ---@field session_id string
 ---@field cwd string
 ---@field data_dir string Where den keeps its files
----@field interactive boolean False in `den -p`
+---@field interactive boolean Whether someone drives the session, and den goes on after a turn. False in `den -p`.
+---@field terminal boolean Whether den owns the terminal, as in the TUI. False in `den -p`; an older den does not send it.
 ---@field resumed boolean Whether the session goes on: /resume, /fork, /reload, --continue
 ---@field provider? string
 ---@field model? string
