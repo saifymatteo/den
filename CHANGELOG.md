@@ -31,7 +31,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - `@` in the input opens a popup of the files and directories under the working directory, without those that git ignores. Typing filters, Enter or Tab puts the path into the prompt, and Tab on a directory shows what is in it. `@~/`, `@../` and `@/` complete paths outside the working directory.
 - `/context` has a part for each instruction file, with its path and its tokens, and one for the environment. Enter opens one file alone. The model gets the same text as before.
 - For extension authors: a `before_turn` handler can return `{parts = {{title, text}, …}}`, several texts for the system prompt that `/context` shows apart.
-- When the model reads a skill, the transcript shows it as a block of its own, `▸ ✓ skill tdd`, not inside `Read 3 files`.
+- When the model reads a skill, the transcript always shows it, as `▸ ✓ skill tdd` in the color of a skill. `Read 3 files` does not count it.
 - `/resume` shows a tree: a fork stands under its original, and a subagent under the session that started it. The group used last comes first, `•` marks the current session, and typing gives a flat list of matches. Subagents that ran before this version do not show.
 - `--resume` with the id of a subagent opens its session as a normal one, with all tools, so you can ask it more. For this, an extension starts the subagent with the new flag `--parent <session id>`. `/resume` and `--resume` refuse a subagent that still runs.
 
@@ -47,6 +47,9 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - `/jobs` opens a list of the background jobs. Enter shows the output of one, and Ctrl+X stops it. The model gets a note about the stop with your next prompt. A job that ends changes its row while the list is open.
 - `/mcp` opens a list of your servers with their state. Enter turns one on or off, and Ctrl+R restarts it. The list stays open and shows what changes. The typed forms, such as `/mcp restart <server>`, still work.
 - The line above the input shows a changing word and the time while the agent works, such as `Cooking · 12s`. It no longer repeats the command that the transcript shows. A compaction or a reload shows its own text there, also when it starts inside a turn or after a wait.
+- A tool call that stands alone shows as one row, without `Ran 1 command` before it. One click opens its output, also the text of a skill. The signs of all rows line up.
+- A thin line separates the calls of a tool group, and the copy buttons of a call show in it.
+- Failed and running calls stand at the left edge of a closed tool group, those that run last. In an open group, all calls stand in their order, one step to the right.
 - `/widgets` shows its rows under headings: `Info`, `Status`, `Above the input` and `Look`.
 - `/reload` clears the results and the errors of earlier commands, as in pi: only the conversation stays, and the result of the reload. The error of a reply that failed or was cancelled stays too.
 - A session that goes on shows an error only where a reply failed or was cancelled. Errors of earlier commands no longer come back, and sessions of an older den show none.
@@ -76,6 +79,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - A heading inside a list has the style of a heading.
 - A URL that wraps opens as a whole, not only the part on one line.
 - Text that you select with the mouse is marked while you drag, not only after you release the button.
+- The output of a tool no longer ends with an empty line, and the count of hidden lines leaves it out.
 - A command takes its text also from the next line: `/name`, a new line, then the name. Before, den called it an unknown command.
 
 ## [0.5.0] - 2026-12-31

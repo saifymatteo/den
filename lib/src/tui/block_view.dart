@@ -56,9 +56,7 @@ class BlockView extends StatelessComponent {
     Prompt(:final text) => _cell(() => [(label: 'copy prompt', text: text)], _prompt(text)),
     final Stamp stamp => _stamp(stamp),
     final Reply reply => reply.view.of((reply.text.length, look), () => _reply('${reply.text}')),
-    // In an open group each call has its own buttons, so two never show at once.
-    final ToolGroup group when group.open && group.tools.length > 1 => _group(group),
-    final ToolGroup group => _cell(() => _callActions(group.tools), _group(group)),
+    final ToolGroup group => _group(group),
     final Thinking thinking => _thinking(thinking),
     final Compaction compaction => _compaction(compaction),
     ShownImage(:final path, :final text, :final size) => ImageView(path, text: text, size: size),
@@ -69,6 +67,9 @@ class BlockView extends StatelessComponent {
   /// The sign of a block that hides something while it is closed.
   static String _sign(Foldable foldable) => foldable.open ? '▾ ' : '▸ ';
 
+  /// The room of [_sign] in the row of a call or a group that hides nothing, so the signs of all rows line up.
+  static const _noSign = '  ';
+
   Component _cell(List<CopyAction> Function() actions, Component child) =>
       CopyCell(actions: actions, onCopy: onCopy, child: child);
 
@@ -78,7 +79,8 @@ class BlockView extends StatelessComponent {
         tools.length == 1 ? part(tools.single) : tools.map((t) => '# ${t.name}\n${part(t)}').join('\n\n');
     final verb = tools.length == 1 ? 'copy' : 'all';
     return [
-      if (tools.any((t) => t.lines.isNotEmpty)) (label: '$verb output', text: join((t) => t.lines.join('\n'))),
+      if (tools.any((t) => t.lines.isNotEmpty))
+        (label: '$verb output', text: join((t) => t.result ?? t.lines.join('\n'))),
       (label: '$verb input', text: join((t) => const JsonEncoder.withIndent('  ').convert(t.input))),
     ];
   }
@@ -267,63 +269,83 @@ class BlockView extends StatelessComponent {
     );
   }
 
-  /// A group: `▸ ✓ Read 2 files  lib/a.dart`, with the last call while it is closed, then the call lines that
-  /// show. The bar and the sign tell whether a call runs or failed. `▸` is there only when a closed group hides a
-  /// call. The group of a skill, `▸ ✓ skill tdd`, has the colors of a message of an extension, as `/skill:tdd` does.
-  /// A click anywhere on a row counts, also right of its text. The click areas lie side by side: of two
-  /// nested ones, Nocterm would run both.
+  /// The rows of a group: its line, then the calls that show. A lone call is a row at the left edge, with
+  /// no group line. The bar tells whether a call runs or failed. A group without normal calls, such as
+  /// `▸ ✓ skill tdd`, has the band of a message of an extension, as `/skill:tdd` does.
+  ///
+  /// A line stands between two rows. Each row is a cell of its own with the blank row or the line above it, where its
+  /// copy buttons show. A click anywhere on a row counts, also right of its text. The click areas lie side by side: of
+  /// two nested ones, Nocterm would run both.
   Component _group(ToolGroup group) {
-    final (sign, state) = group.tools.any((t) => t.result == null)
-        ? ('…', palette.accent)
-        : group.tools.any((t) => t.isError)
-        ? ('✗', palette.bad)
-        : ('✓', palette.good);
-    final last = group.tools.last;
-    final skill = group.skill;
-    final shown = group.open ? group.tools : group.urgent;
-    final signs = shown.any((t) => t.folds);
-    final rows = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        GestureDetector(
-          onTap: group.folds ? () => _flip(group) : null,
-          child: RichText(
-            maxLines: 1,
-            text: TextSpan(
-              children: [
-                if (group.folds) TextSpan(text: _sign(group), style: _grey),
-                TextSpan(
-                  text: '$sign ',
-                  style: TextStyle(color: state),
-                ),
-                TextSpan(
-                  text: skill != null ? 'skill $skill' : groupSummary([for (final t in group.tools) t.name], toolFacts),
-                  style: TextStyle(
-                    color: skill != null
-                        ? palette.extension
-                        : palette.colorOf(look.color('tool', 'color')) ?? palette.bandText,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                // A call that shows its own line needs no second one here.
-                if (shown.isEmpty && skill == null)
-                  TextSpan(text: '  ${callArgument(last.name, last.input, toolFacts)}', style: _grey),
-              ],
-            ),
-          ),
-        ),
-        for (final tool in shown)
-          group.open && group.tools.length > 1
-              ? _cell(() => _callActions([tool]), _tool(tool, signs))
-              : _tool(tool, signs),
-      ],
-    );
+    final (_, state) = _stateOf(group.tools);
+    final onlyTopLevel = group.normal.isEmpty;
+    final background = onlyTopLevel ? palette.extensionBackground : _toolBackground;
+    final rows = [
+      if (group.hasLine) (tools: group.normal.toList(), view: _groupLine(group)),
+      for (final tool in group.indented)
+        (tools: [tool], view: Padding(padding: const EdgeInsets.only(left: 2), child: _tool(tool, background))),
+      for (final tool in group.atEdge) (tools: [tool], view: _tool(tool, background, atEdge: true)),
+    ];
     return Band(
-      bar: skill != null && state == palette.good ? palette.extension : state,
-      background: skill != null ? palette.extensionBackground : _toolBackground,
-      child: rows,
+      bar: onlyTopLevel && state == palette.good ? palette.extension : state,
+      background: background,
+      hasTopRow: false,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (i, row) in rows.indexed)
+            _cell(
+              () => _callActions(row.tools),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (i == 0) const SizedBox(height: 1) else Divider(color: palette.line),
+                  row.view,
+                ],
+              ),
+            ),
+        ],
+      ),
     );
   }
+
+  /// The sign and the color for the state of [tools].
+  (String, Color) _stateOf(Iterable<ToolCall> tools) => tools.any((t) => t.result == null)
+      ? ('…', palette.accent)
+      : tools.any((t) => t.isError)
+      ? ('✗', palette.bad)
+      : ('✓', palette.good);
+
+  /// `▸ ✓ Read 2 files  lib/a.dart`: the state and the count of the normal calls, and the last one while none of them
+  /// shows. `▸` is there only when the closed group hides a call.
+  Component _groupLine(ToolGroup group) {
+    final (sign, state) = _stateOf(group.normal);
+    final last = group.normal.last;
+    return GestureDetector(
+      onTap: group.folds ? () => _flip(group) : null,
+      child: RichText(
+        maxLines: 1,
+        text: TextSpan(
+          children: [
+            TextSpan(text: group.folds ? _sign(group) : _noSign, style: _grey),
+            TextSpan(
+              text: '$sign ',
+              style: TextStyle(color: state),
+            ),
+            TextSpan(
+              text: groupSummary([for (final t in group.normal) t.name], toolFacts),
+              style: TextStyle(color: _toolColor, fontWeight: FontWeight.bold),
+            ),
+            // A call that shows its own line needs no second one here.
+            if (!group.open && !group.normal.any((t) => t.isUrgent))
+              TextSpan(text: '  ${callArgument(last.name, last.input, toolFacts)}', style: _grey),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Color get _toolColor => palette.colorOf(look.color('tool', 'color')) ?? palette.bandText;
 
   Color get _toolBackground => palette.colorOf(look.color('tool', 'background')) ?? palette.toolBackground;
 
@@ -331,8 +353,8 @@ class BlockView extends StatelessComponent {
   static final _readNote = RegExp(r'\n(\[lines \d+-\d+ of \d+; use offset \d+ to continue\])$');
 
   /// The [lines] of the output that show. The file that `read` shows has the colors of its language; other output
-  /// is dim, and that of an error red.
-  Component _output(ToolCall tool, List<String> lines) {
+  /// is dim, and that of an error red. [background] is that of the band.
+  Component _output(ToolCall tool, List<String> lines, Color background) {
     final path = tool.name == 'read' && tool.result != null && !tool.isError ? tool.input : null;
     final language = path is Map && path['path'] is String ? languageOf(path['path'] as String) : null;
     if (language == null) {
@@ -342,7 +364,7 @@ class BlockView extends StatelessComponent {
     final text = lines.join('\n');
     final note = _readNote.firstMatch(text);
     return PaletteScope(
-      palette: palette.on(_toolBackground),
+      palette: palette.on(background),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -356,11 +378,11 @@ class BlockView extends StatelessComponent {
   /// A call line, `▸ ✓ read a.txt`; under it the output: all of it when the
   /// call is open, else its [ToolCall.closedLines]. A click on any of it opens or closes the call, and `▸` shows,
   /// only when there is more to see. A call that runs opens too, because its line can be cut.
-  /// With [signs] a call without one keeps its room, in line with the others.
+  /// The name is bold when the row is [atEdge], the left edge of the band.
   ///
   /// The calls that the tool made itself ([isInner]) stand between the line and the output, one step to the right. They
   /// have click areas of their own, beside those of the call.
-  Component _tool(ToolCall tool, bool signs, {bool isInner = false}) {
+  Component _tool(ToolCall tool, Color background, {bool atEdge = false, bool isInner = false}) {
     final result = tool.result;
     final (lines, folds) = (tool.lines, tool.folds);
     final limit = tool.open ? lines.length : tool.closedLines;
@@ -371,7 +393,8 @@ class BlockView extends StatelessComponent {
       _ => ('✓', palette.good),
     };
     final inner = (tool.open ? tool.inner : tool.closedInner).toList();
-    final innerSigns = inner.any((t) => t.folds);
+    // An inner call belongs to its caller, so a skill does not stand out there.
+    final skill = isInner ? null : tool.skill;
     Component area(List<Component> children) => GestureDetector(
       onTap: folds || result == null ? () => _flip(tool) : null,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
@@ -383,27 +406,27 @@ class BlockView extends StatelessComponent {
           RichText(
             text: TextSpan(
               children: [
-                TextSpan(
-                  text:
-                      '  ${folds
-                          ? _sign(tool)
-                          : signs
-                          ? '  '
-                          : ''}',
-                  style: _grey,
-                ),
+                TextSpan(text: folds ? _sign(tool) : _noSign, style: _grey),
                 TextSpan(
                   text: '$mark ',
                   style: TextStyle(color: markColor),
                 ),
                 TextSpan(
-                  text: tool.name,
-                  style: TextStyle(color: palette.bandText, fontWeight: FontWeight.bold),
+                  text: skill != null ? 'skill $skill' : tool.name,
+                  style: TextStyle(
+                    color: skill != null
+                        ? palette.extension
+                        : atEdge
+                        ? _toolColor
+                        : palette.bandText,
+                    fontWeight: atEdge ? FontWeight.bold : null,
+                  ),
                 ),
-                TextSpan(
-                  text: ' ${callArgument(tool.name, tool.input, toolFacts)}',
-                  style: TextStyle(color: palette.code),
-                ),
+                if (skill == null)
+                  TextSpan(
+                    text: ' ${callArgument(tool.name, tool.input, toolFacts)}',
+                    style: TextStyle(color: palette.code),
+                  ),
               ],
             ),
             // A finished call that cannot open shows its whole line at once.
@@ -413,7 +436,7 @@ class BlockView extends StatelessComponent {
           if (result == null && !isInner && inner.isEmpty) Text('    running…', style: _grey),
         ]),
         for (final call in inner)
-          Padding(padding: const EdgeInsets.only(left: 2), child: _tool(call, innerSigns, isInner: true)),
+          Padding(padding: const EdgeInsets.only(left: 2), child: _tool(call, background, isInner: true)),
         area([
           if (limit > 0 && lines.isNotEmpty)
             Padding(
@@ -423,7 +446,8 @@ class BlockView extends StatelessComponent {
                 limit,
                 look,
                 palette,
-              ), () => _output(tool, lines.take(limit).toList())),
+                background,
+              ), () => _output(tool, lines.take(limit).toList(), background)),
             ),
           if (cut && limit > 0) Text('    … ${lines.length - limit} more lines (click to open)', style: _grey),
         ]),

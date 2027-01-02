@@ -13,7 +13,7 @@ List<String> lines(NoctermTester tester, Pattern part) => [
 ];
 
 /// The lines of calls, by their sign.
-List<String> calls(NoctermTester tester) => lines(tester, RegExp('^┃   .*[✓✗…] '));
+List<String> calls(NoctermTester tester) => lines(tester, RegExp('^┃ .*[✓✗…] '));
 
 void main() {
   test('inner calls show under the call that made them, also after a resume', () async {
@@ -31,11 +31,10 @@ void main() {
     final live = await h.core(extensions: [ext]);
 
     Future<void> check(NoctermTester tester) async {
-      // The group counts only the call of the model, and the failed inner call is the business of its caller.
-      expect(lines(tester, 'alled 1 tool'), ['┃ ▸ ✓ Called 1 tool  {}']);
-      expect(calls(tester), isEmpty);
+      // The failed inner call is the business of its caller.
+      expect(calls(tester), ['┃ ▸ ✓ outer {}']);
       await ctrlO(tester);
-      expect(calls(tester), ['┃   ▾ ✓ outer {}', '┃     ▾ ✓ read a.txt', '┃       ✗ nope {}']);
+      expect(calls(tester), ['┃ ▾ ✓ outer {}', '┃   ▾ ✓ read a.txt', '┃     ✗ nope {}']);
       expect(lines(tester, RegExp('alpha|unknown|result of')), [
         '┃       alpha',
         '┃       unknown tool "nope"',
@@ -87,12 +86,12 @@ void main() {
       final done = prompt(core, 'go');
       await running;
       await tester.pump();
-      expect(calls(tester), ['┃   ▸ … outer {}', '┃     … slow one', '┃     … slow two']);
+      expect(calls(tester), ['┃ ▸ … outer {}', '┃     … slow one', '┃     … slow two']);
 
       core.send({'type': 'key', 'key': 'alt+g'});
       await done;
       await tester.pump();
-      expect(calls(tester), isEmpty);
+      expect(calls(tester), ['┃ ▸ ✓ outer {}']);
     });
   });
 }
