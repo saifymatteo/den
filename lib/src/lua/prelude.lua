@@ -238,7 +238,8 @@ den = { json = json, fs = {}, proc = {} }
 
 --- Registers a tool: {name, description, parameters (JSON schema), run = function(input, call)}.
 --- `run` returns a string, or {content = string, is_error = bool, images = {reference, ...}} with
---- references from den.fs.image. A provider finds them in the `images` of a tool_result block.
+--- references from den.fs.image. A provider finds them in the `images` of a tool_result block. `record = table` comes
+--- back in `records`, as from den.record: den writes it at once with the result, and the model does not get it.
 --- `deferred = "<group>"` keeps a tool out of the request while the model has a tool with `finds_deferred = true`, which
 --- finds and calls it. The group is what belongs together, such as an MCP server. Without such a tool, the model gets it.
 --- `call.id` is the tool call id; `call.parent` the id of the calling tool call, nil when the model calls.
@@ -316,7 +317,8 @@ end
 --- point. The user sees it in the transcript, under the label or the name of the extension.
 --- steer gets {prompt}: a prompt that joined the running turn, for which before_turn does not run.
 --- branch gets {session_id, history, records} after /tree went to another point of the session.
---- session_start and branch have `records`: what the extension wrote with den.record, oldest first.
+--- session_start and branch have `records`: what the extension wrote with den.record, oldest first. session_start has
+--- `reloaded = true` after /reload.
 --- A model handler gets {provider, model, level} after a change of any of them (model nil: the default).
 --- A meter handler gets {used, limit}, the tokens in the context and its size, at the start of a session, after
 --- each reply, and after a change of the model or the context (limit 0: not known).
@@ -390,11 +392,14 @@ end
 --- Returns at once. `opts.label`: what clients show in place of a long text. `opts.note`: the title to show
 --- instead when the text is an addition, such as "skill grilling"; `opts.request` is then the part that the user
 --- typed. `opts.session`: the id of the session that the prompt is for; nothing happens when another one runs by now.
+--- `opts.record`: a table that comes back in `records` once the prompt is in the conversation, as from den.record. den
+--- writes both at once. Before it gives the records to session_start or branch, den drops such a prompt that still waits: when its
+--- record is missing there, send it again. `opts.starts_turn = false`: it joins the running turn or the next one.
 --- Needs the `prompt` capability.
 function den.prompt(text, opts)
   opts = opts or {}
   host("prompt", { text = text, label = opts.label, note = opts.note, request = opts.request,
-    session = opts.session })
+    session = opts.session, record = opts.record, starts_turn = opts.starts_turn })
 end
 
 den.session = {}
@@ -482,8 +487,9 @@ function den.ui.list_changed(name) host("ui.list_changed", { command = name }) e
 function den.ui.insert(text) host("ui.insert", { text = text }) end
 
 --- Whether the client can show a form. Ask it before you register a tool that needs one. Works while the extension
---- loads, and stays the same while den runs. Needs no capability.
-function den.ui.shows_forms() return host("ui.shows_forms") end
+--- loads, and stays the same while den runs. `opts.background = true` asks for forms in the background.
+--- Needs no capability.
+function den.ui.shows_forms(opts) return host("ui.shows_forms", { background = opts and opts.background }) end
 
 --- Asks the user and waits for the end of the form. Raises when the client cannot show forms.
 --- form = {title, questions = {{id, label, prompt, multiple, options = {{value, label, description, recommended,
@@ -493,8 +499,20 @@ function den.ui.shows_forms() return host("ui.shows_forms") end
 --- the user answered, by its id: {values, own, note, option_notes}. values: the chosen options, a list that can be
 --- empty. own: the user's own words; own, note and each option note are {text, images = {{path}, ...}}. clarify: the
 --- user wants an explanation first. Never ask for a secret. In session_start, call it inside den.task.
+--- With `opts.background`, a function, it returns at once, and den calls the function with the result when the form is
+--- over. No turn waits for such a form, so "cancel" stops none, and a cancelled turn leaves the form open.
 --- Needs no capability.
-function den.ui.form(form) return host("ui.form", { form = form }) end
+function den.ui.form(form, opts)
+  local on_end = opts and opts.background
+  if on_end == nil then return host("ui.form", { form = form }) end
+  if type(on_end) ~= "function" then error("den.ui.form: background must be a function", 2) end
+  local id
+  id = handler(function(result)
+    handlers[id] = nil
+    on_end(result)
+  end)
+  host("ui.form", { form = form, on_end = id })
+end
 
 --- Shows the user the PNG, JPEG, GIF or WebP file at `path`, at this place of the conversation. Returns the absolute
 --- path. The model gets nothing of it. `text` says in one line what the image shows; a client without images shows it
