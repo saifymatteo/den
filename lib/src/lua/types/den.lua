@@ -336,6 +336,7 @@ function den.on(event, handler, opts) end
 ---@field label? string What clients show in place of a long text
 ---@field note? string The title to show when the text is an addition, such as "skill grilling"
 ---@field request? string With `note`: the part of the text that the user typed
+---@field session? string The id of the session that the prompt is for
 
 ---Sends a prompt, as the user does. Returns at once. Needs `prompt`.
 ---@param text string
