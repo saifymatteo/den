@@ -290,6 +290,7 @@ In `extension.json`, name each capability that you use. The user sees the list b
 | `den.ui.form(form)` | | no | Asks the user with a [form](#forms) and waits for the answer |
 | `den.prompt(text, opts)` | `prompt` | no | Sends a prompt. See below. |
 | `den.session.open(spec)` | `session.open` | no | Opens a [new session](#open-a-session) and gives its id |
+| `den.session.history()` | | no | The [conversation](#messages-and-content-blocks) of the open session, as the model has it now |
 | `den.env(name)` | `env` | yes | A variable or nil. Without a name: a table of all. |
 | `den.secrets()` | `secrets` | yes | The secrets of every extension, by `"<extension>.<key>"` |
 | `den.fs.read(path)` | `fs` | yes | The text of a [file](#files) |
@@ -822,7 +823,7 @@ end)
 
 ## Messages and content blocks
 
-The conversation has the same form for every provider. You get it in `history`, in `messages` of `before_compact` and `compact`, and in the request of a provider. It is a list of `{role, content}`, and `content` is a list of blocks.
+The conversation has the same form for every provider. You get it from `den.session.history()`, in `history`, in `messages` of `before_compact` and `compact`, and in the request of a provider. It is a list of `{role, content}`, and `content` is a list of blocks.
 
 | Role | Blocks |
 |---|---|
@@ -847,9 +848,7 @@ This extension shows the conversation as JSON, and has a tool to try it with. It
 `history/init.lua`:
 
 ```lua
-local history = {}
-den.on("session_start", function(event) history = event.history end)
-den.command("history", function() return den.json.encode(history) end)
+den.command("history", function() return den.json.encode(den.session.history()) end)
 
 den.tool({
   name = "weather",
@@ -870,7 +869,6 @@ test("a turn with a tool", function()
     { text = "It snows." },
   })
   test.prompt("How is Oslo?")
-  test.command("reload") -- runs session_start again
   local history = assert(test.command("history"))
   test.equal(den.json.decode(history), {
     { role = "user", content = { { type = "text", text = "How is Oslo?" } } },

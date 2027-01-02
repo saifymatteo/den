@@ -17,6 +17,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - For extension authors: `den.prompt` takes the id of a `session`. It sends nothing when another session is open by then.
 - For extension authors: `before_compact` replaces the summary of the model, chooses what stays and can wait for one more reply. `before_reply` gives the model a text in the middle of a turn, which the transcript shows.
 - For extension authors: `den.session.open` opens a new session from a command, with a model, a thinking level, a first prompt such as `/skill:tdd fix it`, and a record for the new session. `/resume` shows it under its `parent`. It needs the new capability `session.open`.
+- For extension authors: `den.session.history()` gives the conversation of the open session, as the model has it now.
 - den can change itself for you. It ships its guides and tells the agent where they are, so you can ask for a theme, a setting, a skill or an extension.
 - Guides for [each way to change den](https://github.com/saifymatteo/den/blob/main/docs/README.md): settings, themes and keys, instructions and skills, models, MCP servers and extensions.
 - After the name of a command and a space, the popup shows what the command accepts, with a description: type `/mcp ` for its subcommands, then `/mcp off ` for your servers. The commands of den do the same, such as `/theme `, `/thinking ` and `/changelog `. Tab completes and Enter runs. Enter with no row marked runs the command as it stands.

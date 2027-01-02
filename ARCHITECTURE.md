@@ -286,7 +286,7 @@ A function made with `HostFunction.ofCore` needs the running core, so it fails w
 | `secrets` | `den.secrets` (the secrets of every extension; its own ones an extension gets from `den.setting`) |
 | `session.open` | `den.session.open` (only in a command that the user runs) |
 | `tools` | `call.run` and `call.run_all` of a running tool |
-| none | `den.tool`, `den.remove_tool`, `den.tools`, `den.cancelled`, `den.provider`, `den.on`, `den.command`, `den.key`, `den.ui.status`, `den.ui.style`, `den.ui.widget`, `den.ui.loaded`, `den.ui.list_changed`, `den.ui.insert`, `den.ui.form`, `den.ui.shows_forms`, `den.setting`, `den.platform`, `den.executable`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, `den.record`, `den.name`, `den.task`, tool output, provider `emit` |
+| none | `den.tool`, `den.remove_tool`, `den.tools`, `den.cancelled`, `den.provider`, `den.on`, `den.command`, `den.key`, `den.ui.status`, `den.ui.style`, `den.ui.widget`, `den.ui.loaded`, `den.ui.list_changed`, `den.ui.insert`, `den.ui.form`, `den.ui.shows_forms`, `den.setting`, `den.platform`, `den.executable`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, `den.record`, `den.name`, `den.session.history`, `den.task`, tool output, provider `emit` |
 
 With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` for an extension with `"confinable": true` in its `extension.json`: `read`, `write` and `edit`. `bash` stays free, so this is no sandbox ([ADR 0015](docs/adr/0015-confine-file-tools.md)).
 

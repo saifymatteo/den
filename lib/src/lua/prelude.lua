@@ -395,6 +395,10 @@ den.session = {}
 --- prompt when the command ended without an error. Needs the `session.open` capability.
 function den.session.open(spec) return host("session.open", spec) end
 
+--- The conversation of the open session, as the model has it now: {{role, content}, ...}, in the form of `messages` of
+--- before_compact. Empty before the first prompt. Needs no capability.
+function den.session.history() return host("session.history") end
+
 den.ui = {}
 
 --- Shows a status item. A later call with the same id replaces the item; text

@@ -1498,6 +1498,9 @@ class _CoreFunctions implements CoreFunctions {
   }
 
   @override
+  List<Message> get history => _core._history;
+
+  @override
   void listChanged(HostCall call) {
     if (isReplaced(call)) return;
     final name = call.args['command'];

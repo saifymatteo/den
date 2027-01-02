@@ -381,6 +381,10 @@ den.session = {}
 ---@return string
 function den.session.open(spec) end
 
+---The conversation of the open session, as the model has it now. Empty before the first prompt.
+---@return den.Message[]
+function den.session.history() end
+
 ---Writes a table with names into the session file, for this extension only. It comes back in `records` of
 ---"session_start" and "branch". Never write a secret.
 ---@param data table
