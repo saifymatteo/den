@@ -1077,7 +1077,7 @@ A form has an optional `title` and a list of `questions`.
 | `recommended` | `true` marks the option. The user still has to choose. |
 | `preview` | `{text, image}`: what the user sees beside the option. `image` is the path of a file. `text` is required, because a client without images shows it in place of the image. |
 
-⚠ For now, the screen of den shows only a form with one question and a single choice. It does not show a `preview` yet. It cancels a form with several questions or with `multiple`.
+The screen of den shows a page for each question, with the `label` as its name, and then a review of all answers. It offers an answer in the user's own words and notes for every question, so you need no option such as "Other". ⚠ It does not show a `preview` yet.
 
 `den.ui.form` returns a table with an `action`:
 

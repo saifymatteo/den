@@ -70,7 +70,8 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/tui/command_query.dart](lib/src/tui/command_query.dart) | What the user types after the name of a command: the subcommands and values that fit. Pure. |
 | [lib/src/tui/prompt_editor.dart](lib/src/tui/prompt_editor.dart) | The input: editor keys, the prompts sent before, and the completion popup. |
 | [lib/src/tui/menus.dart](lib/src/tui/menus.dart) | The commands that open a menu, such as `/model` and `/settings`: `run` starts one, `receive` opens it when the core answers, `current` is the open one. |
-| [lib/src/tui/form_view.dart](lib/src/tui/form_view.dart) | Draws a form in place of the input, and takes its keys. `DenTui` holds the open forms and shows the oldest one. |
+| [lib/src/tui/form_view.dart](lib/src/tui/form_view.dart) | Draws a form in place of the input, and takes its keys: a page for each question, then the review. `DenTui` holds the open forms and shows the oldest one. |
+| [lib/src/tui/form_answer.dart](lib/src/tui/form_answer.dart) | What the user has answered so far to one question of a form, and its fields in `form_answer`. |
 | [lib/src/tui/session_tree.dart](lib/src/tui/session_tree.dart) | The sessions of `/resume` as the rows of a tree. Pure function. |
 | [lib/src/tui/tree.dart](lib/src/tui/tree.dart) | The entries of `/tree` as rows, and its filters. Pure function. |
 | [lib/src/tui/status.dart](lib/src/tui/status.dart) | The status items of the extensions. |
@@ -442,7 +443,7 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 [program_status.dart](lib/src/tui/program_status.dart) tells the terminal what den does. It uses open escape sequences, so any terminal app can read them; the Herdr GUI (`herdr-app` with `herdr-core`, a different program from [herdr](https://herdr.dev)) does. Only the TUI sends them. It is part of the TUI and not an extension, because the TUI owns the terminal.
 
 - Title (OSC 2): `den - <session name> - <folder>`.
-- State ([OSC 7501](https://www.superlogical.com/rex/docs/build/program-status)), `app=den`: `idle` at the start and after a cancel, `working` during a turn or `/compact`, `done` after a turn, `error` after a failed one. The message is the session name or the first line of the error, never a prompt or a reply. den sends it without asking for support: a terminal must ignore an unknown sequence.
+- State ([OSC 7501](https://www.superlogical.com/rex/docs/build/program-status)), `app=den`: `idle` at the start and after a cancel, `working` during a turn or `/compact`, `done` after a turn, `error` after a failed one, and `blocked` with `kind=question` while a form is open, whatever the turn does. The message is the session name or the first line of the error, never a prompt, a reply or a question. den sends it without asking for support: a terminal must ignore an unknown sequence.
 - Resume command ([OSC 7577](https://control-codes.page/proposals/osc-7577/)): `den [--data-dir <dir>] [-e <dir>] [--disable <name>] -r <id>`, signed with `OSC7577_TOKEN`; without that variable den sends none. `/new` and `/resume` replace it.
 - A quit clears all three. SIGTERM and SIGHUP do not, so the terminal can reopen the session after a reboot.
 - A shell profile that replaces the shell (Lig) loses the resume command. So the `herdr` extension of [den-extensions](https://github.com/saifymatteo/den-extensions) also keeps a resume record of its own; its source describes it. It depends on the `reason` of the `shutdown` event: only `quit` removes the record; `signal` and `reload` keep it.
