@@ -38,6 +38,17 @@ Commits and branches: see `CONTRIBUTING.md`.
 
 ## Agent skills
 
+### Writing
+
+Before you write or edit text, load the skill for its reader from `.agents/skills/`:
+
+- **An agent** (`AGENTS.md`, `docs/agents/`, and text that den or an extension sends to a model, such as prompts, tool descriptions and tool results): `writing-for-agents`.
+- **A human** (`README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, the guides in `docs/`): `writing-guidelines`. The conventions of this repo win over it: plain words, short sentences, straight quotes.
+
+Keep skill names in agent documents; human-facing docs state the rule itself.
+
+`skills-lock.json` pins both. Update them with `npx skills update -p`, and read the diff before you commit.
+
 ### Issue tracker
 
 Issues live in GitHub Issues of `saifymatteo/den`. See `docs/agents/issue-tracker.md`.
