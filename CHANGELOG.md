@@ -25,6 +25,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ### Changed
 
+- `/settings` saves each change at once, not only when you leave it. The changes still take effect when you leave, with one reload.
 - `/settings` shows your skills as a checklist: `[x]` is on, and Enter turns one on or off. Before, you typed the names of those that are off. den keeps your old choice.
 - `/jobs` opens a list of the background jobs. Enter shows the output of one, and Ctrl+X stops it. The model gets a note about the stop with your next prompt. A job that ends changes its row while the list is open.
 - `/mcp` opens a list of your servers with their state. Enter turns one on or off, and Ctrl+R restarts it. The list stays open and shows what changes. The typed forms, such as `/mcp restart <server>`, still work.

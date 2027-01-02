@@ -181,6 +181,48 @@ void main() {
     expect((await _send(core, {'type': 'command', 'name': 'wrong'})).$2.single, contains('has no setting "nope"'));
   });
 
+  test('a change that is only saved goes back when the extension cannot load with it', () async {
+    final h = Harness.create();
+    final core = await h.core(extensions: [_tuned(h)]);
+    await _send(core, _set('tuned', 'mode', 'two'));
+
+    core.send({..._set('tuned', 'mode', 'one'), 'apply': false});
+    expect(saved(h), isNull);
+    core.send({..._set('tuned', 'mode', 'bad'), 'apply': false});
+    expect(saved(h), {
+      'tuned': {'mode': 'bad'},
+    });
+    expect((await _send(core, _set('tuned', 'mode', 'bad'))).$2.single, contains('mode is bad'));
+    expect(saved(h), {
+      'tuned': {'mode': 'two'},
+    }, reason: 'the value of before the first change');
+  });
+
+  test('a change during a turn is saved at once, and an older one that waits does not replace it', () async {
+    final h = Harness.create();
+    final hold = h.extension('hold', '''
+      local free = false
+      den.key("alt+f", function() free = true end)
+      den.on("before_turn", function() while not free do den.sleep(1) end end)
+    ''');
+    final core = await h.core(extensions: [_tuned(h), hold]);
+    final busy = core.messages.firstWhere((m) => m['type'] == 'prompt');
+    final ended = core.messages.firstWhere((m) => m['type'] == 'command_end' && m['name'] == 'settings');
+    core.send({'type': 'prompt', 'text': 'hi'});
+    await busy;
+    core.send(_set('tuned', 'size', 7));
+    core.send({..._set('tuned', 'size', 8), 'apply': false});
+    expect(saved(h), {
+      'tuned': {'size': 8},
+    });
+    core.send({'type': 'key', 'key': 'alt+f'});
+    await ended;
+    expect(saved(h), {
+      'tuned': {'size': 8},
+    });
+    expect(await _show(core), 'one 8 false []');
+  });
+
   test('a value in the file that does not fit gives the default', () async {
     final h = Harness.create();
     File('${h.dataDir}/settings.json').writeAsStringSync('{"options": {"tuned": {"size": "big"}}}');
@@ -237,57 +279,64 @@ void main() {
     expect((await prompt(core, 'two')).map((m) => m['type']), contains('compact'));
   });
 
-  test('/settings: enter opens a group and changes options; esc goes back, then saves all at once', () async {
-    final h = Harness.create();
-    final core = await h.core(extensions: [_tuned(h)]);
-    await testNocterm('settings', (tester) async {
-      await pumpTui(tester, core);
-      final listed = core.messages.firstWhere((m) => m['type'] == 'settings');
-      await tester.enterText('/settings');
-      await tester.sendEnter();
-      await listed;
-      await tester.pump();
-      expect(tester.terminalState.getText(), matches(RegExp(r'› den +The options of den itself')));
-      expect(tester.terminalState, isNot(containsText('Model of a new den')));
+  test(
+    '/settings: enter opens a group and changes options; den saves each at once, and reloads when it closes',
+    () async {
+      final h = Harness.create();
+      final core = await h.core(extensions: [_tuned(h)]);
+      await testNocterm('settings', (tester) async {
+        await pumpTui(tester, core);
+        final listed = core.messages.firstWhere((m) => m['type'] == 'settings');
+        await tester.enterText('/settings');
+        await tester.sendEnter();
+        await listed;
+        await tester.pump();
+        expect(tester.terminalState.getText(), matches(RegExp(r'› den +The options of den itself')));
+        expect(tester.terminalState, isNot(containsText('Model of a new den')));
 
-      await tester.enterText('tuned');
-      await tester.sendEnter();
-      expect(tester.terminalState, containsText('settings · tuned'));
-      expect(tester.terminalState, isNot(containsText('Model of a new den')));
-      await tester.sendEnter();
-      expect(tester.terminalState, containsText('› • one'), reason: 'the list marks the value of now');
-      expect(tester.terminalState, containsText('    two'));
-      await tester.sendArrowDown();
-      await tester.sendEnter();
-      expect(tester.terminalState.getText(), matches(RegExp(r'› Mode +two')));
+        await tester.enterText('tuned');
+        await tester.sendEnter();
+        expect(tester.terminalState, containsText('settings · tuned'));
+        expect(tester.terminalState, isNot(containsText('Model of a new den')));
+        await tester.sendEnter();
+        expect(tester.terminalState, containsText('› • one'), reason: 'the list marks the value of now');
+        expect(tester.terminalState, containsText('    two'));
+        await tester.sendArrowDown();
+        await tester.sendEnter();
+        expect(tester.terminalState.getText(), matches(RegExp(r'› Mode +two')));
+        expect(saved(h), {
+          'tuned': {'mode': 'two'},
+        }, reason: 'the menu is still open');
+        expect(await _show(core), 'one 5 false []', reason: 'no reload yet');
 
-      await tester.sendArrowDown();
-      await tester.sendEnter();
-      await tester.enterText('0');
-      await tester.sendEnter();
-      expect(tester.terminalState, containsText('a whole number from 1 to 9, please'));
-      await tester.sendBackspace();
-      await tester.sendBackspace();
-      await tester.enterText('8');
-      await tester.sendEnter();
-      await tester.sendArrowDown();
-      await tester.sendEnter();
-      expect(tester.terminalState.getText(), matches(RegExp(r'› Loud +on')));
+        await tester.sendArrowDown();
+        await tester.sendEnter();
+        await tester.enterText('0');
+        await tester.sendEnter();
+        expect(tester.terminalState, containsText('a whole number from 1 to 9, please'));
+        await tester.sendBackspace();
+        await tester.sendBackspace();
+        await tester.enterText('8');
+        await tester.sendEnter();
+        await tester.sendArrowDown();
+        await tester.sendEnter();
+        expect(tester.terminalState.getText(), matches(RegExp(r'› Loud +on')));
 
-      await tester.sendEscape();
-      expect(tester.terminalState.getText(), matches(RegExp(r'› tuned +Turns the knobs')));
+        await tester.sendEscape();
+        expect(tester.terminalState.getText(), matches(RegExp(r'› tuned +Turns the knobs')));
 
-      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
-      await tester.sendEscape();
-      await done;
-      await tester.pump();
-      expect(tester.terminalState, containsText('Reloaded '));
-      expect(inputLine(tester), '');
-    });
-    expect(saved(h), {
-      'tuned': {'mode': 'two', 'size': 8, 'loud': true},
-    });
-  });
+        final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+        await tester.sendEscape();
+        await done;
+        await tester.pump();
+        expect(tester.terminalState, containsText('Reloaded '));
+        expect(inputLine(tester), '');
+      });
+      expect(saved(h), {
+        'tuned': {'mode': 'two', 'size': 8, 'loud': true},
+      });
+    },
+  );
 
   test('/settings says what an extension does; for one without a description, how many options it has', () async {
     final h = Harness.create();

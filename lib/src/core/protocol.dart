@@ -51,8 +51,11 @@ final clientMessages = <String, Fields>{
   // Asks for `extensions`. With `set`, such as `{"web": true}`: turns them on or off and reloads. Ends with `command_end`.
   'extensions': {'set': _optional(_mapOf(_bool))},
   // Asks for `settings`. With `set`: saves these options, and reloads for one of an extension. Ends with `command_end`.
+  // With `apply: false`, for a menu that is still open: only saves, and gives nothing. Send all of them again without it
+  // when the menu closes.
   'settings': {
     'set': _optional(_listOf(_object({'extension': _string, 'key': _string, 'value': _present}))),
+    'apply': _optional(_bool),
   },
   // Saves the order and visibility of the widgets. Gives `widget_places`.
   'widgets': {

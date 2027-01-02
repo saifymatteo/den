@@ -639,8 +639,8 @@ class Menus {
   /// Opens the picker of the options. With [marked], a position in [settings], it shows the
   /// options of the same owner and starts on that one; else one row for each owner, and typing
   /// finds the options of all. Enter changes an option: it flips a `bool`, and opens a list or a
-  /// line for the others. Esc goes back to the owners, and from there saves the [changes] (by
-  /// position) at once, because an option of an extension needs a reload. [from]: the owner to start on.
+  /// line for the others, and den saves each change at once. Esc goes back to the owners, and from there applies all
+  /// [changes] (by position) together, because an option of an extension needs a reload. [from]: the owner to start on.
   void _pickSetting(List<_Setting> settings, {Map<int, Object?> changes = const {}, int? marked, String? from}) {
     Object? now(int i) => changes.containsKey(i) ? changes[i] : settings[i].value;
     String shown(int i) => switch (now(i)) {
@@ -657,7 +657,7 @@ class Menus {
     };
     void open(int i, [Map<int, Object?>? next]) =>
         update(() => _pickSetting(settings, changes: next ?? changes, marked: i));
-    void change(int i, Object? value) => open(i, _withChange(settings, changes, i, value));
+    void change(int i, Object? value) => open(i, _change(settings, changes, i, value));
     void choose(int i, List<PickerItem> items, {String? loading}) => update(
       () => _current = Picker(
         key: const ValueKey('choice'),
@@ -707,7 +707,7 @@ class Menus {
     _current = Picker(
       key: ValueKey('settings $owner'),
       title: ['settings', ?owner].join(' · '),
-      keys: owner == null ? 'enter opens · esc saves' : 'enter changes · esc goes back',
+      keys: owner == null ? 'enter opens · esc closes' : 'enter changes · esc goes back',
       labelWidth: items.fold<int>(0, (longest, item) => max(longest, item.label.length)),
       initial: marked != null ? '$marked' : groupId(from ?? ''),
       items: items,
@@ -761,18 +761,28 @@ class Menus {
         if (changes.isEmpty) return;
         send({
           'type': 'settings',
-          'set': [
-            for (final MapEntry(key: i, :value) in changes.entries)
-              {'extension': settings[i].owner, 'key': settings[i].option.key, 'value': value},
-          ],
+          'set': [for (final MapEntry(key: i, :value) in changes.entries) _setTo(settings[i], value)],
         });
       },
     );
   }
 
-  /// [changes] with [value] for the option at [i]; without it when that is the saved value.
-  Map<int, Object?> _withChange(List<_Setting> settings, Map<int, Object?> changes, int i, Object? value) =>
-      Option.same(value, settings[i].value) ? ({...changes}..remove(i)) : {...changes, i: value};
+  static Map<String, Object?> _setTo(_Setting setting, Object? value) => {
+    'extension': setting.owner,
+    'key': setting.option.key,
+    'value': value,
+  };
+
+  /// Saves [value] for the option at [i], and returns [changes] with it; without it when the option had that value
+  /// before the menu opened.
+  Map<int, Object?> _change(List<_Setting> settings, Map<int, Object?> changes, int i, Object? value) {
+    send({
+      'type': 'settings',
+      'set': [_setTo(settings[i], value)],
+      'apply': false,
+    });
+    return Option.same(value, settings[i].value) ? ({...changes}..remove(i)) : {...changes, i: value};
+  }
 
   String _numberPlease(Option option) =>
       'a whole number${option.min == null ? '' : ' from ${option.min}'}'
@@ -816,7 +826,7 @@ class Menus {
       items: [for (final name in names) row(name)],
       onSelect: (name) {
         final next = off.contains(name) ? [...off.where((other) => other != name)] : [...off, name];
-        update(() => _pickNames(settings, _withChange(settings, changes, i, next), i));
+        update(() => _pickNames(settings, _change(settings, changes, i, next), i));
       },
       onClose: () => update(() => _pickSetting(settings, changes: changes, marked: i)),
     );
@@ -845,7 +855,7 @@ class Menus {
         check: (text) => text.isEmpty || option.accepts({name: int.tryParse(text)}) ? null : _numberPlease(option),
         onSubmit: (text) {
           final next = {...numbers, name: int.tryParse(text)}..removeWhere((_, number) => number == null);
-          update(() => _pickNumbers(settings, _withChange(settings, changes, i, next), i, marked: name));
+          update(() => _pickNumbers(settings, _change(settings, changes, i, next), i, marked: name));
         },
         onClose: () => back(marked: name),
       ),
