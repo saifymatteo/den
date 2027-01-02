@@ -422,6 +422,34 @@ function den.session.history() return host("session.history") end
 --- larger than the memory of an extension. Another den can be writing the file, so the last line can be cut. Needs `fs`.
 function den.session.read(path) return host("session.read", { path = path }) end
 
+--- The sessions of all projects in the data directory, and their trash. All need the `sessions` capability. One den at
+--- a time can do this, so each can raise an error when another one does. Times are as from den.now().
+den.sessions = {}
+
+--- The groups of sessions: an original with its forks, its subagents and the sessions opened under it. {{id, used, open,
+--- sessions = {{id, label, cwd, used, parent, kind}, ...}}, ...}, the one used last first. open: a den has one of them
+--- open. kind: "fork", "subagent" or nil.
+function den.sessions.groups() return host("sessions.groups") end
+
+--- Moves whole groups to the trash, by their ids. One that is open, or was used since the time `unused_since`, stays.
+--- Returns {done = {id, ...}, kept = {[id] = reason}}.
+function den.sessions.trash(ids, unused_since)
+  return host("sessions.trash", { ids = ids, unused_since = unused_since })
+end
+
+--- The groups in the trash, the newest first: as from den.sessions.groups, with `trashed`, the time of the move, and
+--- without `open`. Their ids are others than before.
+function den.sessions.trashed() return host("sessions.trashed") end
+
+--- Puts a group of the trash back. It counts as used now. Never overwrites: raises an error, and nothing moved.
+function den.sessions.restore(id) host("sessions.restore", { id = id }) end
+
+--- ⚠ Deletes groups of the trash for good. One that came there or changed since the time `unused_since` stays, and so
+--- does one that a program has open. Returns the same as den.sessions.trash.
+function den.sessions.delete(ids, unused_since)
+  return host("sessions.delete", { ids = ids, unused_since = unused_since })
+end
+
 den.ui = {}
 
 --- Shows a status item. A later call with the same id replaces the item; text

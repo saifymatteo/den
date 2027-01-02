@@ -96,6 +96,7 @@ void main() {
       expect(list[second], (fork, 'fork'));
       expect(list[agent], (fork, 'subagent'), reason: 'it is one after it went on, too');
       expect(list[ofAgent], (agent, 'fork'));
+      await core.close();
       final (code, out, err) = await h.cli(['--provider', 'echo', '--continue', '-p', 'go on']);
       expect((code, out), (0, 'Two.\n'), reason: err);
       expect(core.log.file.readAsStringSync(), contains('"text":"go on"'));

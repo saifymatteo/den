@@ -27,6 +27,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - For extension authors: `before_compact` replaces the summary of the model, chooses what stays and can wait for one more reply. `before_reply` gives the model a text in the middle of a turn, which the transcript shows.
 - For extension authors: `den.session.open` opens a new session from a command, with a model, a thinking level, a first prompt such as `/skill:tdd fix it`, and a record for the new session. `/resume` shows it under its `parent`. It needs the new capability `session.open`.
 - For extension authors: `den.http.open` takes `idle_timeout`, which ends a request only when no data comes.
+- For extension authors: `den.sessions` lists the groups of sessions of all projects, moves old ones to the trash in `~/.den/trash`, puts them back and deletes them. A session that is open in any den stays. It needs the new capability `sessions`. The extension `session-cleanup` of den-extensions uses it.
 - For extension authors: `den.session.history()` gives the conversation of the open session, as the model has it now.
 - For extension authors: `den.session.read(path)` gives the text of a session file without the data of its images. Use it in place of `den.fs.read`, because a session with many images does not fit in the memory of an extension.
 - den can change itself for you. It ships its guides and tells the agent where they are, so you can ask for a theme, a setting, a skill or an extension.
@@ -41,6 +42,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ### Changed
 
+- A session opens in one den at a time. `--resume`, `--continue` and `/resume` refuse one that is open in another den, and say so. Before, both wrote to it and mixed up its history. After a crash, the session is free again.
 - With the extension `codemode`, the tools of MCP servers no longer fill the context. The model gets one line for each server, with the new field `description` of `mcp.json`, and looks the tools up in a script. To show the tools of a server to the model as before, set `"direct": true` for it. Without `codemode`, nothing changes.
 - A session file holds the images that the model saw. You can copy it alone to another machine, and it goes on with them. den no longer writes to `~/.den/images`. An older session takes its images from there when you open it, so keep that directory while you have older sessions. When an image is gone, the model gets a note and the session goes on.
 - Images that you paste with Alt+V go to the temp directory of the system, where only you can read them. den writes nothing to `~/.den/clipboard` any more.

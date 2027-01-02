@@ -119,7 +119,7 @@ void main() {
     final apart = '${h.dataDir}/sessions/agents';
     final args = ['--tools', 'read, edit', '--level', 'low', '--session-dir', apart];
     expect((await h.cli([...args, '-e', seen, '--provider', 'seen', '-p', 'x'])).$2, 'edit,read low\n');
-    expect(Directory(apart).listSync().single.path, endsWith('.jsonl'));
+    expect(Directory(apart).listSync().whereType<File>().single.path, endsWith('.jsonl'));
     // Nobody continues the session of a subagent.
     final (code, _, err) = await h.cli(['--provider', 'echo', '--continue', '-p', 'x']);
     expect(code, 1);

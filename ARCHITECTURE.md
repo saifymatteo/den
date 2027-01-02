@@ -136,7 +136,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/core/forms.dart](lib/src/core/forms.dart) | The open forms of `den.ui.form`: checks each form and its answer, and closes them. See "Forms". |
 | [lib/src/core/event_log.dart](lib/src/core/event_log.dart) | Append-only JSONL event log. |
 | [lib/src/core/log_lines.dart](lib/src/core/log_lines.dart) | Reads the lines of a session file, and jumps over the data of images. |
-| [lib/src/core/session_lock.dart](lib/src/core/session_lock.dart) | The lock of a subagent on its session while it runs, in a file beside the log. |
+| [lib/src/core/session_lock.dart](lib/src/core/session_lock.dart) | The lock of a den on the session that it has open. |
 | [lib/src/core/history.dart](lib/src/core/history.dart) | Derived history and compacted path. Pure functions. |
 | [lib/src/core/meter.dart](lib/src/core/meter.dart) | Token meter. Pure function. |
 | [lib/src/core/proc.dart](lib/src/core/proc.dart) | `den.proc`: processes, streamed output, tree kill. On Linux and macOS each process gets a session of its own (`den_own_session` in the shim), so an interactive shell cannot take the terminal from den; a program that asks for a password on the terminal, such as `sudo`, fails. |
@@ -311,6 +311,7 @@ A function made with `HostFunction.ofCore` needs the running core, so it fails w
 | `prompt` | `den.prompt` |
 | `secrets` | `den.secrets` (the secrets of every extension; its own ones an extension gets from `den.setting`) |
 | `session.open` | `den.session.open` (only in a command that the user runs) |
+| `sessions` | `den.sessions.groups`, `trash`, `trashed`, `restore`, `delete` |
 | `tools` | `call.run` and `call.run_all` of a running tool |
 | none | `den.tool`, `den.remove_tool`, `den.tools`, `den.deferred_tools`, `den.cancelled`, `den.provider`, `den.on`, `den.command`, `den.key`, `den.ui.status`, `den.ui.style`, `den.ui.widget`, `den.ui.loaded`, `den.ui.list_changed`, `den.ui.insert`, `den.ui.form`, `den.ui.shows_forms`, `den.setting`, `den.platform`, `den.executable`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, `den.record`, `den.name`, `den.session.history`, `den.task`, tool output, provider `emit` |
 
@@ -323,7 +324,8 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
 ### Files and entries
 
 - `--session-dir` (`CoreOptions.sessionDir`) names the directory of the event logs; the default is `<data-dir>/sessions`. The sessions of subagents are in `sessions/agents`, those that `session-rename` starts in `sessions/session-rename`. `--continue` and the last model read only the files right in the session directory, so they never pick one of those.
-- `--parent <session id>` (`CoreOptions.parent`, [ADR 0033](docs/adr/0033-the-tree-of-resume.md)) starts a subagent of that session: its `session_start` entry has the id as `subagent_of`, as that of a fork has `forked_from`. Without `--session-dir`, its session goes to `sessions/agents`. An id for `--resume` or `/resume` can be that of a session in either directory. A continued subagent is a normal session: no limit of its first run is in the log. While the run with `--parent` goes on, it holds a [SessionLock](lib/src/core/session_lock.dart) on `<session id>.lock` beside the log, and `EventLog.open` refuses the session. Never lock the log itself: on Windows others could not read it, and on Linux and macOS the lock goes when the process closes any handle of the file.
+- `--parent <session id>` (`CoreOptions.parent`, [ADR 0033](docs/adr/0033-the-tree-of-resume.md)) starts a subagent of that session: its `session_start` entry has the id as `subagent_of`, as that of a fork has `forked_from`. Without `--session-dir`, its session goes to `sessions/agents`. An id for `--resume` or `/resume` can be that of a session in either directory. A continued subagent is a normal session: no limit of its first run is in the log.
+- **One den for each session** ([ADR 0041](docs/adr/0041-one-den-for-a-session.md)): an open `EventLog` holds a [SessionLock](lib/src/core/session_lock.dart), and `EventLog.open` refuses a session that is open in any den or in another core of this process. All sessions of a directory share `locks/sessions.lock` in it, one byte for each. Never open that file elsewhere, and never lock the log itself: on Linux and macOS a lock goes when the process closes any handle of the file, and on Windows others could not read the log.
 - One session is one file: `<data-dir>/sessions/<UTC start time>-<random id>.jsonl`. The default data dir is `~/.den`.
 - Each line is one entry: `{id, parent, type, ts, data}`. `ts` is UTC ISO 8601.
 - Entry types: `session_start`, `user`, `assistant`, `tool_call`, `tool_result`, `inner_call`, `inner_result`, `compact`, `branch`, `error`, `name`, `model`, `record`, `message`, `image`, `shown_image`.
@@ -331,6 +333,16 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
 - The core appends and flushes each entry. It never rewrites the file. A cut line is skipped with a warning.
 - Everything that the model gets, the meter and the transcript come from `EventLog.path`, the active branch. The name and the prompt list of `/resume` come from the whole file.
 - [history.dart](lib/src/core/history.dart) derives the model history: the path from the root to the last entry, with each `compact` entry in place of its range. Compactions nest. It ignores `name`, `model`, `record`, `inner_call` and `inner_result` entries.
+
+### The trash of sessions
+
+[session_store.dart](lib/src/core/session_store.dart) serves `den.sessions` ([ADR 0042](docs/adr/0042-cleanup-of-sessions.md)). A change must keep these rules:
+
+- A call holds the lock of the cleanup, and first ends what a crash stopped (`_recover`).
+- A group moves through `trash/<time>-<id>.moving`, and the final name comes last. Only a directory with a final name is a group of the trash.
+- Between the locks of a group and the last rename there is no `await`, so the exit of den cannot come in between.
+- Nothing overwrites, copies, or deletes in `sessions`.
+- `_openFiles` finds the dens without a lock. Its answer must name the lock file, which this den has open. Else it is not complete, and nothing moves.
 
 ### Models and the context window
 
@@ -361,7 +373,7 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
   - Bundled extensions come from the binary: to work on one, start den with `--extension extensions/<name>`.
 - `/fork` copies the active branch into a new file, names it `<name> (fork)`, and goes on there. The copy has the records too, so the prompt cache of the old session serves the new one.
 - The `tree` client message asks for the entries of all branches; the core answers `tree`, without the entries that no user cares for. With `go: <id>` it moves: a `branch` entry `{from, summary}` whose `parent` is the target becomes the last entry, so the log is still only appended to, and a resume finds the place. A prompt of the user moves to its parent and comes back as `draft`. With `summarize` the provider first sums up what is left, and the summary stands in the derived history as a user message. The `branch` event gives extensions the new history and their records there.
-- `/resume <id>` closes the log, opens session `<id>`, continues on its last `model` entry, appends `session_start` (`resumed: true`) and fires the `session_start` hooks. Its `session` message (`Core.info`) also holds `transcript`: the entries of the log, which the TUI replays. A start with `--continue` or `--resume` gives the same. An unknown id is an `error`; the session stays.
+- `/resume <id>` opens session `<id>`, closes the log of the one before, continues on its last `model` entry, appends `session_start` (`resumed: true`) and fires the `session_start` hooks. Its `session` message (`Core.info`) also holds `transcript`: the entries of the log, which the TUI replays. A start with `--continue` or `--resume` gives the same. The id of the current session goes on in the same log. An unknown id, or a session that is open in another den, is an `error`; the session stays.
 - The `sessions` client message asks for the sessions of the working directory. The core answers `sessions`, the one used last first, with the current session and the subagents. `kind` is `fork` or `subagent`, and `parent` the id of its original or of the session that started it, which can be missing in the list. A session that an extension opened has a `parent` and no `kind`. Both come from the last `session_start` entry that has one, because a fork copies the entries of its original. A subagent without a parent is left out. The label is the session name, else the first prompt; a session with neither is left out.
 - `--resume <id|path>` opens a session; `--continue` opens the session of the working directory that was used last: the one with the latest prompt or name. One that was only opened does not count. Two paths are the same directory when their absolute forms are, on Windows without case (`isSameDirectory` in [confine.dart](lib/src/core/confine.dart)); symlinks are not resolved.
 

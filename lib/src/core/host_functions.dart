@@ -8,6 +8,7 @@ import 'extensions.dart';
 import 'files.dart';
 import 'history.dart' show Message;
 import 'http.dart';
+import 'session_store.dart';
 import 'tool_calls.dart';
 
 /// One call of a host function, after the gate checked it.
@@ -23,6 +24,7 @@ class HostCall {
 /// What the running core does for the host functions that need it.
 abstract interface class CoreFunctions {
   ExtensionUi get ui;
+  String get dataDir;
 
   /// Whether `/reload` replaced the extension of [call], so it has no say any more.
   bool isReplaced(HostCall call);
@@ -104,6 +106,11 @@ final hostFunctions = <String, HostFunction>{
   'prompt': HostFunction.ofCore((core, call) => core.prompt(call), capability: 'prompt'),
   'session.open': HostFunction.ofCore((core, call) => core.openSession(call), capability: 'session.open'),
   'session.history': HostFunction.ofCore((core, _) => core.history),
+  for (final name in const ['groups', 'trash', 'trashed', 'restore', 'delete'])
+    'sessions.$name': HostFunction.ofCore(
+      (core, call) => serveSessions(name, core.dataDir, call.args),
+      capability: 'sessions',
+    ),
 
   'ui.status': HostFunction.ofCore((core, call) => core.ui.status(call.args)),
   'ui.widget': HostFunction.ofCore(
