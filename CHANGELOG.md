@@ -18,6 +18,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - For extension authors: `den.prompt` takes the id of a `session`. It sends nothing when another session is open by then.
 - For extension authors: `before_compact` replaces the summary of the model, chooses what stays and can wait for one more reply. `before_reply` gives the model a text in the middle of a turn, which the transcript shows.
 - For extension authors: `den.session.open` opens a new session from a command, with a model, a thinking level, a first prompt such as `/skill:tdd fix it`, and a record for the new session. `/resume` shows it under its `parent`. It needs the new capability `session.open`.
+- For extension authors: `den.http.open` takes `idle_timeout`, which ends a request only when no data comes.
 - For extension authors: `den.session.history()` gives the conversation of the open session, as the model has it now.
 - den can change itself for you. It ships its guides and tells the agent where they are, so you can ask for a theme, a setting, a skill or an extension.
 - Guides for [each way to change den](https://github.com/saifymatteo/den/blob/main/docs/README.md): settings, themes and keys, instructions and skills, models, MCP servers and extensions.
@@ -57,6 +58,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ### Fixed
 
+- A reply of Claude can take longer than 3 minutes. den stopped it, also while it still wrote. Now den stops a reply only after 3 minutes without any data, and one of another provider after 10.
 - Esc no longer waits for a slow text search in an extension: den stops a pattern that runs too long.
 - Several tools of one MCP server can run at the same time. Some of these calls failed with `StreamSink is bound to a stream`.
 - A resumed session keeps the size of the context that the model reported. Before, den could show a Claude model with 1M tokens as `260k of 200k` and compact far too early.

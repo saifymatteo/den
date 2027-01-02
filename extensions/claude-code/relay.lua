@@ -80,7 +80,7 @@ function relays.start(upstream)
       headers["accept-encoding"] = "identity"
       if relay.turn.beta then headers["anthropic-beta"] = with_beta(headers["anthropic-beta"], relay.turn.beta) end
       local url = upstream .. "/v1/messages" .. (req.query ~= "" and "?" .. req.query or "")
-      res = den.http.open({ method = "POST", url = url, headers = headers, body = rewritten, timeout = 180000 })
+      res = den.http.open({ method = "POST", url = url, headers = headers, body = rewritten, idle_timeout = 180000 })
       relay.status = res.status
       local out = {}
       for name, value in pairs(res.headers) do

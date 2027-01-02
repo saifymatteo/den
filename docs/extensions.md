@@ -1232,7 +1232,7 @@ On Windows, programs such as `npm` are `.cmd` files. `den.proc.which("npm")` fin
 | `body` | A text, or a table that goes as JSON |
 | `timeout` | Milliseconds for the whole request. Default: 30000. |
 
-`den.http.open(request)` takes the same fields. It returns when the headers are there: `{status, headers}`, with the names of the headers in lower case.
+`den.http.open(request)` takes the same fields. In place of `timeout`, it can take `idle_timeout`: the milliseconds without any data after which den ends the request. Use it for a stream that can be long, such as the reply of a model. It returns when the headers are there: `{status, headers}`, with the names of the headers in lower case.
 
 | Method | What it does |
 |---|---|
