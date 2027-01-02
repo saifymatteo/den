@@ -20,6 +20,18 @@ List<StreamSubscription<ProcessSignal>> onEndSignal(
     if (watch != null) watch(signal).listen(end) else if (!_isIgnored(signal)) signal.watch().listen(end),
 ];
 
+/// Runs [body]. After the reader of stdout is gone, such as a closed terminal, a write fails in the zone that wrote
+/// first. Nobody can catch that error, and it would end den before its processes. So this calls [onGone] instead.
+T? survivingClosedOutput<T>(T Function() body, {required void Function() onGone}) {
+  final outer = Zone.current;
+  stdout.done.ignore(); // The same error again.
+  return runZonedGuarded(body, (error, stack) {
+    // Only stdout and stderr have no path.
+    if (error case FileSystemException(path: '')) return onGone();
+    outer.handleUncaughtError(error, stack);
+  });
+}
+
 typedef _Handler = Pointer<Void>;
 
 /// Whether the parent process made den ignore [signal]. C tells the old handler only when it sets one.

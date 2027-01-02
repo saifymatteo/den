@@ -58,7 +58,7 @@ void main() {
 
     final seen = await prompt(core, 'go');
 
-    expect(seen.last, {'type': 'turn_end', 'text': 'Done.'});
+    expect(seen.last, {'type': 'turn_end', 'text': 'Done.', 'stop_reason': 'end_turn'});
     expect(jsonDecode('${seen.singleWhere((m) => m['type'] == 'tool_output')['text']}'), [
       {'content': 'the key is ****', 'is_error': false},
       {'content': 'blocked: a secret', 'is_error': true},

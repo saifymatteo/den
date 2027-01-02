@@ -293,8 +293,9 @@ final coreMessages = <String, Fields>{
   // characters; the file can change or go later. text: always there, for a client that cannot show the image. width and
   // height: the pixels of the upright image. The model does not get it. The `transcript` has it as an entry.
   'shown_image': {'from': _string, 'path': _string, 'text': _string, 'width': _int, 'height': _int},
-  // text: the last reply; null when the turn failed.
-  'turn_end': {'text': _optional(_string)},
+  // text: the last reply; null when the turn failed. stop_reason: why the provider ended that reply, such as `end_turn`,
+  // `max_tokens` or `refusal`. It is missing when the turn failed or was cancelled.
+  'turn_end': {'text': _optional(_string), 'stop_reason': _optional(_string)},
   // A summary took the place of the entries `from` to `to`. before and after: the used tokens. prompts and
   // tool_calls: how many it replaced.
   'compact': {

@@ -78,7 +78,7 @@ void main() {
 
     final seen = await prompt(core, 'go');
 
-    expect(seen.last, {'type': 'turn_end', 'text': 'Done.'});
+    expect(seen.last, {'type': 'turn_end', 'text': 'Done.', 'stop_reason': 'end_turn'});
     final results = toolResults(h).map((r) => r['content']).toList();
     expect(results[0], allOf(startsWith('error: '), contains('timed out after 100 ms')));
     // Windows retries a closed port until the timeout instead of refusing it at once.

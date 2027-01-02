@@ -264,7 +264,8 @@ void main() {
     test('that is gone shows the reason and its text', () async {
       File(path).deleteSync();
       for (final terminal in [FakeTerminal(), FakeTerminal.ghostty()]) {
-        await _show(size: const Size(200, 30), form(), terminal: terminal, (tester) async {
+        // The temp path of macOS is long, and the reason must fit in one row.
+        await _show(size: const Size(300, 30), form(), terminal: terminal, (tester) async {
           expect(_beside(tester).take(3), ['$path · the file does not exist', 'A red door', 'and a wall']);
         });
       }

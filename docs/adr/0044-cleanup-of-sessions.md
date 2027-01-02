@@ -1,4 +1,4 @@
-# 0042: Old sessions go to a trash, and den knows which ones are open
+# 0044: Old sessions go to a trash, and den knows which ones are open
 
 Status: accepted (2027-01-02).
 

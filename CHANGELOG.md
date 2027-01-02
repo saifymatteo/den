@@ -6,6 +6,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ### Added
 
+- den works in the agent panel of an editor that speaks [ACP](https://agentclientprotocol.com), such as Winc or Zed. Add a custom agent with the command `den` and the argument `acp`. Set up a provider in a terminal first.
 - `/settings` takes the API key of each provider in `providers.json`, under `http-providers`. The key stays in `~/.den/auth.json` and wins over `apiKey`. When a provider refuses a request without a key, the error says so.
 - For extension authors: `den.setting(key, declaration)` declares an option while the extension loads, for one that `extension.json` cannot know.
 - For extension authors: two types of options for several names. `list` is a checklist in `/settings`, and `numbers` has a number for each name. The names come from you or from den. Use them in place of a `text` with commas; den still reads the old text. For numbers of providers, the user picks models, or a group of models such as `router/cx/`, from a list.

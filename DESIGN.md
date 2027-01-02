@@ -30,7 +30,8 @@ Linux and macOS are first class. Windows is supported.
 |---|---|---|
 | Core | Dart, AOT-compiled | Agent loop, event log, meter, default compaction, extension host |
 | TUI | Dart + [Nocterm](https://nocterm.dev/) | First client. Same binary as the core. |
-| GUI (later) | Flutter | Second client. Uses the same protocol. |
+| Editors | `den acp` | den as an agent in the panel of an editor, over ACP ([ADR 0042](docs/adr/0042-den-in-an-editor.md)). Same binary as the core. |
+| GUI (later) | Flutter | Another client. Uses the same protocol. |
 | Extensions | Lua (main), any language (process) | Tools, providers, hooks, UI points |
 
 - The core runs headless. The TUI talks to it through the client protocol over an in-memory stream.
@@ -90,7 +91,7 @@ Both transports use the same extension API.
 - A command can return a list with actions as data. den draws it as its own menus: typing filters, and a key runs an action on the marked row ([ADR 0034](docs/adr/0034-declared-arguments.md)).
 - An extension asks the user with a form, which is data too ([ADR 0039](docs/adr/0039-forms.md)). `den -p` has no forms, and an extension knows that when it registers its tools.
 - A command can open a new session with a model, a thinking level, a parent and a first prompt ([ADR 0037](docs/adr/0037-open-a-session.md)).
-- The core moves groups of old sessions to a trash, restores and deletes them, and knows which ones are open in any den. An extension with the capability `sessions` decides which and when: `session-cleanup` of den-extensions ([ADR 0042](docs/adr/0042-cleanup-of-sessions.md)).
+- The core moves groups of old sessions to a trash, restores and deletes them, and knows which ones are open in any den. An extension with the capability `sessions` decides which and when: `session-cleanup` of den-extensions ([ADR 0044](docs/adr/0044-cleanup-of-sessions.md)).
 - Custom TUI overlays are out of version 1: an extension gives data, and the client draws it.
 
 ### Bundled extensions

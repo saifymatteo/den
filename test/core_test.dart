@@ -133,7 +133,7 @@ void main() {
     final seen = await prompt(core, 'go');
 
     expect(seen.where((m) => m['type'] == 'error'), isEmpty);
-    expect(seen.last, {'type': 'turn_end', 'text': 'Recovered.'});
+    expect(seen.last, {'type': 'turn_end', 'text': 'Recovered.', 'stop_reason': 'end_turn'});
     final results = [
       for (final e in h.entries)
         if (e['type'] == 'tool_result') e['data'] as Map,
