@@ -21,7 +21,7 @@ The options are in `~/.den/settings.json`, by extension. `den` has those of den 
   "$schema": "https://raw.githubusercontent.com/saifymatteo/den/main/schemas/settings.schema.json",
   "options": {
     "den": { "theme": "nord", "compact_at": 60, "motion": "calm" },
-    "skills": { "off": "tdd, pdf" }
+    "skills": { "off": ["tdd", "pdf"] }
   }
 }
 ```

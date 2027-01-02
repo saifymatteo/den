@@ -81,7 +81,7 @@ Json _option(Option option) => {
     'theme' => {'type': 'string', 'examples': builtInThemes.keys.toList()},
     _ => {'type': 'string'},
   },
-  'description': [option.label, ?option.description].join('. '),
+  'description': [option.label, if (option.type == 'list') 'The names that are off', ?option.description].join('. '),
   if (option.type != 'secret') 'default': option.byDefault,
 };
 
