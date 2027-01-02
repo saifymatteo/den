@@ -168,19 +168,23 @@ class ToolGroup extends Block implements Foldable {
 }
 
 class ToolCall implements Foldable {
-  ToolCall(this.name, this.input, {required this.open, required this.facts});
+  ToolCall(this.name, this.input, {required this.facts, required this.isInner, bool expanded = false})
+    : _open = expanded ? true : null;
   final String name;
   final Object? input;
 
   /// How the calls of the loaded tools show now: that can change after this call came.
   final ToolFacts Function() facts;
 
+  /// Whether another tool made the call.
+  final bool isInner;
+
   /// The name of the skill that the call reads; null for any other call.
   late final skill = skillOf(name, input);
 
   /// Whether the call always shows at the left edge of its group, and the group line does not count it: the read of a
-  /// skill, or a call of a top-level tool.
-  bool get isTopLevel => skill != null || facts().isTopLevel(name);
+  /// skill, or a call of a top-level tool. An inner call belongs to its caller.
+  bool get isTopLevel => !isInner && (skill != null || facts().isTopLevel(name));
 
   /// The calls that the tool made itself, in order.
   final inner = <ToolCall>[];
@@ -221,8 +225,14 @@ class ToolCall implements Foldable {
     }
   }
 
+  /// What the user chose with a click or Ctrl+O; null before that.
+  bool? _open;
+
   @override
-  bool open;
+  bool get open => _open ?? (result != null && isTopLevel && facts().startsOpen(name));
+
+  @override
+  set open(bool open) => _open = open;
 }
 
 /// A prompt or a command that the user sent and the core did not take yet.
@@ -431,9 +441,16 @@ class Transcript {
         if (blocks.lastOrNull is! Thinking) blocks.add(Thinking(open: _thinkingOpen));
         (blocks.last as Thinking).text.write(m['text']);
       case 'tool_call':
-        final tool = ToolCall('${m['name']}', m['input'], open: _expanded, facts: () => _toolFacts);
+        final parent = _tools[m['parent']];
+        final tool = ToolCall(
+          '${m['name']}',
+          m['input'],
+          facts: () => _toolFacts,
+          isInner: parent != null,
+          expanded: _expanded,
+        );
         _tools[m['id']] = tool;
-        if (_tools[m['parent']] case final parent?) {
+        if (parent != null) {
           parent.inner.add(tool);
           return;
         }

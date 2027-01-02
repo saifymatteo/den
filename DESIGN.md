@@ -191,6 +191,7 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md), [AD
   - A mouse click on a group line opens or closes its call lines.
   - A mouse click on a call line opens or closes the full output of that call.
   - Ctrl+O opens or closes all groups and calls.
+  - A call starts closed. The result of a top-level call starts open when its extension says so, such as the answers to a form.
   - An open group shows all its calls in call order, one step to the right. A closed one shows those that matter at the left edge: first the failed ones with the first line of their error, then those that run.
   - The calls that a tool made itself stand under its line, one step to the right ([ADR 0040](docs/adr/0040-an-extension-calls-a-tool.md)). While the tool runs, those that run or failed always show; after its end, a click on the call shows all of them. The group counts only the calls of the model.
   - Some calls are at **top level**: they always show at the left edge, and the group line does not count them. These are the calls of a **top-level tool**, which an extension or the user chooses, and each `read` of a `SKILL.md`, as `▸ ✓ skill tdd` in the color of `/skill:tdd`. So the user sees each skill that the model uses. den itself makes no tool top level. In a closed group they stand among the failed calls, in call order; in an open one after the normal calls.

@@ -375,4 +375,49 @@ void main() {
       expect(band(tester, 'ask why'), (palette.extension, palette.extensionBackground));
     });
   });
+
+  test('with open, the result of a top-level call starts open; a click closes it, and ctrl+o flips all', () async {
+    final calls = [readCall('c1', 'a.txt'), askCall('c2', 'why'), readCall('c3', 'b.txt')];
+    await liveAndResumed(lua: asks(more: 'open = true,'), calls, (tester) async {
+      final group = ['▸ ✓ Read 2 files  b.txt', '---'];
+      expect(rows(tester), [...group, '▾ ✓ ask why', '    one', '    two']);
+      await click(tester, 'ask why');
+      expect(rows(tester), [...group, '▸ ✓ ask why']);
+      await ctrlO(tester);
+      expect(tester.terminalState, containsText('alpha'));
+      expect(tester.terminalState, containsText('▾ ✓ ask why'));
+      await ctrlO(tester);
+      expect(rows(tester), [...group, '▸ ✓ ask why']);
+    });
+  });
+
+  test('open waits for the result, and does nothing for a normal tool and for an inner call', () async {
+    await withMessages((tester, send) async {
+      await send([
+        {
+          'type': 'tools',
+          'tools': {
+            'ask': {'top_level': true, 'open': true},
+            'normal': {'open': true},
+          },
+        },
+        {'type': 'tool_call', ...askCall('c1', 'why')},
+        {'type': 'tool_output', 'id': 'c1', 'text': '1\n2\n3\n4\n5\n6'},
+      ]);
+      expect(tester.terminalState, containsText('… 2 more lines'));
+      await send([ends('c1', 'one')]);
+      expect(rows(tester), ['▾ ✓ ask why', '    one']);
+
+      await send([
+        {'type': 'text_delta', 'text': 'Next.'},
+        {...askCall('c2', 'outer'), 'type': 'tool_call', 'name': 'normal'},
+        {...askCall('c3', 'inner'), 'type': 'tool_call', 'parent': 'c2'},
+        ends('c3', 'of the inner call'),
+        ends('c2', 'of the outer call'),
+      ]);
+      expect(rows(tester).last, '▸ ✓ normal outer');
+      await click(tester, 'normal outer');
+      expect(rows(tester).skip(2), ['▾ ✓ normal outer', '  ▸ ✓ ask inner', '    of the outer call']);
+    });
+  });
 }
