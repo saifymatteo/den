@@ -35,9 +35,9 @@ Future<Object?> _answer(Core core, Object? id, Map<String, Object?> answer) asyn
 }
 
 void main() {
-  Future<Core> start(String source, {Harness? harness}) {
+  Future<Core> start(String source, {Harness? harness, List<String> capabilities = const []}) {
     final h = harness ?? Harness.create();
-    return h.core(extensions: [h.extension('asker', source)], forms: true);
+    return h.core(extensions: [h.extension('asker', source, capabilities: capabilities)], forms: true);
   }
 
   test('a form goes to the client with an id, and the answer with that id to the extension', () async {
@@ -78,10 +78,11 @@ void main() {
     File('${h.workDir}/b.png').writeAsBytesSync(img.encodePng(img.Image(width: 8, height: 8)));
     final core = await start(
       harness: h,
+      capabilities: ['fs'],
       _ask('''
         { questions = {
           { id = "a", label = "First", prompt = "One\\nTwo", multiple = true, options = {
-            { value = "x", label = "X", preview = { text = "a drawing", image = "/tmp/x.png" } },
+            { value = "x", label = "X", preview = { text = "a drawing", image = "gone.png" } },
             { value = "y", preview = { text = "text" } },
           } },
           { id = "b", prompt = "B?", options = { { value = "x" } } },
@@ -100,7 +101,7 @@ void main() {
         {
           'value': 'x',
           'label': 'X',
-          'preview': {'text': 'a drawing', 'image': '/tmp/x.png'},
+          'preview': {'text': 'a drawing', 'image': '${h.workDir}${Platform.pathSeparator}gone.png'},
         },
         {
           'value': 'y',
@@ -221,6 +222,34 @@ void main() {
       expect(await _answer(core, form['id'], withImage('own')), contains('"images"'));
     },
   );
+
+  test('the text of a preview keeps the shape of a drawing, without control characters', () async {
+    final core = await start(
+      _ask(r'''{ questions = { { id = "q", prompt = "Q?", options = {
+        { value = "x", preview = { text = "\n  \n   /\\\r\n\27[31m  /  \\\n\tx\n\n" } },
+      } } } }'''),
+    );
+    final question = ((await _open(core))['questions'] as List).single as Map;
+    final option = (question['options'] as List).single as Map;
+    expect((option['preview'] as Map)['text'], '   /\\\n[31m  /  \\\n\tx');
+  });
+
+  test('the client reads the image of a preview, so it needs fs, and fs:cwd keeps it in the directory', () async {
+    for (final (capabilities, problem) in [
+      (<String>[], 'asker: the image of a preview needs the "fs" capability'),
+      (['fs:cwd'], '../x.png is outside the working directory'),
+    ]) {
+      final core = await start(
+        capabilities: capabilities,
+        _ask('''{ questions = { { id = "q", prompt = "Q?", options = {
+          { value = "x", preview = { text = "X", image = "../x.png" } },
+        } } } }'''),
+      );
+      final error = _next(core, 'error');
+      core.send({'type': 'command', 'name': 'ask'});
+      expect((await error)['message'], contains('den.ui.form: $problem'));
+    }
+  });
 
   test('a wrong form is an error of the extension', () async {
     String question(String fields) => '{ questions = { { id = "q", prompt = "Q?", $fields } } }';

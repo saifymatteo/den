@@ -570,7 +570,7 @@ function den.ui.shows_forms(opts) end
 
 ---@class den.Preview What the user sees beside an option
 ---@field text string Shows also in place of an image that the client cannot show
----@field image? string The path of an image
+---@field image? string The path of an image. Needs `fs` or `fs:cwd`.
 
 ---@class den.FormOption
 ---@field value string What the answer has
@@ -651,10 +651,11 @@ function den.ui.style(style) end
 ---@class den.fs
 den.fs = {}
 
----Reads a whole file as text. Raises when it cannot. Needs `fs` or `fs:cwd`.
+---Reads a file as text. Raises when it cannot. Needs `fs` or `fs:cwd`.
 ---@param path string
+---@param opts? {max_bytes?: integer} max_bytes: read only the start of the file, and never cut a character
 ---@return string
-function den.fs.read(path) end
+function den.fs.read(path, opts) end
 
 ---Creates or replaces a file, with its directories. Needs `fs` or `fs:cwd`.
 ---@param path string

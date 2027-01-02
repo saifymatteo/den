@@ -495,7 +495,8 @@ function den.ui.shows_forms(opts) return host("ui.shows_forms", { background = o
 
 --- Asks the user and waits for the end of the form. Raises when the client cannot show forms.
 --- form = {title, questions = {{id, label, prompt, multiple, options = {{value, label, description, recommended,
---- preview = {text, image}}, ...}}, ...}}. Required: id, prompt, options and value.
+--- preview = {text, image}}, ...}}, ...}}. Required: id, prompt, options and value. preview: what the user sees beside
+--- the option. Its image is the path of a file and needs `fs`; its text is required, for where no image can show.
 --- Returns {action, answers, clarify, closed}. action: "submit", "decline" (go on without an answer) or "cancel", which
 --- also stops the turn. closed: den closed the form, not the user. answers, only for "submit", has for each question that
 --- the user answered, by its id: {values, own, note, option_notes}. values: the chosen options, a list that can be
@@ -504,7 +505,7 @@ function den.ui.shows_forms(opts) return host("ui.shows_forms", { background = o
 --- for a secret. In session_start, call it inside den.task.
 --- With `opts.background`, a function, it returns at once, and den calls the function with the result when the form is
 --- over. No turn waits for such a form, so "cancel" stops none, and a cancelled turn leaves the form open.
---- Needs no capability.
+--- Without an image, it needs no capability.
 function den.ui.form(form, opts)
   local on_end = opts and opts.background
   if on_end == nil then return host("ui.form", { form = form }) end
@@ -532,8 +533,9 @@ function den.ui.style(style)
   host("ui.style", { style = style })
 end
 
---- Reads a whole file as text. Needs the `fs` capability.
-function den.fs.read(path) return host("fs.read", { path = path }) end
+--- Reads a file as text: all of it, or with `opts.max_bytes` only its start. That never cuts a character. Needs the
+--- `fs` capability.
+function den.fs.read(path, opts) return host("fs.read", { path = path, max_bytes = opts and opts.max_bytes }) end
 
 --- Writes text to a file: creates parent directories, replaces an existing file. Needs `fs`.
 function den.fs.write(path, content) return host("fs.write", { path = path, content = content }) end

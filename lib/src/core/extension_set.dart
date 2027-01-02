@@ -136,6 +136,15 @@ class ExtensionSet {
     return function.serve(core, HostCall(this, manifest, ext, args));
   }
 
+  /// The absolute path of [what], a file that the extension of [manifest] names deep inside the arguments of a call. It
+  /// passes the same gate as the `path` of a file function.
+  String fileOf(Manifest manifest, String what, String path) {
+    checkGranted(manifest, what, 'fs');
+    final allowed = allowedPath(manifest, path, cwd: cwd, confineFiles: option('confine_files') == true);
+    if (allowed == null) throw HostError('$path is outside the working directory');
+    return absolutePath(resolvePath(allowed, cwd));
+  }
+
   String get cwd => _options.cwd;
 
   /// Whether the client can show a form.

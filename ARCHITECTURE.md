@@ -71,6 +71,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/tui/prompt_editor.dart](lib/src/tui/prompt_editor.dart) | The input: editor keys, the prompts sent before, and the completion popup. |
 | [lib/src/tui/menus.dart](lib/src/tui/menus.dart) | The commands that open a menu, such as `/model` and `/settings`: `run` starts one, `receive` opens it when the core answers, `current` is the open one. |
 | [lib/src/tui/form_view.dart](lib/src/tui/form_view.dart) | Draws a form in place of the input, and takes its keys: a page for each question, then the review. `DenTui` holds the open forms and shows the oldest one. |
+| [lib/src/tui/preview_view.dart](lib/src/tui/preview_view.dart) | The preview of the marked option of a form, and its place beside or below the options. |
 | [lib/src/tui/form_answer.dart](lib/src/tui/form_answer.dart) | What the user has answered so far to one question of a form, and its fields in `form_answer`. |
 | [lib/src/tui/session_tree.dart](lib/src/tui/session_tree.dart) | The sessions of `/resume` as the rows of a tree. Pure function. |
 | [lib/src/tui/tree.dart](lib/src/tui/tree.dart) | The entries of `/tree` as rows, and its filters. Pure function. |
@@ -245,6 +246,8 @@ The system prompt stays the same bytes in a session, or the prompt cache is lost
 - A form in the background has no turn. `_whenFormEnds` gives its end to the function of the extension and puts that work into `_stops`, so a change of the session and the exit wait for it. Without that, the record of an answer could land in the next session.
 - `CoreOptions.backgroundForms` says whether the client shows forms in the background. In the TUI, `DenTui` holds the answers so far (`FormAnswer`), so a form that the user sets aside keeps them.
 - The `session` message has the open `forms`, so a client that joins can show them.
+- `checkForm` sends the image of each preview through the gate of the file functions (`ExtensionSet.fileOf`), and does not look at the file. `OptionPreview` of the TUI does.
+- `PreviewPlace` has one size for all options of a question, and `_keyRows` keeps the same number of rows, so the form does not move with the mark. An image counts as a square one, because its size comes only after an isolate read it.
 - `Forms.answer` looks at each image of an answer (`imageProblem`) and refuses one that is gone or no image. The TUI keeps the form until `form_closed`, so the user can correct the answer.
 - `insert` goes to the open text field of a form (`FormViewState.insert`), else to the input. The form keeps the path of each inserted image by its mark, and an answer has the images whose marks are still in its text.
 
@@ -302,7 +305,7 @@ A function made with `HostFunction.ofCore` needs the running core, so it fails w
 
 | Capability | Host functions |
 |---|---|
-| `fs` | `den.fs.read`, `den.fs.write`, `den.fs.list`, `den.fs.image`, `den.session.read`, `den.ui.image` (any path), `den.fs.temp` (a file in a temp directory that only the user can enter; den deletes it at `/reload` and at its exit, after it killed the processes) |
+| `fs` | `den.fs.read`, `den.fs.write`, `den.fs.list`, `den.fs.image`, `den.session.read`, `den.ui.image` (any path), the image of a preview in `den.ui.form`, `den.fs.temp` (a file in a temp directory that only the user can enter; den deletes it at `/reload` and at its exit, after it killed the processes) |
 | `fs:cwd` | the same functions, only inside the working directory (symlinks resolved); `den.fs.temp` as with `fs` |
 | `env` | `den.env` (the environment of den, plus `<data dir>/.env`; without a name, all of it as a table) |
 | `proc` | `den.proc.spawn`, `den.proc.which`, process methods |
