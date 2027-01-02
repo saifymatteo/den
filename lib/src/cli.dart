@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:args/args.dart';
 import 'package:nocterm/nocterm.dart' show runApp, shutdownApp;
 
+import 'acp/server.dart';
 import 'core/commands.dart' show splitCommand;
 import 'core/confine.dart' show homeOf;
 import 'core/core.dart';
@@ -63,6 +64,7 @@ final _parser = ArgParser()
   ..addMultiOption('disable', help: 'Do not load this extension in this run.')
   ..addFlag('version', negatable: false, help: 'Print the version of den.')
   ..addFlag('help', abbr: 'h', negatable: false)
+  ..addCommand('acp')
   ..addCommand('list')
   ..addCommand('install', ArgParser()..addFlag('yes', abbr: 'y', negatable: false))
   ..addCommand('remove')
@@ -78,6 +80,8 @@ final _parser = ArgParser()
 
 const _usage = '''
 Usage: den [-p "<prompt>"] [--provider <name>]
+       den acp                   Let an editor drive den, over stdin and stdout (ACP).
+                                 The editor starts this command.
        den list                  Show the extensions: bundled and installed.
        den install <source>      Add an extension: a directory, or a git repository
                                  such as git:github.com/user/repo@v1.
@@ -95,12 +99,14 @@ Usage: den [-p "<prompt>"] [--provider <name>]
 install and update ask before they give an extension access; --yes agrees.
 ''';
 
-/// Runs den with [args]. Returns the exit code. [watchSignal] stands in for the signals of the system in tests.
+/// Runs den with [args]. Returns the exit code. In tests, [watchSignal] stands in for the signals of the system, and
+/// [input] for stdin.
 Future<int> runCli(
   List<String> args, {
   Map<String, String>? env,
   StringSink? out,
   StringSink? err,
+  Stream<List<int>>? input,
   Confirm confirm = confirmOnTerminal,
   Stream<ProcessSignal> Function(ProcessSignal signal)? watchSignal,
 }) async {
@@ -122,7 +128,8 @@ Future<int> runCli(
     return 0;
   }
   final dataDir = opts.option('data-dir') ?? _defaultDataDir(env ?? Platform.environment);
-  if (opts.command case final command?) {
+  final isAcp = opts.command?.name == 'acp';
+  if (opts.command case final command? when !isAcp) {
     final cwd = opts.option('cwd') ?? Directory.current.path;
     return _runCommand(
       command,
@@ -133,6 +140,11 @@ Future<int> runCli(
       err: err,
       confirm: confirm,
     );
+  }
+  const notForAcp = ['print', 'cwd', 'parent', 'resume', 'continue', 'meter'];
+  if (isAcp && (opts.command!.rest.isNotEmpty || notForAcp.any(opts.wasParsed))) {
+    err.writeln('den: "den acp" takes no text and none of --${notForAcp.join(', --')}');
+    return 64;
   }
   if (opts.rest.isNotEmpty) {
     err.writeln('den: unknown command: ${opts.rest.join(' ')}');
@@ -161,27 +173,43 @@ Future<int> runCli(
 
   final disabled = {...opts.multiOption('disable')};
   final extraDirs = opts.multiOption('extension');
+  final vars = env ?? Platform.environment;
+  final otherDataDir = dataDir == _defaultDataDir(vars) ? null : dataDir;
+  Future<Core> startCore(String cwd, {void Function(Map<String, Object?>)? onMessage}) => Core.start(
+    CoreOptions(
+      dataDir: dataDir,
+      cwd: cwd,
+      provider: opts.option('provider'),
+      resume: resume,
+      model: opts.option('model'),
+      level: opts.option('level'),
+      tools: opts.option('tools')?.split(',').map((t) => t.trim()).toSet(),
+      sessionDir: opts.option('session-dir'),
+      parent: parent,
+      extensionDirs: extraDirs,
+      disabled: disabled,
+      interactive: prompt == null,
+      terminal: prompt == null && !isAcp,
+      env: env,
+    ),
+    onMessage: onMessage,
+  );
   final List<String> moved;
   final Core core;
   try {
-    moved = findMoved(dataDir, home: homeOf(env ?? Platform.environment), disabled: disabled, extraDirs: extraDirs);
-    core = await Core.start(
-      CoreOptions(
-        dataDir: dataDir,
-        cwd: cwd,
-        provider: opts.option('provider'),
-        resume: resume,
-        model: opts.option('model'),
-        level: opts.option('level'),
-        tools: opts.option('tools')?.split(',').map((t) => t.trim()).toSet(),
-        sessionDir: opts.option('session-dir'),
-        parent: parent,
-        extensionDirs: extraDirs,
-        disabled: disabled,
-        interactive: prompt == null,
-        env: env,
-      ),
-    );
+    moved = findMoved(dataDir, home: homeOf(vars), disabled: disabled, extraDirs: extraDirs);
+    if (isAcp) {
+      if (moved.isNotEmpty) err.writeln('den: ${movedLine(moved, dataDir: otherDataDir)}');
+      return await serveAcp(
+        input: input ?? stdin,
+        out: out,
+        err: err,
+        version: installedVersion(installedRoot()) ?? 'dev',
+        startCore: startCore,
+        watchSignal: watchSignal,
+      );
+    }
+    core = await startCore(cwd);
   } on StateError catch (e) {
     err.writeln('den: ${e.message}');
     return 1;
@@ -189,8 +217,6 @@ Future<int> runCli(
     err.writeln('den: $e');
     return 1;
   }
-  final vars = env ?? Platform.environment;
-  final otherDataDir = dataDir == _defaultDataDir(vars) ? null : dataDir;
   if (prompt == null) {
     return _survivingHangup(core, () {
       final notes = ReleaseNotes.open(
@@ -285,16 +311,10 @@ List<String> resumeCommand(
 /// Closes [core] after a signal, then leaves the terminal and the process.
 void _terminateTui(Core core) => core.terminate().whenComplete(shutdownApp);
 
-/// Runs [tui]. A write to a closed terminal fails in the zone that wrote first, where nobody can
-/// catch it, and would end den before [core] closed its processes. So this zone catches it.
+/// Runs [tui], and closes [core] when the terminal is gone.
 Future<int> _survivingHangup(Core core, Future<int> Function() tui) {
   final code = Completer<int>();
-  stdout.done.ignore(); // The same error again.
-  runZonedGuarded(() => code.complete(tui()), (error, stack) {
-    // Only stdout has no path.
-    if (error case FileSystemException(path: '')) return _terminateTui(core);
-    Zone.root.handleUncaughtError(error, stack);
-  });
+  survivingClosedOutput(() => code.complete(tui()), onGone: () => _terminateTui(core));
   return code.future;
 }
 

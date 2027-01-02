@@ -257,8 +257,9 @@ final coreMessages = <String, Fields>{
     'is_error': _bool,
     'images': _optional(_listOf(_closed({'id': _string, 'media_type': _string, 'bytes': _optional(_int)}))),
   },
-  // text: the last reply; null when the turn failed.
-  'turn_end': {'text': _optional(_string)},
+  // text: the last reply; null when the turn failed. stop_reason: why the provider ended that reply, such as `end_turn`,
+  // `max_tokens` or `refusal`. It is missing when the turn failed or was cancelled.
+  'turn_end': {'text': _optional(_string), 'stop_reason': _optional(_string)},
   // A summary took the place of the entries `from` to `to`. before and after: the used tokens. prompts and
   // tool_calls: how many it replaced.
   'compact': {

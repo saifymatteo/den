@@ -30,7 +30,8 @@ Linux and macOS are first class. Windows is supported.
 |---|---|---|
 | Core | Dart, AOT-compiled | Agent loop, event log, meter, default compaction, extension host |
 | TUI | Dart + [Nocterm](https://nocterm.dev/) | First client. Same binary as the core. |
-| GUI (later) | Flutter | Second client. Uses the same protocol. |
+| Editors | `den acp` | den as an agent in the panel of an editor, over ACP ([ADR 0042](docs/adr/0042-den-in-an-editor.md)). Same binary as the core. |
+| GUI (later) | Flutter | Another client. Uses the same protocol. |
 | Extensions | Lua (main), any language (process) | Tools, providers, hooks, UI points |
 
 - The core runs headless. The TUI talks to it through the client protocol over an in-memory stream.

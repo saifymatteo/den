@@ -21,6 +21,10 @@
 - **Capability**: a permission that an extension declares to use a host function, such as `fs`, `proc`, `http`, `prompt` or `http.serve` (the loopback server of `den.http.serve`).
 - **Client**: a UI that talks to the core through the client protocol. The TUI is the first client.
 - **Client protocol**: the messages between the core and a client. [protocol.dart](lib/src/core/protocol.dart) defines them.
+- **ACP**: the Agent Client Protocol, which editors and agents speak over stdin and stdout. Not the **client protocol**, which only den speaks.
+- **ACP client**: an editor that drives den through `den acp`, such as Winc or Zed. Not a **client**: that is `den acp` itself.
+- **ACP agent**: a program that another one drives over ACP. den is one in `den acp`.
+- **Chat**: a conversation in the editor. It has a core and a session of its own.
 - **Event log**: the append-only JSONL file of a session. Entries link by `id` and `parent`.
 - **Session name**: a label for a session, set with `/name`, or by an extension while the session has none. The latest `name` entry in the event log wins; the derived history ignores it.
 - **Derived history**: the message list the core builds from the event log and sends to the model.

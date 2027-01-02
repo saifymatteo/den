@@ -10,6 +10,7 @@
  *
  * Limit: the hook counts Lua instructions. One long call of a C function, such
  * as string.find with a pattern that backtracks, counts as one. */
+#include <stdio.h>
 #include <stdlib.h>
 #ifndef _WIN32
 #include <pthread.h>
@@ -80,6 +81,21 @@ static int safe_setmetatable(lua_State *L) {
   return 1;
 }
 
+/* `print` for stderr: stdout belongs to the client, such as the messages of ACP or the answer of `den -p`. */
+static int print_to_stderr(lua_State *L) {
+  int count = lua_gettop(L);
+  for (int i = 1; i <= count; i++) {
+    size_t length;
+    const char *text = luaL_tolstring(L, i, &length);
+    if (i > 1) fputc('\t', stderr);
+    fwrite(text, 1, length, stderr);
+    lua_pop(L, 1);
+  }
+  fputc('\n', stderr);
+  fflush(stderr);
+  return 0;
+}
+
 /* New state with a memory cap and only the safe standard libraries. */
 DEN_API lua_State *den_newstate(size_t memory_limit) {
   DenLimits *lim = calloc(1, sizeof(DenLimits));
@@ -107,6 +123,8 @@ DEN_API lua_State *den_newstate(size_t memory_limit) {
   }
   lua_pushcfunction(L, safe_setmetatable);
   lua_setglobal(L, "setmetatable");
+  lua_pushcfunction(L, print_to_stderr);
+  lua_setglobal(L, "print");
   return L;
 }
 
