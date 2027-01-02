@@ -1,6 +1,6 @@
 # AGENTS.md
 
-den is a minimal agent harness in Dart. Read `DESIGN.md` before any change: it holds every settled decision and the milestone order. A change that contradicts it needs a new ADR in `docs/adr/` first.
+den is a minimal agent harness in Dart. Read `DESIGN.md` before any change: it holds every settled decision. A change that contradicts it needs a new ADR in `docs/adr/` first.
 
 Core rule: the core stays a room. A feature that one extension can supply (a tool, a provider, a UI point) belongs in an extension, not in the core.
 

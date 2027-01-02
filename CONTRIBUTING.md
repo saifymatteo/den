@@ -78,8 +78,8 @@ Work in small commits, on a branch for each ticket:
 - Use conventional commits: `feat: …`, `fix: …`, `docs: …`, `test: …`, `chore: …`.
 - Put one behaviour in each commit. Each commit passes the checks alone.
 - Do each ticket on its own branch.
-- Merge ticket branches into the integration branch of the milestone (for example `m1`).
-- Merge the integration branch into `main` after review, with CI green and the checks passed on a Mac.
+- For a spec with several tickets, merge the ticket branches into an integration branch of the spec (for example `spec-152`).
+- Merge that branch, or the branch of a single ticket, into `main` after review, with CI green and the checks passed on a Mac.
 
 ## Release
 

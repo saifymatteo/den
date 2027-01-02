@@ -2,7 +2,7 @@
 
 `den` is a minimal agent harness: a room where an agent works. The core supplies the room. Extensions supply everything the agent uses in it.
 
-Status: milestone 1 passed on 2026-12-12: den ran a real task in another repository (unit tests for a shell script) through the TUI, the `claude-code` provider and Hindsight. Its follow-ups #21, #24 and #25 are done. Milestone 2 (the TUI) is planned below.
+Status: milestone 1 passed on 2026-12-12: den ran a real task in another repository (unit tests for a shell script) through the TUI, the `claude-code` provider and Hindsight. Its follow-ups #21, #24 and #25 are done. Milestone 2 (the TUI) is done too: Matteo closed it on 2027-01-02. No further milestone is planned. New work comes from what the daily use of den shows, as GitHub issues.
 
 ## Why den exists
 
@@ -35,14 +35,14 @@ Linux and macOS are first class. Windows is supported.
 
 - The core runs headless. The TUI talks to it through the client protocol over an in-memory stream.
 - `den` starts the core and the TUI in one process.
-- `den serve` (planned, later milestone) exposes the same protocol on a socket for other clients.
+- `den serve` (planned, no date) exposes the same protocol on a socket for other clients.
 
 ## Extensions
 
 A compiled Dart binary cannot load Dart code at runtime ([dart-lang/sdk#50406](https://github.com/dart-lang/sdk/issues/50406)). Extensions therefore use one of two transports:
 
 1. **Lua, in-process.** Real Lua 5.4 through FFI. This is the default way to write an extension. Milestone 0 proved it ([ADR 0001](docs/adr/0001-lua-extensions-gated-by-spike.md)).
-2. **Process, JSON-RPC over stdio (planned, later milestone).** For code in other languages. Same pattern as LSP and MCP.
+2. **Process, JSON-RPC over stdio (planned, no date).** For code in other languages. Same pattern as LSP and MCP.
 
 Both transports use the same extension API.
 
@@ -139,7 +139,7 @@ Then run one real task in another repository with den.
 
 ### Milestone 2: daily driver TUI
 
-Scope: the TUI and the APIs it needs. `den serve`, the process transport and `den.emit` wait for a later milestone.
+Scope: the TUI and the APIs it needs. `den serve`, the process transport and `den.emit` are not part of it.
 
 Done when Matteo uses den instead of pi for one full working day, with no switch to pi. Each switch to pi becomes an issue. Then the day starts again.
 
@@ -247,7 +247,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
   - Two APIs: `openai-completions` and `anthropic-messages`. Any other `api` gives a clear error.
   - `apiKey` takes `$NAME` (an environment variable) or `!command` (the output of a command). It never takes a literal key. A key from `/settings` wins over it ([ADR 0029](docs/adr/0029-options-declared-at-load.md)).
   - The model list comes from `GET <baseUrl>/models`. A `models` list in the entry replaces it.
-  - A model with `"type": "classifier"` (a decision model) loads and is skipped. It runs in a later milestone.
+  - A model with `"type": "classifier"` (a decision model) loads and is skipped. den cannot run it yet.
   - The sample is `docs/examples/providers.json`, with one entry for each API.
 
 #### Look APIs
@@ -257,23 +257,16 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 - `claude-code` shows the Claude usage (`Claude 5h 45% ↻2h18m · 7d 90% ↻3d4h`, with the time to each reset; orange from 75%, red from 90%) as a status item, only while it is the current provider.
 - `den.ui.widget(id, {title, count, summary, rows, …})`: a widget as structured rows; the TUI places and draws it (ADR 0017).
 - `den.ui.loaded(kind, names)`: what an extension loaded, for the block at the start of a session (ADR 0027).
-- Later milestones: `den.ui.message`, custom renderers.
+- Not built: `den.ui.message`, custom renderers.
 
 #### Terminal status
 
 - The TUI tells the terminal its title, its state (OSC 7501) and the command that reopens the session (OSC 7577), as pi does. The Herdr GUI then lists den as an agent and reopens the session after a restart.
 
-#### Tests and order
+#### Tests
 
 - Each feature gets a `nocterm_test` test in `test/tui_test.dart` or a new test file.
-- Keys that only a real terminal sends (Shift+Enter, mouse clicks) get one manual check script, `tool/tui-check.sh`. It drives den in tmux. Run it before the milestone closes.
-- Order of the work:
-  1. Input editor, markdown, #23.
-  2. Default look and tool groups.
-  3. `/new`, `/resume`, `/name`.
-  4. Thinking level, `/model`, provider switch, `http-providers`.
-  5. Look APIs, Claude usage.
-  6. The done-day.
+- Keys that only a real terminal sends (Shift+Enter, mouse clicks) get one manual check script, `tool/tui-check.sh`. It drives den in tmux. Run it after a change of how den reads keys or the mouse.
 
 ## Open items
 
