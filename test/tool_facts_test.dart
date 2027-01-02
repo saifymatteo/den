@@ -136,4 +136,114 @@ void main() {
       ]);
     });
   });
+
+  test('the words and the subject of a tool show in the transcript, live and after a resume', () async {
+    final h = Harness.create()
+      ..script(
+        callsOf('web', [
+          {'query': 'den\nmore', 'site': 'x.dev'},
+          {'query': 'lua', 'site': ''},
+          {
+            'pages': 3,
+            'urls': ['a', 'b'],
+          },
+          {'note': 'plain text'},
+        ]),
+      );
+    const subject = 'subject = { "{query} on {site}", "{query}", "{pages} of {urls}" }';
+    String source(String words) => 'den.tool({ name = "web", $words, $subject, run = function() end })';
+    final live = await h.core(extensions: [h.extension('web', source(luaWords))]);
+
+    Future<void> check(NoctermTester tester, String line) async {
+      expect(tester.terminalState, containsText(line));
+      await ctrlO(tester);
+      expect(lines(tester, '✓ web').map((line) => line.split('✓ ').last), [
+        'web den on x.dev',
+        'web lua',
+        'web 3 of ["a","b"]',
+        'web plain text',
+      ]);
+    }
+
+    await testNocterm('live', (tester) async {
+      await pumpTui(tester, live);
+      await submit(tester, live, 'go');
+      await check(tester, 'Searched the web 4 times');
+    });
+    final id = live.log.sessionId;
+    await live.close();
+
+    // The new version of the extension has other words.
+    final ext = h.extension('web', source('words = { verb = "looked up", one = "page", many = "pages" }'));
+    final resumed = await h.core(extensions: [ext], resume: id);
+    await testNocterm('resumed', (tester) async {
+      await pumpTui(tester, resumed);
+      await check(tester, 'Looked up 4 pages');
+    });
+  });
+
+  test('an inner call shows its subject, and /tree that of a call', () async {
+    final h = Harness.create()
+      ..script(
+        callsOf('outer', [
+          <String, Object?>{'a': 'x', 'b': 'shown'},
+        ]),
+      );
+    final ext = h.extension(
+      'caller',
+      '''
+      den.tool({ name = "deep", subject = "for {who}", run = function() end })
+      den.tool({ name = "outer", subject = "{b}", run = function(_, call) call.run("deep", { what = "x", who = "me" }) end })
+    ''',
+      capabilities: ['tools'],
+    );
+    final core = await h.core(extensions: [ext]);
+
+    await testNocterm('inner', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'go');
+      await ctrlO(tester);
+      expect(lines(tester, '✓ deep').single, endsWith('✓ deep for me'));
+
+      final tree = core.messages.firstWhere((m) => m['type'] == 'tree');
+      await tester.enterText('/tree');
+      await tester.sendEnter();
+      await tree;
+      await tester.pump();
+      // The filter that shows tools too.
+      await ctrlO(tester);
+      await ctrlO(tester);
+      expect(lines(tester, 'outer shown'), isNotEmpty);
+    });
+  });
+
+  test('the words of a tool that comes later show at once', () async {
+    final h = Harness.create()
+      ..script(
+        callsOf('late', [
+          {'id': 7},
+          {'id': 8},
+        ]),
+      );
+    final ext = h.extension('late', '''
+      den.key("alt+a", function()
+        den.tool({ name = "late", $luaWords, subject = "number {id}", run = function() end })
+      end)
+    ''');
+    final core = await h.core(extensions: [ext]);
+
+    await testNocterm('late', (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'go');
+      expect(lines(tester, 'alled 2 tools'), hasLength(1));
+
+      final tools = core.messages.firstWhere((m) => m['type'] == 'tools');
+      core.send({'type': 'key', 'key': 'alt+a'});
+      await tools;
+      await tester.pump();
+      expect(tester.terminalState, containsText('Searched the web 2 times'));
+      await ctrlO(tester);
+      expect(tester.terminalState, containsText('late number 7'));
+    });
+  });
 }

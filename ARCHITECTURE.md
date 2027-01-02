@@ -83,7 +83,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/tui/placeholder_marks.dart](lib/src/tui/placeholder_marks.dart) | The marks for the rows and columns of a placeholder. |
 | [lib/src/tui/picture.dart](lib/src/tui/picture.dart) | Reads an image file as the PNG for the terminal, in an isolate, and keeps the last ones. |
 | [lib/src/tui/theme.dart](lib/src/tui/theme.dart) | The themes: the built-in ones, the files of the user in `themes/`, and `Palette.of`, which gives a component its colors. |
-| [lib/src/tui/format.dart](lib/src/tui/format.dart) | Short texts for token counts, tool groups and call arguments. |
+| [lib/src/tui/format.dart](lib/src/tui/format.dart) | Short texts for token counts, tool groups and call arguments, with the facts about the tools. |
 | [lib/src/tui/picker.dart](lib/src/tui/picker.dart) | Picker: a filtered list of items to choose one from. Every menu uses it. A `PickerItem` has a label, which can have parts in their own colors, a detail, and a group, whose heading stands over its items until a filter is typed. |
 | [lib/src/tui/widgets.dart](lib/src/tui/widgets.dart) | Holds the widgets of extensions and the places of all items, and draws the items: the sidebar, the panel, and the line under the input. |
 | [lib/src/tui/line.dart](lib/src/tui/line.dart) | One line of a fixed width from colored parts, cut and aligned by the width on the screen. |
@@ -199,6 +199,7 @@ An extension says with `den.tool` how the calls of its tool show ([ADR 0044](doc
 - `Tool.facts` holds them. `Tool.schema` (the request) and `Tool.info` (`den.tools()`) leave them out, so the model never gets them.
 - The `session` message has the `tools`: all loaded ones by name, also those that `--tools` leaves out, because an old session can have their calls.
 - `Registry.onToolsChanged` tells the core when a tool comes or goes. The core waits for the end of the work at hand (`Timer.run`), then sends one `tools` message with all of them. `/reload` sends one too.
+- `Transcript.toolFacts` has them in the TUI, and [format.dart](lib/src/tui/format.dart) reads them each time it draws a call. So a tool that comes later changes the calls that show already.
 - The event log has no facts, so a resumed session shows those of the tools that are loaded now.
 
 ## The system prompt and messages
