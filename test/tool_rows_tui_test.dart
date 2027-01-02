@@ -27,8 +27,13 @@ Future<void> click(NoctermTester tester, String text) async {
   await tester.hover(0, size.height.toInt() - 1);
 }
 
-/// Runs [check] on a session where the model made [calls] in one reply, and again after a resume.
-Future<void> liveAndResumed(List<Map<String, Object?>> calls, Future<void> Function(NoctermTester tester) check) async {
+/// Runs [check] on a session where the model made [calls] in one reply, and again after a resume. [lua]: the source of
+/// an extension.
+Future<void> liveAndResumed(
+  List<Map<String, Object?>> calls,
+  Future<void> Function(NoctermTester tester) check, {
+  String lua = '',
+}) async {
   final h = Harness.create();
   Directory('${h.workDir}/skills/tdd').createSync(recursive: true);
   h
@@ -39,7 +44,8 @@ Future<void> liveAndResumed(List<Map<String, Object?>> calls, Future<void> Funct
       {'tool_calls': calls},
       {'text': 'Done.'},
     ]);
-  final live = await h.core();
+  final extensions = [h.extension('mine', lua)];
+  final live = await h.core(extensions: extensions);
   await testNocterm('live', size: size, (tester) async {
     await pumpTui(tester, live);
     await submit(tester, live, 'go');
@@ -47,7 +53,7 @@ Future<void> liveAndResumed(List<Map<String, Object?>> calls, Future<void> Funct
   });
   final id = live.log.sessionId;
   await live.close();
-  final resumed = await h.core(resume: id);
+  final resumed = await h.core(extensions: extensions, resume: id);
   await testNocterm('resumed', size: size, (tester) async {
     await pumpTui(tester, resumed);
     await check(tester);
@@ -78,6 +84,22 @@ Map<String, Object?> ends(String id, String text, {bool isError = false}) => {
   'content': text,
   'is_error': isError,
 };
+
+/// A call of `ask`, a top-level tool of [asks].
+Map<String, Object?> askCall(String id, String question) => {
+  'id': id,
+  'name': 'ask',
+  'input': {'q': question},
+};
+
+/// The source of a top-level tool with two lines of output, which fails for the question `bad`.
+String asks({String more = ''}) =>
+    '''
+  den.tool({ name = "ask", top_level = true, $more run = function(input)
+    if input.q == "bad" then error("no answer", 0) end
+    return "one\\ntwo"
+  end })
+''';
 
 void main() {
   test('a lone call shows as one row in bold, and one click opens its output', () async {
@@ -320,6 +342,37 @@ void main() {
       final thinking = state.findText('Thinking...').single.y;
       expect(thinking, greaterThan(state.findText('skill tdd').single.y));
       expect(thinking, lessThan(state.findText('read a.txt').single.y));
+    });
+  });
+
+  test('the calls of a top-level tool stand at the left edge, and the group line does not count them', () async {
+    final calls = [readCall('c1', 'a.txt'), askCall('c2', 'why'), askCall('c3', 'bad'), readCall('c4', 'b.txt')];
+    await liveAndResumed(lua: asks(), calls, (tester) async {
+      final closed = ['▸ ✓ Read 2 files  b.txt', '---', '▸ ✓ ask why', '---', '  ✗ ask bad', '    no answer'];
+      expect(rows(tester), closed);
+      await click(tester, 'Read 2 files');
+      expect(rows(tester), [
+        '▾ ✓ Read 2 files',
+        '---',
+        '  ▸ ✓ read a.txt',
+        '---',
+        '  ▸ ✓ read b.txt',
+        '---',
+        '▸ ✓ ask why',
+        '---',
+        '  ✗ ask bad',
+        '    no answer',
+      ]);
+      await click(tester, 'Read 2 files');
+      await click(tester, 'ask why');
+      expect(rows(tester), [...closed.take(2), '▾ ✓ ask why', '    one', '    two', ...closed.skip(3)]);
+    });
+  });
+
+  test('several calls of top-level tools share one band, in the color of a skill', () async {
+    await liveAndResumed(lua: asks(), [askCall('c1', 'why'), askCall('c2', 'how')], (tester) async {
+      expect(rows(tester), ['▸ ✓ ask why', '---', '▸ ✓ ask how']);
+      expect(band(tester, 'ask why'), (palette.extension, palette.extensionBackground));
     });
   });
 }

@@ -168,15 +168,19 @@ class ToolGroup extends Block implements Foldable {
 }
 
 class ToolCall implements Foldable {
-  ToolCall(this.name, this.input, {required this.open});
+  ToolCall(this.name, this.input, {required this.open, required this.facts});
   final String name;
   final Object? input;
+
+  /// How the calls of the loaded tools show now: that can change after this call came.
+  final ToolFacts Function() facts;
 
   /// The name of the skill that the call reads; null for any other call.
   late final skill = skillOf(name, input);
 
-  /// Whether the call always shows at the left edge of its group, and the group line does not count it.
-  bool get isTopLevel => skill != null;
+  /// Whether the call always shows at the left edge of its group, and the group line does not count it: the read of a
+  /// skill, or a call of a top-level tool.
+  bool get isTopLevel => skill != null || facts().isTopLevel(name);
 
   /// The calls that the tool made itself, in order.
   final inner = <ToolCall>[];
@@ -427,7 +431,7 @@ class Transcript {
         if (blocks.lastOrNull is! Thinking) blocks.add(Thinking(open: _thinkingOpen));
         (blocks.last as Thinking).text.write(m['text']);
       case 'tool_call':
-        final tool = ToolCall('${m['name']}', m['input'], open: _expanded);
+        final tool = ToolCall('${m['name']}', m['input'], open: _expanded, facts: () => _toolFacts);
         _tools[m['id']] = tool;
         if (_tools[m['parent']] case final parent?) {
           parent.inner.add(tool);

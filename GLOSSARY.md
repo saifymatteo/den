@@ -48,7 +48,8 @@
 - **Facts about a tool**: what an extension says with `den.tool` about how the calls of its tool show. Clients get them and the model does not (ADR 0044).
   - **Words**: the verb and the nouns for a count of calls, such as `Searched the web 2 times`.
   - **Subject**: the text after the name of the tool on a call line. It comes from a template with arguments, such as `{query}`.
-- **Tool group**: tool calls in a row, shown in the TUI as one line that opens into one line per call. That line counts only the **normal calls**, and a lone one has no such line. A call at **top level**, such as the read of a skill, always shows at the left edge of the group.
+  - **Top-level tool**: a tool whose calls always show at the left edge of their group. An extension or the user chooses it.
+- **Tool group**: tool calls in a row, shown in the TUI as one line that opens into one line per call. That line counts only the **normal calls**, and a lone one has no such line. A call at **top level**, which is the read of a skill or a call of a **top-level tool**, always shows at the left edge of the group.
 - **Look**: how the TUI draws the session. den has one look of its own (ADR 0018); extensions change parts of it with `den.ui.style`.
 - **Theme**: a named set of colors by role, chosen with `/theme`. It changes no layout.
 - **Style**: the look sections an extension sets with `den.ui.style`: `prompt` bands, `code` color, `tool` bands and the `reply` line. The core forwards them to the client.
