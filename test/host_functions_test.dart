@@ -37,6 +37,14 @@ final rows = <String, Row>{
   'sleep': row(null, 'den.sleep(1)', null, loading: false),
   'cancelled': row(null, 'den.cancelled()', false, loading: false),
   'tool.output': row(null, 'raw("tool.output", { id = "t", text = "out\\n" })', null, loading: false),
+  'tools': row(null, 'type(den.tools()[1].name)', 'string', loading: false),
+  // Outside a tool call the core answers with this error.
+  'tool.run': row(
+    'tools',
+    'select(2, pcall(raw, "tool.run", { id = "t", calls = {} }))',
+    'call.run: this tool call is over',
+    loading: false,
+  ),
   'ui.status': row(null, 'den.ui.status("s", "text")', null, loading: false),
   'ui.widget': row(null, 'den.ui.widget("w", { title = "W", rows = { { label = "r" } } })', null, loading: false),
   'ui.loaded': row(null, 'den.ui.loaded("skills", { "tdd" })', null, loading: false),
@@ -77,7 +85,7 @@ final rows = <String, Row>{
 };
 
 /// All but `fs:cwd`, which grants a part of `fs`.
-const capabilities = ['env', 'fs', 'http', 'http.serve', 'proc', 'prompt', 'secrets', 'session.open'];
+const capabilities = ['env', 'fs', 'http', 'http.serve', 'proc', 'prompt', 'secrets', 'session.open', 'tools'];
 
 /// Calls a host function as the prelude does, but by its name in the core.
 const raw = '''

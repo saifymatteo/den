@@ -16,6 +16,11 @@ abstract final class EntryType {
   static const assistant = 'assistant';
   static const toolCall = 'tool_call';
   static const toolResult = 'tool_result';
+
+  /// A call that a tool made, and its result: the data of `tool_call` and `tool_result`, and `parent`, the id of the
+  /// call of that tool. Clients get them; the model does not (ADR 0040).
+  static const innerCall = 'inner_call';
+  static const innerResult = 'inner_result';
   static const compact = 'compact';
 
   /// `{message, ends_turn}`. ends_turn: true when a turn failed or was cancelled; else it is not there.

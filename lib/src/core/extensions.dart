@@ -26,8 +26,8 @@ class Manifest {
 
   /// Host function groups the extension may use: `fs`, `fs:cwd` (fs limited
   /// to the working directory), `env`, `proc`, `http` (`den.http`,
-  /// `den.http.open`), `http.serve` (`den.http.serve`), `prompt` (`den.prompt`),
-  /// `secrets` (`den.secrets`) and `session.open` (`den.session.open`).
+  /// `den.http.open`), `http.serve` (`den.http.serve`), `prompt` (`den.prompt`), `secrets` (`den.secrets`),
+  /// `session.open` (`den.session.open`) and `tools` (`call.run`).
   final Set<String> capabilities;
 
   /// Whether `fs` means `fs:cwd` while the option `confine_files` is on: its tools take the paths
@@ -136,6 +136,7 @@ const capabilityMeaning = {
   'prompt': 'send prompts to the model',
   'secrets': 'read the keys and tokens of every extension',
   'session.open': 'open a new session with any model, and send prompts and commands there',
+  'tools': 'call the tools of every extension, such as bash',
 };
 
 /// An extension den knows: bundled, installed or from `--extension`.

@@ -60,9 +60,22 @@ den = {}
 
 ---------------------------------------------------------------- tools, commands and keys
 
+---A call of another tool.
+---@class den.InnerCall
+---@field name string The name of the tool
+---@field input? table
+
+---What another tool gave. A tool can return it as its own result.
+---@class den.InnerResult: den.ToolResult
+---@field content string
+---@field is_error boolean Also true when a handler blocked the call, or there is no such tool
+---@field images? den.Image[]
+
 ---@class den.ToolCall
 ---@field id string
 ---@field output fun(text: string) Shows a part of the output while the tool runs. The model does not get it.
+---@field run fun(name: string, input?: table): den.InnerResult Calls another tool. Raises after a cancel. Needs `tools`.
+---@field run_all fun(calls: den.InnerCall[]): den.InnerResult[] Makes several calls at the same time. The results have the same order. Raises after a cancel. Needs `tools`.
 
 ---@class den.ToolResult
 ---@field content? string What the model gets
@@ -82,6 +95,10 @@ function den.tool(spec) end
 ---Takes away a tool that this extension registered. No error when there is none.
 ---@param name string
 function den.remove_tool(name) end
+
+---The tools of every extension that `call.run` can call now, sorted by name. Does not work while the extension loads.
+---@return den.ToolSchema[]
+function den.tools() end
 
 ---Whether the user cancelled the running turn. Does not work while the extension loads.
 ---@return boolean
@@ -257,6 +274,7 @@ function den.provider(spec) end
 ---@field id string
 ---@field name string
 ---@field input table
+---@field parent? string For a call that a tool made: the id of the call of that tool
 
 ---@class den.Block
 ---@field block string The reason, which the model gets
@@ -268,6 +286,7 @@ function den.provider(spec) end
 ---@class den.event.tool_result
 ---@field id string
 ---@field name string
+---@field parent? string For a call that a tool made: the id of the call of that tool
 ---@field content string
 ---@field is_error boolean
 ---@field images? den.Image[]

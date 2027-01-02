@@ -261,7 +261,7 @@ class _Calls {
     if (tool == null) {
       throw HostError('no tool "${args['name']}"; known: ${_core.registry.tools.keys.join(', ')}');
     }
-    return callTool(tool, args['input'], 'test-${++_calls}');
+    return _core.calls.run(tool, args['input'], 'test-${++_calls}');
   }
 
   Future<Object?> _event(Map<String, Object?> args) async {
