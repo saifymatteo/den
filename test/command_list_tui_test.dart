@@ -108,6 +108,52 @@ void main() {
     });
   });
 
+  test('an action with confirm runs at the second press, and any other key cancels it', () async {
+    await _tui((tui) async {
+      final (:tester, :receive, :sent) = tui;
+      final list = _list(
+        [_row('1', 'build'), _row('2', 'lint')],
+        actions: const [
+          {'key': 'ctrl+d', 'label': 'deletes', 'confirm': true},
+        ],
+      );
+      Future<void> press() => tester.sendKeyEvent(ctrl(LogicalKey.keyD));
+      await _open(tui, list);
+      const question = 'ctrl+d again deletes: build · any other key cancels';
+
+      await press();
+      expect(_menu(tester).last, question);
+      await tester.sendEscape();
+      expect(_menu(tester).last, '● lint', reason: 'the menu is still open');
+      await press();
+      await tester.sendArrowDown();
+      expect(_menu(tester)[1], '› ● build', reason: 'the key only cancels');
+      await press();
+      await tester.enterText('l');
+      expect(_menu(tester), hasLength(3), reason: 'it does not filter');
+      expect(sent, isEmpty);
+
+      await press();
+      await receive({
+        'type': 'list',
+        'command': 'jobs',
+        'list': {
+          ...list,
+          'rows': [_row('2', 'lint')],
+        },
+      });
+      await press();
+      expect(sent, isEmpty, reason: 'the first press was for another row');
+
+      await press();
+      await press();
+      expect(sent, [
+        {'type': 'action', 'command': 'jobs', 'key': 'ctrl+d', 'row': '2'},
+      ]);
+      expect(_menu(tester).last, '› ● lint');
+    });
+  });
+
   test('a key runs its action on the marked row; the list stays open and shows the new state', () async {
     await _tui((tui) async {
       final (:tester, :receive, :sent) = tui;

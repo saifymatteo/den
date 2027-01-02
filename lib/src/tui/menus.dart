@@ -216,6 +216,13 @@ class Menus {
       ],
       onSelect: (id) => act('enter', id),
       onItemKey: (event, id) => act(Keymap.nameOf(event), id),
+      confirm: (event, id) {
+        final key = Keymap.nameOf(event);
+        final action = actions.where((action) => action['key'] == key && action['confirm'] == true).firstOrNull;
+        if (action == null) return null;
+        final row = (list['rows'] as List).cast<Map<Object?, Object?>>().firstWhere((row) => row['id'] == id);
+        return ['${action['label']}', ?row['label']].join(': ');
+      },
       onKey: _scrollPage,
       onClose: _close,
     );

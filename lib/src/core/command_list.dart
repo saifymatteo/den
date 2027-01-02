@@ -6,7 +6,7 @@ import 'widgets.dart' show checkRow;
 
 /// A list that a command returned: rows for the client to draw, and the actions that the user can run on one.
 class CommandList {
-  /// For the clients: `{title, empty, rows, actions: [{key, label}]}`. A row is as `checkRow` gives it, with an `id` and
+  /// For the clients: `{title, empty, rows, actions: [{key, label, confirm}]}`. A row is as `checkRow` gives it, with an `id` and
   /// maybe a `group`.
   final Map<String, Object?> json;
 
@@ -34,13 +34,15 @@ class CommandList {
     }
     final functions = <String, Handler>{};
     Map<String, Object?> actionOf(Object? declared) {
-      final action = fieldsOf('an action', declared, const {'key', 'label', 'run'});
+      final action = fieldsOf('an action', declared, const {'confirm', 'key', 'label', 'run'});
       final key = lineOf('an action', 'key', action);
       if (listKeyProblem(key) case final problem?) throw HostError('an action cannot have the key "$key": $problem');
       if (functions.containsKey(key)) throw HostError('two actions have the key $key');
       final run = functionOf(ext, action['run']);
       functions[key] = run ?? (throw HostError('the action $key needs a function run'));
-      return {'key': key, 'label': lineOf('an action', 'label', action)};
+      final confirm = action['confirm'] ?? false;
+      if (confirm is! bool) throw HostError('confirm of the action $key must be true or false');
+      return {'key': key, 'label': lineOf('an action', 'label', action), if (confirm) 'confirm': true};
     }
 
     return CommandList._({
@@ -106,8 +108,9 @@ class CommandList {
 }
 
 /// The letters with Ctrl that no action can have. The filter line uses a, c, t and v; a terminal sends h, i, j and m for
-/// other keys, and can keep q, s and z for itself. The rest are default keys of den.
-const _takenLetters = 'acdehijkmopqstuvwz';
+/// other keys, and can keep q, s and z for itself. The rest are default keys of den. `d` is free: it exits den only from
+/// the empty input, which a list replaces.
+const _takenLetters = 'acehijkmopqstuvwz';
 
 /// Why no action of a list can have [key]; null when one can.
 String? listKeyProblem(String key) {

@@ -348,13 +348,13 @@ final _places = _listOf(_closed({'id': _string, 'visible': _bool}));
 /// `{section: {field: value}}`.
 final _style = _mapOf(_mapOf(_any));
 
-/// What `CommandList` gives. empty: what to show when there are no rows. key: `enter`, or `ctrl+` with a letter. A row has
-/// the fields of a widget row. The rows of a group, whose name is their heading, stand together.
+/// What `CommandList` gives. empty: what to show when there are no rows. key: `enter`, or `ctrl+` with a letter. confirm:
+/// the client asks for a second press of the key, because the action deletes something. A row has the fields of a widget row. The rows of a group, whose name is their heading, stand together.
 final _commandList = _closed({
   'title': _string,
   'empty': _optional(_string),
   'rows': _listOf(_closed({'id': _string, 'group': _optional(_string), ..._row})),
-  'actions': _listOf(_closed({'key': _string, 'label': _string})),
+  'actions': _listOf(_closed({'key': _string, 'label': _string, 'confirm': _optional(_bool)})),
 });
 
 final _row = <String, Check>{

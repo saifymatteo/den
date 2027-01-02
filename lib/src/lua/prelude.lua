@@ -341,7 +341,8 @@ end
 --- den completes, checks and explains all of this.
 --- `fn` and the `run` of a subcommand can return a list in place of a text: {title, rows, actions, empty}. The client
 --- shows it as a menu, and `den -p` prints its rows. A row is one of den.ui.widget with an `id`, and a `group` if it has a
---- heading. An action = {key, label, run}: `key` is "enter" or "ctrl+" with a letter that den does not use; `run(id)`
+--- heading. An action = {key, label, run, confirm}: `key` is "enter" or "ctrl+" with a letter that den does not use.
+--- Use ctrl+d to delete the row and ctrl+x to stop it. With `confirm = true`, for a delete, the user presses it twice. `run(id)`
 --- gets the id of the marked row as a text. A text that it returns shows as a page. It works during a turn too. After
 --- each action den runs the command again for the new rows. `empty` is the text when there are no rows.
 function den.command(name, fn, opts)
