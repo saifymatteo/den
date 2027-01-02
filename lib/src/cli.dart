@@ -180,6 +180,7 @@ Future<int> runCli(
         disabled: disabled,
         interactive: prompt == null,
         forms: prompt == null,
+        backgroundForms: prompt == null,
         env: env,
       ),
     );

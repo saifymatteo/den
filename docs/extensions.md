@@ -286,8 +286,8 @@ In `extension.json`, name each capability that you use. The user sees the list b
 | `den.ui.loaded(kind, names)` | | no | Tells the user [what you loaded](#what-you-loaded) |
 | `den.ui.list_changed(name)` | | no | Tells den that the [list](#lists) of a command changed |
 | `den.ui.insert(text)` | | no | Puts text into the input, at the cursor |
-| `den.ui.shows_forms()` | | yes | Whether the client can show a [form](#forms) |
-| `den.ui.form(form)` | | no | Asks the user with a [form](#forms) and waits for the answer |
+| `den.ui.shows_forms(opts)` | | yes | Whether the client can show a [form](#forms), or with `{background = true}` one in the background |
+| `den.ui.form(form, opts)` | | no | Asks the user with a [form](#forms) and waits for the answer, or goes on [in the background](#forms-in-the-background) |
 | `den.prompt(text, opts)` | `prompt` | no | Sends a prompt. See below. |
 | `den.session.open(spec)` | `session.open` | no | Opens a [new session](#open-a-session) and gives its id |
 | `den.session.history()` | | no | The [conversation](#messages-and-content-blocks) of the open session, as the model has it now |
@@ -1108,6 +1108,79 @@ These rules hold for forms:
 - A form that opens during a turn belongs to that turn. When the turn is cancelled, den closes the form.
 - den closes every open form at `/reload`, at the exit, and when the user goes to another session or another point of `/tree`.
 - ⚠ den waits for a `session_start` handler. So ask inside `den.task` there, or den cannot start.
+
+### Forms in the background
+
+With the option `background`, `den.ui.form` returns at once, and the agent can go on. den calls your function with the result when the form is over.
+
+This extension asks for a name with `/rename`. The form comes back after a restart, and the model gets the answer once. It is `rename/extension.json`:
+
+```json
+{ "name": "rename", "description": "/rename asks for a new name, and the work goes on", "capabilities": ["prompt"] }
+```
+
+`rename/init.lua`:
+
+```lua
+local question = { id = "name", prompt = "What is the new name?", options = { { value = "cabin" }, { value = "lodge" } } }
+
+local function send(text, starts_turn)
+  den.prompt(text, { record = { state = "sent" }, starts_turn = starts_turn })
+end
+
+local function ask()
+  den.ui.form({ questions = { question } }, { background = function(result)
+    if result.closed then return end
+    local answer = result.answers and result.answers.name or { values = {} }
+    local text = "New name: " .. (answer.values[1] or answer.own and answer.own.text or "no answer")
+    den.record({ state = "answered", text = text })
+    send(text, result.action == "submit")
+  end })
+end
+
+local function restore(event)
+  local last = event.records[#event.records] or {}
+  if last.state == "open" then ask() end
+  if last.state == "answered" then send(last.text, event.reloaded == true) end
+end
+
+if den.ui.shows_forms({ background = true }) then
+  den.on("session_start", restore)
+  den.on("branch", restore)
+  den.command("rename", function()
+    den.record({ state = "open" })
+    ask()
+  end)
+end
+```
+
+`rename/test/rename_test.lua`:
+
+```lua
+local test = require("den.test")
+
+test("asks again after a reload, and sends the answer once", { forms = true }, function()
+  test.command("rename")
+  test.command("reload")
+  test.equal(#test.messages("form"), 2)
+  test.replies({ { text = "Nice." } })
+  test.answers({ { answers = { name = { values = { "lodge" } } } } })
+  test.wait(function() return test.messages("turn_end")[1] end)
+  test.command("reload")
+  test.equal(#test.messages("form"), 2)
+  test.equal(#test.messages("prompt"), 1)
+  test.equal(test.messages("prompt")[1].text, "New name: lodge")
+end)
+```
+
+In the screen of den, a row above the input says that a question waits. The user presses Alt+A to answer.
+
+These rules hold for forms in the background:
+
+- No turn waits for the form. A cancelled turn leaves it open, and `"cancel"` ends only the form.
+- Not every client shows them. Ask `den.ui.shows_forms({ background = true })` while your extension loads. Without them, the call raises an error.
+- den closes the form at `/reload`, at the exit and when the user goes to another session. The function then gets `closed = true`. Open the form again in `session_start` and `branch`, as `restore` does here.
+- At the start of den, send the answer with `starts_turn = false`. The terminal can open an old session by itself, and no turn should start then.
 
 ## Files
 

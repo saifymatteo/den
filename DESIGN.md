@@ -175,6 +175,7 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md), [AD
   - A number chooses an option. It never sends the form, because one wrong key must not answer.
   - `n` writes a note to the option and `N` one to the question. The last row of each question takes an answer in the user's own words. Esc leaves the text field and keeps the text.
   - The top lines name the keys that work now. Rows that do not fit scroll with the mark, between `↑ more` and `↓ more`.
+  - A form in the background never opens by itself, because the user can be typing. A row above the input says `a question waits for you · alt+a to answer`. Alt+A or a click opens it, and Alt+A sets it aside and keeps the answers. After one form the next one shows, until none waits. Esc cancels only the form. A form that a turn waits for shows at once, before one in the background.
   - When the input has text, no option is marked at first, and only the keys that move the mark or the page work. So the text that the user types just then answers nothing.
 - The result of a command is grey, with no sign before it. The command, such as `/hindsight`, stands over a result of several lines.
 - The last line of a turn is `14:32 · 3.1s`.
@@ -273,7 +274,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 - `claude-code` shows the Claude usage (`Claude 5h 45% ↻2h18m · 7d 90% ↻3d4h`, with the time to each reset; orange from 75%, red from 90%) as a status item, only while it is the current provider.
 - `den.ui.widget(id, {title, count, summary, rows, …})`: a widget as structured rows; the TUI places and draws it (ADR 0017).
 - `den.ui.loaded(kind, names)`: what an extension loaded, for the block at the start of a session (ADR 0027).
-- `den.ui.form(form)`: questions to the user; it returns the answer (ADR 0039).
+- `den.ui.form(form)`: questions to the user; it returns the answer. With `background`, it returns at once and gives the answer to a function (ADR 0039).
 - Not built: `den.ui.message`, custom renderers.
 
 #### Terminal status

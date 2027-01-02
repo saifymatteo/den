@@ -109,7 +109,9 @@ final hostFunctions = <String, HostFunction>{
   ),
   'ui.list_changed': HostFunction.ofCore((core, call) => core.listChanged(call)),
   'ui.insert': HostFunction.ofCore((core, call) => core.ui.insert(call.args)),
-  'ui.shows_forms': HostFunction((call) => call.set.showsForms),
+  'ui.shows_forms': HostFunction(
+    (call) => call.args['background'] == true ? call.set.showsBackgroundForms : call.set.showsForms,
+  ),
   'ui.form': HostFunction.ofCore((core, call) => core.form(call)),
   'ui.style': HostFunction.ofCore((core, call) => core.ui.style(call.args)),
 

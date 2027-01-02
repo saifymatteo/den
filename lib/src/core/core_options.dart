@@ -36,6 +36,9 @@ class CoreOptions {
   /// runs, because extensions offer their tools by it, and a change of the tools costs the prompt cache.
   final bool forms;
 
+  /// Whether it can also show one in the background, while the user goes on. It needs [forms].
+  final bool backgroundForms;
+
   /// The thinking level to start on. Null: the one of the session or of `/settings`.
   final String? level;
 
@@ -58,6 +61,7 @@ class CoreOptions {
     this.disabled = const {},
     this.interactive = false,
     this.forms = false,
+    this.backgroundForms = false,
     this.level,
     this.tools,
     this.parent,

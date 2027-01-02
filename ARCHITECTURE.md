@@ -234,6 +234,8 @@ The system prompt stays the same bytes in a session, or the prompt cache is lost
 - `Core._cancel` closes the forms of the turn. A `form_answer` with `cancel` calls it for the turn of the form.
 - `Core._finishStops` closes all forms before it waits for the `stop` handlers, because one of these can wait for a form. `/new`, `/resume`, `/fork`, `/tree`, `/reload` and `den.session.open` call it. What opens after that closes right before `session_start` or `branch`.
 - At the exit, a turn that waits for a form is cancelled, and a new form closes at once.
+- A form in the background has no turn. `_whenFormEnds` gives its end to the function of the extension and puts that work into `_stops`, so a change of the session and the exit wait for it. Without that, the record of an answer could land in the next session.
+- `CoreOptions.backgroundForms` says whether the client shows forms in the background. In the TUI, `DenTui` holds the answers so far (`FormAnswer`), so a form that the user sets aside keeps them.
 - The `session` message has the open `forms`, so a client that joins can show them.
 
 ## Images

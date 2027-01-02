@@ -1084,12 +1084,21 @@ class Core {
   /// Fires `stop` after a turn, a failed one too. Slow `stop` work (memory retain) must not hold
   /// the prompt back, so the turn does not wait for it; [close] does.
   void _stop(Map<String, Object?> payload) {
-    final stop = Processes.outsideTurn(
-      () => _tell(Event.stop, payload),
-    ).then<void>((_) {}, onError: (Object e) => _error('$e'));
-    _stops.add(stop);
-    stop.whenComplete(() => _stops.remove(stop));
+    _keepStop(
+      Processes.outsideTurn(() => _tell(Event.stop, payload)).then<void>((_) {}, onError: (Object e) => _error('$e')),
+    );
   }
+
+  /// Lets a change of the session and [close] wait for [work] beside the turns.
+  void _keepStop(Future<void> work) {
+    _stops.add(work);
+    work.whenComplete(() => _stops.remove(work));
+  }
+
+  /// Gives the end of the form [ended] to [handler], beside the turns. A change of the session waits for that, so what
+  /// the handler writes goes into the session of the form.
+  void _whenFormEnds(Future<FormResult> ended, Handler handler, Registry owner) =>
+      _keepStop(Processes.outsideTurn(() => ended.then((result) => _task(handler, owner, [result]))));
 
   /// With no model set, takes [answered], the model that answered, as the
   /// model of the session, so the bar names it and the next start uses it.
@@ -1408,9 +1417,9 @@ class Core {
   Future<void> _tell(Event<void> event, Map<String, Object?> payload) => _handle(event, null, (_) => payload);
 
   /// Runs a `den.task` function on its own. Its extension can close first, at `/reload` or at exit.
-  Future<void> _task(Handler task, Registry owner) async {
+  Future<void> _task(Handler task, Registry owner, [List<Object?> arguments = const []]) async {
     try {
-      await task.call(const []);
+      await task.call(arguments);
     } on LuaError catch (e) {
       if (owner == registry && _closing == null) _error('${task.extension.name}: task failed: $e');
     }
@@ -1565,9 +1574,20 @@ class _CoreFunctions implements CoreFunctions {
     if (!call.set.showsForms) {
       throw HostError('den.ui.form: this client cannot show forms; ask den.ui.shows_forms() first');
     }
+    final onEnd = call.args['on_end'];
+    if (onEnd != null && !call.set.showsBackgroundForms) {
+      throw HostError('den.ui.form: this client cannot show forms in the background');
+    }
     final form = checkForm(call.args['form']);
-    final turn = call.set.procs.turnOfCaller;
     final closing = _core._closing != null;
+    if (onEnd is int) {
+      final ended = closing || isReplaced(call)
+          ? Future.value(Forms.closed)
+          : _core._forms.ask(call.ext.name, {...form, 'background': true});
+      _core._whenFormEnds(ended, Handler(call.ext, onEnd), call.set.registry);
+      return null;
+    }
+    final turn = call.set.procs.turnOfCaller;
     if (closing && turn != null) _core._cancel();
     if (closing || isReplaced(call) || turn != null && _core._cancelled) return Forms.closed;
     return _core._forms.ask(call.ext.name, form, turn: turn);

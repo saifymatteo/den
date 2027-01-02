@@ -491,8 +491,9 @@ function den.ui.list_changed(name) end
 function den.ui.insert(text) end
 
 ---Whether the client can show a form. It stays the same while den runs.
+---@param opts? {background?: boolean} background: whether it can show one in the background
 ---@return boolean
-function den.ui.shows_forms() end
+function den.ui.shows_forms(opts) end
 
 ---@class den.Preview What the user sees beside an option
 ---@field text string Shows also in place of an image that the client cannot show
@@ -534,9 +535,11 @@ function den.ui.shows_forms() end
 
 ---Asks the user and waits for the end of the form. Raises when the client cannot show forms. Never ask for a secret.
 ---In `session_start`, call it inside den.task.
+---With `background`, it returns nil at once, and no turn waits for the form. den calls the function when the form is over.
 ---@param form den.Form
+---@param opts? {background?: fun(result: den.FormResult)}
 ---@return den.FormResult
-function den.ui.form(form) end
+function den.ui.form(form, opts) end
 
 ---@class den.BandStyle
 ---@field background? den.Color

@@ -445,8 +445,9 @@ function den.ui.list_changed(name) host("ui.list_changed", { command = name }) e
 function den.ui.insert(text) host("ui.insert", { text = text }) end
 
 --- Whether the client can show a form. Ask it before you register a tool that needs one. Works while the extension
---- loads, and stays the same while den runs. Needs no capability.
-function den.ui.shows_forms() return host("ui.shows_forms") end
+--- loads, and stays the same while den runs. `opts.background = true` asks for forms in the background.
+--- Needs no capability.
+function den.ui.shows_forms(opts) return host("ui.shows_forms", { background = opts and opts.background }) end
 
 --- Asks the user and waits for the end of the form. Raises when the client cannot show forms.
 --- form = {title, questions = {{id, label, prompt, multiple, options = {{value, label, description, recommended,
@@ -456,8 +457,20 @@ function den.ui.shows_forms() return host("ui.shows_forms") end
 --- the user answered, by its id: {values, own, note, option_notes}. values: the chosen options, a list that can be
 --- empty. own: the user's own words; own, note and each option note are {text, images = {{path}, ...}}. clarify: the
 --- user wants an explanation first. Never ask for a secret. In session_start, call it inside den.task.
+--- With `opts.background`, a function, it returns at once, and den calls the function with the result when the form is
+--- over. No turn waits for such a form, so "cancel" stops none, and a cancelled turn leaves the form open.
 --- Needs no capability.
-function den.ui.form(form) return host("ui.form", { form = form }) end
+function den.ui.form(form, opts)
+  local on_end = opts and opts.background
+  if on_end == nil then return host("ui.form", { form = form }) end
+  if type(on_end) ~= "function" then error("den.ui.form: background must be a function", 2) end
+  local id
+  id = handler(function(result)
+    handlers[id] = nil
+    on_end(result)
+  end)
+  host("ui.form", { form = form, on_end = id })
+end
 
 --- Changes parts of the look of the TUI. Each section of `style` replaces the same section of earlier calls:
 --- prompt = {background, color} (the band of each sent prompt), code = {color} (the text of code blocks),
