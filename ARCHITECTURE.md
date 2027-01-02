@@ -6,7 +6,7 @@ This file is a map of the code as it is today. It does not describe plans. For t
 
 ```
  bin/den.dart ─► lib/src/cli.dart
-                   │  TUI client (lib/src/tui/tui.dart)  or  headless client (-p)
+                   │  TUI client (lib/src/tui/tui.dart)  or  headless client (-p)  or  den acp
                    ▼
            client protocol (lib/src/core/protocol.dart):
            Core.send(map) / Core.messages (stream of maps)
@@ -54,7 +54,10 @@ The other extensions of den are in the collection [den-extensions](https://githu
 |---|---|
 | [bin/den.dart](bin/den.dart) | Entry point. Calls `runCli`. |
 | [lib/den.dart](lib/den.dart) | What den exports, for its own tests and for those of den-extensions. |
-| [lib/src/cli.dart](lib/src/cli.dart) | Parses flags. Starts the core, then the TUI or the headless client. |
+| [lib/src/cli.dart](lib/src/cli.dart) | Parses flags. Starts the core, then the TUI or the headless client. For `den acp`, each chat starts its core. |
+| [lib/src/acp/server.dart](lib/src/acp/server.dart) | `den acp`: the methods of ACP that den answers, and the open chats. |
+| [lib/src/acp/chat.dart](lib/src/acp/chat.dart) | One chat of the editor, a client of its own core. Turns core messages into updates of ACP. |
+| [lib/src/acp/rpc.dart](lib/src/acp/rpc.dart) | JSON-RPC over lines: reads requests, sends answers, errors and notifications. |
 | [lib/src/extension_commands.dart](lib/src/extension_commands.dart) | `den list`, `install`, `remove` and `update` of extensions. A git source is fetched to `<data dir>/extensions/.new-*`, checked, then renamed to `<data dir>/extensions/collection@<hash of the source>`, which all extensions of the source share. The rename and the write of `settings.json` succeed together, or the old files come back. A checkout goes when no installed extension uses it. |
 | [lib/src/new_extension.dart](lib/src/new_extension.dart) | `den new`: writes a new extension from a template, and the types for editors. It never changes a file that exists. The guide shows the same files, and a test compares them. |
 | [lib/src/extension_tests.dart](lib/src/extension_tests.dart) | `den test`: runs the Lua tests of an extension, each beside a core of its own. See "Tests of extensions". |
@@ -304,6 +307,16 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
 - `/resume <id>` closes the log, opens session `<id>`, continues on its last `model` entry, appends `session_start` (`resumed: true`) and fires the `session_start` hooks. Its `session` message (`Core.info`) also holds `transcript`: the entries of the log, which the TUI replays. A start with `--continue` or `--resume` gives the same. An unknown id is an `error`; the session stays.
 - The `sessions` client message asks for the sessions of the working directory. The core answers `sessions`, the one used last first, with the current session and the subagents. `kind` is `fork` or `subagent`, and `parent` the id of its original or of the session that started it, which can be missing in the list. Both come from the last `session_start` entry that has one, because a fork copies the entries of its original. A subagent without a parent is left out. The label is the session name, else the first prompt; a session with neither is left out.
 - `--resume <id|path>` opens a session; `--continue` opens the session of the working directory that was used last: the one with the latest prompt or name. One that was only opened does not count. Two paths are the same directory when their absolute forms are, on Windows without case (`isSameDirectory` in [confine.dart](lib/src/core/confine.dart)); symlinks are not resolved.
+
+### An editor as the client
+
+`den acp` ([ADR 0042](docs/adr/0042-den-in-an-editor.md)) serves an editor over stdin and stdout.
+
+- Each `session/new` starts a core with `interactive: true` and `terminal: false`. `session/close` calls `Core.terminate`. So do the end of stdin, a signal and a closed stdout, for all chats.
+- `Chat` knows which prompts a turn took: a `prompt` message without `from`, or with `received`, stands for the oldest one that waits. `turn_end` answers only the prompts that were taken, because an extension can have started the turn.
+- A turn that fails before its `prompt` message, as without a provider, answers the oldest prompt.
+- `session/cancel` sends `take_back` for each prompt that waits, then `cancel`. So it also stops a prompt whose turn has not started.
+- Only `Rpc` writes to stdout. An error that does not end a turn goes to stderr.
 
 ### What clients ask for
 

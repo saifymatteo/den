@@ -554,7 +554,7 @@ For `prompt`, `tool_output` and `tool_result`, the next handler gets the changed
 What the fields mean:
 
 - `interactive` is true when someone drives the session, and den goes on after a turn. Background work needs it. It is false in `den -p`.
-- `terminal` is true when den owns the terminal, as with its screen. It is false in `den -p`, and can be false while `interactive` is true. Before you claim the terminal, such as its title or its pane, check this field. An older den does not send it, so `event.interactive and event.terminal ~= false` works with each den.
+- `terminal` is true when den owns the terminal, as with its screen. It is false in `den -p`, and in `den acp`, where `interactive` is true. Before you claim the terminal, such as its title or its pane, check this field. An older den does not send it, so `event.interactive and event.terminal ~= false` works with each den.
 - `resumed` is true when the session has a past. `history` is that past, and is empty for a new session.
 - `data_dir` is where den keeps its files. Put your own files there, not in the working directory.
 - `provider` and `model` can be nil: when the user chose none yet, or chose the default of the provider.

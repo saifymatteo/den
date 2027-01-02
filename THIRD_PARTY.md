@@ -26,6 +26,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+## ACP schema
+
+`test/support/acp/schema.json` is the schema of version 1 from [agentclientprotocol/agent-client-protocol](https://github.com/agentclientprotocol/agent-client-protocol), release `schema-v1.39.1`. Only the tests use it, and the den package does not include it. Its licence is the Apache License 2.0, in `test/support/acp/LICENSE`.
+
 ## Agent skills
 
 `.agents/skills/` has copies of two skills for work on this repository. The den package does not include them.
