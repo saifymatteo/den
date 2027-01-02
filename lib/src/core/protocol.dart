@@ -124,7 +124,8 @@ final coreMessages = <String, Fields>{
     'forms': _listOf(_closed(_form)),
     'meter': _closed(_meter),
     // The entries of the active branch, as in the event log, without records and the messages of `before_turn`. The
-    // data of a `compact` entry has all fields of the `compact` message.
+    // data of a `compact` entry has all fields of the `compact` message. Only one whose range is not on the branch has
+    // just its own: `from`, `to` and `summary`.
     // The answer to `session` always has them. A message that the core sends by itself has them only when the session
     // goes on from an older log or branch.
     'transcript': _optional(_listOf(_object({'id': _string, 'type': _string, 'ts': _optional(_string)}))),
@@ -313,8 +314,8 @@ final coreMessages = <String, Fields>{
     'prompted': _optional(_bool),
     'failed': _optional(_bool),
   },
-  // What den does now that no other message shows, also inside a turn: it compacts, loads the extensions again, or sums
-  // up the branch that `tree` leaves. Without a kind: that is over.
+  // What den does now, also inside a turn: it compacts, loads the extensions again, or sums up the branch that `tree`
+  // leaves. Without a kind: that is over. A compaction that succeeds sends `compact` before that.
   'work': {
     'kind': _optional(_oneOf(const ['compact', 'reload', 'summary'])),
   },

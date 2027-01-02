@@ -1,6 +1,6 @@
 # 0032: The line above the input shows a word, not the running tool
 
-Status: accepted (2027-01-02, parent [issue #152](https://github.com/saifymatteo/den/issues/152)). Changes one point of [ADR 0026](0026-a-lively-look.md): what the rule above the input says during a turn.
+Status: accepted (2027-01-02, parent [issue #152](https://github.com/saifymatteo/den/issues/152)). Changes one point of [ADR 0026](0026-a-lively-look.md): what the rule above the input says during a turn. Since [issue #207](https://github.com/saifymatteo/den/issues/207), the transcript shows `Compacting the context` too, in a band at its end, and neither place shows it when a `before_compact` handler postpones the compaction.
 
 ## Context
 

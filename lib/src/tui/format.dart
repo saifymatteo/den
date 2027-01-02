@@ -83,7 +83,7 @@ const _groupLabels = <String, ToolWords>{
 
 /// The summary of a tool group with calls of [names], in first-seen order:
 /// `Read 2 files, searched 1 pattern, ran 1 command`.
-String groupSummary(List<String> names, [ToolFacts facts = const ToolFacts.none()]) {
+String groupSummary(List<String> names, ToolFacts facts) {
   final counts = <ToolWords, int>{};
   for (final name in names) {
     final label = facts.words(name) ?? _groupLabels[name] ?? ('called', 'tool', 'tools');
@@ -105,7 +105,7 @@ String? skillOf(String name, Object? input) {
 /// What a call is about, as the call line shows it: the subject that its extension gives, else the path of a
 /// file tool, `$ command` for bash (`& command` in the background), the pattern of a search, else the first text
 /// argument, and the input as JSON when it has none.
-String callArgument(String name, Object? input, [ToolFacts facts = const ToolFacts.none()]) {
+String callArgument(String name, Object? input, ToolFacts facts) {
   final args = input is Map ? input : const {};
   if (facts.subject(name, args) case final subject?) return subject;
   return switch ((name, args)) {

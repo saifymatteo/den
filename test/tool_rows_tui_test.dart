@@ -162,6 +162,50 @@ void main() {
     });
   });
 
+  test('an error shows without the blank lines at its start, other output with them; a copy has them all', () async {
+    await withMessages((tester, send) async {
+      await send([starts('a.txt'), ends('a.txt', '\n \n  reason\nmore', isError: true)]);
+      expect(rows(tester), ['▸ ✗ read a.txt', '      reason', '    … 1 more lines (click to open)']);
+      await click(tester, 'read a.txt');
+      expect(rows(tester), ['▾ ✗ read a.txt', '      reason', '    more']);
+      final row = tester.terminalState.findText('read a.txt').single;
+      await tester.hover(row.x, row.y);
+      await click(tester, 'copy output');
+      expect(ClipboardManager.paste(), '\n \n  reason\nmore');
+
+      await send([
+        {'type': 'text_delta', 'text': 'Next.'},
+        starts('b.txt'),
+        ends('b.txt', '\n\nbeta'),
+      ]);
+      await click(tester, 'read b.txt');
+      final state = tester.terminalState;
+      expect(state.findText('beta').single.y, state.findText('read b.txt').single.y + 3);
+    });
+  });
+
+  test('an open group closes with a click, also when all its calls failed or run; closed, it has no sign', () async {
+    await withMessages((tester, send) async {
+      await send([starts('a.txt'), ends('a.txt', 'no', isError: true), starts('b.txt')]);
+      final closed = ['  … Read 2 files', '---', '  ✗ read a.txt', '    no', '---', '  … read b.txt', '    running…'];
+      expect(rows(tester), closed);
+      await click(tester, 'Read 2 files');
+      expect(rows(tester), closed, reason: 'it hides nothing');
+      await ctrlO(tester);
+      expect(rows(tester), [
+        '▾ … Read 2 files',
+        '---',
+        '    ✗ read a.txt',
+        '      no',
+        '---',
+        '    … read b.txt',
+        '      running…',
+      ]);
+      await click(tester, 'Read 2 files');
+      expect(rows(tester), closed);
+    });
+  });
+
   test('a closed group shows the calls that run below those that failed; open, they keep their place', () async {
     await withMessages((tester, send) async {
       await send([

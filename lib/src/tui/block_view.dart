@@ -353,7 +353,7 @@ class BlockView extends StatelessComponent {
       : ('✓', palette.good);
 
   /// `▸ ✓ Read 2 files  lib/a.dart`: the state and the count of the normal calls, and the last one while none of them
-  /// shows. `▸` is there only when the closed group hides a call.
+  /// shows. `▸` is there only when the closed group hides a call, and `▾` whenever it is open.
   Component _groupLine(ToolGroup group) {
     final (sign, state) = _stateOf(group.normal);
     final last = group.normal.last;
