@@ -195,9 +195,9 @@ class BlockView extends StatelessComponent {
   );
 
   /// A message of an extension to the model: `▸ skill grilling` in colors of its own, so it is never taken for a
-  /// prompt of the user. Open, it shows the text too, as [_extraText]. A click opens or closes it.
+  /// prompt of the user. Open, it shows the [Extra.body] too, as [_extraText]. A click opens or closes it.
   Component _extra(Extra extra) => GestureDetector(
-    onTap: extra.text.isEmpty ? null : () => _flip(extra),
+    onTap: extra.body.isEmpty ? null : () => _flip(extra),
     child: Band(
       bar: palette.extension,
       background: palette.extensionBackground,
@@ -208,18 +208,18 @@ class BlockView extends StatelessComponent {
             text: TextSpan(
               children: [
                 TextSpan(
-                  text: '${extra.text.isEmpty ? '' : _sign(extra)}${extra.title}',
+                  text: '${extra.body.isEmpty ? '' : _sign(extra)}${extra.title}',
                   style: TextStyle(color: palette.extension, fontWeight: FontWeight.bold),
                 ),
-                if (extra.text.isNotEmpty)
+                if (extra.body.isNotEmpty)
                   TextSpan(text: ' ($expandKey to ${extra.open ? 'collapse' : 'show'})', style: _grey),
               ],
             ),
           ),
-          if (extra.open && extra.text.isNotEmpty)
+          if (extra.open && extra.body.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(left: 2, top: 1),
-              child: extra.view.of(palette, () => _extraText(extra.text)),
+              child: extra.view.of(palette, () => _extraText(extra.body)),
             ),
         ],
       ),

@@ -62,6 +62,20 @@ class Extra extends Block implements Foldable {
   final String text;
   final view = KeptView();
 
+  /// What shows under the [title] while it is open: the [text] without the title at its start. Empty when there is no
+  /// more.
+  late final String body = _withoutTitle();
+
+  /// What goes with the title: punctuation or a dash, then blank space. The indent of a later line stays.
+  static final _titleEnd = RegExp(r'(?:[.,:;!?…]+|[ \t]+[-–—](?=\s))?(?:(?:[ \t]*\r?\n)+|[ \t]+|$)');
+
+  String _withoutTitle() {
+    if (!text.startsWith(title)) return text;
+    // Without one, the title is only a part of a word, such as `job 1` of `job 10`.
+    final end = _titleEnd.matchAsPrefix(text, title.length);
+    return end == null ? text : text.substring(end.end);
+  }
+
   @override
   bool open;
 }
