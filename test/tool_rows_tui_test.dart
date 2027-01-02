@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:den/den.dart';
-import 'package:nocterm/nocterm.dart' show ClipboardManager, FontWeight, Size;
+import 'package:nocterm/nocterm.dart' show ClipboardManager, Color, FontWeight, Size;
 import 'package:nocterm/nocterm_test.dart' hide isEmpty, isNotEmpty;
 import 'package:test/test.dart';
 
@@ -203,6 +203,123 @@ void main() {
       await tester.tap(20, row.y - 1);
       await tester.hover(0, 49);
       expect(rows(tester), before);
+    });
+  });
+
+  const skill = 'skills/tdd/SKILL.md';
+
+  /// The colors of the bar and of the background in the row of [text].
+  (Color?, Color?) band(NoctermTester tester, String text) {
+    final state = tester.terminalState;
+    final row = state.findText(text).first.y;
+    return (state.getCellAt(0, row)!.style.color, state.getCellAt(50, row)!.style.backgroundColor);
+  }
+
+  test('a skill stands at the left edge of its group, and the group line does not count it', () async {
+    final calls = [readCall('c1', 'a.txt'), readCall('c2', skill), readCall('c3', 'b.txt')];
+    await liveAndResumed(calls, (tester) async {
+      expect(rows(tester), ['▸ ✓ Read 2 files  b.txt', '---', '▸ ✓ skill tdd']);
+      expect(band(tester, 'skill tdd'), (palette.good, palette.toolBackground));
+      final name = tester.terminalState.findText('skill tdd').single;
+      expect(tester.terminalState.getCellAt(name.x, name.y)!.style.color, palette.extension);
+
+      await click(tester, 'skill tdd');
+      expect(rows(tester), ['▸ ✓ Read 2 files  b.txt', '---', '▾ ✓ skill tdd', '    Red, then green.']);
+      await click(tester, 'skill tdd');
+      await click(tester, 'Read 2 files');
+      expect(rows(tester), [
+        '▾ ✓ Read 2 files',
+        '---',
+        '  ▸ ✓ read a.txt',
+        '---',
+        '  ▸ ✓ read b.txt',
+        '---',
+        '▸ ✓ skill tdd',
+      ]);
+    });
+  });
+
+  test('a lone normal call beside a skill has no group line', () async {
+    await liveAndResumed([readCall('c1', skill), readCall('c2', 'a.txt')], (tester) async {
+      expect(rows(tester), ['▸ ✓ skill tdd', '---', '▸ ✓ read a.txt']);
+      await ctrlO(tester);
+      expect(rows(tester), ['▾ ✓ skill tdd', '    Red, then green.', '---', '▾ ✓ read a.txt', '    alpha']);
+    });
+  });
+
+  test('a closed group shows failed calls and skills in call order, then those that run', () async {
+    await withMessages((tester, send) async {
+      await send([
+        starts('skills/slow/SKILL.md'),
+        starts('a.txt'),
+        starts(skill),
+        starts('b.txt'),
+        ends('b.txt', 'no', isError: true),
+        ends(skill, 'Red.'),
+      ]);
+      expect(rows(tester), [
+        '  … Read 2 files',
+        '---',
+        '▸ ✓ skill tdd',
+        '---',
+        '  ✗ read b.txt',
+        '    no',
+        '---',
+        '  … skill slow',
+        '    running…',
+        '---',
+        '  … read a.txt',
+        '    running…',
+      ]);
+    });
+  });
+
+  test('a group of only skills has the band of a skill; a skill that runs or failed colors the bar', () async {
+    const gone = 'skills/gone/SKILL.md';
+    await withMessages((tester, send) async {
+      await send([starts(skill), ends(skill, 'Red.'), starts(gone)]);
+      expect(band(tester, 'skill tdd'), (palette.accent, palette.extensionBackground));
+      await send([ends(gone, 'text')]);
+      expect(rows(tester), ['▸ ✓ skill tdd', '---', '▸ ✓ skill gone']);
+      expect(band(tester, 'skill tdd'), (palette.extension, palette.extensionBackground));
+      await send([starts('skills/bad/SKILL.md'), ends('skills/bad/SKILL.md', 'no', isError: true)]);
+      expect(band(tester, 'skill tdd'), (palette.bad, palette.extensionBackground));
+    });
+  });
+
+  test('the sign of the group line is that of its calls, and its buttons copy only these', () async {
+    await withMessages((tester, send) async {
+      await send([
+        starts('a.txt'),
+        ends('a.txt', 'alpha'),
+        starts('b.txt'),
+        ends('b.txt', 'beta'),
+        starts(skill),
+        ends(skill, 'no', isError: true),
+      ]);
+      expect(rows(tester), ['▸ ✓ Read 2 files  b.txt', '---', '  ✗ skill tdd', '    no']);
+      expect(band(tester, 'Read 2 files').$1, palette.bad);
+      final line = tester.terminalState.findText('Read 2 files').single;
+      await tester.hover(line.x, line.y);
+      await click(tester, 'all output');
+      expect(ClipboardManager.paste(), '# read\nalpha\n\n# read\nbeta');
+    });
+  });
+
+  test('thinking ends a group, also one of skills', () async {
+    await withMessages((tester, send) async {
+      await send([
+        starts(skill),
+        ends(skill, 'Red.'),
+        {'type': 'thinking_delta', 'text': 'Hm.'},
+        starts('a.txt'),
+        ends('a.txt', 'alpha'),
+      ]);
+      expect(rows(tester), ['▸ ✓ skill tdd', '▸ ✓ read a.txt']);
+      final state = tester.terminalState;
+      final thinking = state.findText('Thinking...').single.y;
+      expect(thinking, greaterThan(state.findText('skill tdd').single.y));
+      expect(thinking, lessThan(state.findText('read a.txt').single.y));
     });
   });
 }

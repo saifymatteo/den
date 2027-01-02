@@ -926,42 +926,6 @@ void main() {
     expect(callArgument('read', {'path': 'a.txt'}), 'a.txt');
     expect(callArgument('nope', <String, Object?>{}), '{}');
   });
-  test('a call that reads a skill has a block of its own, between the groups of other calls', () async {
-    final h = Harness.create();
-    Directory('${h.workDir}/skills/tdd').createSync(recursive: true);
-    h
-      ..file('a.txt', 'alpha')
-      ..file('skills/tdd/SKILL.md', 'Red, then green.')
-      ..script([
-        {
-          'tool_calls': [
-            readCall('c1', 'a.txt'),
-            readCall('c2', 'skills/tdd/SKILL.md'),
-            readCall('c3', 'a.txt'),
-            readCall('c4', 'a.txt'),
-            readCall('c5', 'skills/gone/SKILL.md'),
-          ],
-        },
-        {'text': 'Done.'},
-      ]);
-    final core = await h.core();
-    await testNocterm('skill', size: const Size(80, 40), (tester) async {
-      await pumpTui(tester, core);
-      await submit(tester, core, 'test it');
-      final state = tester.terminalState;
-      final lines = state.getText().split('\n');
-      int row(String text) => state.findText(text).single.y;
-      final (before, skill, after) = (row('▸ ✓ read a.txt'), row('skill tdd'), row('Read 2 files'));
-      expect([before, skill, after], orderedEquals([before, skill, after]..sort()));
-      expect(lines[skill].trimRight(), '┃ ▸ ✓ skill tdd');
-      expect(state.getCellAt(0, skill)!.style.color, palette.extension);
-      expect(state.getCellAt(78, skill)!.style.backgroundColor, palette.extensionBackground);
-      expect(lines[row('skill gone')], startsWith('┃   ✗ skill gone'));
-      expect(state.getCellAt(0, row('skill gone'))!.style.color, palette.bad);
-      await ctrlO(tester);
-      expect(tester.terminalState, containsText('Red, then green.'));
-    });
-  });
   test('only a read of a SKILL.md in a directory counts as a skill', () {
     expect(skillOf('read', {'path': '/home/me/.agents/skills/tdd/SKILL.md'}), 'tdd');
     expect(skillOf('read', {'path': r'C:\me\skills\tdd\SKILL.md'}), 'tdd');

@@ -267,25 +267,25 @@ class BlockView extends StatelessComponent {
     );
   }
 
-  /// The rows of a group: its line, then the calls that show. A lone call is a row at the left edge,
-  /// with no group line. The bar tells whether a call runs or failed. A skill, `▸ ✓ skill tdd`, has the colors of a
-  /// message of an extension, as `/skill:tdd` does.
+  /// The rows of a group: its line, then the calls that show. A lone call is a row at the left edge, with
+  /// no group line. The bar tells whether a call runs or failed. A group without normal calls, such as
+  /// `▸ ✓ skill tdd`, has the band of a message of an extension, as `/skill:tdd` does.
   ///
   /// A line stands between two rows. Each row is a cell of its own with the blank row or the line above it, where its
-  /// copy buttons show. A click anywhere on a row counts, also right of its text. The click areas lie side by side: of two
-  /// nested ones, Nocterm would run both.
+  /// copy buttons show. A click anywhere on a row counts, also right of its text. The click areas lie side by side: of
+  /// two nested ones, Nocterm would run both.
   Component _group(ToolGroup group) {
     final (_, state) = _stateOf(group.tools);
-    final isSkill = group.skill != null;
-    final background = isSkill ? palette.extensionBackground : _toolBackground;
+    final onlyTopLevel = group.normal.isEmpty;
+    final background = onlyTopLevel ? palette.extensionBackground : _toolBackground;
     final rows = [
-      if (group.hasLine) (tools: group.tools, view: _groupLine(group)),
+      if (group.hasLine) (tools: group.normal.toList(), view: _groupLine(group)),
       for (final tool in group.indented)
         (tools: [tool], view: Padding(padding: const EdgeInsets.only(left: 2), child: _tool(tool, background))),
       for (final tool in group.atEdge) (tools: [tool], view: _tool(tool, background, atEdge: true)),
     ];
     return Band(
-      bar: isSkill && state == palette.good ? palette.extension : state,
+      bar: onlyTopLevel && state == palette.good ? palette.extension : state,
       background: background,
       hasTopRow: false,
       child: Column(
@@ -314,11 +314,11 @@ class BlockView extends StatelessComponent {
       ? ('✗', palette.bad)
       : ('✓', palette.good);
 
-  /// `▸ ✓ Read 2 files  lib/a.dart`, with the last call while no call shows. `▸` is there only when the closed group
-  /// hides a call.
+  /// `▸ ✓ Read 2 files  lib/a.dart`: the state and the count of the normal calls, and the last one while none of them
+  /// shows. `▸` is there only when the closed group hides a call.
   Component _groupLine(ToolGroup group) {
-    final (sign, state) = _stateOf(group.tools);
-    final last = group.tools.last;
+    final (sign, state) = _stateOf(group.normal);
+    final last = group.normal.last;
     return GestureDetector(
       onTap: group.folds ? () => _flip(group) : null,
       child: RichText(
@@ -331,11 +331,11 @@ class BlockView extends StatelessComponent {
               style: TextStyle(color: state),
             ),
             TextSpan(
-              text: groupSummary([for (final t in group.tools) t.name]),
+              text: groupSummary([for (final t in group.normal) t.name]),
               style: TextStyle(color: _toolColor, fontWeight: FontWeight.bold),
             ),
             // A call that shows its own line needs no second one here.
-            if (!group.open && group.atEdge.isEmpty)
+            if (!group.open && !group.normal.any((t) => t.isUrgent))
               TextSpan(text: '  ${callArgument(last.name, last.input)}', style: _grey),
           ],
         ),
