@@ -1058,6 +1058,7 @@ void main() {
       final calls = _fakeClaude(h, ['plain.jsonl', _plainAfterZeroTurns(h, 1)]);
       final a = await start(h);
       await ask(a, 'one');
+      await a.close();
       final b = await Core.start(
         CoreOptions(
           dataDir: h.dataDir,
