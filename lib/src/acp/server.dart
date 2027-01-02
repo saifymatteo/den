@@ -10,6 +10,9 @@ import 'rpc.dart';
 /// The version of ACP that den speaks.
 const _protocolVersion = 1;
 
+/// How long a new chat waits for the models of all providers. The models of a slower one join the list later.
+const _modelsTimeout = Duration(seconds: 2);
+
 /// Starts the core of a chat in the directory [cwd]. [onMessage] gets each of its messages, from the start on.
 typedef StartCore = Future<Core> Function(String cwd, {void Function(Map<String, Object?> message)? onMessage});
 
@@ -148,9 +151,11 @@ class _Server {
     for (final warning in session['warnings']! as List<Object?>) {
       _warn('warning: $warning');
     }
-    _chats[chat.id] = chat;
-    // The list joins the options when the providers answer.
+    // An editor sets the model that it remembers only when the first list has it.
+    final listed = core.messages.firstWhere((m) => m['type'] == 'models' && m['loading'] == null);
     core.send({'type': 'models'});
+    await Future.any([listed, Future<void>.delayed(_modelsTimeout)]);
+    _chats[chat.id] = chat;
     // The editor knows the chat only after the answer, so the updates come after it.
     Timer.run(chat.start);
     return chat;

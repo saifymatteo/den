@@ -167,7 +167,8 @@ class Chat {
     }
   }
 
-  /// Shows how full the context is. ACP needs its size, which den does not know for each model.
+  /// Shows how full the context is. ACP needs its size. For a model whose size den does not know,
+  /// the editor keeps the last one.
   void _showMeter(Map<String, Object?> meter) {
     if (meter case {'used': final int used, 'limit': final int limit} when limit > 0) {
       _update({'sessionUpdate': 'usage_update', 'used': used, 'size': limit});

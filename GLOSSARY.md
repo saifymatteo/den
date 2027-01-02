@@ -55,7 +55,7 @@
 - **Sidebar**: the column at the right of a wide screen. Its **info** part has the items of den and the widgets, its **status** part the status items.
 - **Item line**: the line under the input of a narrow screen with the items in short. It opens a panel with all of them.
 - **Subagent**: a den process that works on one task for the main session and sends back a report. Its **agent file** gives its name, tools, model and instructions. Its session has a **parent**: the session that started it, from the flag `--parent`. `/resume` shows it there.
-- **Option**: a value that `/settings` changes, of den or of an extension.
+- **Option**: a value that `/settings` changes, of den or of an extension. In ACP, it is a value that the user sets for one **chat** in the editor: the model or the thinking level.
 - **herdr**: a terminal workspace manager for coding agents. The extension `herdr` of den-extensions reports den's state to the pane den runs in.
 - **Herdr GUI**: a desktop app for terminals and agents (`herdr-app` with `herdr-core`), separate from herdr. It reads the program status of den.
 - **Program status**: the title, state and resume command the TUI sends to the terminal as escape sequences (OSC 2, 7501 and 7577).

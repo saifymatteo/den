@@ -14,7 +14,8 @@ List<Object?> _values(Map<String, Object?> option) => [for (final o in option['o
 
 void main() {
   late Harness h;
-  setUp(() => h = Harness.create());
+  // With the file `go`, the provider `late` answers at once.
+  setUp(() => h = Harness.create()..file('go', ''));
 
   /// Two providers that reply with what they got. `late` gives its models only when the file `go` is there.
   String providers() => h.extension(
@@ -82,16 +83,26 @@ void main() {
     expect(_values(level), ['off', 'minimal', 'low', 'medium', 'high', 'xhigh']);
   });
 
-  test('the list has the models of all providers, and a late one joins it', () async {
+  test('a new chat has the models of all providers, so an editor can set the one it remembers', () async {
     final editor = await AcpClient.ready(h, args: args());
-    await open(editor);
 
-    final first = await shown(editor, 'model', (o) => _values(o).contains('fast/two'));
-    expect(first['options'], [
+    final answer = await open(editor);
+
+    expect(_option(answer, 'model')['options'], [
       {'value': 'fast/one', 'name': 'Number One', 'description': 'fast · 2k'},
       {'value': 'fast/two', 'name': 'two', 'description': 'fast'},
+      {'value': 'late/three', 'name': 'three', 'description': 'late'},
     ]);
-    h.file('go', '');
+  });
+
+  test('a provider that hangs does not hold the chat back, and its models join the list later', () async {
+    final go = File('${h.workDir}/go')..deleteSync();
+    final editor = await AcpClient.ready(h, args: args());
+
+    final answer = await open(editor).timeout(const Duration(seconds: 10));
+
+    expect(_values(_option(answer, 'model')), ['fast/one', 'fast/two']);
+    go.writeAsStringSync('');
     final all = await shown(editor, 'model', (o) => _values(o).contains('late/three'));
     expect(_values(all), ['fast/one', 'fast/two', 'late/three']);
   });
@@ -99,7 +110,6 @@ void main() {
   test('a choice counts from the next turn, and the log has it', () async {
     final editor = await AcpClient.ready(h, args: args());
     final chat = (await open(editor))['sessionId']! as String;
-    await shown(editor, 'model', (o) => _values(o).contains('fast/two'));
 
     final model = await set(editor, chat, 'model', 'fast/two');
     final level = await set(editor, chat, 'level', 'low');
@@ -114,7 +124,6 @@ void main() {
   test('a choice during a turn shows at once and never jumps back', () async {
     final editor = await AcpClient.ready(h, args: args());
     final chat = (await open(editor))['sessionId']! as String;
-    await shown(editor, 'model', (o) => _values(o).contains('fast/two'));
     final running = editor.prompt(chat, 'wait');
     final before = editor.updates.length;
 
@@ -131,6 +140,43 @@ void main() {
       expect(_option(update, 'model')['currentValue'], 'fast/two');
       expect(_option(update, 'level')['currentValue'], 'low');
     }
+  });
+
+  test('of several choices during a turn, the last one shows all the time', () async {
+    final editor = await AcpClient.ready(h, args: args());
+    final chat = (await open(editor))['sessionId']! as String;
+    final running = editor.prompt(chat, 'wait');
+    for (final (id, value) in [
+      ('model', 'fast/two'),
+      ('level', 'low'),
+      ('model', 'fast/one'),
+      ('level', 'medium'),
+      ('model', 'fast/two'),
+    ]) {
+      await set(editor, chat, id, value);
+    }
+    final before = editor.updates.length;
+
+    h.file('end', '');
+    await running;
+    await editor.prompt(chat, 'x');
+
+    for (final (_, update) in editor.updates.skip(before)) {
+      if (update['sessionUpdate'] != 'config_option_update') continue;
+      expect(_option(update, 'model')['currentValue'], 'fast/two');
+      expect(_option(update, 'level')['currentValue'], 'medium');
+    }
+    expect(logged(chat).last, allOf(containsPair('model', 'two'), containsPair('level', 'medium')));
+  });
+
+  test('a model that no provider lists stays in the list after another choice', () async {
+    final editor = await AcpClient.ready(h, args: args(['--provider', 'fast', '--model', 'custom']));
+    final chat = (await open(editor))['sessionId'];
+
+    await set(editor, chat, 'model', 'fast/two');
+    final back = await set(editor, chat, 'model', 'fast/custom');
+
+    expect(_option(back, 'model')['currentValue'], 'fast/custom');
   });
 
   test('a model that den sets itself shows in the editor', () async {
@@ -155,8 +201,7 @@ void main() {
     final answer = await open(editor);
     final chat = answer['sessionId']! as String;
     final none = _option(answer, 'model');
-    expect(_values(none), [none['currentValue']]);
-    await shown(editor, 'model', (o) => _values(o).contains('fast/one'));
+    expect(_values(none), containsAll([none['currentValue'], 'fast/one']));
 
     await set(editor, chat, 'model', 'fast/one');
 
@@ -182,13 +227,22 @@ void main() {
   test('the use of the context shows after each reply', () async {
     final editor = await AcpClient.ready(h, args: args(['--provider', 'fast', '--model', 'two']));
     final chat = await editor.open(h.workDir);
-    await shown(editor, 'model', (o) => _values(o).contains('fast/one'));
     await set(editor, chat, 'model', 'fast/one');
 
     await editor.prompt(chat, 'x');
 
     final usage = editor.updatesOf(chat, 'usage_update').last;
     expect((usage['used'], usage['size']), (320, 2000));
+  });
+
+  test('a new chat knows the context size that the list gives', () async {
+    final editor = await AcpClient.ready(h, args: args());
+    final chat = await editor.open(h.workDir);
+
+    await editor.prompt(chat, 'x');
+
+    // `one` has 2000 in the list; the provider says 1000 for a model that it does not know.
+    expect(editor.updatesOf(chat, 'usage_update').last['size'], 2000);
   });
 
   test('the name of the session becomes the title of the chat', () async {

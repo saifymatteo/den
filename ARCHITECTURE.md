@@ -325,7 +325,7 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
 - `ToolCalls` reads the file of `write` when the call starts, before the tool changes it: a diff without the old text means a new file, which an editor deletes to undo the call. A file above 1 MB, or one that is no text, shows no diff.
 - A diff stays after the call, in place of its result. When the call fails or is blocked, the reason takes its place.
 - The output of a running call goes out at most five times per second, with the last 10 KB of it, because each update replaces the one before. The result has all of it.
-- Each new chat asks for `models` at once, and again after a reload. The answer to `session/new` has the current model only, and `config_option_update` adds the others as the providers answer.
+- Each new chat asks for `models` at once, and again after a reload. The answer to `session/new` waits up to 2 s for the lists of all providers, because Winc sets the model that it remembers only when that answer has it. `config_option_update` adds the models of a slower provider.
 - The core changes the model and the level only after the running turn. `ChatOptions` shows a choice at once and keeps it until the core has it, so the panel never jumps back.
 - Only `Rpc` writes to stdout, and `print` in Lua goes to stderr. An error that does not end a turn goes to stderr.
 
