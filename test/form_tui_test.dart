@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:den/den.dart';
+import 'package:den/src/core/protocol.dart' show clientMessageProblem;
 import 'package:den/src/tui/theme.dart';
 import 'package:nocterm/nocterm.dart' show Size;
 import 'package:nocterm/nocterm_test.dart' hide isEmpty;
@@ -27,6 +28,45 @@ Map<String, Object?> _form(
     {'id': 'color', 'prompt': prompt, if (multiple) 'multiple': true, 'options': options},
   ],
 };
+
+/// A form with a single choice, a multiple choice and a question without a label.
+const _three = <String, Object?>{
+  'type': 'form',
+  'id': 'f1',
+  'from': 'asker',
+  'title': 'Paint',
+  'questions': [
+    {
+      'id': 'color',
+      'label': 'Color',
+      'prompt': 'Which color?',
+      'options': [
+        {'value': 'r', 'label': 'Red'},
+        {'value': 'b', 'label': 'Blue', 'recommended': true},
+      ],
+    },
+    {
+      'id': 'rooms',
+      'label': 'Rooms',
+      'prompt': 'Which rooms?',
+      'multiple': true,
+      'options': [
+        {'value': 'k', 'label': 'Kitchen'},
+        {'value': 'h', 'label': 'Hall'},
+        {'value': 's', 'label': 'Study'},
+      ],
+    },
+    {
+      'id': 'when',
+      'prompt': 'When?',
+      'options': [
+        {'value': 'now', 'label': 'Now'},
+      ],
+    },
+  ],
+};
+
+const _shiftTab = KeyboardEvent(logicalKey: LogicalKey.tab, modifiers: ModifierKeys(shift: true));
 
 /// What a test does with the TUI: `receive` gives it a message of the core, and `sent` has what it sent since.
 typedef _Tui = ({
@@ -58,6 +98,17 @@ Future<void> _tui(Future<void> Function(_Tui tui) body, {Size size = const Size(
   });
 }
 
+/// The rows of the form under its keys.
+List<String> _page(NoctermTester tester) {
+  final rows = _rows(tester);
+  return rows.sublist(rows.indexWhere((row) => !_isKeys(row)));
+}
+
+/// The lines of keys, as one text.
+String _keys(NoctermTester tester) => _rows(tester).takeWhile(_isKeys).join(' · ');
+
+bool _isKeys(String row) => row.contains(' · ') || {'ctrl+n declines', 'N one to the question'}.contains(row);
+
 /// The rows of the form, between the two rules around the input.
 List<String> _rows(NoctermTester tester) {
   final lines = tester.terminalState.getText().split('\n').map((l) => l.trim()).toList();
@@ -85,18 +136,19 @@ void main() {
       final (:tester, :receive, :sent, expectQuit: _) = tui;
       await receive(_form('f1'));
       expect(_rows(tester), [
-        'asker: Paint · enter answers · ctrl+n declines · esc cancels',
+        'asker: Paint · enter sends · space chooses · 1-3 choose · tab reviews',
+        'esc cancels · ctrl+n declines · n adds a note · N one to the question',
         'Which color?',
-        '› Red',
-        'Blue',
+        '› 1 ( ) Red',
+        '2 ( ) Blue',
         'recommended · Like the sky',
+        '3 ( ) Your own answer',
       ]);
       final at = tester.terminalState.findText('recommended').first;
       expect(tester.terminalState.getCellAt(at.x, at.y)!.style.color, palette.warning);
 
       await tester.sendArrowDown();
-      await tester.sendArrowDown();
-      expect(_rows(tester)[3], '› Blue');
+      expect(_page(tester)[2], '› 2 ( ) Blue');
       await tester.sendEnter();
       expect(sent, [_choice('f1', 'b')]);
       expect(_rows(tester), [''], reason: 'the input is back');
@@ -107,7 +159,7 @@ void main() {
     await _tui((tui) async {
       final (:tester, :receive, :sent, expectQuit: _) = tui;
       await receive(_form('f1', title: null));
-      expect(_rows(tester).first, startsWith('asker · enter answers'));
+      expect(_rows(tester).first, startsWith('asker · enter sends'));
       await tester.sendKeyEvent(ctrl(LogicalKey.keyN));
       await receive(_form('f2'));
       await tester.sendEscape();
@@ -123,9 +175,16 @@ void main() {
       final (:tester, :receive, :sent, expectQuit: _) = tui;
       await tester.enterText('hello');
       await receive(_form('f1'));
-      await tester.enterText(' you');
+      await tester.enterText(' you, no 1');
       await tester.sendEnter();
       expect(sent, isEmpty);
+      expect(_page(tester), [
+        'Which color?',
+        '1 ( ) Red',
+        '2 ( ) Blue',
+        'recommended · Like the sky',
+        '3 ( ) Your own answer',
+      ]);
       await tester.sendArrowDown();
       await tester.sendEnter();
       expect(sent, [_choice('f1', 'r')]);
@@ -142,10 +201,10 @@ void main() {
       expect(_rows(tester).first, startsWith('asker: One'));
       await tester.sendArrowDown();
       await receive({'type': 'form_closed', 'id': 'f2'});
-      expect(_rows(tester)[3], '› Blue', reason: 'the mark stays');
+      expect(_page(tester)[2], '› 2 ( ) Blue', reason: 'the mark stays');
       await receive({'type': 'form_closed', 'id': 'f1'});
       expect(_rows(tester).first, startsWith('asker: Three'));
-      expect(_rows(tester)[2], '› Red');
+      expect(_page(tester)[1], '› 1 ( ) Red');
       await receive({'type': 'form_closed', 'id': 'f3'});
       expect(_rows(tester), ['']);
       expect(sent, isEmpty);
@@ -180,7 +239,8 @@ void main() {
       for (var i = 1; i < 20; i++) {
         await tester.sendArrowDown();
       }
-      expect(_rows(tester), containsAllInOrder(['› Option 20', 'About 20']));
+      expect(_rows(tester), containsAllInOrder(['↑ more', '›   ( ) Option 20', 'About 20', '( ) Your own answer']));
+      expect(_rows(tester).length, lessThanOrEqualTo(10));
       await tester.sendEnter();
       expect(sent, [_choice('f1', '20')]);
     });
@@ -198,15 +258,285 @@ void main() {
     });
   });
 
-  test('a form that the screen cannot show yet is cancelled with a note', () async {
+  test('a form with several questions: single and multiple choice, then a review, then the answers', () async {
     await _tui((tui) async {
       final (:tester, :receive, :sent, expectQuit: _) = tui;
-      await receive(_form('f1', multiple: true));
+      await receive(_three);
+      expect(_page(tester).first, '› ○ Color   ○ Rooms   ○ Q3   Review');
+      expect(_keys(tester), contains('enter chooses and goes on · space chooses · 1-3 choose · tab ←→ questions'));
+      await tester.sendArrowDown();
+      await tester.sendEnter();
+
+      expect(_page(tester), [
+        '✓ Color › ○ Rooms   ○ Q3   Review',
+        'Which rooms?',
+        '› 1 [ ] Kitchen',
+        '2 [ ] Hall',
+        '3 [ ] Study',
+        '4 [ ] Your own answer',
+      ]);
+      expect(_keys(tester), contains('enter goes on · space turns on or off · 1-4 choose'));
+      await tester.enterText('3');
+      await tester.sendArrowUp();
+      await tester.sendArrowUp();
+      await tester.sendKey(LogicalKey.space);
+      await tester.sendArrowDown();
+      await tester.sendKey(LogicalKey.space);
+      await tester.sendKey(LogicalKey.space);
+      expect(_page(tester).sublist(2, 5), ['1 [x] Kitchen', '› 2 [ ] Hall', '3 [x] Study']);
+      await tester.sendEnter();
+      await tester.sendTab();
+
+      expect(_page(tester), [
+        '✓ Color   ✓ Rooms   ○ Q3 › Review',
+        'Review your answers',
+        '✓ Color: Blue',
+        '✓ Rooms: Kitchen, Study',
+        '○ When?: no answer',
+        '› 1 Send',
+        '1 question has no answer',
+        '2 Ask for an explanation first',
+        'of what your notes ask, or of the open questions',
+      ]);
+      expect(sent, isEmpty);
+      await tester.sendEnter();
+      expect(sent, [
+        {
+          'type': 'form_answer',
+          'id': 'f1',
+          'action': 'submit',
+          'answers': {
+            'color': {
+              'values': ['b'],
+            },
+            'rooms': {
+              'values': ['k', 's'],
+            },
+          },
+        },
+      ]);
+      expect(clientMessageProblem(sent.single), isNull);
+    });
+  });
+
+  test('the user goes back to a question, also from the review, and finds the answer there', () async {
+    await _tui((tui) async {
+      final (:tester, :receive, :sent, expectQuit: _) = tui;
+      await receive(_three);
+      await tester.enterText('2');
+      await tester.sendArrowLeft();
+      expect(_page(tester)[3], '› 2 (•) Blue');
+      await tester.sendKey(LogicalKey.space);
+      expect(_page(tester).first, startsWith('› ○ Color'));
+      await tester.sendArrowLeft();
+      expect(_page(tester)[1], 'Review your answers');
+      await tester.sendArrowUp();
+      expect(_keys(tester), contains('enter changes it'));
+      await tester.sendEnter();
+      expect(_page(tester)[1], 'When?');
+      await tester.sendKeyEvent(_shiftTab);
+      expect(_page(tester)[1], 'Which rooms?');
+      await tester.sendArrowRight();
+      await tester.sendArrowRight();
+      expect(_page(tester)[1], 'Review your answers');
+      expect(sent, isEmpty);
+    });
+  });
+
+  test('each question takes an answer in own words: in place of the option, or beside several', () async {
+    await _tui((tui) async {
+      final (:tester, :receive, :sent, expectQuit: _) = tui;
+      await receive(_three);
+      await tester.sendKey(LogicalKey.space);
+      await tester.enterText('3');
+      expect(_page(tester).sublist(4), ['recommended', '› 3 ( ) Your own answer', 'Your own answer', '›']);
+      expect(_keys(tester), 'asker: Paint · enter answers · esc goes back · shift+enter adds a line');
+      await tester.enterText('Green, n');
+      await tester.sendEscape();
+      expect(_page(tester).sublist(2), [
+        '1 (•) Red',
+        '2 ( ) Blue',
+        'recommended',
+        '› 3 ( ) Your own answer',
+        'Green, n',
+      ]);
+      await tester.sendEnter();
+      await tester.enterText('o 2!');
+      await tester.sendEnter();
+
+      await tester.enterText('1');
+      await tester.enterText('4');
+      await tester.enterText('Attic');
+      await tester.sendEnter();
+      expect(_page(tester).sublist(1), [
+        'Which rooms?',
+        '1 [x] Kitchen',
+        '2 [ ] Hall',
+        '3 [ ] Study',
+        '› 4 [x] Your own answer',
+        'Attic',
+      ]);
+      await tester.sendEnter();
+      await tester.sendTab();
+      expect(_page(tester), containsAllInOrder(['✓ Color: "Green, no 2!"', '✓ Rooms: Kitchen, "Attic"']));
+      await tester.sendEnter();
+      expect(sent.single['answers'], {
+        'color': {
+          'own': {'text': 'Green, no 2!'},
+        },
+        'rooms': {
+          'values': ['k'],
+          'own': {'text': 'Attic'},
+        },
+      });
+    });
+  });
+
+  test('n notes the option and N the question; a note is no answer', () async {
+    await _tui((tui) async {
+      final (:tester, :receive, :sent, expectQuit: _) = tui;
+      await receive(_three);
+      await tester.enterText('n');
+      expect(_page(tester).sublist(5), ['3 ( ) Your own answer', 'Note to "Red"', '›']);
+      await tester.enterText('Too loud');
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyW));
+      await tester.enterText('dark');
+      await tester.sendEnter();
+      await tester.enterText('N');
+      await tester.enterText('Ask Ann');
+      await tester.sendEscape();
+      expect(_page(tester).sublist(1), [
+        'Which color?',
+        'note: Ask Ann',
+        '› 1 ( ) Red',
+        'note: Too dark',
+        '2 ( ) Blue',
+        'recommended',
+        '3 ( ) Your own answer',
+      ]);
+      await tester.sendKeyEvent(_shiftTab);
+      expect(_page(tester), containsAllInOrder(['○ Color: no answer', 'note: Ask Ann', 'note to Red: Too dark']));
+      expect(_page(tester), contains('3 questions have no answer'));
+      await tester.enterText('2');
+      expect(sent, isEmpty);
+      await tester.sendEnter();
+      expect(sent, [
+        {
+          'type': 'form_answer',
+          'id': 'f1',
+          'action': 'submit',
+          'answers': {
+            'color': {
+              'note': {'text': 'Ask Ann'},
+              'option_notes': {
+                'r': {'text': 'Too dark'},
+              },
+            },
+          },
+          'clarify': true,
+        },
+      ]);
+      expect(clientMessageProblem(sent.single), isNull);
+    });
+  });
+
+  test(
+    'a form with one question: a number only chooses, and the review lets the user ask for an explanation',
+    () async {
+      await _tui((tui) async {
+        final (:tester, :receive, :sent, expectQuit: _) = tui;
+        await receive(_form('f1'));
+        await tester.enterText('1');
+        expect(_page(tester)[1], '› 1 (•) Red');
+        expect(sent, isEmpty);
+        await tester.sendEnter();
+        expect(sent.removeLast(), _choice('f1', 'r'));
+
+        await receive(_form('f2', multiple: true));
+        await tester.sendEnter();
+        expect(_page(tester).first, 'Review your answers', reason: 'nothing is chosen');
+        await tester.sendArrowDown();
+        await tester.sendEnter();
+        expect(sent, [
+          {'type': 'form_answer', 'id': 'f2', 'action': 'submit', 'answers': <String, Object?>{}, 'clarify': true},
+        ]);
+      });
+    },
+  );
+
+  test('esc and ctrl+n ask once more when there are answers', () async {
+    await _tui((tui) async {
+      final (:tester, :receive, :sent, expectQuit: _) = tui;
+      await receive(_three);
+      await tester.enterText('1');
+      await tester.sendEscape();
+      expect(_rows(tester).first, 'esc again drops your answers and cancels · any other key goes back');
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyN));
+      expect(_keys(tester), contains('enter goes on'));
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyN));
+      expect(_rows(tester).first, 'ctrl+n again drops your answers and declines · any other key goes back');
+      await tester.sendEnter();
+      expect(_page(tester)[1], 'Which rooms?');
+      await tester.sendEscape();
+      expect(sent, isEmpty);
+      await tester.sendEscape();
       expect(sent, [
         {'type': 'form_answer', 'id': 'f1', 'action': 'cancel'},
       ]);
-      expect(tester.terminalState, containsText('asker asks with a form that den cannot show yet'));
-      expect(_rows(tester), ['']);
+    });
+  });
+
+  test('a question that is longer than the screen scrolls with the arrow keys', () async {
+    await _tui(size: const Size(60, 12), (tui) async {
+      final (:tester, :receive, :sent, expectQuit: _) = tui;
+      await receive(_form('f1', prompt: [for (var i = 1; i <= 12; i++) 'Line $i.'].join('\n')));
+      expect(_rows(tester), containsAllInOrder(['↑ more', 'Line 12.', '› 1 ( ) Red', '↓ more']));
+      for (var i = 0; i < 20; i++) {
+        await tester.sendArrowUp();
+      }
+      expect(_rows(tester), containsAllInOrder(['Line 1.', 'Line 2.', '↓ more']));
+      await tester.sendEnter();
+      expect(sent, isEmpty, reason: 'the marked option was out of sight');
+      expect(_rows(tester), contains('› 1 ( ) Red'));
+      await tester.sendEnter();
+      expect(sent, [_choice('f1', 'r')]);
+    });
+  });
+
+  test('each page fits a small screen, and the tabs give way to the number of the question', () async {
+    for (final size in const [Size(30, 12), Size(24, 8)]) {
+      await _tui(size: size, (tui) async {
+        final (:tester, :receive, :sent, expectQuit: _) = tui;
+        await receive(_three);
+        await tester.enterText('1');
+        expect(_rows(tester), contains('2 of 3 › ○ Rooms'));
+        expect(_rows(tester), contains('› 1 [ ] Kitchen'));
+        await tester.enterText('4');
+        await tester.enterText('Attic');
+        expect(_rows(tester), contains('› Attic'));
+        await tester.sendEnter();
+        await tester.sendTab();
+        await tester.sendTab();
+        expect(_rows(tester), contains('› 1 Send'));
+        expect(_rows(tester).length, lessThanOrEqualTo(size.height * 2 ~/ 3));
+        await tester.sendEnter();
+        expect(sent, hasLength(1));
+      });
+    }
+  });
+
+  test('the first ctrl+c clears the text field, and typing in between does not quit', () async {
+    await _tui((tui) async {
+      final (:tester, :receive, sent: _, :expectQuit) = tui;
+      await receive(_three);
+      await tester.enterText('n');
+      await tester.enterText('one');
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyC));
+      await tester.enterText('two');
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyC));
+      expect(_page(tester).last, '›');
+      await tester.sendKeyEvent(ctrl(LogicalKey.keyC));
+      expectQuit();
     });
   });
 
@@ -239,7 +569,7 @@ void main() {
       await tester.sendEnter();
       await form;
       await tester.pump();
-      expect(_rows(tester)[1], 'Which color?');
+      expect(_page(tester).first, 'Which color?');
       await tester.sendArrowDown();
       await tester.sendEnter();
       await end;

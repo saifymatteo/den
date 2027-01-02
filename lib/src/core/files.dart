@@ -2,10 +2,15 @@ import 'dart:io';
 
 import '../lua/host.dart';
 import 'confine.dart';
+import 'log_lines.dart';
 
 /// Serves `den.fs.read`. A relative path starts at [cwd], here and below.
 Future<String> readFile(String cwd, Map<String, Object?> args) =>
     _atPath('den.fs.read', cwd, args, (path) => File(path).readAsString());
+
+/// Serves `den.session.read`.
+Future<String> readSession(String cwd, Map<String, Object?> args) =>
+    _atPath('den.session.read', cwd, args, (path) async => readWithoutImageData(File(path)));
 
 /// Serves `den.fs.list`.
 Future<List<Object?>> listDirectory(String cwd, Map<String, Object?> args) =>

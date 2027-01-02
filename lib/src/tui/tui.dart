@@ -226,13 +226,7 @@ class _DenTuiState extends State<DenTui> {
     _setKeys(info['keys']);
     _transcript.start(info);
     _forms.clear();
-    ((info['forms'] as List?) ?? const []).cast<Map<Object?, Object?>>().forEach(_openForm);
-  }
-
-  void _openForm(Map<Object?, Object?> form) {
-    if (canShowForm(form)) return _forms.add(form);
-    _transcript.note('error: ${form['from']} asks with a form that den cannot show yet', 'bad');
-    _answerForm(form['id'], {'action': 'cancel'});
+    ((info['forms'] as List?) ?? const []).cast<Map<Object?, Object?>>().forEach(_forms.add);
   }
 
   void _closeForm(Object? id) => _forms.removeWhere((form) => form['id'] == id);
@@ -265,7 +259,7 @@ class _DenTuiState extends State<DenTui> {
         _setKeys(m['keys']);
         _showProblems();
       case 'form':
-        _openForm(m);
+        _forms.add(m);
       case 'form_closed':
         _closeForm(m['id']);
       case 'insert':
@@ -419,12 +413,8 @@ class _DenTuiState extends State<DenTui> {
     return _editor.onKey(event) ?? _keymap.isIdle(event);
   }
 
-  /// The keys that a form does not use: those that read the conversation, and a second Ctrl+C, which quits. The first
-  /// one does nothing, because the input with its text does not show.
+  /// The keys that a form does not use: those that read the conversation work.
   void _onFormKey(KeyboardEvent event) {
-    final ctrlCBefore = _ctrlC;
-    _ctrlC = event.matches(LogicalKey.keyC, ctrl: true);
-    if (_ctrlC && ctrlCBefore) return _quit();
     const reading = {'app.tools.expand', 'app.thinking.toggle', 'app.widgets.toggle'};
     final action = _keymap.actionOf(event);
     if (action != null && (reading.contains(action) || action.startsWith('tui.altScreen.'))) _act(action);
@@ -592,8 +582,10 @@ class _DenTuiState extends State<DenTui> {
       maxRows: max(4, height * 2 ~/ 3),
       // The user can press Enter for the text that they type when the form opens.
       marksFirst: _editor.text.trim().isEmpty,
+      keymap: _keymap,
       onAnswer: (answer) => setState(() => _answerForm(form['id'], answer)),
       onKey: _onFormKey,
+      onQuit: _quit,
     );
   }
 

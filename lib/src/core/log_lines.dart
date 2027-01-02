@@ -27,7 +27,29 @@ final _json = json.fuse(utf8);
 
 /// The lines of [file], without blank ones. Jumps over the data of images, so a session with many of them reads as
 /// fast as one without. Moves the position of [file].
-Iterable<LogLine> readLogLines(RandomAccessFile file) sync* {
+Iterable<LogLine> readLogLines(RandomAccessFile file) =>
+    _scan(file).map((line) => (number: line.number, place: line.place, entry: _withoutImageData(_decode(line.bytes))));
+
+/// The text of the session [file] with the `data` of each image empty. It decodes no entry, so it is fast, and a cut
+/// line stays as it is.
+String readWithoutImageData(File file) {
+  final open = file.openSync();
+  try {
+    final text = StringBuffer();
+    for (final (number: _, place: _, :bytes) in _scan(open)) {
+      // The scan does not jump over an image that is cut.
+      final image = _imageHeadOf(bytes);
+      text.writeln(image == null ? utf8.decode(bytes, allowMalformed: true) : '${image[0]}$_imageTail');
+    }
+    return text.toString();
+  } finally {
+    open.closeSync();
+  }
+}
+
+/// The lines of [file] as [readLogLines] gives them, not decoded. In the `bytes` of an image that it jumped over,
+/// `data` is empty.
+Iterable<({int number, LinePlace place, Uint8List bytes})> _scan(RandomAccessFile file) sync* {
   final size = file.lengthSync();
   var window = Uint8List(0);
   var windowStart = 0;
@@ -43,7 +65,7 @@ Iterable<LogLine> readLogLines(RandomAccessFile file) sync* {
     if (!reaches(start + _headSize)) load(start, _windowSize);
     final image = _imageAt(file, Uint8List.sublistView(window, start - windowStart), start);
     if (image != null) {
-      yield (number: number, place: image.place, entry: image.entry);
+      yield (number: number, place: image.place, bytes: image.bytes);
       start += image.place.length + 1;
       continue;
     }
@@ -54,7 +76,7 @@ Iterable<LogLine> readLogLines(RandomAccessFile file) sync* {
     }
     final line = Uint8List.sublistView(window, start - windowStart, end < 0 ? window.length : end);
     final place = (start: start, length: line.length);
-    if (!_isBlank(line)) yield (number: number, place: place, entry: _withoutImageData(_decode(line)));
+    if (!_isBlank(line)) yield (number: number, place: place, bytes: line);
     start += line.length + 1;
   }
 }
@@ -76,18 +98,20 @@ Uint8List _read(RandomAccessFile file, int start, int length) => (file..setPosit
 
 /// The image entry that starts at [start], where [ahead] holds the next bytes. Null for any other line, and for an
 /// image whose data does not end where its size says: that line is read as all others.
-({LinePlace place, Map<String, Object?>? entry})? _imageAt(RandomAccessFile file, Uint8List ahead, int start) {
-  final text = latin1.decode(Uint8List.sublistView(ahead, 0, min(_headSize, ahead.length)));
-  final head = _imageHead.matchAsPrefix(text);
+({LinePlace place, Uint8List bytes})? _imageAt(RandomAccessFile file, Uint8List ahead, int start) {
+  final head = _imageHeadOf(ahead);
   if (head == null) return null;
   final dataLength = _base64Length(int.parse(head[1]!));
   final tail = latin1.decode(_read(file, start + head.end + dataLength, _imageTail.length + 1));
   if (tail != '$_imageTail\n' && tail != _imageTail) return null;
   return (
     place: (start: start, length: head.end + dataLength + _imageTail.length),
-    entry: _withoutImageData(_decode(latin1.encode('${head[0]}$_imageTail'))),
+    bytes: latin1.encode('${head[0]}$_imageTail'),
   );
 }
+
+Match? _imageHeadOf(Uint8List line) =>
+    _imageHead.matchAsPrefix(latin1.decode(Uint8List.sublistView(line, 0, min(_headSize, line.length))));
 
 Map<String, Object?>? _withoutImageData(Map<String, Object?>? entry) {
   if (entry case {'type': 'image', 'data': final Map<String, Object?> data}) data.remove('data');

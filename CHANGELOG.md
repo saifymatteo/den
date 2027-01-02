@@ -15,11 +15,14 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - For extension authors: a tool can call other tools with `call.run` and `call.run_all`, several at the same time. This needs the new capability `tools`. Handlers of `tool_call` and `tool_result` run for these calls too, and get the id of the calling tool call as `parent`. The model gets only what your tool returns. `den.tools()` lists the tools with their descriptions and parameters.
 - For extension authors: a tool can wait outside of the request until the model needs it. Set `deferred` to the name of its group. The request leaves it out while the model has a tool with `finds_deferred`, such as `codemode`, which finds it with `den.deferred_tools`. The event `deferred_tools` lets you complete the list first.
 - For extension authors: `call.parent` tells a tool which tool call made it, and `session_start` has the names of `--tools` in `tools`.
-- For extension authors: `den.ui.form` asks the user a question with options and waits for the answer. The user chooses with the arrow keys and Enter, declines with Ctrl+N, or cancels with Esc, which also stops the turn. `den.ui.shows_forms()` is false in `den -p`, so you can leave out a tool that needs a form. In `den test`, the option `forms` and `test.answers` answer the forms.
+- For extension authors: `den.ui.form` asks the user questions with options and waits for the answers. The user chooses one option or several, answers in their own words, adds notes, and reviews all answers before sending them. They can also ask for an explanation first, decline with Ctrl+N, or cancel with Esc, which also stops the turn. The top of the form names the keys. `den.ui.shows_forms()` is false in `den -p`, so you can leave out a tool that needs a form. In `den test`, the option `forms` and `test.answers` answer the forms.
+- While a question of an extension is open, den tells the terminal that it waits for you. An app such as the Herdr GUI then shows den as blocked.
 - For extension authors: `den.prompt` takes the id of a `session`. It sends nothing when another session is open by then.
 - For extension authors: `before_compact` replaces the summary of the model, chooses what stays and can wait for one more reply. `before_reply` gives the model a text in the middle of a turn, which the transcript shows.
 - For extension authors: `den.session.open` opens a new session from a command, with a model, a thinking level, a first prompt such as `/skill:tdd fix it`, and a record for the new session. `/resume` shows it under its `parent`. It needs the new capability `session.open`.
+- For extension authors: `den.http.open` takes `idle_timeout`, which ends a request only when no data comes.
 - For extension authors: `den.session.history()` gives the conversation of the open session, as the model has it now.
+- For extension authors: `den.session.read(path)` gives the text of a session file without the data of its images. Use it in place of `den.fs.read`, because a session with many images does not fit in the memory of an extension.
 - den can change itself for you. It ships its guides and tells the agent where they are, so you can ask for a theme, a setting, a skill or an extension.
 - Guides for [each way to change den](https://github.com/saifymatteo/den/blob/main/docs/README.md): settings, themes and keys, instructions and skills, models, MCP servers and extensions.
 - After the name of a command and a space, the popup shows what the command accepts, with a description: type `/mcp ` for its subcommands, then `/mcp off ` for your servers. The commands of den do the same, such as `/theme `, `/thinking ` and `/changelog `. Tab completes and Enter runs. Enter with no row marked runs the command as it stands.
@@ -59,6 +62,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ### Fixed
 
+- A reply of Claude can take longer than 3 minutes. den stopped it, also while it still wrote. Now den stops a reply only after 3 minutes without any data, and one of another provider after 10.
 - Esc no longer waits for a slow text search in an extension: den stops a pattern that runs too long.
 - Several tools of one MCP server can run at the same time. Some of these calls failed with `StreamSink is bound to a stream`.
 - A resumed session keeps the size of the context that the model reported. Before, den could show a Claude model with 1M tokens as `260k of 200k` and compact far too early.

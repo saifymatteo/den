@@ -118,7 +118,7 @@ local function post_sse(entry, path, body, on_data)
   local headers = { ["content-type"] = "application/json", accept = "text/event-stream" }
   for k, v in pairs(entry.headers) do headers[k] = v end
   local ok, res = pcall(den.http.open, { method = "POST", url = entry.base .. path, headers = headers,
-    body = json.encode(body), timeout = STREAM_TIMEOUT })
+    body = json.encode(body), idle_timeout = STREAM_TIMEOUT })
   if not ok then fail(res) end
   local read_ok, err = pcall(function()
     if res.status ~= 200 then

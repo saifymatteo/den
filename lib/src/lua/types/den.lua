@@ -404,6 +404,12 @@ function den.session.open(spec) end
 ---@return den.Message[]
 function den.session.history() end
 
+---The text of a session file, one JSON entry per line, with the `data` of each image empty. The last line can be cut.
+---Raises when it cannot read the file. Needs `fs` or `fs:cwd`.
+---@param path string
+---@return string
+function den.session.read(path) end
+
 ---Writes a table with names into the session file, for this extension only. It comes back in `records` of
 ---"session_start" and "branch". Never write a secret.
 ---@param data table
@@ -678,6 +684,9 @@ function den.proc.which(cmd) end
 ---@field body? string|table A table goes as JSON
 ---@field timeout? number Milliseconds for the whole request. Default: 30000.
 
+---@class den.HttpStreamRequest: den.HttpRequest
+---@field idle_timeout? number In place of timeout: the milliseconds without any data after which the request ends
+
 ---@class den.HttpResult
 ---@field status integer
 ---@field body string
@@ -700,7 +709,7 @@ function Response:read() end
 function Response:close() end
 
 ---Sends a request and returns when the headers are there. Needs `http`.
----@param request den.HttpRequest
+---@param request den.HttpStreamRequest
 ---@return den.HttpStream
 function den.http.open(request) end
 

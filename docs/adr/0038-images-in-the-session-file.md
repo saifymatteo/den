@@ -19,6 +19,7 @@ ADR 0007 had a good reason to keep the bytes apart: they must never pass through
 - **An older session takes its images in when it goes on.** When den opens it, each image that a result of any branch names and the log lacks comes from `<data dir>/images/`. den writes nothing new to that directory. It does not delete it, because sessions that nobody opened still need it.
 - **An image that is gone becomes a note for the model**, in the text of its tool result. The request does not fail.
 - **The list of sessions skips images.** The fields before `data` have a fixed order, and `bytes` gives the length of `data`. So den jumps over an image and reads only its first bytes.
+- **An extension reads a session file with `den.session.read(path)`**, which leaves the data of images empty. It needs `fs`, because it gives the text of a file at any path, so `fs:cwd` and `confine_files` must hold for it too.
 
 ## Considered options
 
@@ -31,6 +32,6 @@ ADR 0007 had a good reason to keep the bytes apart: they must never pass through
 ## Consequences
 
 - A session file grows by the size of its images plus a third.
-- A program that reads a session file gets long lines. An extension that loads the whole file into Lua can reach the memory limit.
+- A program that reads a session file gets long lines. An extension that loads the whole file with `den.fs.read` can reach the memory limit, and `pcall` does not catch that.
 - An older den ignores the image entries. It can go on with such a session only while `<data dir>/images/` has the images, so the first request after a downgrade can fail.
 - The note changes an earlier message, so the first request after an image is gone writes the prompt cache again from there.
