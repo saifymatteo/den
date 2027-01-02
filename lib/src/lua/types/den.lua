@@ -528,6 +528,13 @@ function den.ui.shows_forms() end
 ---@return den.FormResult
 function den.ui.form(form) end
 
+---Shows the user a PNG, JPEG, GIF or WebP file at this place of the conversation, and returns its absolute path. The
+---model gets nothing of it. Raises when the file is missing, no image or larger than 50 MB. Needs `fs` or `fs:cwd`.
+---@param path string
+---@param text? string What the image shows, in one line, for a client without images. Default: the path.
+---@return string
+function den.ui.image(path, text) end
+
 ---@class den.BandStyle
 ---@field background? den.Color
 ---@field color? den.Color

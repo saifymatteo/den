@@ -6,6 +6,7 @@ import 'package:nocterm/nocterm.dart' show runApp, shutdownApp;
 
 import 'core/commands.dart' show splitCommand;
 import 'core/confine.dart' show homeOf;
+import 'core/control_characters.dart' show oneLine;
 import 'core/core.dart';
 import 'core/core_options.dart';
 import 'core/event_log.dart';
@@ -414,6 +415,9 @@ Future<int> _headless(
         }
       case 'meter':
         meter = m;
+      case 'shown_image':
+        final (text, path) = (m['text'], oneLine('${m['path']}'));
+        err.writeln('den: image: ${text == path ? path : '$text: $path'}');
       case 'error':
         err.writeln('den: ${m['message']}');
       case 'turn_end':

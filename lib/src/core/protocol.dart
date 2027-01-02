@@ -286,6 +286,10 @@ final coreMessages = <String, Fields>{
     'is_error': _bool,
     'images': _optional(_listOf(_closed({'id': _string, 'media_type': _string, 'bytes': _optional(_int)}))),
   },
+  // An extension shows the user an image file, at this place of the conversation. path: absolute, and it can have control
+  // characters; the file can change or go later. text: always there, for a client that cannot show the image. width and
+  // height: the pixels of the upright image. The model does not get it. The `transcript` has it as an entry.
+  'shown_image': {'from': _string, 'path': _string, 'text': _string, 'width': _int, 'height': _int},
   // text: the last reply; null when the turn failed.
   'turn_end': {'text': _optional(_string)},
   // A summary took the place of the entries `from` to `to`. before and after: the used tokens. prompts and
