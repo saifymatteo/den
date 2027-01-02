@@ -611,7 +611,7 @@ void main() {
           expect(screen(), matches(RegExp(r'\[ \] gone +not available now')));
 
           await delete(tester);
-          expect(screen(), isNot(contains('again')), reason: 'blue is there');
+          expect(screen(), contains('cannot remove blue, because it is available'));
           await tester.sendEnter();
           expect(screen(), contains('› [ ] blue'));
           await tester.enterText('old');
@@ -654,11 +654,14 @@ void main() {
           await tester.sendEnter();
           expect(screen(), matches(RegExp(r'› claude-code +50')));
           await delete(tester);
-          expect(screen(), contains('ctrl+d again removes claude-code'));
+          expect(screen(), contains('ctrl+d again removes the number of claude-code'));
           await delete(tester);
           expect(screen(), matches(RegExp(r'› claude-code +not set')));
+          await delete(tester);
+          expect(screen(), contains('claude-code has no number. Its row stays'));
 
           await tester.enterText('gone');
+          expect(screen(), isNot(contains('has no number')), reason: 'the next key counts as always');
           await delete(tester);
           await tester.sendEscape();
           expect(screen(), contains('gone '), reason: 'it only cancels');
@@ -898,6 +901,8 @@ void main() {
         expect(auth(h).readAsStringSync(), contains(secret));
         await tester.sendKeyEvent(ctrl(LogicalKey.keyD));
         expect(tester.terminalState.getText(), matches(RegExp(r'› API key +not set')));
+        await tester.sendKeyEvent(ctrl(LogicalKey.keyD));
+        expect(tester.terminalState, containsText('nothing to remove: API key is not set'));
       });
       expect(auth(h).readAsStringSync(), isNot(contains(secret)));
     });

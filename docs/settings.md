@@ -16,7 +16,7 @@ Some options have a row for each name, such as the skills. In a checklist, `[x]`
 
 den marks a name that you saved but that is not there now: `provider not loaded`, `extension not installed`, or `not available now` for others, such as a skill of another project.
 
-Ctrl+D removes a number, a stored key or token, or a name from a checklist that is not there now. Enter on such a name does the same. Press it again to confirm; any other key cancels.
+Ctrl+D removes a number, a stored key or token, or a name from a checklist that is not there now. Enter on such a name does the same. Press it again to confirm; any other key cancels. When there is nothing to remove, den says why: a loaded provider keeps its row without a number.
 
 The options are in `~/.den/settings.json`, by extension. `den` has those of den itself:
 

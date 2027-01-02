@@ -748,6 +748,13 @@ class Menus {
         final i = int.tryParse(id);
         return _deletes(event) && i != null && hasSecret(i) ? 'removes ${settings[i].option.label}' : null;
       },
+      refuse: (event, id) {
+        final i = int.tryParse(id);
+        if (!_deletes(event) || i != null && hasSecret(i)) return null;
+        return i != null && settings[i].option.type == 'secret'
+            ? 'nothing to remove: ${settings[i].option.label} is not set'
+            : 'nothing to remove: here, ctrl+d only removes a stored key or token';
+      },
       onItemKey: (event, id) {
         final i = int.tryParse(id);
         if (!_deletes(event) || i == null || !hasSecret(i)) return false;
@@ -897,6 +904,9 @@ class Menus {
       items: [for (final name in names) row(name)],
       confirm: (event, name) =>
           isMissing(name) && (_deletes(event) || event.logicalKey == LogicalKey.enter) ? 'removes $name' : null,
+      refuse: (event, name) => _deletes(event) && !isMissing(name)
+          ? 'cannot remove $name, because it is available: enter turns it on or off'
+          : null,
       onItemKey: (event, name) {
         if (!_deletes(event) || !isMissing(name)) return false;
         toggle(name);
@@ -975,7 +985,13 @@ class Menus {
           ),
         PickerItem(id: add, label: ofProviders ? '+ add models' : '+ add a name'),
       ],
-      confirm: (event, name) => _deletes(event) && numbers.containsKey(name) ? 'removes $name' : null,
+      confirm: (event, name) => _deletes(event) && numbers.containsKey(name) ? 'removes the number of $name' : null,
+      refuse: (event, name) {
+        if (!_deletes(event) || numbers.containsKey(name)) return null;
+        if (name == add) return 'nothing to remove: this row adds a name';
+        final reason = ofProviders ? 'the provider is loaded' : 'den knows the name';
+        return 'nothing to remove: $name has no number. Its row stays, because $reason';
+      },
       onItemKey: (event, name) {
         if (!_deletes(event) || !numbers.containsKey(name)) return false;
         change({...numbers}..remove(name));
