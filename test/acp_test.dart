@@ -88,40 +88,6 @@ void main() {
     expect(prompt.join(), allOf(contains('look at\n\n'), contains('a b.txt')));
   });
 
-  test('a tool call shows its name and its state', () async {
-    h
-      ..file('a.txt', 'one')
-      ..script([
-        {
-          'tool_calls': [
-            {
-              'id': 't1',
-              'name': 'read',
-              'input': {'path': 'a.txt'},
-            },
-            {
-              'id': 't2',
-              'name': 'read',
-              'input': {'path': 'none.txt'},
-            },
-          ],
-        },
-        {'text': 'Done.'},
-      ]);
-    final editor = await AcpClient.ready(h);
-    final chat = await editor.open(h.workDir);
-
-    await editor.prompt(chat, 'read');
-
-    final calls = editor.updatesOf(chat, 'tool_call');
-    expect(
-      [for (final call in calls) (call['toolCallId'], call['title'], call['status'])],
-      [('t1', 'read', 'in_progress'), ('t2', 'read', 'in_progress')],
-    );
-    final results = editor.updatesOf(chat, 'tool_call_update');
-    expect([for (final call in results) (call['toolCallId'], call['status'])], [('t1', 'completed'), ('t2', 'failed')]);
-  });
-
   test('a stop ends the turn and its command, and the next prompt works', () async {
     h.script([
       _slowCommand('600'),

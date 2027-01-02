@@ -122,26 +122,26 @@ class _Server {
 
   /// Opens a chat and returns the id of its session.
   Future<String> _open(String cwd) async {
-    final messages = StreamController<Map<String, Object?>>();
+    late final String id;
+    final chat = Chat(
+      cwd,
+      update: (update) => _rpc.notify('session/update', {'sessionId': id, 'update': update}),
+      warn: _warn,
+    );
     final Core core;
     try {
-      core = await _startCore(cwd, onMessage: messages.add);
+      core = chat.core = await _startCore(cwd, onMessage: chat.received);
     } on StateError catch (e) {
       throw RpcError.internal(e.message);
     }
     final asked = core.messages.firstWhere((m) => m['type'] == 'session');
     core.send({'type': 'session'});
     final session = await asked;
-    final id = session['id']! as String;
+    id = session['id']! as String;
     for (final warning in session['warnings']! as List<Object?>) {
       _warn('warning: $warning');
     }
-    final chat = _chats[id] = Chat(
-      core,
-      messages.stream,
-      update: (update) => _rpc.notify('session/update', {'sessionId': id, 'update': update}),
-      warn: _warn,
-    );
+    _chats[id] = chat;
     // The editor knows the chat only after the answer, so the updates come after it.
     Timer.run(chat.start);
     return id;
@@ -151,7 +151,9 @@ class _Server {
 
   Chat _chat(Map<String, Object?> params) {
     final id = _string(params, 'sessionId');
-    return _chats[id] ?? (throw RpcError.unknownSession(id));
+    final chat = _chats[id] ?? (throw RpcError.unknownSession(id));
+    // The editor that names the chat knows it. A request can come before the timer of [_open].
+    return chat..start();
   }
 }
 

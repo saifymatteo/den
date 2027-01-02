@@ -57,6 +57,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/cli.dart](lib/src/cli.dart) | Parses flags. Starts the core, then the TUI or the headless client. For `den acp`, each chat starts its core. |
 | [lib/src/acp/server.dart](lib/src/acp/server.dart) | `den acp`: the methods of ACP that den answers, and the open chats. |
 | [lib/src/acp/chat.dart](lib/src/acp/chat.dart) | One chat of the editor, a client of its own core. Turns core messages into updates of ACP. |
+| [lib/src/acp/tool_calls.dart](lib/src/acp/tool_calls.dart) | The tool calls of a chat in ACP: titles, kinds, files, diffs, output and images. |
 | [lib/src/acp/rpc.dart](lib/src/acp/rpc.dart) | JSON-RPC over lines: reads requests, sends answers, errors and notifications. |
 | [lib/src/extension_commands.dart](lib/src/extension_commands.dart) | `den list`, `install`, `remove` and `update` of extensions. A git source is fetched to `<data dir>/extensions/.new-*`, checked, then renamed to `<data dir>/extensions/collection@<hash of the source>`, which all extensions of the source share. The rename and the write of `settings.json` succeed together, or the old files come back. A checkout goes when no installed extension uses it. |
 | [lib/src/new_extension.dart](lib/src/new_extension.dart) | `den new`: writes a new extension from a template, and the types for editors. It never changes a file that exists. The guide shows the same files, and a test compares them. |
@@ -393,13 +394,16 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
 `den acp` ([ADR 0042](docs/adr/0042-den-in-an-editor.md)) serves an editor over stdin and stdout.
 
 - Each `session/new` starts a core with `interactive: true` and `terminal: false`. `session/close` calls `Core.terminate`. So do the end of stdin, a signal and a closed stdout, for all chats.
-- `Chat` gets the messages of its core from the start on, but sends updates only after the answer to `session/new`: the editor does not know the chat before.
+- `Chat` handles the messages of its core from the start on, but sends updates only after the answer to `session/new`: the editor does not know the chat before.
 - The end of den waits for chats that close, and at most 5 s for those that start.
 - `Chat` knows which prompts a turn took: a `prompt` message without `from` stands for the oldest one that waits. One with `from` can be a prompt of the user that an extension took over: then its `label` is the text. `turn_end` answers only the prompts that were taken, because an extension can have started the turn.
 - A turn that fails before its `prompt` message, as without a provider, answers the oldest prompt.
 - `session/cancel` sends `take_back` for each prompt that waits, then `cancel`. So it also stops a prompt whose turn has not started.
 - A `shown_image` becomes a paragraph of the reply with its text and its path (`shownImageLine`, as in `den -p`).
 - `turn_end` has the `stop_reason` of the provider. `max_tokens` and `refusal` reach the editor.
+- `ToolCalls` reads the file of `write` when the call starts, before the tool changes it: a diff without the old text means a new file, which an editor deletes to undo the call. A file above 1 MB, or one that is no text, shows no diff.
+- A diff stays after the call, in place of its result. When the call fails or is blocked, the reason takes its place.
+- The output of a running call goes out at most five times per second, with the last 10 KB of it, because each update replaces the one before. The result has all of it.
 - Only `Rpc` writes to stdout, and `print` in Lua goes to stderr. An error that does not end a turn goes to stderr.
 
 ### What clients ask for
