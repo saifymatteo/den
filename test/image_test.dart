@@ -79,6 +79,20 @@ void main() {
     expect((await _read(text))['content'], 'just text');
   });
 
+  test('a small file with too many pixels is an error result, and den does not decode it', () async {
+    final h = Harness.create();
+    final bytes = img.encodeGif(img.Image(width: 30, height: 20));
+    // The width and the height of the canvas, 10000 each.
+    bytes.setRange(6, 10, const [0x10, 0x27, 0x10, 0x27]);
+    File('${h.workDir}/shot.png').writeAsBytesSync(bytes);
+
+    final result = await _read(h);
+
+    expect(result['is_error'], true);
+    expect(result['content'], contains('10000x10000 pixels; den takes up to 50 million'));
+    expect(result, isNot(contains('images')));
+  });
+
   test('a tool_result handler that changes the text keeps the images', () async {
     final h = Harness.create();
     File('${h.workDir}/shot.png').writeAsBytesSync(_png(30, 20));

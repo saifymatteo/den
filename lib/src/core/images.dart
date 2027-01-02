@@ -16,6 +16,9 @@ const _maxBytes = 5 * 1024 * 1024 * 3 ~/ 4; // 5 MB as base64
 /// A file above this size is not decoded.
 const _maxSource = 50 * 1024 * 1024;
 
+/// An image with more pixels is not decoded: a pixel takes up to 4 bytes of memory, and a small file can have very many.
+const _maxPixels = 50 * 1000 * 1000;
+
 final _id = RegExp(r'^[0-9a-f]{64}\.(png|jpg|gif|webp)$');
 
 /// The marker of an image in a request body: a whole JSON string, or the end of a data URL.
@@ -36,6 +39,10 @@ class ImageStore {
     if (await _kindOf(file) == null) return null;
     if (await file.length() > _maxSource) throw HostError('den.fs.image: $path is larger than 50 MB');
     final source = await file.readAsBytes();
+    final size = _sizeOf(source);
+    if (size != null && size.width * size.height > _maxPixels) {
+      throw HostError('den.fs.image: $path has ${size.width}x${size.height} pixels; den takes up to 50 million');
+    }
     final fitted = await Isolate.run(() => _fit(source));
     if (fitted == null) throw HostError('den.fs.image: cannot decode $path');
     final (bytes, kind, width, height) = fitted;
@@ -100,6 +107,15 @@ String? _kind(Uint8List head) {
   if (text.startsWith('GIF87a') || text.startsWith('GIF89a')) return 'gif';
   if (text.length == 12 && text.startsWith('RIFF') && text.endsWith('WEBP')) return 'webp';
   return null;
+}
+
+/// The size that the header of [source] gives, without decoding the pixels. Null when it cannot be read.
+img.DecodeInfo? _sizeOf(Uint8List source) {
+  try {
+    return img.findDecoderForData(source)?.startDecode(source);
+  } catch (_) {
+    return null; // As in [_fit], which then reports the broken file.
+  }
 }
 
 /// [source] as it is when it is within the limits, else scaled down: its
