@@ -51,6 +51,7 @@ void main() {
     final h = Harness.create();
     final ext = h.extension('two', _providers);
     final old = await h.core(provider: 'second', extensions: [ext]);
+    await old.close();
 
     final core = await h.core(provider: null, resume: old.log.sessionId, extensions: [ext]);
 
