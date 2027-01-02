@@ -11,7 +11,7 @@ den is a minimal agent harness: a room where the agent works. The core runs the 
 
 ![den fixes a failing test: it runs the test, edits the code and runs the test again](docs/demo.gif)
 
-The demo plays scripted replies through the `echo` provider; the tools really run. `bash tool/demo.sh` records it.
+The demo plays scripted replies through the `echo` provider, but den runs the tools for real. `bash tool/demo.sh` records it.
 
 Status: early, before version 1.0. den runs on Linux, macOS and Windows. The extension API can still change.
 
@@ -29,22 +29,33 @@ Windows (x64):
 irm https://raw.githubusercontent.com/saifymatteo/den/main/install.ps1 | iex
 ```
 
-Run `den update` to install the latest release of den, and `den --version` to see yours. den v0.2.1 and older have no `den update`: run the install command again. You can also download an archive from the [releases page](https://github.com/saifymatteo/den/releases), unpack it and run `den/bin/den`.
+Run `den update` to install the latest release of den. Run `den --version` to see yours. den v0.2.1 and older have no `den update`: run the install command again. You can also download an archive from the [releases page](https://github.com/saifymatteo/den/releases), unpack it and run `den/bin/den`.
 
-The installer compares the SHA-256 of the download. It needs no admin rights.
+The installer checks the SHA-256 checksum of the download. It needs no admin rights.
 
 ## Start
 
 ⚠ den does not ask before it runs a tool. The model can run any command and change any file that your user can. Use a container or a separate user for work you do not trust.
 
 - With a Claude subscription: install [Claude Code](https://code.claude.com/docs), log in, then run `den --provider claude-code`.
-- With an API key or a local model: copy [providers.json](docs/examples/providers.json) to `~/.den/providers.json` and keep the providers you use. Start `den`, type `/settings`, and set the key of each under `http-providers`. Or put it in `~/.den/.env`, for example `OPENAI_API_KEY=...`. Then run `den --provider <name>`, for example `den --provider openai`.
+- With an API key or a local model:
+  1. Copy [providers.json](docs/examples/providers.json) to `~/.den/providers.json` and keep the providers you use.
+  2. Start `den`, type `/settings`, and set the key of each provider under `http-providers`. Or put the key in `~/.den/.env`, for example `OPENAI_API_KEY=...`.
+  3. Run `den --provider <name>`, for example `den --provider openai`.
 
 den also opens without a provider. Use `/model` to choose one; after a change of `providers.json` or `.env`, use `/reload` first. The next `den` starts on the last provider you used. Type `/` for the commands. `den -p "<prompt>"` runs one prompt without the TUI.
 
 ## Settings
 
-Type `/settings` for the options, `/theme` for the colors, `/keys` for the keys, `/widgets` for the sidebar and `/extensions` to turn extensions on or off. den keeps all of it in `~/.den`.
+Type a command to change den:
+
+- `/settings`: the options
+- `/theme`: the colors
+- `/keys`: the keys
+- `/widgets`: the sidebar
+- `/extensions`: which extensions are on
+
+den keeps all of it in `~/.den`.
 
 ## Make it yours
 
@@ -61,7 +72,11 @@ To do it yourself, start with [Change den](docs/README.md). It leads to the smal
 
 ## Extensions
 
-den has the basics built in: the tools `bash`, `read`, `edit` and `write`, the providers, skills, MCP servers and images from the clipboard. More extensions are in the collection [den-extensions](https://github.com/saifymatteo/den-extensions), such as `web`, `agents` (subagents), `hindsight` (memory) and widgets for the sidebar:
+den has the basics built in: the tools `bash`, `read`, `edit` and `write`, the providers, skills, MCP servers and images from the clipboard.
+
+⚠ An extension can read and change the whole session. Read its Lua files before you install it.
+
+More extensions are in the collection [den-extensions](https://github.com/saifymatteo/den-extensions), such as `web`, `agents` (subagents), `hindsight` (memory) and widgets for the sidebar:
 
 ```bash
 den install git:github.com/saifymatteo/den-extensions              # all of them
@@ -70,13 +85,11 @@ den install git:github.com/saifymatteo/den-extensions redact web   # only these
 
 ⚠ den does not mask secrets in tool output by itself. A command that prints a key sends it to the model and writes it into the session file. The extension `redact` masks keys and tokens that it knows. It is a safety net, not a guarantee.
 
-⚠ An extension can read and change the whole session. Read its Lua files before you install it.
-
-[Install extensions](docs/install-extensions.md) has updates, own directories and collections. To start your own, run `den new <name>`: it makes a directory with a tool that works, a test and the types for your editor.
+[Install extensions](docs/install-extensions.md) covers updates, your own directories and collections. To start your own, run `den new <name>`: it makes a directory with a tool that works, a test and the types for your editor.
 
 ## Configuration files
 
-Each file in `~/.den` that you can edit has a JSON schema, so your editor completes the names and marks mistakes. [Schemas](docs/settings.md#schemas) has the line `$schema` for each file.
+Each JSON file in `~/.den` that you can edit has a JSON schema, so your editor completes the names and marks mistakes. [Schemas](docs/settings.md#schemas) says where to put the line `$schema`, and lists the schema of each file.
 
 ## Docs
 

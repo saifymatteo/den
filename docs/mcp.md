@@ -12,8 +12,12 @@ A server of the Model Context Protocol (MCP) gives the model the tools of a serv
 }
 ```
 
-1. Add the server: a `command` to start, or a `url`.
-2. When it needs a token, put it into `~/.den/.env`, such as `DOCS_TOKEN=your_token_here`. Name it in `env` or `headers` as `${DOCS_TOKEN}`. A value can also be `!command`, for what a command prints. ⚠ Every command that the agent runs can read the variables in `.env`.
+⚠ Every command that the agent runs can read the variables in `~/.den/.env`, including a token that you put there.
+
+To add a server:
+
+1. Add it under `mcpServers`, with a `command` to start or a `url`.
+2. When the server needs a token, put the token into `~/.den/.env`, such as `DOCS_TOKEN=your_token_here`. Name it in `env` or `headers` as `${DOCS_TOKEN}`. A value can also be `!command`, for what a command prints.
 3. Type `/reload`.
 4. Type `/mcp`. It lists the servers with their state, which changes while a server starts.
 

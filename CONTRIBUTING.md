@@ -4,10 +4,14 @@ Read [DESIGN.md](DESIGN.md) first. Then read [ARCHITECTURE.md](ARCHITECTURE.md) 
 
 ## Prerequisites
 
+You need:
+
 - Dart SDK 3.13.7, the version CI uses. With [mise](https://mise.jdx.dev), run `mise install`: `mise.toml` pins it. The Flutter SDK 3.47.9 includes it too. `pubspec.yaml` needs Dart 3.10 or later.
 - A C compiler: gcc or clang on Linux, Xcode command line tools on macOS, Visual Studio Build Tools on Windows. The build hook compiles the vendored Lua with it.
 
 ## Build and run
+
+To build den and try it:
 
 1. Get the dependencies: `dart pub get`.
 2. Build the binary: `dart build cli -t bin/den.dart`.
@@ -29,11 +33,11 @@ On Windows, run the script in Git Bash. Without Bash, push the branch and read t
 
 ## Bundled extensions
 
-The binary embeds `lib/src/lua/prelude.lua`, `lib/src/lua/test.lua`, the den modules in `lib/src/lua/den/`, the types in `lib/src/lua/types/` and `extensions/`. After you change a `.lua` file, an `extension.json` file or `extensions/collection.json`, run `dart run tool/bundle.dart`. It writes and formats the file.
+The binary embeds `lib/src/lua/prelude.lua`, `lib/src/lua/test.lua`, the den modules in `lib/src/lua/den/`, the types in `lib/src/lua/types/` and `extensions/`. After you change a `.lua` file, an `extension.json` file or `extensions/collection.json`, run `dart run tool/bundle.dart`. It writes and formats `lib/src/bundled.g.dart`.
 
 The bundled extensions are a collection: a new one needs its directory in `extensions/collection.json`. A module that several of them share, and no other extension should use, goes into `extensions/lib/`.
 
-`test/bundle_test.dart` fails if you forget it.
+`test/bundle_test.dart` fails if you forget to run the tool or to list a new extension.
 
 ## JSON schemas
 
@@ -51,11 +55,13 @@ To try them from a checkout, run `DEN_DOCS_DIR="$PWD/docs" dart run bin/den.dart
 
 A new `den.*` function, event, capability or den module needs both. `test/guide_test.dart` fails without them. It also runs each example of the guide, with the tests that the guide does not show in `test/guide/`.
 
-After a change of the types, check them with the [Lua language server](https://luals.github.io) on your PATH: run `dart test test/guide_test.dart`. Without it, one test is skipped, as in CI.
+After a change of the types, check them with the [Lua language server](https://luals.github.io) on your PATH: run `dart test test/guide_test.dart`. Without the server, `dart test` skips one test, as in CI.
 
 To take away a function, deprecate it first: keep it, give a notice, add `---@deprecated` to its type, and name its replacement in the changelog.
 
 ## Rules for a change
+
+Every change follows these rules:
 
 - **The core stays a room.** A tool, a provider or a UI point that one extension can supply goes into an extension, not into the core.
 - **ADR first.** A change that contradicts DESIGN.md needs a new ADR in `docs/adr/` before the code.
@@ -67,6 +73,8 @@ To take away a function, deprecate it first: keep it, give a notice, add `---@de
 
 ## Commits and branches
 
+Work in small commits, on a branch for each ticket:
+
 - Use conventional commits: `feat: …`, `fix: …`, `docs: …`, `test: …`, `chore: …`.
 - Put one behaviour in each commit. Each commit passes the checks alone.
 - Do each ticket on its own branch.
@@ -75,11 +83,15 @@ To take away a function, deprecate it first: keep it, give a notice, add `---@de
 
 ## Release
 
-1. In `CHANGELOG.md`, put a heading such as `## [0.4.0] - 2027-01-15` under `## [Unreleased]`, so the changes stand below it. Run `dart run tool/bundle.dart`. Merge that to `main`.
-2. Check the notes: `bash tool/release-notes.sh v0.4.0`. Without that section the release fails.
-3. Tag the commit on `main` and push the tag: `git tag v0.4.0 && git push origin v0.4.0`.
-4. Wait for the `release` workflow. It builds the Linux, macOS and Windows archives and publishes the release, with the notes, when all three pass.
-5. If no macOS runner was free, the release stays a draft. Run the failed job again: `gh run rerun <run id> --failed`.
+To publish a release:
+
+1. In `CHANGELOG.md`, put a heading such as `## [0.4.0] - 2027-01-15` under `## [Unreleased]`, so the changes stand below it.
+2. Run `dart run tool/bundle.dart`.
+3. Merge both changes to `main`.
+4. Check the notes: `bash tool/release-notes.sh v0.4.0`. Without a section for the version, the release fails.
+5. Tag the commit on `main` and push the tag: `git tag v0.4.0 && git push origin v0.4.0`.
+6. Wait for the `release` workflow. It builds the Linux, macOS and Windows archives. When all three pass, it publishes the release with the notes.
+7. If no macOS runner was free, the release stays a draft. Run the failed job again: `gh run rerun <run id> --failed`.
 
 `install.sh` and `install.ps1` install the latest published release. `bash tool/install.sh` installs your checkout.
 

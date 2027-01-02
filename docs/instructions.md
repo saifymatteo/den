@@ -10,7 +10,9 @@ Write your instructions into a file `AGENTS.md`. den gives the model the instruc
 2. The parent directories of the working directory, the outermost first.
 3. The working directory.
 
-In each directory, den reads `CLAUDE.md` when there is no `AGENTS.md`. A short file is enough:
+In each directory, den reads `CLAUDE.md` when there is no `AGENTS.md`.
+
+A short file is enough:
 
 ```markdown
 - Answer in short sentences.

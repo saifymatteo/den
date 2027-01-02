@@ -45,11 +45,15 @@ Each JSON file that you can edit has a [schema](settings.md#schemas). It names e
 
 ## Make a change work
 
-1. Type `/reload` after you change a file. den reads all of the files above again.
+After you change a file:
+
+1. Type `/reload`. den reads all of the files above again.
 2. Read the message that den shows when a file has a mistake.
 3. Type `/context` to see what the model gets: instructions, skills and tools.
 
 ## For an agent that changes den
+
+Follow these steps:
 
 1. Read the guide of the change in full, and the schema of each JSON file that you edit.
 2. Give `read`, `write` and `edit` the full path, because they do not expand `~`: `echo ~` prints the home directory.

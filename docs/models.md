@@ -28,10 +28,14 @@ den reads the endpoints from `~/.den/providers.json`:
 }
 ```
 
-1. Add your endpoint. [This example](examples/providers.json) has one of each kind.
+To add an endpoint:
+
+1. Add it under `providers`. [This example](examples/providers.json) has one of each kind.
 2. Type `/reload`.
-3. When it needs a key, type `/settings` and set it under `http-providers`.
+3. When the endpoint needs a key, type `/settings` and set the key under `http-providers`.
 4. Type `/model` and choose a model.
+
+Each provider can have these fields:
 
 | Field | Meaning |
 |---|---|
@@ -41,7 +45,7 @@ den reads the endpoints from `~/.den/providers.json`:
 | `headers` | More headers. A value can be `$NAME` or `!command` too. |
 | `models` | The models. Without it, den asks the endpoint. |
 
-A variable can be in `~/.den/.env`, one `NAME=value` on each line. ⚠ Every command that the agent runs can read these variables, so a key is safer in `/settings`.
+⚠ Every command that the agent runs can read the variables in `~/.den/.env`, so a key is safer in `/settings`. To set a variable there, write one `NAME=value` on each line.
 
 The [schema](../schemas/providers.schema.json) has the fields of a model.
 
