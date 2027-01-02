@@ -14,9 +14,9 @@ const _running = '┃   … Compacting the context';
 // Without the sidebar.
 const _size = Size(99, 40);
 
-/// The rows with text from the one that holds [first] to the rule above the input.
+/// The rows with text, without the scroll thumb, from the one that holds [first] to the rule above the input.
 List<String> _rowsFrom(NoctermTester tester, String first) {
-  final rows = tester.terminalState.getText().split('\n').map((row) => row.trimRight()).toList();
+  final rows = tester.terminalState.getText().split('\n').map((row) => row.replaceAll('▐', '').trimRight()).toList();
   final start = rows.indexWhere((row) => row.contains(first));
   final end = rows.indexWhere((row) => row.contains('━━'), start);
   return rows.sublist(start, end).where((row) => row.isNotEmpty && row != '┃').toList();
@@ -139,6 +139,30 @@ void main() {
       await tester.pump();
       expect(_rowsFrom(tester, '┃ third').take(2), ['┃ third', startsWith('┃ ▸ ✓ Compacted the context: ')]);
       expect(tester.terminalState, isNot(containsText('Compacting')));
+    });
+  });
+
+  test('a resumed session shows each compaction as the live one did', () async {
+    final h = Harness.create();
+    final core = await twoTurns(h, '');
+    await testNocterm('live and resumed', size: _size, (tester) async {
+      await pumpTui(tester, core);
+      await submit(tester, core, 'third');
+      Future<void> compact() async {
+        await (await start(tester, core));
+        await tester.pump();
+      }
+
+      await compact();
+      await submit(tester, core, 'fourth');
+      await compact();
+      final live = _rowsFrom(tester, '┃ fourth').where((row) => row.startsWith('┃')).toList();
+      expect(live, contains(startsWith('┃ ▸ ✓ Compacted the context: ')));
+
+      final resumed = await h.core(resume: core.log.sessionId);
+      await pumpTui(tester, resumed);
+      await tester.pump();
+      expect(_rowsFrom(tester, '┃ fourth').where((row) => row.startsWith('┃')), live);
     });
   });
 

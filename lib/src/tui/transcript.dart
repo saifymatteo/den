@@ -126,7 +126,7 @@ class ShownImage extends Block {
 class Compaction extends Block implements Foldable {
   Compaction(this.data, {required this.open});
 
-  /// The `compact` message, or the data of the log entry, which has only the summary.
+  /// The `compact` message, or the data of the entry.
   final Map<String, Object?> data;
 
   @override

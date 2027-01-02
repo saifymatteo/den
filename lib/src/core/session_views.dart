@@ -139,3 +139,25 @@ List<Map<String, Object?>> contextParts({
   }
   return parts;
 }
+
+/// The data of the `compact` entry that ends [path], with what clients show of it: the used tokens `before` and
+/// `after`, and how many `prompts` and `tool_calls` the summary replaced. All of it comes from the log, so a resumed
+/// session shows the same as the live one.
+Map<String, Object?> compactionOf(List<Entry> path) {
+  final data = (path.last['data'] as Map).cast<String, Object?>();
+  final earlier = path.sublist(0, path.length - 1);
+  final replaced = compactedPath(earlier);
+  final from = replaced.indexWhere((e) => e['id'] == data['from']);
+  final to = replaced.indexWhere((e) => e['id'] == data['to']);
+  // [compactedPath] drops such an entry too.
+  if (from < 0 || to < from) return data;
+  int count(String type) => replaced.getRange(from, to + 1).where((e) => e['type'] == type).length;
+  int used(List<Entry> entries) => meter(entries, 0)['used']!;
+  return {
+    ...data,
+    'before': used(earlier),
+    'after': used(path),
+    'prompts': count(EntryType.user),
+    'tool_calls': count(EntryType.toolCall),
+  };
+}

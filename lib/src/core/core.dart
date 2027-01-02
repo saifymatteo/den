@@ -901,8 +901,16 @@ class Core {
   }
 
   /// The entries of the active branch that clients can show.
-  List<Map<String, Object?>> get _transcript =>
-      log.path.where((e) => e['type'] != EntryType.record && !_isHidden(e)).toList();
+  List<Map<String, Object?>> get _transcript {
+    final path = log.path;
+    return [
+      for (final (i, entry) in path.indexed)
+        if (entry['type'] == EntryType.compact)
+          {...entry, 'data': compactionOf(path.sublist(0, i + 1))}
+        else if (entry['type'] != EntryType.record && !_isHidden(entry))
+          entry,
+    ];
+  }
 
   /// Whether clients do not get the message [entry]: one of `before_turn`, which has no label.
   static bool _isHidden(Entry entry) => entry['type'] == EntryType.message && (entry['data'] as Map)['label'] == null;
@@ -1249,18 +1257,8 @@ class Core {
     final (from, to) = (range.first['id'], range.last['id']);
     final replaced = {'summary': written, 'messages': messages, 'from': from, 'to': to};
     final summary = await _handle(Event.compact, written, (_) => replaced);
-    final data = {'from': from, 'to': to, 'summary': summary};
-    log.append(EntryType.compact, data);
-    final after = meter(log.path, _contextWindow);
-    int count(String type) => range.where((e) => e['type'] == type).length;
-    _out.add({
-      'type': 'compact',
-      ...data,
-      'before': before['used'],
-      'after': after['used'],
-      'prompts': count(EntryType.user),
-      'tool_calls': count(EntryType.toolCall),
-    });
+    log.append(EntryType.compact, {'from': from, 'to': to, 'summary': summary});
+    _out.add({'type': 'compact', ...compactionOf(log.path)});
     await _sendMeter();
     return true;
   }
