@@ -133,6 +133,9 @@ class Compaction extends Block implements Foldable {
   bool open;
 }
 
+/// A compaction that runs. Its [Compaction] takes its place.
+class Compacting extends Block {}
+
 /// Lines of the output of a running tool that show while it is closed.
 const shortResultLines = 4;
 
@@ -267,9 +270,14 @@ class Transcript {
   TurnEnd? get lastTurn => _lastTurn;
   TurnEnd? _lastTurn;
 
-  /// The text for what the core does now and [blocks] do not show, such as a compaction; null for nothing.
-  String? get work => _work;
-  String? _work;
+  /// The text for what the core does now, such as a compaction; null for nothing.
+  String? get work => workTexts[_work];
+
+  /// The `kind` of the last `work` message.
+  Object? _work;
+
+  /// The [blocks], and at their end the compaction that runs.
+  List<Block> get shown => [...blocks, if (_work == 'compact') Compacting()];
 
   /// Whether each turn ends with a [Stamp].
   bool stamps = true;
@@ -436,10 +444,12 @@ class Transcript {
       case 'loaded':
         _showLoaded(m['loaded']);
       case 'compact':
+        // Its `work` message without a kind comes later, and the two must not show together.
+        _work = null;
         blocks.add(Compaction(m, open: _expanded));
       case 'work':
         final kind = m['kind'];
-        _work = workTexts[kind];
+        _work = kind;
         // Inside a turn, den does it by itself.
         if (kind == null || _busy) return;
         if (_sent.firstOrNull case final next? when next.command == kind) next.runs = true;

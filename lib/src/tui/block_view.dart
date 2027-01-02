@@ -42,7 +42,10 @@ class BlockView extends StatelessComponent {
   TextStyle get _grey => TextStyle(color: palette.dim);
 
   /// Whether [block] is a [Band], which starts at the left edge of the screen.
-  static bool isBand(Block block) => block is Prompt || block is Extra || block is ToolGroup;
+  static bool isBand(Block block) => switch (block) {
+    Prompt() || Extra() || ToolGroup() || Compacting() || Compaction() => true,
+    _ => false,
+  };
 
   @override
   Component build(BuildContext context) => switch (block) {
@@ -58,6 +61,7 @@ class BlockView extends StatelessComponent {
     final ToolGroup group when group.open && group.tools.length > 1 => _group(group),
     final ToolGroup group => _cell(() => _callActions(group.tools), _group(group)),
     final Thinking thinking => _thinking(thinking),
+    Compacting() => _compacting(),
     final Compaction compaction => _compaction(compaction),
     ShownImage(:final path, :final text, :final size) => ImageView(path, text: text, size: size),
   };
@@ -231,8 +235,15 @@ class BlockView extends StatelessComponent {
         : SourceText(text, language: markdownFile),
   );
 
-  /// `▸ Compacted the context: 249k → about 107k tokens`, then what the summary
-  /// replaced; open, the summary too. A click opens or closes it.
+  /// `  … Compacting the context`, with the signs in the columns of [_compaction].
+  Component _compacting() => Band(
+    bar: palette.accent,
+    background: _toolBackground,
+    child: _compactionTitle('  ', '…', palette.accent, 'Compacting the context'),
+  );
+
+  /// `▸ ✓ Compacted the context: 249k → about 107k tokens`, then what the summary replaced; open, the summary too. A
+  /// click opens or closes it.
   Component _compaction(Compaction compaction) {
     final data = compaction.data;
     String count(Object? n, String noun) => '$n $noun${n == 1 ? '' : 's'}';
@@ -240,30 +251,55 @@ class BlockView extends StatelessComponent {
       (final int before, final int after) => ': ${formatTokens(before)} → about ${formatTokens(after)} tokens',
       _ => '',
     };
+    final hint = ' ($expandKey to ${compaction.open ? 'collapse' : 'show the summary'})';
     return GestureDetector(
       onTap: () => _flip(compaction),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          RichText(
-            text: TextSpan(
-              children: [
-                TextSpan(text: '${_sign(compaction)}Compacted the context$size'),
-                TextSpan(text: ' ($expandKey to ${compaction.open ? 'collapse' : 'show the summary'})', style: _grey),
-              ],
-            ),
-          ),
-          if (data['prompts'] != null)
-            Text(
-              '  A summary replaces ${count(data['prompts'], 'prompt')} and ${count(data['tool_calls'], 'tool call')}. '
-              'The last prompt and all after it stay in full.',
-              style: _grey,
-            ),
-          if (compaction.open) Padding(padding: const EdgeInsets.all(1), child: Markdown('${data['summary']}'.trim())),
-        ],
+      child: Band(
+        bar: palette.good,
+        background: _toolBackground,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _compactionTitle(_sign(compaction), '✓', palette.good, 'Compacted the context$size', hint: hint),
+            if (data['prompts'] != null)
+              Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: Text(
+                  'A summary replaces ${count(data['prompts'], 'prompt')} and '
+                  '${count(data['tool_calls'], 'tool call')}. The last prompt and all after it stay in full.',
+                  style: _grey,
+                ),
+              ),
+            if (compaction.open)
+              Padding(
+                padding: const EdgeInsets.only(left: 4, top: 1),
+                child: PaletteScope(
+                  palette: palette.on(_toolBackground),
+                  child: Markdown('${data['summary']}'.trim(), color: palette.bandText),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
+
+  Component _compactionTitle(String fold, String state, Color color, String title, {String hint = ''}) => RichText(
+    text: TextSpan(
+      children: [
+        TextSpan(text: fold, style: _grey),
+        TextSpan(
+          text: '$state ',
+          style: TextStyle(color: color),
+        ),
+        TextSpan(
+          text: title,
+          style: TextStyle(color: palette.bandText, fontWeight: FontWeight.bold),
+        ),
+        TextSpan(text: hint, style: _grey),
+      ],
+    ),
+  );
 
   /// A group: `▸ ✓ Read 2 files  lib/a.dart`, with the last call while it is closed, then the call lines that
   /// show. The bar and the sign tell whether a call runs or failed. `▸` is there only when a closed group hides a

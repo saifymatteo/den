@@ -94,7 +94,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/tui/long_column.dart](lib/src/tui/long_column.dart) | A column that draws only the rows on the screen, so long output stays fast. |
 | [lib/src/tui/transcript_scroll.dart](lib/src/tui/transcript_scroll.dart) | Scrolls the transcript, also from prompt to prompt. |
 | [lib/src/tui/table.dart](lib/src/tui/table.dart) | A table in a grid, whose cells wrap on a narrow screen. |
-| [lib/src/tui/band.dart](lib/src/tui/band.dart) | The tinted band with a bar, for prompts, messages of extensions and tool groups. |
+| [lib/src/tui/band.dart](lib/src/tui/band.dart) | The tinted band with a bar, for prompts, messages of extensions, tool groups and compactions. |
 | [lib/src/tui/keymap.dart](lib/src/tui/keymap.dart) | The actions with their default keys, and `keybindings.json`, which `/keys` writes and `/reload` reads again. TUI state, not core state. |
 | [lib/src/tui/copy_button.dart](lib/src/tui/copy_button.dart) | The copy buttons in their line, and the line above a code block. |
 | [lib/src/tui/copy_cell.dart](lib/src/tui/copy_cell.dart) | A part of the transcript that shows its copy buttons under the mouse. |
@@ -383,7 +383,7 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
 ### State of the TUI
 
 - The transcript shows no `/command`, only its result, as in pi: a hint, which replaces the hint right before it. One of several lines stays when another command follows.
-- `/compact` and `/reload` show in the rule above the input while they run: the core sends `work` `{kind}` when a compaction, a reload or the summary of a branch starts, also one that starts by itself, and `work` without a kind when it is over (`Core._showWork`). At the message `reload`, the transcript drops hints, notes, release notes and each error without `ends_turn`. It comes before `shutdown` of the old set, so the errors of this reload stay.
+- `/compact` and `/reload` show in the rule above the input while they run: the core sends `work` `{kind}` when a compaction, a reload or the summary of a branch starts, also one that starts by itself, and `work` without a kind when it is over (`Core._showWork`). A compaction that runs also has a band, which is not one of `Transcript.blocks`: `Transcript.shown` puts it at their end, so nothing comes after it, and the `compact` message takes it away. At the message `reload`, the transcript drops hints, notes, release notes and each error without `ends_turn`. It comes before `shutdown` of the old set, so the errors of this reload stay.
 - The unsent prompt is TUI state, because no extension can read the input: [prompt_draft.dart](lib/src/tui/prompt_draft.dart) saves it 300 ms after the typing pauses, and on a quit or a signal, to `<data-dir>/drafts/<key>.txt`, with the key of the prompt history. An empty input removes the file at once, unless it has the text of another den. The time of the file is that of the edit, so a save that waits does not replace a later text of another den. The next den in the directory puts it back.
 
 ## The claude-code provider
