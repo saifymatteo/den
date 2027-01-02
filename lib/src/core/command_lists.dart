@@ -20,8 +20,9 @@ class CommandLists {
   /// The commands whose list changed since the user ran them.
   final _changed = <String>{};
 
-  /// The work of [sendNow]: one after another, so a slow answer never comes after a newer one.
-  Future<void> _sending = Future.value();
+  /// The work of [sendNow], by command: one after another, so a slow answer never comes after a newer one. A command
+  /// that never ends holds only its own list.
+  final _sending = <String, Future<void>>{};
 
   /// Runs [extension] with [args], what the user typed after its name. Gives its text, its list or null.
   /// Throws [CommandProblem] when it does not accept [args].
@@ -65,16 +66,22 @@ class CommandLists {
 
   /// Runs the command [name] again for the list of now, at once, and sends it with the [text] and the [problem] of an
   /// action. When that fails, the message has no list.
-  Future<void> sendNow(String name, {String? text, String? problem}) => _sending = _sending.then((_) async {
+  Future<void> sendNow(String name, {String? text, String? problem}) {
+    final before = _sending[name] ?? Future.value();
+    return _sending[name] = before.then((_) => _sendList(name, text, problem));
+  }
+
+  Future<void> _sendList(String name, String? text, String? problem) async {
     CommandList? list;
+    var failure = problem;
     try {
       final args = _last[name]?.args ?? (throw HostError('/$name shows no list'));
       final extension = _commandOf(name) ?? (throw HostError('there is no command /$name any more'));
       final answer = await run(extension, args);
       list = answer is CommandList ? answer : throw HostError('/$name shows no list now');
     } catch (e) {
-      problem ??= '$e';
+      failure ??= '$e';
     }
-    _send({'type': 'list', 'command': name, 'list': ?list?.json, 'text': ?text, 'problem': ?problem});
-  });
+    _send({'type': 'list', 'command': name, 'list': ?list?.json, 'text': ?text, 'problem': ?failure});
+  }
 }

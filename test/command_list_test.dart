@@ -186,6 +186,24 @@ void main() {
     expect((await end)['text'], 'Done.');
   });
 
+  test('a command that never gives its list again does not hold the lists of the others', () async {
+    final h = Harness.create();
+    final stuck = h.extension('stuck', '''
+      local runs = 0
+      den.command("stuck", function()
+        runs = runs + 1
+        while runs > 1 do den.sleep(5) end
+        return { title = "stuck", rows = { { id = 1, label = "a" } } }
+      end)
+    ''');
+    final core = await h.core(extensions: [stuck, h.extension('lamps', _lamps)]);
+    await command(core, 'stuck');
+    await command(core, 'lamps');
+    core.send({'type': 'list', 'command': 'stuck'});
+    final answer = await act(core, 'lamps', 'enter', '2').timeout(const Duration(seconds: 5));
+    expect((answer['command'], answer['problem']), ('lamps', null));
+  });
+
   test('after /reload, the list comes from the new extension', () async {
     final h = Harness.create();
     final dir = h.extension('lamps', _lamps);
