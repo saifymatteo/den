@@ -7,7 +7,7 @@ import 'package:nocterm/nocterm_test.dart' hide isEmpty, isNotEmpty;
 import 'package:test/test.dart';
 
 import 'support/harness.dart';
-import 'tui_test.dart' show ctrlO, pumpTui, readCall, submit;
+import 'tui_test.dart' show ctrlO, palette, pumpTui, readCall, submit;
 
 const size = Size(60, 50);
 
@@ -123,17 +123,20 @@ void main() {
       readCall('c3', 'b.txt'),
     ];
     await liveAndResumed(calls, (tester) async {
-      expect(rows(tester), ['▸ ✗ Read 2 files, called 1 tool', '  ✗ nope a.txt', '    unknown tool "nope"']);
+      expect(rows(tester), ['▸ ✗ Read 2 files, called 1 tool', '---', '  ✗ nope a.txt', '    unknown tool "nope"']);
       await click(tester, 'Read 2 files');
       expect(rows(tester), [
         '▾ ✗ Read 2 files, called 1 tool',
+        '---',
         '  ▸ ✓ read a.txt',
+        '---',
         '    ✗ nope a.txt',
         '      unknown tool "nope"',
+        '---',
         '  ▸ ✓ read b.txt',
       ]);
       await click(tester, 'Read 2 files');
-      expect(rows(tester), hasLength(3));
+      expect(rows(tester), hasLength(4));
     });
   });
 
@@ -146,16 +149,60 @@ void main() {
         ends('b.txt', 'no'),
         ends('c.txt', 'no', isError: true),
       ]);
-      expect(rows(tester), ['▸ … Read 3 files', '  ✗ read c.txt', '    no', '  … read a.txt', '    running…']);
+      expect(rows(tester), [
+        '▸ … Read 3 files',
+        '---',
+        '  ✗ read c.txt',
+        '    no',
+        '---',
+        '  … read a.txt',
+        '    running…',
+      ]);
       await click(tester, 'Read 3 files');
       expect(rows(tester), [
         '▾ … Read 3 files',
+        '---',
         '    … read a.txt',
         '      running…',
+        '---',
         '  ▸ ✓ read b.txt',
+        '---',
         '    ✗ read c.txt',
         '      no',
       ]);
+    });
+  });
+
+  test('the buttons of a row stand in the line above it, those of the group above its line', () async {
+    await withMessages((tester, send) async {
+      await send([starts('a.txt'), ends('a.txt', 'alpha'), starts('b.txt'), ends('b.txt', 'no', isError: true)]);
+      Future<void> copies(String text, String button, String copied) async {
+        final at = tester.terminalState.findText(text).single;
+        await tester.hover(at.x, at.y);
+        final buttons = tester.terminalState.findText('copy').followedBy(tester.terminalState.findText('all '));
+        expect({for (final button in buttons) button.y}, {at.y - 1}, reason: 'only those of this row');
+        await click(tester, button);
+        expect(ClipboardManager.paste(), copied);
+      }
+
+      await copies('Read 2 files', 'all output', '# read\nalpha\n\n# read\nno');
+      await copies('read b.txt', 'copy output', 'no');
+      await click(tester, 'Read 2 files');
+      await copies('Read 2 files', 'all output', '# read\nalpha\n\n# read\nno');
+      await copies('read a.txt', 'copy output', 'alpha');
+    });
+  });
+
+  test('the line between rows has the line color of the theme, and a click on it does nothing', () async {
+    await withMessages((tester, send) async {
+      await send([starts('a.txt'), ends('a.txt', 'alpha'), starts('b.txt'), ends('b.txt', 'no', isError: true)]);
+      final before = rows(tester);
+      final row = tester.terminalState.findText('read b.txt').single;
+      final line = tester.terminalState.getCellAt(20, row.y - 1)!;
+      expect((line.char, line.style.color), ('─', palette.line));
+      await tester.tap(20, row.y - 1);
+      await tester.hover(0, 49);
+      expect(rows(tester), before);
     });
   });
 }

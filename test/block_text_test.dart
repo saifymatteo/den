@@ -223,7 +223,7 @@ void main() {
           int row(String text) => tester.terminalState.findText(text).single.y;
           final lines = tester.terminalState.getText().split('\n');
           expect(row('final b') - row('final a'), 2, reason: 'a blank line inside stays');
-          expect(lines[row('final b') + 1], contains('blank.txt'));
+          expect(lines[row('final b') + 1], contains('───'), reason: 'the line before the next call');
           expect(lines[row('two') + 1].trimRight(), '┃', reason: 'the blank row of the band');
           expect(lines[row('two') + 2].trimRight(), isNot('┃'));
           await tester.tap(5, row('two'));

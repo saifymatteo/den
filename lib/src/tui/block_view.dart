@@ -54,9 +54,7 @@ class BlockView extends StatelessComponent {
     Prompt(:final text) => _cell(() => [(label: 'copy prompt', text: text)], _prompt(text)),
     final Stamp stamp => _stamp(stamp),
     final Reply reply => reply.view.of((reply.text.length, look), () => _reply('${reply.text}')),
-    // In an open group each call has its own buttons, so two never show at once.
-    final ToolGroup group when group.open && group.hasLine => _group(group),
-    final ToolGroup group => _cell(() => _callActions(group.tools), _group(group)),
+    final ToolGroup group => _group(group),
     final Thinking thinking => _thinking(thinking),
     final Compaction compaction => _compaction(compaction),
     ShownImage(:final path, :final text, :final size) => ImageView(path, text: text, size: size),
@@ -272,25 +270,38 @@ class BlockView extends StatelessComponent {
   /// The rows of a group: its line, then the calls that show. A lone call is a row at the left edge,
   /// with no group line. The bar tells whether a call runs or failed. A skill, `▸ ✓ skill tdd`, has the colors of a
   /// message of an extension, as `/skill:tdd` does.
-  /// A click anywhere on a row counts, also right of its text. The click areas lie side by side: of two
+  ///
+  /// A line stands between two rows. Each row is a cell of its own with the blank row or the line above it, where its
+  /// copy buttons show. A click anywhere on a row counts, also right of its text. The click areas lie side by side: of two
   /// nested ones, Nocterm would run both.
   Component _group(ToolGroup group) {
     final (_, state) = _stateOf(group.tools);
     final isSkill = group.skill != null;
     final background = isSkill ? palette.extensionBackground : _toolBackground;
+    final rows = [
+      if (group.hasLine) (tools: group.tools, view: _groupLine(group)),
+      for (final tool in group.indented)
+        (tools: [tool], view: Padding(padding: const EdgeInsets.only(left: 2), child: _tool(tool, background))),
+      for (final tool in group.atEdge) (tools: [tool], view: _tool(tool, background, atEdge: true)),
+    ];
     return Band(
       bar: isSkill && state == palette.good ? palette.extension : state,
       background: background,
+      hasTopRow: false,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (group.hasLine) _groupLine(group),
-          for (final tool in group.indented)
-            Padding(
-              padding: const EdgeInsets.only(left: 2),
-              child: _cell(() => _callActions([tool]), _tool(tool, background)),
+          for (final (i, row) in rows.indexed)
+            _cell(
+              () => _callActions(row.tools),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (i == 0) const SizedBox(height: 1) else Divider(color: palette.line),
+                  row.view,
+                ],
+              ),
             ),
-          for (final tool in group.atEdge) _tool(tool, background, atEdge: true),
         ],
       ),
     );

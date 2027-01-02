@@ -46,6 +46,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - `/mcp` opens a list of your servers with their state. Enter turns one on or off, and Ctrl+R restarts it. The list stays open and shows what changes. The typed forms, such as `/mcp restart <server>`, still work.
 - The line above the input shows a changing word and the time while the agent works, such as `Cooking · 12s`. It no longer repeats the command that the transcript shows. A compaction or a reload shows its own text there, also when it starts inside a turn or after a wait.
 - A tool call that stands alone shows as one row, without `Ran 1 command` before it. One click opens its output, also the text of a skill. The signs of all rows line up.
+- A thin line separates the calls of a tool group, and the copy buttons of a call show in it.
 - Failed and running calls stand at the left edge of a closed tool group, those that run last. In an open group, all calls stand in their order, one step to the right.
 - `/widgets` shows its rows under headings: `Info`, `Status`, `Above the input` and `Look`.
 - `/reload` clears the results and the errors of earlier commands, as in pi: only the conversation stays, and the result of the reload. The error of a reply that failed or was cancelled stays too.
