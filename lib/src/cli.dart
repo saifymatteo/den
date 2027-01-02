@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:args/args.dart';
 import 'package:nocterm/nocterm.dart' show runApp, shutdownApp;
 
+import 'core/commands.dart' show splitCommand;
 import 'core/confine.dart' show homeOf;
 import 'core/core.dart';
 import 'core/core_options.dart';
@@ -427,12 +428,10 @@ Future<int> _headless(
     return false;
   });
   var isCommand = false;
-  final space = prompt.indexOf(' ');
-  final name = prompt.startsWith('/') ? prompt.substring(1, space < 0 ? null : space) : null;
-  if (name != null && commands.contains(name)) {
-    final args = space < 0 ? '' : prompt.substring(space + 1).trim();
+  final command = splitCommand(prompt);
+  if (command != null && commands.contains(command.name)) {
     isCommand = true;
-    core.send({'type': 'command', 'name': name, 'args': args});
+    core.send({'type': 'command', 'name': command.name, 'args': command.rest?.trim() ?? ''});
   } else {
     core.send({'type': 'prompt', 'text': prompt});
   }

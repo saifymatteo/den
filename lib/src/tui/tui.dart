@@ -134,7 +134,6 @@ class _DenTuiState extends State<DenTui> {
     themes: _themes,
     theme: () => _theme,
     note: _transcript.note,
-    onSlow: (label) => _transcript.progress = label,
   );
 
   /// The last `session` message, with each change of the model, the level, the defaults and the name since then.
@@ -353,16 +352,15 @@ class _DenTuiState extends State<DenTui> {
     // The reply shows also after a scroll up.
     _scroll.scrollToBottom();
     setState(() {
-      if (!text.startsWith('/')) {
+      final command = splitCommand(text);
+      if (command == null) {
         _transcript.sentPrompt(text);
         component.send({'type': 'prompt', 'text': text});
         return;
       }
-      final space = text.indexOf(' ');
-      final name = space < 0 ? text.substring(1) : text.substring(1, space);
-      final args = space < 0 ? '' : text.substring(space + 1).trim();
+      final (name, args) = (command.name, command.rest?.trim() ?? '');
       if (_problemOf(name, args) case final problem?) return _transcript.note('error: $problem', 'bad');
-      if (_menus.run(text)) return;
+      if (_menus.run(name, args)) return;
       if (name == 'changelog') return _showChangelog(args);
       _transcript.sentCommand(text, name);
       component.send({'type': 'command', 'name': name, 'args': args});
@@ -548,7 +546,7 @@ class _DenTuiState extends State<DenTui> {
   }
 
   Work get _work => Work(
-    slow: _quitting ? 'saving…' : _transcript.progress,
+    shown: _quitting ? 'saving…' : _transcript.work,
     since: _quitting ? null : _transcript.turnStart,
     firstWord: _transcript.firstWord,
     last: _transcript.lastTurn,

@@ -70,7 +70,8 @@ void main() {
     await prompt(core, 'two');
     await _command(core, 'compact');
 
-    expect((await _command(core, 'compact')).first['message'], '/compact: nothing to compact');
+    final again = await _command(core, 'compact');
+    expect(again.singleWhere((m) => m['type'] == 'error')['message'], '/compact: nothing to compact');
     expect(h.entries.where((e) => e['type'] == 'compact'), hasLength(1));
   });
 
@@ -84,7 +85,7 @@ void main() {
 
     final seen = await _command(core, 'compact');
 
-    expect(seen.first, {'type': 'error', 'message': '/compact: nothing to compact'});
+    expect(seen, contains(equals({'type': 'error', 'message': '/compact: nothing to compact'})));
     expect(h.entries.where((e) => e['type'] == 'compact'), isEmpty);
   });
 

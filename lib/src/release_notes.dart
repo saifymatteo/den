@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'bundled.g.dart' show denChangelog;
+import 'core/control_characters.dart' show plainLines;
 import 'core/extensions.dart';
 import 'core/settings.dart';
 import 'update.dart' show installedVersion;
@@ -44,8 +45,7 @@ List<Release> parseChangelog(String markdown) {
       version = versionOf(line.substring(3).trim().replaceFirst('[', ''));
       lines = [];
     }
-    // The file of a third party must not reach the terminal as an escape sequence.
-    lines.add(line.replaceAll(RegExp(r'[\x00-\x08\x0b-\x1f\x7f-\x9f]'), ''));
+    lines.add(plainLines(line));
   }
   finish();
   return releases;

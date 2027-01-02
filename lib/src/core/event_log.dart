@@ -85,7 +85,7 @@ class EventLog {
     final places = [File(session), for (final dir in sessionDirs) _sessionFile(dir, session)];
     final file = places.where((f) => f.existsSync()).firstOrNull;
     if (file == null) throw StateError('no session "$session" in ${sessionDirs.first}');
-    if (SessionLock.isHeld(file)) {
+    if (!SessionLock.clearStale(file)) {
       throw StateError('the subagent of session "${_idOf(file)}" still runs; wait for its end, or stop it');
     }
     final text = file.readAsStringSync();

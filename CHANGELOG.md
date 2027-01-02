@@ -25,11 +25,11 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 - `/jobs` opens a list of the background jobs. Enter shows the output of one, and Ctrl+X stops it. The model gets a note about the stop with your next prompt. A job that ends changes its row while the list is open.
 - `/mcp` opens a list of your servers with their state. Enter turns one on or off, and Ctrl+R restarts it. The list stays open and shows what changes. The typed forms, such as `/mcp restart <server>`, still work.
-- The line above the input shows a changing word and the time while the agent works, such as `Cooking · 12s`. It no longer repeats the command that the transcript shows.
+- The line above the input shows a changing word and the time while the agent works, such as `Cooking · 12s`. It no longer repeats the command that the transcript shows. A compaction or a reload shows its own text there, also when it starts inside a turn or after a wait.
 - `/widgets` shows its rows under headings: `Info`, `Status`, `Above the input` and `Look`.
 - `/reload` clears the results and the errors of earlier commands, as in pi: only the conversation stays, and the result of the reload. The error of a reply that failed or was cancelled stays too.
 - A session that goes on shows an error only where a reply failed or was cancelled. Errors of earlier commands no longer come back, and sessions of an older den show none.
-- The result of a command has no `·` before it. Over a result of several lines stands the command, such as `/jobs`.
+- The result of a command has no `·` before it. Over a result of several lines stands the command, such as `/hindsight`.
 - `/tree` names who wrote each entry, `user:` or `assistant:`, in colors. Tools, notes and summaries are dimmer.
 - `/settings` says what each extension does, not how many options it has.
 - `/model` and `/thinking` mark the current value with `•` and the one of a new den with `default`, which you can type to find it. `/theme` and the lists in `/settings` mark the current value too.
@@ -50,6 +50,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - A heading inside a list has the style of a heading.
 - A URL that wraps opens as a whole, not only the part on one line.
 - Text that you select with the mouse is marked while you drag, not only after you release the button.
+- A command takes its text also from the next line: `/name`, a new line, then the name. Before, den called it an unknown command.
 
 ## [0.5.0] - 2026-12-31
 

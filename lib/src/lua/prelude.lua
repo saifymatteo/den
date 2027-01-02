@@ -320,20 +320,13 @@ local function with_ids(value, id_of)
   return copy
 end
 
--- The id of a function of a command. In a list that it returns, each function gets an id too, and those of its list
--- before go: den asks for a list again after each action.
+-- The id of a function of a command. In a list that it returns, each function gets an id too. den frees them when it
+-- no longer needs the list.
 local function command_handler(fn)
   if type(fn) ~= "function" then error("expected a function", 3) end
-  local ids = {}
   return handler(function(argument)
     local value = fn(argument)
-    if type(value) ~= "table" then return value end
-    for _, id in ipairs(ids) do handlers[id] = nil end
-    ids = {}
-    return with_ids(value, function(action)
-      ids[#ids + 1] = handler(action)
-      return ids[#ids]
-    end)
+    return type(value) == "table" and with_ids(value, handler) or value
   end)
 end
 
@@ -355,7 +348,6 @@ function den.command(name, fn, opts)
   host("register", { kind = "command", name = name, handler = command_handler(fn),
     options = with_ids(opts, command_handler) })
 end
-
 
 --- Runs `fn()` when the user presses `key` in the TUI, also during a turn: "alt+v", "ctrl+g" or "ctrl+alt+x"
 --- (a letter or a digit). A key that den uses itself never arrives. The user can give it another key in /keys:
@@ -641,7 +633,7 @@ function require(name)
   return loaded[name].value
 end
 
--- Entry point of every task the core starts: load the extension, or call a handler. The shim keeps
+-- Entry point of every task the core starts: load the extension, call a handler, or free some. The shim keeps
 -- it out of the globals, where an extension could replace it.
 return function(input)
   local msg = json.decode(input)
@@ -651,6 +643,10 @@ return function(input)
       local chunk, err = raw_load(msg.source, "@" .. msg.name, "t")
       if not chunk then error(err, 0) end
       return chunk()
+    end
+    if msg.op == "release" then
+      for _, id in ipairs(msg.handlers) do handlers[id] = nil end
+      return
     end
     local fn = handlers[msg.handler]
     if not fn then error("unknown handler " .. tostring(msg.handler), 0) end

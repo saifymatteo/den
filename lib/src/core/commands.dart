@@ -64,6 +64,13 @@ class Subcommand {
 
 Argument? _argumentFrom(Object? json) => json is Map ? Argument.fromJson(json) : null;
 
+/// Splits a prompt that starts with `/`, such as `/mcp on docs`: any white space ends the name, also a new line.
+/// [rest] is null while nothing ends the name. Null for another prompt.
+({String name, String? rest})? splitCommand(String prompt) {
+  final match = RegExp(r'^/(\S*)(?:\s+([\s\S]*))?$').firstMatch(prompt);
+  return match == null ? null : (name: match[1]!, rest: match[2]);
+}
+
 /// A command that the user runs as `/name`: one of the core, of the TUI or of an extension. Clients get it in the
 /// `commands` message. It has an [argument] or [subcommands], or takes nothing after its name.
 class Command {

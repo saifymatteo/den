@@ -26,11 +26,11 @@ List<Command> commandsOf(Map<String, Object?> message) => [
   for (final c in (message['commands'] as List? ?? const []).cast<Map>()) Command.fromJson(c),
 ]..sort((a, b) => a.name.compareTo(b.name));
 
-/// The commands that take a while, with the text for the rule above the input.
-const slowCommands = {'compact': 'Compacting the context', 'reload': 'Reloading the extensions'};
-
 /// An option in `/settings`: the extension that has it, and its saved value.
 typedef _Setting = ({String owner, Option option, Object? value});
+
+/// The list of /[command] in its [menu]. [problem]: the error of its last action.
+typedef _CommandList = ({Component menu, String command, Map<Object?, Object?> list, String? problem});
 
 /// Opens a menu with [models]. [loading]: what it still waits for, or null.
 typedef _ShowModels = void Function(List<Map<Object?, Object?>> models, String? loading);
@@ -54,7 +54,6 @@ class Menus {
     required this.themes,
     required this.theme,
     required this.note,
-    required this.onSlow,
   });
 
   final void Function(Map<String, Object?> message) send;
@@ -80,9 +79,6 @@ class Menus {
   /// Adds a line to the transcript.
   final void Function(String text, String color) note;
 
-  /// Called when a menu starts work of the core that takes a while, with the text for the rule above the input.
-  final void Function(String label) onSlow;
-
   /// The open [Picker], [LineInput] or [KeyInput]; null when none shows.
   Component? get current => _current;
   Component? _current;
@@ -104,11 +100,8 @@ class Menus {
   Component? _page;
   final pageScroll = ScrollController();
 
-  /// The menu with the list of a command, the name of that command, and the error of its last action.
-  Component? _listPicker;
-  String? _listCommand;
-  String? _listProblem;
-  Map<Object?, Object?> _listed = const {};
+  /// The last list of a command that showed, also after its menu closed.
+  _CommandList? _list;
 
   /// Whether the next `commands` message opens `/keys`.
   bool _keysDue = false;
@@ -121,33 +114,29 @@ class Menus {
 
   void _close() => update(() => _current = _page = null);
 
-  /// Runs the command in [text]; false when it opens no menu.
-  bool run(String text) {
-    switch (text) {
-      case '/resume':
+  /// Runs the command [name] with [args], which it accepts; false when it opens no menu.
+  bool run(String name, String args) {
+    switch (name) {
+      case 'resume' when args.isEmpty:
         send({'type': 'sessions'});
-      case '/model':
+      case 'model':
         _openModels(_pickModel);
-      case '/thinking':
-        _pickLevel();
-      case _ when text.startsWith('/thinking '):
-        setLevel(text.substring('/thinking '.length).trim());
-      case '/theme':
-        _pickTheme();
-      case _ when text.startsWith('/theme '):
-        _setTheme(text.substring('/theme '.length).trim());
-      case '/extensions':
+      case 'thinking':
+        args.isEmpty ? _pickLevel() : setLevel(args);
+      case 'theme':
+        args.isEmpty ? _pickTheme() : _setTheme(args);
+      case 'extensions':
         send({'type': 'extensions'});
-      case '/keys':
+      case 'keys':
         _keysDue = true;
         send({'type': 'commands'});
-      case '/tree':
+      case 'tree':
         send({'type': 'tree'});
-      case '/context':
+      case 'context':
         send({'type': 'context'});
-      case '/settings':
+      case 'settings':
         send({'type': 'settings'});
-      case '/widgets':
+      case 'widgets':
         _pickItem(placesOf(items(), board.places));
       default:
         return false;
@@ -184,49 +173,43 @@ class Menus {
         final command = '${m['name']}';
         // It can come after a turn, when the user does something else: the other menu can have unsaved changes.
         if (_current != null) return note('/$command is ready: close this menu and run it again', 'dim');
-        _listProblem = null;
         _showList(command, m['list'] as Map);
-      case 'list' when _showsList(m['command']):
-        _listProblem = m['problem'] as String? ?? _listProblem;
-        _showList(_listCommand!, m['list'] as Map? ?? _listed);
+      case 'list' when _openList?.command == m['command']:
+        final (menu: _, :command, :list, :problem) = _openList!;
+        _showList(command, m['list'] as Map? ?? list, problem: m['problem'] as String? ?? problem);
         if (m['text'] case final String text) {
           _showPage([if (hasMarkdownBlocks(text)) Markdown(text) else ..._lines(text)]);
         }
-      case 'list_changed' when _showsList(m['command']):
+      case 'list_changed' when _openList?.command == m['command']:
       // After `/reload`, the new extension has the list.
-      case 'loaded' when _showsList(_listCommand):
-        send({'type': 'list', 'command': _listCommand});
+      case 'loaded' when _openList != null:
+        send({'type': 'list', 'command': _openList!.command});
       case 'commands' when _keysDue:
         _keysDue = false;
         _pickKey(commandsOf(m));
     }
   }
 
-  bool _showsList(Object? command) =>
-      _listPicker != null && identical(_current, _listPicker) && command == _listCommand;
+  /// [_list] while its menu is open.
+  _CommandList? get _openList => identical(_current, _list?.menu) ? _list : null;
 
   /// Shows [list], the rows of /[command] as they are now. A key runs its action on the marked row, and the answer draws
-  /// the list again.
-  void _showList(String command, Map<Object?, Object?> list) {
-    _listCommand = command;
-    _listed = list;
+  /// the list again. [problem] shows under the rows.
+  void _showList(String command, Map<Object?, Object?> list, {String? problem}) {
     final actions = (list['actions'] as List).cast<Map<Object?, Object?>>();
     bool act(String? key, String id) {
       if (!actions.any((action) => action['key'] == key)) return false;
-      update(() {
-        _listProblem = null;
-        _showList(command, list);
-      });
+      update(() => _showList(command, list));
       send({'type': 'action', 'command': command, 'key': key, 'row': id});
       return true;
     }
 
-    _current = _listPicker = Picker(
+    final menu = Picker(
       key: ValueKey('list $command'),
       title: '${list['title']}',
       keys: [for (final action in actions) '${action['key']} ${action['label']}', 'esc closes'].join(' · '),
       empty: '${list['empty'] ?? 'nothing to show'}',
-      problem: _listProblem,
+      problem: problem,
       items: [
         for (final row in (list['rows'] as List).cast<Map<Object?, Object?>>())
           PickerItem.row(id: '${row['id']}', row: row, group: row['group'] as String?),
@@ -236,6 +219,8 @@ class Menus {
       onKey: _scrollPage,
       onClose: _close,
     );
+    _current = menu;
+    _list = (menu: menu, command: command, list: list, problem: problem);
   }
 
   /// Shows [parts] in place of the transcript, from the top.
@@ -438,10 +423,7 @@ class Menus {
         update(() => _pickExtensions(extensions, next));
       },
       onClose: () {
-        update(() {
-          _current = null;
-          if (changes.isNotEmpty) onSlow(slowCommands['reload']!);
-        });
+        update(() => _current = null);
         if (changes.isNotEmpty) send({'type': 'extensions', 'set': changes});
       },
     );
@@ -640,10 +622,7 @@ class Menus {
               PickerItem(id: 'yes', label: 'Go there, and give the model a summary of what I leave'),
             ],
             onSelect: (answer) {
-              update(() {
-                _current = null;
-                if (answer == 'yes') onSlow('Summarizing the branch');
-              });
+              update(() => _current = null);
               send({'type': 'tree', 'go': id, 'summarize': answer == 'yes'});
             },
             onClose: () => update(() => _pickEntry(nodes, leaf, filter: filter, marked: id)),
@@ -772,10 +751,7 @@ class Menus {
       },
       onClose: () {
         if (owner != null) return update(() => _pickSetting(settings, changes: changes, from: owner));
-        update(() {
-          _current = null;
-          if (changes.keys.any((i) => settings[i].owner != 'den')) onSlow(slowCommands['reload']!);
-        });
+        update(() => _current = null);
         if (changes.isEmpty) return;
         send({
           'type': 'settings',

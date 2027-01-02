@@ -1,6 +1,8 @@
 import '../lua/host.dart';
 import 'colors.dart';
+import 'control_characters.dart';
 import 'extensions.dart' show Extension;
+import 'given.dart' show listOf;
 import 'widgets.dart';
 
 /// What the extensions show through `den.ui`: the status items, the look, the widgets and what they loaded.
@@ -81,10 +83,7 @@ class ExtensionUi {
     final (kind, given) = (args['kind'], args['names']);
     if (kind is! String || kind.isEmpty) throw HostError('den.ui.loaded: kind must be a string');
     if (kind == 'extensions') throw HostError('den.ui.loaded: den itself tells the extensions; use another kind');
-    // Lua has one empty table for a list and an object.
-    final names = given == null || given is Map && given.isEmpty ? const <Object?>[] : given;
-    if (names is! List) throw HostError('den.ui.loaded: names must be a list');
-    final items = names.map(_loadedItem).toList();
+    final items = listOf('den.ui.loaded: names', given ?? const []).map(_loadedItem).toList();
     if (!replaced) _loaded.putIfAbsent(oneLine(kind), () => {})[extension] = items;
   }
 
@@ -121,9 +120,6 @@ Map<String, Object?> _loadedItem(Object? item) => switch (item) {
   {'name': final String name} when !item.containsKey('from') => {'name': oneLine(name)},
   _ => throw HostError('den.ui.loaded: a name must be a string or {name, from}'),
 };
-
-/// [text] for one line of a client: a file name must not reach the terminal as an escape sequence.
-String oneLine(String text) => text.replaceAll(RegExp(r'[\x00-\x1f\x7f-\x9f]'), ' ');
 
 /// Places of a status item: the left or right end of the last line.
 const _statusPositions = {'left', 'right'};

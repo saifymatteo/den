@@ -273,6 +273,11 @@ final coreMessages = <String, Fields>{
     'prompted': _optional(_bool),
     'failed': _optional(_bool),
   },
+  // What den does now that no other message shows, also inside a turn: it compacts, loads the extensions again, or sums
+  // up the branch that `tree` leaves. Without a kind: that is over.
+  'work': {
+    'kind': _optional(_oneOf(const ['compact', 'reload', 'summary'])),
+  },
   // The list of a command as it is now: the answer to `list` and `action`. Without a list, the one before stays. text:
   // what the action wants to show. problem: why the action or the list failed.
   'list': {

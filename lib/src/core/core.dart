@@ -3,11 +3,11 @@ import 'dart:io';
 
 import '../lua/host.dart';
 import 'command_list.dart';
+import 'command_lists.dart';
 import 'commands.dart';
 import 'confine.dart';
 import 'core_options.dart';
 import 'event_log.dart';
-import 'extension_command.dart';
 import 'extension_set.dart';
 import 'extension_ui.dart';
 import 'extensions.dart';
@@ -89,6 +89,10 @@ class Core {
   final _stops = <Future<void>>[];
 
   late final _ui = ExtensionUi(_out.add);
+  late final _commandLists = CommandLists((name) => registry.commands[name], (message) {
+    // den can exit while a command still makes its list.
+    if (!_out.isClosed) _out.add(message);
+  });
   late final _preferences = Preferences(
     options,
     loaded: () => _loaded,
@@ -113,15 +117,6 @@ class Core {
 
   /// The model list of each provider, once it was asked for.
   final _lists = <String, Future<List<Map<String, Object?>>>>{};
-
-  /// The last list that each command gave, and the text after the name that made it.
-  final _commandLists = <String, ({String args, CommandList list})>{};
-
-  /// The commands whose list changed since they last ran.
-  final _changedLists = <String>{};
-
-  /// The work of [_sendList]: one after another, so a slow answer never comes after a newer one.
-  Future<void> _listing = Future.value();
 
   /// Collects the events of the provider call that is running.
   void Function(Map<String, Object?> event)? _emit;
@@ -317,7 +312,9 @@ class Core {
   /// `/reload`: loads every extension and the `.env` file again; the session
   /// goes on. The new set loads before the old one stops, so a broken
   /// extension throws here and changes nothing. Returns a line for the client.
-  Future<String> _reload() async {
+  Future<String> _reload() => _showWork('reload', _replaceExtensions);
+
+  Future<String> _replaceExtensions() async {
     final ExtensionSet next;
     try {
       next = await ExtensionSet.load(options, skipBroken: false);
@@ -412,7 +409,9 @@ class Core {
         final kept = {for (final e in pathTo(log.entries, target)) e['id']};
         final left = compactedPath(log.path).where((e) => !kept.contains(e['id'])).toList();
         String? summary;
-        if (summarize && messagesOf(left).isNotEmpty) summary = await _summarize(messagesOf(left));
+        if (summarize && messagesOf(left).isNotEmpty) {
+          summary = await _showWork('summary', () => _summarize(messagesOf(left)));
+        }
         final model = _lastModel(log);
         log.append(EntryType.branch, {'from': log.leaf, 'summary': ?summary}, parent: target);
         // The model stays; the other branch may have ended on another one.
@@ -516,9 +515,10 @@ class Core {
       case 'choices':
         unawaited(_sendChoices(message['command'] as String, message['subcommand'] as String?));
       case 'list':
-        unawaited(_sendList(message['command'] as String));
+        unawaited(_commandLists.sendNow(message['command'] as String));
       case 'action':
-        unawaited(_act(message['command'] as String, message['key'] as String, message['row'] as String));
+        final (command, key, row) = (message['command'], message['key'], message['row']);
+        unawaited(_commandLists.act(command as String, key as String, row as String));
       case 'files':
         unawaited(_sendFiles(message['directory'] as String?));
       case 'cancel':
@@ -548,45 +548,6 @@ class Core {
       'subcommand': ?subcommand,
       'choices': [for (final choice in choices) choice.toJson()],
     });
-  }
-
-  /// Runs an action of a list at once, also during a turn. Its answer and its error come with the new list.
-  Future<void> _act(String name, String key, String row) async {
-    String? text, problem;
-    try {
-      final shown = _commandLists[name] ?? (throw HostError('/$name shows no list'));
-      text = await shown.list.act(key, row);
-    } catch (e) {
-      problem = '$e';
-    }
-    await _sendList(name, text: text, problem: problem);
-  }
-
-  /// Runs the command [name] again for the list of now, at once, and sends it with the [text] and the [problem] of an
-  /// action. When that fails, the message has no list.
-  Future<void> _sendList(String name, {String? text, String? problem}) => _listing = _listing.then((_) async {
-    CommandList? list;
-    try {
-      final args = _commandLists[name]?.args ?? (throw HostError('/$name shows no list'));
-      final extension = registry.commands[name] ?? (throw HostError('there is no command /$name any more'));
-      final answer = await _runExtension(extension, args);
-      list = answer is CommandList ? answer : throw HostError('/$name shows no list now');
-    } catch (e) {
-      problem ??= '$e';
-    }
-    if (_out.isClosed) return;
-    _out.add({'type': 'list', 'command': name, 'list': ?list?.json, 'text': ?text, 'problem': ?problem});
-  });
-
-  /// Runs the command [extension] with [args], what the user typed after its name. Gives its text, its list or null.
-  /// Throws [CommandProblem] when it does not accept [args].
-  Future<Object?> _runExtension(ExtensionCommand extension, String args) async {
-    final call = extension.command.read(args);
-    final choices = call.needsChoices ? await extension.choicesOf(call.subcommand?.name) : const <Choice>[];
-    if (call.problem(choices) case final problem?) throw CommandProblem(problem);
-    final answer = await extension.execute(call);
-    if (answer is CommandList) _commandLists[extension.command.name] = (args: args, list: answer);
-    return answer;
   }
 
   Future<void> _sendFiles(String? directory) async {
@@ -976,10 +937,10 @@ class Core {
   Future<void> _command(String name, String args) async {
     Object? answer;
     _prompted = _failed = false;
-    _changedLists.remove(name);
+    _commandLists.begin(name);
     try {
       if (registry.commands[name] case final extension?) {
-        answer = await _runExtension(extension, args);
+        answer = await _commandLists.run(extension, args);
       } else if (coreCommands[name]?.read(args) case final call?) {
         if (call.problem(const []) case final problem?) throw CommandProblem(problem);
         answer = await _coreCommand(name, call.value);
@@ -999,8 +960,7 @@ class Core {
       if (_prompted) 'prompted': true,
       if (_failed) 'failed': true,
     });
-    // A client that had no list yet could not ask again.
-    if (answer is CommandList && _changedLists.contains(name)) _out.add({'type': 'list_changed', 'command': name});
+    if (answer is CommandList) _commandLists.end(name);
   }
 
   /// Runs one of [coreCommands] with the [argument] that it accepts. Returns a line for the client, or null.
@@ -1084,7 +1044,9 @@ class Core {
   /// message that stays, or postpone: not when the user asked ([manual]) or the context is nearly full.
   /// The `compact` hook can change the summary. Appends one `compact` entry.
   /// Returns false when there was nothing new to compact, or a handler postponed.
-  Future<bool> _compact({bool manual = false}) async {
+  Future<bool> _compact({bool manual = false}) => _showWork('compact', () => _replaceStart(manual: manual));
+
+  Future<bool> _replaceStart({required bool manual}) async {
     final path = compactedPath(log.path);
     final starts = <Entry?>[];
     final before = _meter;
@@ -1237,6 +1199,16 @@ class Core {
     }
   }
 
+  /// Runs [work] and tells the clients meanwhile what den does: no other message shows it.
+  Future<T> _showWork<T>(String kind, Future<T> Function() work) async {
+    _out.add({'type': 'work', 'kind': kind});
+    try {
+      return await work();
+    } finally {
+      _out.add({'type': 'work'});
+    }
+  }
+
   /// Reports why the running command failed.
   void _fail(String message) {
     _failed = true;
@@ -1301,8 +1273,7 @@ class _CoreFunctions implements CoreFunctions {
     if (_core.registry.commands[name]?.run.extension != call.ext) {
       throw HostError('den.ui.list_changed: this extension has no command "$name"');
     }
-    _core._changedLists.add(name as String);
-    _core._out.add({'type': 'list_changed', 'command': name});
+    _core._commandLists.change(name as String);
   }
 
   @override

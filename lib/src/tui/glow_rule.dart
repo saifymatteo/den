@@ -15,15 +15,22 @@ const workWords = [
   'Stirring', 'Assembling', 'Musing', 'Sanding', 'Knitting', 'Hammering', 'Sifting', 'Folding',
 ];
 
+/// The text for the kinds of the `work` message, which the conversation does not show.
+const workTexts = {
+  'compact': 'Compacting the context',
+  'reload': 'Reloading the extensions',
+  'summary': 'Summarizing the branch',
+};
+
 /// How long a word shows.
 const _wordTime = Duration(seconds: 4);
 
-/// The work of the agent now: a turn or a slow command, and how the last turn ended.
+/// The work of the agent now: a turn or other work, and how the last turn ended.
 class Work {
-  const Work({this.slow, this.since, this.firstWord = 0, this.last, this.now = DateTime.now});
+  const Work({this.shown, this.since, this.firstWord = 0, this.last, this.now = DateTime.now});
 
-  /// What runs outside a turn, such as `Compacting the context`: the transcript does not show it.
-  final String? slow;
+  /// The text for work that the transcript does not show, such as `Compacting the context`. It can be a part of a turn.
+  final String? shown;
 
   /// When the running turn started; null when no turn runs.
   final DateTime? since;
@@ -35,7 +42,7 @@ class Work {
   /// The clock.
   final DateTime Function() now;
 
-  bool get runs => since != null || slow != null;
+  bool get runs => since != null || shown != null;
 
   /// From 1 down to 0 in the two seconds after a turn.
   double get flash {
@@ -47,9 +54,9 @@ class Work {
   bool get moves => runs || flash > 0;
 
   /// `Cooking · 12s`, then `✓ done · 14s` or `✗ stopped · 14s`; empty before the first turn.
-  String get text => switch ((since, slow, last)) {
-    (final since?, _, _) => _wordAndTime(now().difference(since)),
-    (_, final slow?, _) => slow,
+  String get text => switch ((shown, since, last)) {
+    (final shown?, _, _) => shown,
+    (_, final since?, _) => _wordAndTime(now().difference(since)),
     (_, _, final last?) => '${last.failed ? '✗ stopped' : '✓ done'} · ${passedTime(last.took)}',
     _ => '',
   };

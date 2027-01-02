@@ -253,6 +253,35 @@ void main() {
       });
     });
 
+    for (final (name, shown) in [('compact', 'Compacting the context'), ('reload', 'Reloading the extensions')]) {
+      test('a queued /$name leaves the queue when it starts, and its text shows; the next one still waits', () async {
+        await testNocterm('queued command', (tester) async {
+          final messages = await pump(tester);
+          for (final text in ['first', '/$name', '/$name']) {
+            await tester.enterText(text);
+            await tester.sendEnter();
+          }
+          await send(tester, messages, {'type': 'prompt', 'text': 'first', 'steered': false});
+          int waiting() => tester.terminalState.findText('   /$name').length;
+
+          // den does it by itself inside the turn: the commands of the user still wait.
+          await send(tester, messages, {'type': 'work', 'kind': name});
+          expect(waiting(), 2);
+          await send(tester, messages, {'type': 'work'});
+          await send(tester, messages, {'type': 'turn_end', 'text': 'One.'});
+
+          await send(tester, messages, {'type': 'work', 'kind': name});
+          expect(tester.terminalState, containsText(' $shown ━━'));
+          expect(waiting(), 1);
+          await send(tester, messages, {'type': 'work'});
+          await send(tester, messages, {'type': 'command_end', 'name': name, 'text': null});
+          expect(waiting(), 1);
+          await send(tester, messages, {'type': 'work', 'kind': name});
+          expect(tester.terminalState, isNot(containsText('queued')));
+        });
+      });
+    }
+
     test('Alt+Up takes the last queued prompt back into the input, above what is there', () async {
       await testNocterm('take back', (tester) async {
         final sent = <Map<String, Object?>>[];
@@ -773,9 +802,12 @@ void main() {
       await pumpTui(tester, core);
       await submit(tester, core, 'first');
       await submit(tester, core, 'second');
+      final runs = core.messages.firstWhere((m) => m['type'] == 'work');
       final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
       await tester.enterText('/compact');
       await tester.sendEnter();
+      await runs;
+      await tester.pump();
       expect(tester.terminalState, containsText('Compacting the context'));
       expect(tester.terminalState, isNot(containsText('/compact')));
 
@@ -1300,14 +1332,25 @@ void main() {
       });
     });
 
-    test('a slow command keeps its own text', () async {
+    test('work that the conversation does not show has its own text, also inside a turn', () async {
       await withTurn('full', (tester, receive) async {
+        const texts = {
+          'compact': 'Compacting the context',
+          'reload': 'Reloading the extensions',
+          'summary': 'Summarizing the branch',
+        };
+        // den compacts by itself before a reply.
+        await receive({'type': 'prompt', 'text': 'hi'});
+        await receive({'type': 'work', 'kind': 'compact'});
+        expect(tester.terminalState, containsText(' Compacting the context ━━'));
+        await receive({'type': 'work'});
+        expect(tester.terminalState.getText(), contains(RegExp(r'━ [A-Z][a-z]+ · 0s ━━')));
+
         await receive({'type': 'turn_end', 'text': 'Good.'});
-        for (final (command, text) in [('compact', 'Compacting the context'), ('reload', 'Reloading the extensions')]) {
-          await tester.enterText('/$command');
-          await tester.sendEnter();
+        for (final MapEntry(key: kind, value: text) in texts.entries) {
+          await receive({'type': 'work', 'kind': kind});
           expect(tester.terminalState, containsText(' $text ━━'));
-          await receive({'type': 'command_end', 'name': command, 'text': null});
+          await receive({'type': 'work'});
           expect(tester.terminalState, containsText(' ✓ done · 0s ━━'));
         }
       });
