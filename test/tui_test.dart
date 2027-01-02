@@ -887,11 +887,12 @@ void main() {
     });
   });
   test('a group line counts its calls by kind, as pi-compact-tools does (#63)', () {
-    expect(groupSummary(['read', 'read', 'grep', 'bash']), 'Read 2 files, searched 1 pattern, ran 1 command');
-    expect(groupSummary(['edit', 'write', 'nope', 'other']), 'Edited 1 file, wrote 1 file, called 2 tools');
-    expect(callArgument('bash', {'command': 'ls\nwc -l'}), r'$ ls');
-    expect(callArgument('read', {'path': 'a.txt'}), 'a.txt');
-    expect(callArgument('nope', <String, Object?>{}), '{}');
+    const facts = ToolFacts.none();
+    expect(groupSummary(['read', 'read', 'grep', 'bash'], facts), 'Read 2 files, searched 1 pattern, ran 1 command');
+    expect(groupSummary(['edit', 'write', 'nope', 'other'], facts), 'Edited 1 file, wrote 1 file, called 2 tools');
+    expect(callArgument('bash', {'command': 'ls\nwc -l'}, facts), r'$ ls');
+    expect(callArgument('read', {'path': 'a.txt'}, facts), 'a.txt');
+    expect(callArgument('nope', <String, Object?>{}, facts), '{}');
   });
   test('only a read of a SKILL.md in a directory counts as a skill', () {
     expect(skillOf('read', {'path': '/home/me/.agents/skills/tdd/SKILL.md'}), 'tdd');
