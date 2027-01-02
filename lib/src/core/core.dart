@@ -251,6 +251,8 @@ class Core {
     SessionRequest? opened,
   }) async {
     _resumed = resumed;
+    // An older den kept the images outside the log.
+    if (resumed) _keepImages(imagesNamedIn(log.entries));
     log.append(EntryType.sessionStart, {
       'cwd': options.cwd,
       'provider': _provider?.name,

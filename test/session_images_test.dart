@@ -69,6 +69,22 @@ Future<void> _command(Core core, Map<String, Object?> message) async {
   await end;
 }
 
+/// Turns the session [log] into one of an older den: its images are files in [dataDir].
+void _makeOld(File log, String dataDir) {
+  final lines = log.readAsLinesSync();
+  for (final image in _images(log)) {
+    File('$dataDir/images/${image['id']}')
+      ..createSync(recursive: true)
+      ..writeAsBytesSync(base64.decode(image['data'] as String));
+  }
+  log.writeAsStringSync(
+    [
+      for (final line in lines)
+        if ((jsonDecode(line) as Map)['type'] != 'image') '$line\n',
+    ].join(),
+  );
+}
+
 void main() {
   late Harness h;
   final (red, blue) = (_png(200), _png(10));
@@ -146,5 +162,34 @@ void main() {
     await prompt(core, 'in the other fork');
     expect(_sentImages(up), [base64.encode(red)]);
     expect([for (final image in _images(core.log.file)) image['data']], [base64.encode(red)]);
+  });
+
+  test('an older session takes its images from the images directory when it goes on', () async {
+    final up = await _model(h, [_reads('red.png'), _says, _reads('blue.png'), _says, _says, _says]);
+    final core = await h.core(provider: 'local');
+    await prompt(core, 'first');
+    final first = core.log.entries.firstWhere((e) => e['type'] == 'user')['id'];
+    await _command(core, {'type': 'tree', 'go': first});
+    await prompt(core, 'second');
+    await core.close();
+    final log = h.logFile;
+    _makeOld(log, h.dataDir);
+    final session = log.uri.pathSegments.last.split('.').first;
+    final old = Directory('${h.dataDir}/images');
+    expect(old.listSync(), hasLength(2));
+
+    final resumed = await h.core(provider: 'local', resume: session);
+    await prompt(resumed, 'on');
+
+    expect(_sentImages(up), [base64.encode(blue)]);
+    // Those of every branch, and the directory stays for the sessions that nobody opened.
+    expect({for (final image in _images(log)) image['data']}, {base64.encode(red), base64.encode(blue)});
+    expect(old.listSync(), hasLength(2));
+    await resumed.close();
+    old.deleteSync(recursive: true);
+
+    await prompt(await h.core(provider: 'local', resume: session), 'and on');
+    expect(_sentImages(up), [base64.encode(blue)]);
+    expect(_images(log), hasLength(2));
   });
 }
