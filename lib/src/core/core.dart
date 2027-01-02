@@ -132,12 +132,13 @@ class Core {
     final loaded = await ExtensionSet.load(options, skipBroken: true);
     final registry = loaded.registry;
     final Core core;
+    EventLog? opened;
     try {
       final resume = options.resume;
       // Without --provider, a session continues on its own last model, and a
       // new session on the last model of the newest session (as pi does).
       final previous = resume == null && options.provider == null ? EventLog.lastModel(options.sessionDir) : null;
-      final log = resume == null ? EventLog.create(options.sessionDir) : _openLog(options, resume);
+      final log = opened = resume == null ? EventLog.create(options.sessionDir) : _openLog(options, resume);
       final fixed = previous == null && (resume != null || options.provider != null)
           ? null
           : _modelNamed(loaded.option('model') as String, previous);
@@ -149,11 +150,9 @@ class Core {
       final provider = registry.providers[name];
       final canWait = options.interactive && options.provider == null;
       if (name == null && !canWait) {
-        log.close();
         throw StateError('no provider selected; use --provider <name> (known: $known)');
       }
       if (provider == null && !canWait) {
-        log.close();
         // The extension that has the provider may be the one that did not load.
         final skipped = [for (final warning in loaded.warnings) '\n$warning'].join();
         final from = options.provider != null
@@ -170,12 +169,13 @@ class Core {
       core._level = options.level ?? core._level;
       if (provider == null) log.warnings.add(_noProvider);
       log.warnings.addAll(loaded.warnings);
+      if (onMessage != null) core.messages.listen(onMessage);
+      await core._startSession(resumed: resume != null, subagentOf: options.parent);
     } catch (_) {
       await loaded.close();
+      opened?.close(); // Frees the session: this process can go on, and open it again.
       rethrow;
     }
-    if (onMessage != null) core.messages.listen(onMessage);
-    await core._startSession(resumed: options.resume != null, subagentOf: options.parent);
     if (options.resume != null) core._queueLast(core._lookUpWindow);
     return core;
   }
@@ -359,7 +359,8 @@ class Core {
   Future<void> _resume(String id) async {
     if (id.isEmpty) return _fail('/resume: give a session id');
     // The lock refuses the session that is open here too.
-    final next = id == _log.sessionId ? _log : _openLog(options, id);
+    final isOwn = id == _log.sessionId || File(id).existsSync() && FileSystemEntity.identicalSync(id, _log.file.path);
+    final next = isOwn ? _log : _openLog(options, id);
     await Future.wait(List.of(_stops));
     if (next != _log) _log.close();
     _log = next;

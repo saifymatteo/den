@@ -28,4 +28,4 @@ Two dens could open the same session. Both appended to its event log, each with 
 - A den that hangs keeps its session until someone ends the process.
 - A den before this version takes no such lock and does not see it.
 - The lock file is always empty and stays. Nobody deletes it while a den runs.
-- On Linux and macOS, a process loses its locks when it closes any handle of the file. So only `SessionLock` opens it.
+- On Linux and macOS, a process loses its locks when it closes any handle of the file. So only `SessionLock` opens it. A tool of den that reads `sessions.lock` frees all sessions of that den. Nobody needs to read an empty file, so den does not guard against it.
