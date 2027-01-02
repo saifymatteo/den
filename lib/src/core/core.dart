@@ -1280,17 +1280,23 @@ class Core {
   /// message that stays, or postpone: not when the user asked ([manual]) or the context is nearly full.
   /// The `compact` hook can change the summary. Appends one `compact` entry.
   /// Returns false when there was nothing new to compact, or a handler postponed.
-  Future<bool> _compact({bool manual = false}) => _showWork('compact', () => _replaceStart(manual: manual));
-
-  Future<bool> _replaceStart({required bool manual}) async {
+  Future<bool> _compact({bool manual = false}) async {
     final path = compactedPath(log.path);
     final starts = <Entry?>[];
     final before = _meter;
     final event = {...before, 'manual': manual, 'messages': _messagesOf(path, starts: starts)};
-    final answer = await _handle(Event.beforeCompact, null, (_) => event);
+    Future<CompactAnswer?> ask() => _handle(Event.beforeCompact, null, (_) => event);
     final full = before['used']! >= before['limit']! * _nearlyFull;
-    if (answer != null && answer.postpone && !manual && !full) return false;
+    // A handler can be slow, so clients learn of the compaction before it runs.
+    if (manual || full) return _showWork('compact', () async => _replaceStart(path, starts, await ask()));
+    // Here it can postpone, and then clients must not show a compaction.
+    final answer = await ask();
+    if (answer != null && answer.postpone) return false;
+    return _showWork('compact', () => _replaceStart(path, starts, answer));
+  }
 
+  /// The part of [_compact] after the [answer] of the handlers. [starts]: the entry of [path] that began each message.
+  Future<bool> _replaceStart(List<Entry> path, List<Entry?> starts, CompactAnswer? answer) async {
     final range = path.sublist(0, _firstKept(path, starts, answer?.keep));
     // Else the range holds at most an earlier summary.
     if (!range.any((e) => e['type'] == EntryType.user || e['type'] == EntryType.assistant)) return false;
