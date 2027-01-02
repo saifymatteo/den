@@ -19,21 +19,21 @@ class SessionLock {
     return SessionLock._(file, file.openSync(mode: FileMode.append)..lockSync());
   }
 
-  /// Whether another process holds the lock of [log]. Nobody takes the lock of an existing session, so a free one
-  /// stays free: the file that a crash left goes.
-  static bool isHeld(File log) {
+  /// Deletes the lock file of [log] that a crash left. Returns false when another process holds the lock; else the
+  /// session is free, and stays so: nobody takes the lock of an existing one.
+  static bool clearStale(File log) {
     final file = _fileOf(log);
-    if (!file.existsSync()) return false;
+    if (!file.existsSync()) return true;
     final handle = file.openSync(mode: FileMode.append);
     try {
       handle.lockSync();
     } on FileSystemException {
-      return true;
+      return false;
     } finally {
       handle.closeSync();
     }
     _delete(file);
-    return false;
+    return true;
   }
 
   void release() {
