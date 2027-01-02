@@ -255,6 +255,10 @@ class Transcript {
 
   final blocks = <Block>[];
 
+  /// How the calls of the loaded tools show. It can change after a call came, so a call is drawn with those of now.
+  ToolFacts get toolFacts => _toolFacts;
+  ToolFacts _toolFacts = const ToolFacts.none();
+
   /// The calls without a result, by id.
   final _tools = <Object?, ToolCall>{};
 
@@ -302,6 +306,7 @@ class Transcript {
   /// clears the old one, then shows what loaded for a new session, the warnings, and the entries of a resumed log.
   void start(Map<String, Object?> info) {
     blocks.clear();
+    _toolFacts = ToolFacts(info['tools']);
     for (final sent in _sent) {
       sent.block = null;
     }
@@ -448,6 +453,8 @@ class Transcript {
         // The core sends it right before the `turn_end`, which can have a part of the reply.
         if (_busy && m['message'] == 'cancelled') _cancelled = true;
         blocks.add(Note('error: ${m['message']}', 'bad', endedTurn: m['ends_turn'] == true));
+      case 'tools':
+        _toolFacts = ToolFacts(m['tools']);
       case 'reload':
         _dropResults();
       case 'loaded':

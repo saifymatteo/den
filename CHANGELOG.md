@@ -16,6 +16,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - For extension authors: a tool can wait outside of the request until the model needs it. Set `deferred` to the name of its group. The request leaves it out while the model has a tool with `finds_deferred`, such as `codemode`, which finds it with `den.deferred_tools`. The event `deferred_tools` lets you complete the list first.
 - For extension authors: `call.parent` tells a tool which tool call made it, and `session_start` has the names of `--tools` in `tools`.
 - For extension authors: `den.ui.form` asks the user questions with options and waits for the answers. The user chooses one option or several, answers in their own words, adds notes, and reviews all answers before sending them. They can also ask for an explanation first, decline with Ctrl+N, or cancel with Esc, which also stops the turn. The top of the form names the keys. `den.ui.shows_forms()` is false in `den -p`, so you can leave out a tool that needs a form. In `den test`, the option `forms` and `test.answers` answer the forms.
+- For extension authors: `den.tool` takes `words` and `subject`, which say how the calls show: `Searched the web 2 times` in place of `Called 2 tools`, and a text such as `{query}` in place of JSON. The model gets neither, and an older den ignores them.
 - While a question of an extension is open, den tells the terminal that it waits for you. An app such as the Herdr GUI then shows den as blocked.
 - For extension authors: `den.ui.image(path, text)` shows the user an image file in the conversation. Ghostty and kitty draw it, also inside tmux with `allow-passthrough on`. Another terminal shows a link that opens the file. The model gets nothing of it, and the session file keeps only the path.
 - For extension authors: `den.prompt` takes the id of a `session`. It sends nothing when another session is open by then.
@@ -36,6 +37,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ### Changed
 
+- A tool call shows its first text argument, such as the query of a search, in place of JSON. Calls of tools without a text argument still show the JSON.
 - With the extension `codemode`, the tools of MCP servers no longer fill the context. The model gets one line for each server, with the new field `description` of `mcp.json`, and looks the tools up in a script. To show the tools of a server to the model as before, set `"direct": true` for it. Without `codemode`, nothing changes.
 - A session file holds the images that the model saw. You can copy it alone to another machine, and it goes on with them. den no longer writes to `~/.den/images`. An older session takes its images from there when you open it, so keep that directory while you have older sessions. When an image is gone, the model gets a note and the session goes on.
 - Images that you paste with Alt+V go to the temp directory of the system, where only you can read them. den writes nothing to `~/.den/clipboard` any more.

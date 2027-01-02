@@ -13,6 +13,7 @@ import 'hooks.dart';
 import 'modules.dart';
 import 'settings.dart';
 import 'sources.dart';
+import 'tool_facts.dart';
 
 /// What an extension declares in `extension.json`.
 class Manifest {
@@ -373,7 +374,18 @@ class Tool {
   /// in the request while the model has a tool that [findsDeferred] (ADR 0040).
   final String? deferred;
   final bool findsDeferred;
-  Tool(this.name, this.description, this.parameters, this.run, {this.deferred, this.findsDeferred = false});
+
+  /// How its calls show, as [toolFacts] gives it. Only for clients: neither the model nor an extension gets it.
+  final Map<String, Object?> facts;
+  Tool(
+    this.name,
+    this.description,
+    this.parameters,
+    this.run, {
+    this.deferred,
+    this.findsDeferred = false,
+    this.facts = const {},
+  });
 
   /// What a provider gets.
   Map<String, Object?> get schema => {'name': name, 'description': description, 'parameters': parameters};
@@ -401,6 +413,12 @@ final _keyName = RegExp(r'^(ctrl\+alt\+|ctrl\+|alt\+)[a-z0-9]$');
 /// Everything the loaded extensions registered.
 class Registry {
   final tools = <String, Tool>{};
+
+  /// Runs after an extension added or removed one of [tools]. Null while the extensions load.
+  void Function()? onToolsChanged;
+
+  /// For clients: the facts of each of [tools], by name.
+  Map<String, Object?> get toolInfo => {for (final tool in tools.values) tool.name: tool.facts};
   final providers = <String, Provider>{};
   final handlers = <Event<Object?>, List<Handler>>{};
   final commands = <String, ExtensionCommand>{};
@@ -433,7 +451,9 @@ class Registry {
           handler,
           deferred: deferred,
           findsDeferred: args['finds_deferred'] == true,
+          facts: toolFacts(args),
         );
+        onToolsChanged?.call();
       case 'provider':
         if (name == null || name.isEmpty) throw HostError('den.provider: name is required');
         if (providers.containsKey(name)) throw HostError('den.provider: provider "$name" already exists');
@@ -478,7 +498,9 @@ class Registry {
 
   /// Removes the tool `args.name` when [ext] registered it.
   void unregister(LuaExtension ext, Map<String, Object?> args) {
-    if (tools[args['name']]?.run.extension == ext) tools.remove(args['name']);
+    if (tools[args['name']]?.run.extension != ext) return;
+    tools.remove(args['name']);
+    onToolsChanged?.call();
   }
 
   /// Removes everything that [ext] registered, after it failed to load.
