@@ -63,4 +63,24 @@ void main() {
     final result = await open(work: 'while true do end', close: 'while true do end');
     expect(result['content'], contains('instruction budget exceeded'));
   });
+
+  for (final call in [
+    'string.find(text, "a.-b")',
+    'text:gsub("a*a*b", "")',
+    'text:match("%b()")',
+    'text:gmatch("[ab]-c")()',
+  ]) {
+    test('a pattern that backtracks has the budget: $call', () async {
+      final h = Harness.create();
+      final ext = h.extension('pattern', '''
+        den.tool({ name = "pattern", run = function()
+          local text = ("${call.contains('%b') ? '(' : 'a'}"):rep(300000)
+          pcall(function() $call end)
+          return "not stopped"
+        end })
+      ''');
+
+      expect((await runTool(h, [ext], 'pattern'))['content'], contains('instruction budget exceeded'));
+    }, timeout: const Timeout(Duration(seconds: 20)));
+  }
 }
