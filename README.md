@@ -45,6 +45,16 @@ The installer checks the SHA-256 checksum of the download. It needs no admin rig
 
 den also opens without a provider. Use `/model` to choose one; after a change of `providers.json` or `.env`, use `/reload` first. The next `den` starts on the last provider you used. Type `/` for the commands. `den -p "<prompt>"` runs one prompt without the TUI.
 
+### In an editor
+
+den works in the agent panel of an editor that speaks [ACP](https://agentclientprotocol.com), such as Winc or Zed.
+
+1. Set up a provider in a terminal, as above.
+2. Add a custom agent in the editor: the command is `den`, and its argument is `acp`.
+3. Open a new chat with that agent.
+
+The chat uses your settings, extensions and `AGENTS.md`, and the last model you used. den reads files from the disk, so save your changes first.
+
 ## Settings
 
 Type a command to change den:

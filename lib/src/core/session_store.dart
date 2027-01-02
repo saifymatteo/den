@@ -27,7 +27,7 @@ typedef _Session = ({
 });
 
 /// The groups of sessions in `<data dir>/sessions`, and their trash in `<data dir>/trash`
-/// (docs/adr/0042-cleanup-of-sessions.md has the reasons).
+/// (docs/adr/0044-cleanup-of-sessions.md has the reasons).
 ///
 /// A group moves through a directory with the ending [_moving], so each call first takes back what a crash left there.
 /// From the locks to the last rename nothing waits, so the exit of den cannot come in between.

@@ -217,7 +217,7 @@ These rules hold for every extension:
 - den runs `init.lua` when it starts and at each `/reload`. There you register tools, commands and handlers. den calls them later.
 - Each extension has its own Lua 5.4 state. Two extensions never share a variable.
 - You have the libraries `string`, `table`, `math`, `utf8` and `coroutine`. There is no `io`, `os`, `debug`, `package`, `dofile` or `loadfile`. For files, processes and time, use `den`.
-- Do not use `print`. It writes over the screen of den.
+- Do not use `print`. It writes to stderr, over the screen of den.
 - An extension has 64 MB of memory. It may run 200 million Lua instructions between two calls of a `den` function. Above a limit, den raises an error.
 - A failed call never stops den. The user sees an error, and all else goes on.
 
@@ -761,7 +761,7 @@ For `prompt`, `tool_output` and `tool_result`, the next handler gets the changed
 What the fields mean:
 
 - `interactive` is true when someone drives the session, and den goes on after a turn. Background work needs it. It is false in `den -p`.
-- `terminal` is true when den owns the terminal, as with its screen. It is false in `den -p`, and can be false while `interactive` is true. Before you claim the terminal, such as its title or its pane, check this field. An older den does not send it, so `event.interactive and event.terminal ~= false` works with each den.
+- `terminal` is true when den owns the terminal, as with its screen. It is false in `den -p`, and in `den acp`, where `interactive` is true. Before you claim the terminal, such as its title or its pane, check this field. An older den does not send it, so `event.interactive and event.terminal ~= false` works with each den.
 - `tools` lists the names of the flag `--tools`, and is nil without it.
 - `resumed` is true when the session has a past. `history` is that past, and is empty for a new session.
 - `data_dir` is where den keeps its files. Put your own files there, not in the working directory.

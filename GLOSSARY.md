@@ -22,6 +22,10 @@
 - **Capability**: a permission that an extension declares to use a host function, such as `fs`, `proc`, `http`, `prompt`, `tools` or `http.serve` (the loopback server of `den.http.serve`).
 - **Client**: a UI that talks to the core through the client protocol. The TUI is the first client.
 - **Client protocol**: the messages between the core and a client. [protocol.dart](lib/src/core/protocol.dart) defines them.
+- **ACP**: the Agent Client Protocol, which editors and agents speak over stdin and stdout. Not the **client protocol**, which only den speaks.
+- **ACP client**: an editor that drives den through `den acp`, such as Winc or Zed. Not a **client**: that is `den acp` itself.
+- **ACP agent**: a program that another one drives over ACP. den is one in `den acp`.
+- **Chat**: a conversation in the editor. It has a core and a session of its own.
 - **Event log**: the append-only JSONL file of a session. Entries link by `id` and `parent`.
 - **Session name**: a label for a session, set with `/name`, or by an extension while the session has none. The latest `name` entry in the event log wins; the derived history ignores it.
 - **Derived history**: the message list the core builds from the event log and sends to the model.
@@ -58,7 +62,7 @@
 - **Item line**: the line under the input of a narrow screen with the items in short. It opens a panel with all of them.
 - **Subagent**: a den process that works on one task for the main session and sends back a report. Its **agent file** gives its name, tools, model and instructions. Its session has a **parent**: the session that started it, from the flag `--parent`. `/resume` shows it there.
 - **Opened session**: a new session that a command of an extension starts with `den.session.open`. It can have a **parent** too. Not a fork: it copies nothing of the conversation.
-- **Session group**: an original with its forks, its subagents and the sessions opened under it: a tree of `/resume`. It moves to the trash and back only as a whole (ADR 0042).
+- **Session group**: an original with its forks, its subagents and the sessions opened under it: a tree of `/resume`. It moves to the trash and back only as a whole (ADR 0044).
 - **Trash**: `<data dir>/trash`, where session groups wait before den deletes them. `/resume` does not show them.
 - **Option**: a value that `/settings` changes, of den or of an extension.
 - **herdr**: a terminal workspace manager for coding agents. The extension `herdr` of den-extensions reports den's state to the pane den runs in.
