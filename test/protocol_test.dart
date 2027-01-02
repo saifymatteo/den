@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:den/den.dart';
+import 'package:image/image.dart' as img;
 import 'package:test/test.dart';
 
 import 'support/harness.dart';
@@ -30,9 +33,13 @@ void main() {
         {'text': 'Again.'},
         {'text': 'A summary.'},
       ]);
-    final ext = h.extension('all', '''
+    File('${h.workDir}/a.png').writeAsBytesSync(img.encodePng(img.Image(width: 3, height: 2)));
+    final ext = h.extension(
+      'all',
+      '''
       den.tool({ name = "stream", description = "", parameters = {}, run = function(_, call)
         call.output("part\\n")
+        den.ui.image("a.png")
         return "whole"
       end })
       den.command("show", function()
@@ -51,7 +58,9 @@ void main() {
       den.command("form", function()
         den.ui.form({ questions = { { id = "q", prompt = "Q?", options = { { value = "x" } } } } })
       end)
-    ''');
+    ''',
+      capabilities: ['fs'],
+    );
     final core = await h.core(extensions: [ext], forms: true);
     final seen = <Object?>{};
     core.messages.listen((m) => seen.add(m['type']));

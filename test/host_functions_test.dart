@@ -59,6 +59,12 @@ final rows = <String, Row>{
     'den.ui.form: this client cannot show forms; ask den.ui.shows_forms() first',
     loading: false,
   ),
+  'ui.image': row(
+    'fs',
+    'select(2, pcall(raw, "ui.image", { path = "a.txt" }))',
+    'den.ui.image: cannot show a.txt: it is no PNG, JPEG, GIF or WebP image',
+    loading: false,
+  ),
   'ui.style': row(null, 'den.ui.style({ reply = { time = false } })', null, loading: false),
   'env': row('env', 'den.env("GREETING")', 'from env'),
   'secrets': row('secrets', 'type(den.secrets())', 'table'),

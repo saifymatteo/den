@@ -110,6 +110,18 @@ class Thinking extends Block implements Foldable {
   bool open;
 }
 
+/// An image file that an extension shows.
+class ShownImage extends Block {
+  ShownImage(this.path, {required this.text, required this.size});
+  final String path;
+
+  /// What the image shows, or the path again.
+  final String text;
+
+  /// The pixels at the time of the call. The file can change later.
+  final (int width, int height) size;
+}
+
 /// A compaction: what it did, and the summary that the model now has instead.
 class Compaction extends Block implements Foldable {
   Compaction(this.data, {required this.open});
@@ -412,6 +424,9 @@ class Transcript {
         tool
           ..result = '${m['content'] ?? ''}'
           ..isError = m['is_error'] == true;
+      case 'shown_image':
+        final size = (m['width'] as int, m['height'] as int);
+        blocks.add(ShownImage('${m['path']}', text: '${m['text']}', size: size));
       case 'error':
         // The core sends it right before the `turn_end`, which can have a part of the reply.
         if (_busy && m['message'] == 'cancelled') _cancelled = true;
@@ -469,7 +484,7 @@ class Transcript {
       // Any other error was of a command or a handler, or is in a log from before the mark.
       case 'error' when data['ends_turn'] != true:
         return;
-      case 'tool_call' || 'tool_result' || 'error' || 'compact':
+      case 'tool_call' || 'tool_result' || 'shown_image' || 'error' || 'compact':
         receive({...data, 'type': entry['type']});
       case 'inner_call':
         receive({...data, 'type': 'tool_call'});

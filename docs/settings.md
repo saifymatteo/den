@@ -75,7 +75,7 @@ An empty list removes the key. A letter needs `ctrl`, `alt` or `super`. Your key
 
 From 120 columns, a sidebar shows the session, the model, the context, the widgets of extensions and, at its bottom, their statuses. On a narrower terminal, they are one line under the input. Ctrl+P shows or hides them.
 
-Type `/widgets` to order them and to turn one off. An extension adds its own: see [Status items, widgets and style](extensions.md#status-items-widgets-and-style).
+Type `/widgets` to order them and to turn one off. An extension adds its own: see [Status items, widgets, images and style](extensions.md#status-items-widgets-images-and-style).
 
 ## Schemas
 
