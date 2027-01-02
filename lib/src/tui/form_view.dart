@@ -10,6 +10,9 @@ import 'prompt_editor.dart';
 import 'prompt_history.dart';
 import 'theme.dart';
 
+/// The extension that asks, and the title of its [form].
+String formTitle(Map<Object?, Object?> form) => ['${form['from']}', ?form['title']].join(': ');
+
 /// The rows of one thing that can have the mark, or of the question over the options.
 typedef _Block = List<List<LinePart>>;
 
@@ -24,6 +27,8 @@ class FormView extends StatefulComponent {
   const FormView({
     super.key,
     required this.form,
+    required this.answers,
+    required this.asideKey,
     required this.width,
     required this.maxRows,
     required this.marksFirst,
@@ -35,6 +40,12 @@ class FormView extends StatefulComponent {
 
   /// The `form` message.
   final Map<Object?, Object?> form;
+
+  /// One for each question. They outlive this view, so the user can set a form aside and go on later.
+  final List<FormAnswer> answers;
+
+  /// The key that sets the form aside; null for one that a turn waits for.
+  final String? asideKey;
   final int width;
 
   /// The rows that it can take. The marked row is always among them, and a long text in the text field can take more.
@@ -48,20 +59,18 @@ class FormView extends StatefulComponent {
   final Keymap keymap;
   final void Function(Map<String, Object?> answer) onAnswer;
 
-  /// Gets the keys that the form does not use.
-  final void Function(KeyboardEvent event) onKey;
+  /// Gets the keys that the form does not use. inField: the text field is open, so [FormViewState.insert] works.
+  final void Function(KeyboardEvent event, {required bool inField}) onKey;
 
   /// Called on the second Ctrl+C in a row.
   final void Function() onQuit;
 
   @override
-  State<FormView> createState() => _FormViewState();
+  State<FormView> createState() => FormViewState();
 }
 
-class _FormViewState extends State<FormView> {
-  late final _answers = [
-    for (final question in component.form['questions'] as List) FormAnswer(question as Map<Object?, Object?>),
-  ];
+class FormViewState extends State<FormView> {
+  List<FormAnswer> get _answers => component.answers;
 
   /// The index of the question that shows; after the last one comes the review.
   int _page = 0;
@@ -93,8 +102,18 @@ class _FormViewState extends State<FormView> {
 
   @override
   void dispose() {
+    _field?.save(_editor.text);
     _editor.dispose();
     super.dispose();
+  }
+
+  /// Puts [text] into the open text field, at the cursor. It stands for the image at the path [image], if given. False
+  /// when no field is open.
+  bool insert(String text, {String? image}) {
+    if (_field == null) return false;
+    if (image != null) _answer.images[text.trim()] = image;
+    setState(() => _editor.insert(text));
+    return true;
   }
 
   bool get _several => _answers.length > 1;
@@ -226,7 +245,7 @@ class _FormViewState extends State<FormView> {
     } else if (_keyAction(event) case final action?) {
       setState(action);
     } else {
-      component.onKey(event);
+      component.onKey(event, inField: false);
     }
     return true;
   }
@@ -277,7 +296,7 @@ class _FormViewState extends State<FormView> {
       default:
         final action = component.keymap.actionOf(event);
         if (action == null) return _editor.onKey(event) ?? component.keymap.isIdle(event);
-        action.startsWith('tui.editor.') ? _editor.edit(action) : component.onKey(event);
+        action.startsWith('tui.editor.') ? _editor.edit(action) : component.onKey(event, inField: true);
     }
     return true;
   }
@@ -286,8 +305,8 @@ class _FormViewState extends State<FormView> {
 
   /// The title and what each key does now, the keys that matter most first.
   List<String> get _keys {
-    final title = ['${component.form['from']}', ?component.form['title']].join(': ');
-    const ends = ['esc cancels', 'ctrl+n declines'];
+    final title = formTitle(component.form);
+    final ends = [if (component.asideKey case final key?) '$key sets it aside', 'esc cancels', 'ctrl+n declines'];
     if (_field case final field?) {
       return [
         title,

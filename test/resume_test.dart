@@ -171,6 +171,7 @@ void main() {
     final done = first.messages.firstWhere((m) => m['type'] == 'turn_end');
     first.send({'type': 'prompt', 'text': 'a'});
     await done;
+    await first.close();
     await h.cli(['--provider', 'echo', '-p', 'b']);
     await h.cli(['--provider', 'echo', '--resume', first.log.sessionId, '-p', 'c']);
     await (await h.core()).close();

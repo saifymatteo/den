@@ -82,6 +82,7 @@ den = {}
 ---@field content? string What the model gets
 ---@field is_error? boolean
 ---@field images? den.Image[]
+---@field record? table Only of a tool: comes back in `records`, as from den.record. The model does not get it.
 
 ---The words for a count of calls: `verb = "searched the web", one = "time", many = "times"` gives "Searched the web 2 times".
 ---@class den.ToolWords
@@ -257,6 +258,7 @@ function den.provider(spec) end
 ---@field level den.Level
 ---@field history den.Message[] Empty for a new session
 ---@field records table[] What this extension wrote with den.record, oldest first
+---@field reloaded? boolean true after /reload
 
 ---@class den.event.prompt
 ---@field text string
@@ -386,6 +388,8 @@ function den.on(event, handler, opts) end
 ---@field note? string The title to show when the text is an addition, such as "skill grilling"
 ---@field request? string With `note`: the part of the text that the user typed
 ---@field session? string The id of the session that the prompt is for
+---@field record? table Comes back in `records` once the prompt is in the conversation. Never write a secret.
+---@field starts_turn? boolean false: the prompt joins the running turn or the next one. Default: true.
 
 ---Sends a prompt, as the user does. Returns at once. Needs `prompt`.
 ---@param text string
@@ -419,6 +423,59 @@ function den.session.history() end
 ---@param path string
 ---@return string
 function den.session.read(path) end
+
+---The sessions of all projects, and their trash. Needs `sessions`. Raises an error while another den does the same.
+---@class den.sessions
+den.sessions = {}
+
+---@class den.GroupedSession
+---@field id string
+---@field label? string The name, or the first line of the first prompt
+---@field cwd? string
+---@field used integer When its file changed last, as from `den.now()`
+---@field parent? string The id of its original, or of the session that started it
+---@field kind? "fork"|"subagent"
+
+---An original with its forks, its subagents and the sessions opened under it
+---@class den.SessionGroup
+---@field id string
+---@field used integer When one of its sessions changed last
+---@field open boolean Whether a den has one of its sessions open
+---@field sessions den.GroupedSession[] The original first
+
+---@class den.TrashedGroup
+---@field id string Not the one that it had before
+---@field trashed integer When it came to the trash
+---@field used integer
+---@field sessions den.GroupedSession[]
+
+---@class den.CleanupResult
+---@field done string[] The ids of the groups that moved, or that are gone
+---@field kept table<string, string> The reason for each other one, by id
+
+---The groups, the one used last first.
+---@return den.SessionGroup[]
+function den.sessions.groups() end
+
+---Moves whole groups to the trash. One that is open, or was used since `unused_since`, stays.
+---@param ids string[]
+---@param unused_since integer
+---@return den.CleanupResult
+function den.sessions.trash(ids, unused_since) end
+
+---The groups in the trash, the newest first.
+---@return den.TrashedGroup[]
+function den.sessions.trashed() end
+
+---Puts a group of the trash back. It counts as used now. Never overwrites: after an error, nothing moved.
+---@param id string
+function den.sessions.restore(id) end
+
+---⚠ Deletes groups of the trash for good. One that came or changed since `unused_since`, or that is open, stays.
+---@param ids string[]
+---@param unused_since integer
+---@return den.CleanupResult
+function den.sessions.delete(ids, unused_since) end
 
 ---Writes a table with names into the session file, for this extension only. It comes back in `records` of
 ---"session_start" and "branch". Never write a secret.
@@ -511,13 +568,15 @@ function den.ui.loaded(kind, names) end
 ---@param name string The name of the command
 function den.ui.list_changed(name) end
 
----Puts text into the input, at the cursor.
+---Puts text at the cursor of the text field that has the focus: the input, or that of a form.
 ---@param text string
-function den.ui.insert(text) end
+---@param opts? {image: string?} image: the path of the image that the text stands for. An answer of a form then has it.
+function den.ui.insert(text, opts) end
 
 ---Whether the client can show a form. It stays the same while den runs.
+---@param opts? {background?: boolean} background: whether it can show one in the background
 ---@return boolean
-function den.ui.shows_forms() end
+function den.ui.shows_forms(opts) end
 
 ---@class den.Preview What the user sees beside an option
 ---@field text string Shows also in place of an image that the client cannot show
@@ -543,7 +602,11 @@ function den.ui.shows_forms() end
 
 ---@class den.Words What the user wrote. One of the two can be missing.
 ---@field text? string
----@field images? {path: string}[]
+---@field images? den.WordsImage[]
+
+---@class den.WordsImage
+---@field path string
+---@field mark? string The part of the text that stands for the image
 
 ---@class den.Answer
 ---@field values string[] The chosen options. Empty when the user chose none.
@@ -559,9 +622,11 @@ function den.ui.shows_forms() end
 
 ---Asks the user and waits for the end of the form. Raises when the client cannot show forms. Never ask for a secret.
 ---In `session_start`, call it inside den.task.
+---With `background`, it returns nil at once, and no turn waits for the form. den calls the function when the form is over.
 ---@param form den.Form
+---@param opts? {background?: fun(result: den.FormResult)}
 ---@return den.FormResult
-function den.ui.form(form) end
+function den.ui.form(form, opts) end
 
 ---Shows the user a PNG, JPEG, GIF or WebP file at this place of the conversation, and returns its absolute path. The
 ---model gets nothing of it. Raises when the file is missing, no image or larger than 50 MB. Needs `fs` or `fs:cwd`.

@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:den/den.dart';
+import 'package:image/image.dart' as img;
 import 'package:test/test.dart';
 
 import 'support/harness.dart';
@@ -72,7 +74,10 @@ void main() {
   });
 
   test('own text, notes, images and a clarification stand apart from the chosen options', () async {
+    final h = Harness.create();
+    File('${h.workDir}/b.png').writeAsBytesSync(img.encodePng(img.Image(width: 8, height: 8)));
     final core = await start(
+      harness: h,
       _ask('''
         { questions = {
           { id = "a", label = "First", prompt = "One\\nTwo", multiple = true, options = {
@@ -118,7 +123,8 @@ void main() {
         'values': <String>[],
         'own': {
           'images': [
-            {'path': '/tmp/a.png'},
+            {'path': 'b.png'},
+            {'path': '${h.workDir}/b.png', 'mark': '[Image #1]'},
           ],
         },
       },
@@ -174,6 +180,47 @@ void main() {
     }
     expect(await _answer(core, form['id'], choose('color', ['red'])), contains('"red"'));
   });
+
+  test(
+    'an image of an answer that is gone or no image gives an error that names it, and the form stays open',
+    () async {
+      final h = Harness.create();
+      final core = await start(_ask(_color), harness: h);
+      final form = await _open(core);
+      final image = File('${h.workDir}/a.png');
+      Map<String, Object?> withImage(String field) {
+        final words = {
+          'images': [
+            {'path': image.path},
+          ],
+        };
+        return {
+          'action': 'submit',
+          'answers': {
+            'color': {
+              field: field == 'option_notes' ? {'red': words} : words,
+            },
+          },
+        };
+      }
+
+      for (final field in ['own', 'note', 'option_notes']) {
+        for (final problem in ['is gone', 'is no PNG, JPEG, GIF or WebP image']) {
+          if (problem != 'is gone') image.writeAsStringSync('text');
+          final error = _next(core, 'error');
+          core.send({'type': 'form_answer', 'id': form['id'], ...withImage(field)});
+          expect(
+            (await error)['message'],
+            'client message form_answer: answers.color: the image ${image.path} $problem; remove it or add it again',
+          );
+          if (image.existsSync()) image.deleteSync();
+        }
+      }
+
+      image.writeAsBytesSync(img.encodePng(img.Image(width: 8, height: 8)));
+      expect(await _answer(core, form['id'], withImage('own')), contains('"images"'));
+    },
+  );
 
   test('a wrong form is an error of the extension', () async {
     String question(String fields) => '{ questions = { { id = "q", prompt = "Q?", $fields } } }';

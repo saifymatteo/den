@@ -278,6 +278,7 @@ void main() {
     final next = await h.core(provider: null);
     expect(next.info, allOf(containsPair('provider', 'echo'), containsPair('model', 'big/one')));
     expect(next.info, containsPair('level', 'high'));
+    await old.close();
     final resumed = await h.core(provider: null, resume: old.log.sessionId);
     expect(resumed.info, allOf(containsPair('model', null), containsPair('level', 'medium')));
   });

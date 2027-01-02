@@ -8,6 +8,7 @@ import 'extensions.dart';
 import 'files.dart';
 import 'history.dart' show Message;
 import 'http.dart';
+import 'session_store.dart';
 import 'tool_calls.dart';
 
 /// One call of a host function, after the gate checked it.
@@ -23,6 +24,7 @@ class HostCall {
 /// What the running core does for the host functions that need it.
 abstract interface class CoreFunctions {
   ExtensionUi get ui;
+  String get dataDir;
 
   /// Whether `/reload` replaced the extension of [call], so it has no say any more.
   bool isReplaced(HostCall call);
@@ -104,6 +106,11 @@ final hostFunctions = <String, HostFunction>{
   'prompt': HostFunction.ofCore((core, call) => core.prompt(call), capability: 'prompt'),
   'session.open': HostFunction.ofCore((core, call) => core.openSession(call), capability: 'session.open'),
   'session.history': HostFunction.ofCore((core, _) => core.history),
+  for (final name in const ['groups', 'trash', 'trashed', 'restore', 'delete'])
+    'sessions.$name': HostFunction.ofCore(
+      (core, call) => serveSessions(name, core.dataDir, call.args),
+      capability: 'sessions',
+    ),
 
   'ui.status': HostFunction.ofCore((core, call) => core.ui.status(call.args)),
   'ui.widget': HostFunction.ofCore(
@@ -114,7 +121,9 @@ final hostFunctions = <String, HostFunction>{
   ),
   'ui.list_changed': HostFunction.ofCore((core, call) => core.listChanged(call)),
   'ui.insert': HostFunction.ofCore((core, call) => core.ui.insert(call.args)),
-  'ui.shows_forms': HostFunction((call) => call.set.showsForms),
+  'ui.shows_forms': HostFunction(
+    (call) => call.args['background'] == true ? call.set.showsBackgroundForms : call.set.showsForms,
+  ),
   'ui.form': HostFunction.ofCore((core, call) => core.form(call)),
   // Reads a file, so the gate confines its `path` too.
   'ui.image': HostFunction.ofCore((core, call) => core.showImage(call), capability: 'fs'),

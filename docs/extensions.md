@@ -253,6 +253,7 @@ In `extension.json`, name each capability that you use. The user sees the list b
 | `http.serve` | Run a web server that only this computer can reach |
 | `prompt` | Send prompts to the model |
 | `secrets` | Read the keys and tokens of every extension. For your own, use `den.setting`. |
+| `sessions` | List the sessions of all projects, and move them to a trash, restore and delete them |
 | `session.open` | Open a new session with any model, and send prompts and commands there |
 | `tools` | Call the tools of every extension, such as `bash`. See [Calls of other tools](#calls-of-other-tools). |
 
@@ -287,13 +288,18 @@ In `extension.json`, name each capability that you use. The user sees the list b
 | `den.ui.style(style)` | | no | Changes [colors](#style) |
 | `den.ui.loaded(kind, names)` | | no | Tells the user [what you loaded](#what-you-loaded) |
 | `den.ui.list_changed(name)` | | no | Tells den that the [list](#lists) of a command changed |
-| `den.ui.insert(text)` | | no | Puts text into the input, at the cursor |
-| `den.ui.shows_forms()` | | yes | Whether the client can show a [form](#forms) |
-| `den.ui.form(form)` | | no | Asks the user with a [form](#forms) and waits for the answer |
+| `den.ui.insert(text, opts)` | | no | Puts text, or an image, into the [text field](#keys) where the user types |
+| `den.ui.shows_forms(opts)` | | yes | Whether the client can show a [form](#forms), or with `{background = true}` one in the background |
+| `den.ui.form(form, opts)` | | no | Asks the user with a [form](#forms) and waits for the answer, or goes on [in the background](#forms-in-the-background) |
 | `den.prompt(text, opts)` | `prompt` | no | Sends a prompt. See below. |
 | `den.session.open(spec)` | `session.open` | no | Opens a [new session](#open-a-session) and gives its id |
 | `den.session.history()` | | no | The [conversation](#messages-and-content-blocks) of the open session, as the model has it now |
 | `den.session.read(path)` | `fs` | yes | The text of a [session file](#session-files), without the data of its images |
+| `den.sessions.groups()` | `sessions` | no | The [groups of sessions](#old-sessions) of all projects |
+| `den.sessions.trash(ids, unused_since)` | `sessions` | no | Moves groups to the trash |
+| `den.sessions.trashed()` | `sessions` | no | The groups in the trash |
+| `den.sessions.restore(id)` | `sessions` | no | Puts a group of the trash back |
+| `den.sessions.delete(ids, unused_since)` | `sessions` | no | ⚠ Deletes groups of the trash for good |
 | `den.env(name)` | `env` | yes | A variable or nil. Without a name: a table of all. |
 | `den.secrets()` | `secrets` | yes | The secrets of every extension, by `"<extension>.<key>"` |
 | `den.fs.read(path)` | `fs` | yes | The text of a [file](#files) |
@@ -312,6 +318,8 @@ In `extension.json`, name each capability that you use. The user sees the list b
 - `label`: a short text for it. When your text starts with exactly this label, the open block does not show it twice.
 - `note`: a title for an addition, such as `"skill grilling"`. `request` is then the part that the user typed.
 
+With `starts_turn = false`, the prompt starts no turn. It joins the running one, or waits for the next prompt of the user. Use it for news that the model needs later. The option `record` is for [records](#records).
+
 With the option `session`, den sends the prompt only while the session with this id is open. Give it for work that takes time, such as a process in the background: the user can start another session meanwhile.
 
 **`den.task`** goes on after a tool or a turn ended, until `/reload` or the exit of den.
@@ -322,6 +330,10 @@ With the option `session`, den sends the prompt only while the session with this
 
 You get all your records back in `session_start` and `branch`. So your state survives a restart, `/reload`, `/resume`, `/fork` and `/tree`.
 
+A crash can come between a prompt and its record. To write both at once, put the record into the prompt: `den.prompt(text, { record = { sent = 3 } })`. A tool does the same with `record` in its result. You get these records back with the others.
+
+A prompt can wait for the running turn, and a `/reload` or another session can come first. Then den drops a prompt that has a record. So look for the record in `session_start` and `branch`, and send the prompt again when it is missing.
+
 ## Tools
 
 `den.tool` takes `name`, `description`, `parameters` (a JSON Schema) and `run`. The model reads the description, so say what the tool does and when to use it. Tool names are unique over all extensions.
@@ -331,7 +343,7 @@ den does not check the input against the schema. Check what you need.
 `run(input, call)` returns the result for the model:
 
 - a text, or
-- `{content = text, is_error = true, images = {image}}`. `is_error` and `images` are optional.
+- `{content = text, is_error = true, images = {image}, record = {}}`. Only `content` is required. The model does not get the [record](#records).
 
 An error in `run` becomes a result with `is_error`, so the model can try again.
 
@@ -667,6 +679,29 @@ test("reviews in a new session, which knows the task", function()
 end)
 ```
 
+### Old sessions
+
+`den.sessions` lists the sessions of all projects and moves old ones to a trash. ⚠ It works on the conversations of the user, so ask before you move or delete.
+
+A group is an original with its forks, its subagents and the sessions that were opened under it. It always moves as a whole:
+
+| Field of a group | What it is |
+|---|---|
+| `id` | The id of the group. In the trash, it has another one. |
+| `used` | When one of its sessions changed last, in milliseconds as from `den.now()` |
+| `open` | Whether a den has one of its sessions open. Not in the trash. |
+| `trashed` | When it came to the trash. Only there. |
+| `sessions` | A list of `{id, label, cwd, used, parent, kind}`, the original first. `label` is the name or the first prompt, and can be nil. `kind` is `"fork"`, `"subagent"` or nil. |
+
+These rules hold:
+
+- `trash` and `delete` take a list of ids and the time `unused_since`. A group that is open, or that someone used since that time, stays. Both return `{done, kept}`: the ids that moved, and a table with the reason for each other id.
+- `delete` takes only groups of the trash. One that came there since `unused_since` stays.
+- `restore` never overwrites a file. When a place is taken, it raises an error and moves nothing. A restored group counts as used now.
+- Only one den at a time can call these functions. In another one they raise an error.
+- After a crash in the middle, the next call puts the sessions back.
+- The trash is `~/.den/trash`, so `/resume` and `--continue` do not find what is in it. Sessions from `--session-dir` never move.
+
 ### Command names inside a prompt
 
 A command runs only when it starts the input. With `inline = true`, den also completes its name inside a text. den does not run the command there: the prompt goes to the model with the name in it.
@@ -694,6 +729,13 @@ den.key("alt+d", function() den.ui.insert(den.date()) end, {
 })
 ```
 
+`den.ui.insert` puts the text at the cursor: into the input, or into the text field of a [form](#forms) while the user types an answer or a note. In other parts of a form, den ignores the key.
+
+To insert an image, give a text that stands for it, and its path: `den.ui.insert("[Image #1] ", { image = path })`. Give each image a different text. The user deletes the text to remove the image.
+
+- In a form, den puts the image into the answer.
+- In the input, den inserts only the text. Your [`prompt` handler](#events) tells the model about the image.
+
 The user can choose another key in `/keys`. `action` is the name of the action in `keybindings.json`. A key that den itself uses never reaches the extension.
 
 ## Events
@@ -702,7 +744,7 @@ The user can choose another key in `/keys`. `action` is the name of the action i
 
 | Event | When | Data |
 |---|---|---|
-| `session_start` | A session opens: at the start, and after `/new`, `/resume`, `/fork` and `/reload` | `session_id`, `cwd`, `data_dir`, `interactive`, `tools`, `resumed`, `provider`, `model`, `level`, `history`, `records` |
+| `session_start` | A session opens: at the start, and after `/new`, `/resume`, `/fork` and `/reload` | `session_id`, `cwd`, `data_dir`, `interactive`, `tools`, `resumed`, `provider`, `model`, `level`, `history`, `records`, and `reloaded` after `/reload` |
 | `prompt` | Before a prompt enters the conversation | `text` |
 | `before_turn` | At the start of a turn, after `prompt` | `prompt`, `name`, `first_prompt`, `sent` |
 | `before_reply` | Before each call of the model in a turn, the first one too | `used`, `limit`, `compact_at`, `sent` |
@@ -1166,13 +1208,88 @@ The screen of den shows a page for each question, with the `label` as its name, 
 | `note` | A note to the question |
 | `option_notes` | Notes to options, by the `value` of the option. The user can write one to an option without choosing it. |
 
-`own` and each note are a table `{text, images}`. Each image is `{path}`. One of the two can be missing.
+`own` and each note are a table `{text, images}`. One of the two can be missing. Each image is `{path, mark}`, in the order of the text. `mark` is the part of `text` that stands for the image, such as `[Image #1]`. It is missing when there is no such part.
+
+den refuses an answer with a path that is no image, and the form stays open. To show the images to the model, give each path to `den.fs.image` and put what it returns into the `images` of your [result](#tools). Use `pcall`: the file can be gone by then, or den cannot decode it. Say in the text which question each image belongs to, because the model gets the images after the text.
 
 These rules hold for forms:
 
 - A form that opens during a turn belongs to that turn. When the turn is cancelled, den closes the form.
 - den closes every open form at `/reload`, at the exit, and when the user goes to another session or another point of `/tree`.
 - ⚠ den waits for a `session_start` handler. So ask inside `den.task` there, or den cannot start.
+
+### Forms in the background
+
+With the option `background`, `den.ui.form` returns at once, and the agent can go on. den calls your function with the result when the form is over.
+
+This extension asks for a name with `/rename`. The form comes back after a restart, and the model gets the answer once. It is `rename/extension.json`:
+
+```json
+{ "name": "rename", "description": "/rename asks for a new name, and the work goes on", "capabilities": ["prompt"] }
+```
+
+`rename/init.lua`:
+
+```lua
+local question = { id = "name", prompt = "What is the new name?", options = { { value = "cabin" }, { value = "lodge" } } }
+
+local function send(text, starts_turn)
+  den.prompt(text, { record = { state = "sent" }, starts_turn = starts_turn })
+end
+
+local function ask()
+  den.ui.form({ questions = { question } }, { background = function(result)
+    if result.closed then return end
+    local answer = result.answers and result.answers.name or { values = {} }
+    local text = "New name: " .. (answer.values[1] or answer.own and answer.own.text or "no answer")
+    den.record({ state = "answered", text = text })
+    send(text, result.action == "submit")
+  end })
+end
+
+local function restore(event)
+  local last = event.records[#event.records] or {}
+  if last.state == "open" then ask() end
+  if last.state == "answered" then send(last.text, event.reloaded == true) end
+end
+
+if den.ui.shows_forms({ background = true }) then
+  den.on("session_start", restore)
+  den.on("branch", restore)
+  den.command("rename", function()
+    den.record({ state = "open" })
+    ask()
+  end)
+end
+```
+
+`rename/test/rename_test.lua`:
+
+```lua
+local test = require("den.test")
+
+test("asks again after a reload, and sends the answer once", { forms = true }, function()
+  test.command("rename")
+  test.command("reload")
+  test.equal(#test.messages("form"), 2)
+  test.replies({ { text = "Nice." } })
+  test.answers({ { answers = { name = { values = { "lodge" } } } } })
+  test.wait(function() return test.messages("turn_end")[1] end)
+  test.command("reload")
+  test.equal(#test.messages("form"), 2)
+  test.equal(#test.messages("prompt"), 1)
+  test.equal(test.messages("prompt")[1].text, "New name: lodge")
+end)
+```
+
+In the screen of den, a row above the input says that a question waits. The user presses Alt+A to answer.
+
+These rules hold for forms in the background:
+
+- No turn waits for the form. A cancelled turn leaves it open, and `"cancel"` ends only the form.
+- Not every client shows them. Ask `den.ui.shows_forms({ background = true })` while your extension loads. Without them, the call raises an error.
+- den closes the form at `/reload`, at the exit and when the user goes to another session. The function then gets `closed = true`. Open the form again in `session_start` and `branch`, as `restore` does here.
+- At the start of den, send the answer with `starts_turn = false`. The terminal can open an old session by itself, and no turn should start then.
 
 ## Files
 

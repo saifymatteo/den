@@ -15,7 +15,7 @@
 - **Subcommand**: a part of a command with a name and a function of its own, such as `on` in `/mcp on <server>`.
 - **Command list**: a list that a command returns as data, such as that of `/jobs`: rows, and actions for them. The client draws it as a **picker** (ADR 0034).
 - **Action**: something that the user can do with the marked row of a command list, with a key, such as Ctrl+X to stop a job.
-- **Form**: questions of an extension to the user, as data. The client draws it, and the user submits, declines or cancels it. Declined: the agent goes on. Cancelled: the turn stops. The answer in the user's own words stands apart from the chosen options (ADR 0039).
+- **Form**: questions of an extension to the user, as data. The client draws it, and the user submits, declines or cancels it. Declined: the agent goes on. Cancelled: the turn stops. The answer in the user's own words stands apart from the chosen options. No turn waits for a form in the **background**, so its cancel stops none (ADR 0039).
 - **Hook**: a handler that an extension registers with `den.on` for a core event, such as `before_turn` or `stop`.
 - **Transport**: how an extension talks to the core. Today that is Lua, in-process. A process transport (JSON-RPC over stdio) is planned.
 - **Host function**: a core function that Lua extensions call, such as `den.proc`, `den.fs` or `den.http`.
@@ -62,6 +62,8 @@
 - **Item line**: the line under the input of a narrow screen with the items in short. It opens a panel with all of them.
 - **Subagent**: a den process that works on one task for the main session and sends back a report. Its **agent file** gives its name, tools, model and instructions. Its session has a **parent**: the session that started it, from the flag `--parent`. `/resume` shows it there.
 - **Opened session**: a new session that a command of an extension starts with `den.session.open`. It can have a **parent** too. Not a fork: it copies nothing of the conversation.
+- **Session group**: an original with its forks, its subagents and the sessions opened under it: a tree of `/resume`. It moves to the trash and back only as a whole (ADR 0042).
+- **Trash**: `<data dir>/trash`, where session groups wait before den deletes them. `/resume` does not show them.
 - **Option**: a value that `/settings` changes, of den or of an extension.
 - **herdr**: a terminal workspace manager for coding agents. The extension `herdr` of den-extensions reports den's state to the pane den runs in.
 - **Herdr GUI**: a desktop app for terminals and agents (`herdr-app` with `herdr-core`), separate from herdr. It reads the program status of den.

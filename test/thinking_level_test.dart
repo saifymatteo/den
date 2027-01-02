@@ -82,6 +82,7 @@ void main() {
     first.send({'type': 'level', 'level': 'off'});
     await _ask(first, 'one');
     final id = h.logFile.uri.pathSegments.last.replaceAll('.jsonl', '');
+    await first.close();
 
     final resumed = await h.core(provider: 'level', extensions: [ext], resume: id);
 

@@ -6,6 +6,10 @@ class FormAnswer {
   /// A question of the `form` message.
   final Map<Object?, Object?> question;
 
+  /// The path of each image that the user put into a text, by the mark that stands for it. A text without the mark has
+  /// no image.
+  final images = <String, String>{};
+
   final _chosen = <String>{};
 
   /// The text of the user's own answer. It stays when the user chooses an option after all.
@@ -61,5 +65,17 @@ class FormAnswer {
     };
   }
 
-  static Map<String, Object?> _words(String text) => {'text': text.trim()};
+  /// [text] with its images in the order of their marks. Marks alone are no text.
+  Map<String, Object?> _words(String text) {
+    final marks = images.keys.where(text.contains).toList()..sort((a, b) => text.indexOf(a).compareTo(text.indexOf(b)));
+    final rest = marks.fold(text, (rest, mark) => rest.replaceAll(mark, ''));
+    final hasText = rest.trim().isNotEmpty;
+    return {
+      if (hasText) 'text': text.trim(),
+      if (marks.isNotEmpty)
+        'images': [
+          for (final mark in marks) {'path': images[mark], if (hasText) 'mark': mark},
+        ],
+    };
+  }
 }

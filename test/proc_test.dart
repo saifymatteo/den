@@ -91,6 +91,28 @@ void main() {
     expect((await runTool(h, [ext], 'writers'))['content'], '800000');
   });
 
+  test('a process that ended keeps its output and its exit for the extension', () async {
+    final h = Harness.create();
+    h.file('short.dart', "void main() => print('last words');");
+    final ext = h.extension(
+      'late',
+      '''
+      den.tool({ name = "late", run = function()
+        local p = den.proc.spawn({ cmd = ${jsonEncode(Platform.resolvedExecutable)}, args = { "short.dart" }, lines = true })
+        p:wait()
+        den.sleep(50)
+        p:close_stdin()
+        p:kill()
+        local words = p:read().data
+        return words .. " " .. p:read().exit .. " " .. p:read().exit
+      end })
+    ''',
+      capabilities: ['proc'],
+    );
+
+    expect((await runTool(h, [ext], 'late'))['content'], 'last words 0 0');
+  });
+
   test('den.proc keeps stdin writable while stdout streams line by line', () async {
     final h = Harness.create();
     // A conversation: each answer is read before the next line is written.

@@ -58,6 +58,7 @@ Both transports use the same extension API.
 | `den.provider(...)` | `registerProvider` | 3 |
 | `den.prompt(...)` | `sendUserMessage` | new |
 | `den.session.open(...)` | `ctx.newSession` | new |
+| `den.sessions.*` | files of pi-session-retention | new |
 | `den.ui.status(...)` | status items | new |
 | `den.ui.style(...)` | themes, look extensions | new |
 | `den.ui.widget(...)` | panels of pi-atelier | new |
@@ -89,6 +90,7 @@ Both transports use the same extension API.
 - A command can return a list with actions as data. den draws it as its own menus: typing filters, and a key runs an action on the marked row ([ADR 0034](docs/adr/0034-declared-arguments.md)).
 - An extension asks the user with a form, which is data too ([ADR 0039](docs/adr/0039-forms.md)). `den -p` has no forms, and an extension knows that when it registers its tools.
 - A command can open a new session with a model, a thinking level, a parent and a first prompt ([ADR 0037](docs/adr/0037-open-a-session.md)).
+- The core moves groups of old sessions to a trash, restores and deletes them, and knows which ones are open in any den. An extension with the capability `sessions` decides which and when: `session-cleanup` of den-extensions ([ADR 0042](docs/adr/0042-cleanup-of-sessions.md)).
 - Custom TUI overlays are out of version 1: an extension gives data, and the client draws it.
 
 ### Bundled extensions
@@ -177,7 +179,10 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md), [AD
   - A form with one question needs no review: Enter sends the answer. Tab still opens the review, where the user can ask for an explanation.
   - A number chooses an option. It never sends the form, because one wrong key must not answer.
   - `n` writes a note to the option and `N` one to the question. The last row of each question takes an answer in the user's own words. Esc leaves the text field and keeps the text.
+  - In the text field, the keys of extensions work, such as Alt+V. An image shows as the same `[Image #1]` as in the input, also in the review, and the user deletes this text to remove it. An image without a text is an answer too.
+  - A form stays until the core closes it. When the core refuses the answer, such as for an image that is gone, the error stands in the transcript and the user can correct the answer.
   - The top lines name the keys that work now. Rows that do not fit scroll with the mark, between `↑ more` and `↓ more`.
+  - A form in the background never opens by itself, because the user can be typing. A row above the input says `a question waits for you · alt+a to answer`. Alt+A or a click opens it, and Alt+A sets it aside and keeps the answers. After one form the next one shows, until none waits. Esc cancels only the form. A form that a turn waits for shows at once, before one in the background.
   - When the input has text, no option is marked at first, and only the keys that move the mark or the page work. So the text that the user types just then answers nothing.
 - An image that an extension shows ([ADR 0043](docs/adr/0043-images-in-the-transcript.md)) scrolls with the text, in Ghostty and in kitty, also inside tmux with `allow-passthrough on`. Over it stands its path, a link that opens the file. Another terminal shows only the link. When the file is gone, the reason follows the path.
 - A compaction has a band in the colors of a tool group. While it runs, the band stands at the end of the transcript, also inside a turn: `… Compacting the context`. The result takes its place: `▸ ✓ Compacted the context: 249k → about 107k tokens`, and what the summary replaced. A click or Ctrl+O shows the summary. One that fails or is cancelled leaves no band.
@@ -230,7 +235,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 | Home, End, Ctrl+A, Ctrl+E | Go to the start and end of the line |
 | Ctrl+W, Alt+Backspace, Ctrl+Backspace, Alt+D | Delete the word before or after the cursor |
 | Ctrl+U, Ctrl+K | Delete to the start or end of the line |
-| Alt+V | Put the image on the clipboard into the prompt (the `clipboard` extension) |
+| Alt+V | Put the image on the clipboard into the prompt, or into the text field of a form (the `clipboard` extension) |
 | Shift+Tab | Next thinking level |
 | Alt+Up | Take the last queued prompt back into the input, to edit it; again for the one before |
 | Alt+S | Save the draft of the prompt now |
@@ -249,7 +254,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 #### Sessions
 
 - `/new` starts a new session in the same working directory.
-- `/resume` opens a picker of the sessions of the working directory, as a tree ([ADR 0033](docs/adr/0033-the-tree-of-resume.md)): a fork stands under its original, a subagent under the session that started it, a session that an extension opened under its parent, and the group used last comes first. `•` marks the current session. A filter gives a flat list. The label is the session name, or the first prompt. A subagent goes on as a normal session with all tools, but not while it still runs. The TUI replays the history of the selected session.
+- `/resume` opens a picker of the sessions of the working directory, as a tree ([ADR 0033](docs/adr/0033-the-tree-of-resume.md)): a fork stands under its original, a subagent under the session that started it, a session that an extension opened under its parent, and the group used last comes first. `•` marks the current session. A filter gives a flat list. The label is the session name, or the first prompt. A subagent goes on as a normal session with all tools, but not while it still runs. A session that is open in another den does not open ([ADR 0041](docs/adr/0041-one-den-for-a-session.md)). The TUI replays the history of the selected session.
 - `/reload` loads the extensions and `.env` again without a restart; the session goes on. The transcript keeps only the conversation, as in pi, and shows the result and the warnings of this reload: the results and errors of earlier commands go. The error of a reply that failed or was cancelled stays. A reload by `/settings` or `/extensions` does the same. A broken extension changes nothing. The core itself (Dart) needs `den update` and a restart.
 - `/extensions` turns extensions on or off, for every project. `den install`, `den remove`, `den list` and `den update` manage third-party ones. The installed extensions of a git collection share one checkout and update together.
 - `/settings` changes the options of den (model and thinking level of a new den, when to compact, whether `read`, `write` and `edit` stay in the working directory) and those that extensions declare ([ADR 0010](docs/adr/0010-settings-screen.md)). An option with several names shows a row for each: a checklist, or a number for each name ([ADR 0035](docs/adr/0035-options-with-names.md)). Each change is saved at once and takes effect when the user leaves the menu. Only the checklist `Top-level tools` shows its effect at once. It has every loaded tool, and the choice of the user wins over that of the extension ([ADR 0044](docs/adr/0044-facts-about-a-tool.md)). Keys and tokens go to `auth.json`.
@@ -283,7 +288,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 - `claude-code` shows the Claude usage (`Claude 5h 45% ↻2h18m · 7d 90% ↻3d4h`, with the time to each reset; orange from 75%, red from 90%) as a status item, only while it is the current provider.
 - `den.ui.widget(id, {title, count, summary, rows, …})`: a widget as structured rows; the TUI places and draws it (ADR 0017).
 - `den.ui.loaded(kind, names)`: what an extension loaded, for the block at the start of a session (ADR 0027).
-- `den.ui.form(form)`: questions to the user; it returns the answer (ADR 0039).
+- `den.ui.form(form)`: questions to the user; it returns the answer. With `background`, it returns at once and gives the answer to a function (ADR 0039).
 - `den.ui.image(path, text)`: an image file in the transcript (ADR 0043).
 - Not built: `den.ui.message`, custom renderers.
 

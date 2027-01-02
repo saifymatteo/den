@@ -137,7 +137,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/core/forms.dart](lib/src/core/forms.dart) | The open forms of `den.ui.form`: checks each form and its answer, and closes them. See "Forms". |
 | [lib/src/core/event_log.dart](lib/src/core/event_log.dart) | Append-only JSONL event log. |
 | [lib/src/core/log_lines.dart](lib/src/core/log_lines.dart) | Reads the lines of a session file, and jumps over the data of images. |
-| [lib/src/core/session_lock.dart](lib/src/core/session_lock.dart) | The lock of a subagent on its session while it runs, in a file beside the log. |
+| [lib/src/core/session_lock.dart](lib/src/core/session_lock.dart) | The lock of a den on the session that it has open. |
 | [lib/src/core/history.dart](lib/src/core/history.dart) | Derived history and compacted path. Pure functions. |
 | [lib/src/core/meter.dart](lib/src/core/meter.dart) | Token meter. Pure function. |
 | [lib/src/core/proc.dart](lib/src/core/proc.dart) | `den.proc`: processes, streamed output, tree kill. On Linux and macOS each process gets a session of its own (`den_own_session` in the shim), so an interactive shell cannot take the terminal from den; a program that asks for a password on the terminal, such as `sudo`, fails. |
@@ -228,7 +228,9 @@ The system prompt stays the same bytes in a session, or the prompt cache is lost
 - A prompt comes from a client (`prompt` message) or from an extension (`den.prompt`). Its `user` entry is `{text, label, from}`: `label` is what clients show for a long text, `from` the extension. The derived history has only the text.
 - `prompt` handlers run before a prompt enters the history, steered or not. A string they return is what the model gets; what was sent becomes the `label`.
 - A prompt that arrives during a turn waits in `_waiting`. After the tool calls of a reply, `_steer` appends each one as a `user` entry and fires `steer`; `before_turn` does not run for it. Without a further tool call, it starts the next turn. After a cancel too.
-- A prompt behind a queued command (`/new`, `/model`) never joins the running turn: it waits for the command.
+- A prompt behind a queued command (`/new`, `/model`) never joins the running turn: it waits for the command. One with a `record` does join, because it belongs to this session.
+- A prompt with `starts_turn = false` starts no turn. `_steer` takes it during a turn, and at the start of one, right after its prompt.
+- `_dropUnrecorded` removes the prompts that wait and have a `record`, right before `session_start` and `branch`. So an extension that misses the record there can send the prompt again, and it never arrives twice.
 - `notes` in the `user` entry names what extensions added, such as `skill grilling`: from `{text, note}` of a `prompt` handler, or `note` of `den.prompt`. `request` is the part of an extension's prompt that the user typed.
 - The TUI shows a prompt of an extension, and each addition, as a closed block of its own (`▸ skill grilling`), not as a prompt of the user. A click or Ctrl+O shows the text.
 - A prompt or a command that the core did not take yet shows above the input, under one title for each group: `queued, after this step` (the prompt joins the running turn) or `queued, after this turn`. The `prompt` message moves it to the transcript, to the place where the model got it. A queued `/compact` or `/reload` leaves it at its `work` message.
@@ -252,7 +254,11 @@ The system prompt stays the same bytes in a session, or the prompt cache is lost
 - `Core._cancel` closes the forms of the turn. A `form_answer` with `cancel` calls it for the turn of the form.
 - `Core._finishStops` closes all forms before it waits for the `stop` handlers, because one of these can wait for a form. `/new`, `/resume`, `/fork`, `/tree`, `/reload` and `den.session.open` call it. What opens after that closes right before `session_start` or `branch`.
 - At the exit, a turn that waits for a form is cancelled, and a new form closes at once.
+- A form in the background has no turn. `_whenFormEnds` gives its end to the function of the extension and puts that work into `_stops`, so a change of the session and the exit wait for it. Without that, the record of an answer could land in the next session.
+- `CoreOptions.backgroundForms` says whether the client shows forms in the background. In the TUI, `DenTui` holds the answers so far (`FormAnswer`), so a form that the user sets aside keeps them.
 - The `session` message has the open `forms`, so a client that joins can show them.
+- `Forms.answer` looks at each image of an answer (`imageProblem`) and refuses one that is gone or no image. The TUI keeps the form until `form_closed`, so the user can correct the answer.
+- `insert` goes to the open text field of a form (`FormViewState.insert`), else to the input. The form keeps the path of each inserted image by its mark, and an answer has the images whose marks are still in its text.
 
 ## Images
 
@@ -317,6 +323,7 @@ A function made with `HostFunction.ofCore` needs the running core, so it fails w
 | `prompt` | `den.prompt` |
 | `secrets` | `den.secrets` (the secrets of every extension; its own ones an extension gets from `den.setting`) |
 | `session.open` | `den.session.open` (only in a command that the user runs) |
+| `sessions` | `den.sessions.groups`, `trash`, `trashed`, `restore`, `delete` |
 | `tools` | `call.run` and `call.run_all` of a running tool |
 | none | `den.tool`, `den.remove_tool`, `den.tools`, `den.deferred_tools`, `den.cancelled`, `den.provider`, `den.on`, `den.command`, `den.key`, `den.ui.status`, `den.ui.style`, `den.ui.widget`, `den.ui.loaded`, `den.ui.list_changed`, `den.ui.insert`, `den.ui.form`, `den.ui.shows_forms`, `den.setting`, `den.platform`, `den.executable`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, `den.record`, `den.name`, `den.session.history`, `den.task`, tool output, provider `emit` |
 
@@ -329,14 +336,25 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
 ### Files and entries
 
 - `--session-dir` (`CoreOptions.sessionDir`) names the directory of the event logs; the default is `<data-dir>/sessions`. The sessions of subagents are in `sessions/agents`, those that `session-rename` starts in `sessions/session-rename`. `--continue` and the last model read only the files right in the session directory, so they never pick one of those.
-- `--parent <session id>` (`CoreOptions.parent`, [ADR 0033](docs/adr/0033-the-tree-of-resume.md)) starts a subagent of that session: its `session_start` entry has the id as `subagent_of`, as that of a fork has `forked_from`. Without `--session-dir`, its session goes to `sessions/agents`. An id for `--resume` or `/resume` can be that of a session in either directory. A continued subagent is a normal session: no limit of its first run is in the log. While the run with `--parent` goes on, it holds a [SessionLock](lib/src/core/session_lock.dart) on `<session id>.lock` beside the log, and `EventLog.open` refuses the session. Never lock the log itself: on Windows others could not read it, and on Linux and macOS the lock goes when the process closes any handle of the file.
+- `--parent <session id>` (`CoreOptions.parent`, [ADR 0033](docs/adr/0033-the-tree-of-resume.md)) starts a subagent of that session: its `session_start` entry has the id as `subagent_of`, as that of a fork has `forked_from`. Without `--session-dir`, its session goes to `sessions/agents`. An id for `--resume` or `/resume` can be that of a session in either directory. A continued subagent is a normal session: no limit of its first run is in the log.
+- **One den for each session** ([ADR 0041](docs/adr/0041-one-den-for-a-session.md)): an open `EventLog` holds a [SessionLock](lib/src/core/session_lock.dart), and `EventLog.open` refuses a session that is open in any den or in another core of this process. All sessions of a directory share `locks/sessions.lock` in it, one byte for each. Never open that file elsewhere, and never lock the log itself: on Linux and macOS a lock goes when the process closes any handle of the file, and on Windows others could not read the log.
 - One session is one file: `<data-dir>/sessions/<UTC start time>-<random id>.jsonl`. The default data dir is `~/.den`.
 - Each line is one entry: `{id, parent, type, ts, data}`. `ts` is UTC ISO 8601.
 - Entry types: `session_start`, `user`, `assistant`, `tool_call`, `tool_result`, `inner_call`, `inner_result`, `compact`, `branch`, `error`, `name`, `model`, `record`, `message`, `image`, `shown_image`.
-- **Records** ([ADR 0014](docs/adr/0014-records-of-extensions.md)): `den.record(data)` appends a `record` entry `{extension, data}`. The extension gets its own records of the active branch as `records` in `session_start` and `branch`. The derived history, the meter and the `transcript` leave them out. `claude-code` and `http-providers` keep there what the start of the next request depends on, so the prompt cache holds after a restart, `/reload`, `/fork` and `/tree`.
+- **Records** ([ADR 0014](docs/adr/0014-records-of-extensions.md)): `den.record(data)` appends a `record` entry `{extension, data}`. The extension gets its own records of the active branch as `records` in `session_start` and `branch`. The derived history, the meter and the `transcript` leave them out. A prompt of an extension and a tool result can have a record in the field `record` of their own line (`recordOf`), so a crash never leaves one without the other. `claude-code` and `http-providers` keep there what the start of the next request depends on, so the prompt cache holds after a restart, `/reload`, `/fork` and `/tree`.
 - The core appends and flushes each entry. It never rewrites the file. A cut line is skipped with a warning.
 - Everything that the model gets, the meter and the transcript come from `EventLog.path`, the active branch. The name and the prompt list of `/resume` come from the whole file.
 - [history.dart](lib/src/core/history.dart) derives the model history: the path from the root to the last entry, with each `compact` entry in place of its range. Compactions nest. It ignores `name`, `model`, `record`, `inner_call` and `inner_result` entries.
+
+### The trash of sessions
+
+[session_store.dart](lib/src/core/session_store.dart) serves `den.sessions` ([ADR 0042](docs/adr/0042-cleanup-of-sessions.md)). A change must keep these rules:
+
+- A call holds the lock of the cleanup, and first ends what a crash stopped (`_recover`).
+- A group moves through `trash/<time>-<id>.moving`, and the final name comes last. Only a directory with a final name is a group of the trash.
+- Between the locks of a group and the last rename there is no `await`, so the exit of den cannot come in between.
+- Nothing overwrites, copies, or deletes in `sessions`.
+- `_openFiles` finds the dens without a lock. Its answer must name the lock file, which this den has open. Else it is not complete, and nothing moves.
 
 ### Models and the context window
 
@@ -367,7 +385,7 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
   - Bundled extensions come from the binary: to work on one, start den with `--extension extensions/<name>`.
 - `/fork` copies the active branch into a new file, names it `<name> (fork)`, and goes on there. The copy has the records too, so the prompt cache of the old session serves the new one.
 - The `tree` client message asks for the entries of all branches; the core answers `tree`, without the entries that no user cares for. With `go: <id>` it moves: a `branch` entry `{from, summary}` whose `parent` is the target becomes the last entry, so the log is still only appended to, and a resume finds the place. A prompt of the user moves to its parent and comes back as `draft`. With `summarize` the provider first sums up what is left, and the summary stands in the derived history as a user message. The `branch` event gives extensions the new history and their records there.
-- `/resume <id>` closes the log, opens session `<id>`, continues on its last `model` entry, appends `session_start` (`resumed: true`) and fires the `session_start` hooks. Its `session` message (`Core.info`) also holds `transcript`: the entries of the log, which the TUI replays. A start with `--continue` or `--resume` gives the same. An unknown id is an `error`; the session stays.
+- `/resume <id>` opens session `<id>`, closes the log of the one before, continues on its last `model` entry, appends `session_start` (`resumed: true`) and fires the `session_start` hooks. Its `session` message (`Core.info`) also holds `transcript`: the entries of the log, which the TUI replays. A start with `--continue` or `--resume` gives the same. The id of the current session goes on in the same log. An unknown id, or a session that is open in another den, is an `error`; the session stays.
 - The `sessions` client message asks for the sessions of the working directory. The core answers `sessions`, the one used last first, with the current session and the subagents. `kind` is `fork` or `subagent`, and `parent` the id of its original or of the session that started it, which can be missing in the list. A session that an extension opened has a `parent` and no `kind`. Both come from the last `session_start` entry that has one, because a fork copies the entries of its original. A subagent without a parent is left out. The label is the session name, else the first prompt; a session with neither is left out.
 - `--resume <id|path>` opens a session; `--continue` opens the session of the working directory that was used last: the one with the latest prompt or name. One that was only opened does not count. Two paths are the same directory when their absolute forms are, on Windows without case (`isSameDirectory` in [confine.dart](lib/src/core/confine.dart)); symlinks are not resolved.
 
@@ -464,7 +482,7 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
   - `den -p` refuses background jobs, because it exits at the end of the turn.
 - **skills** ([extensions/skills/init.lua](extensions/skills/init.lua)): reads each `<place>/<name>/SKILL.md` once per load. Places in order, the first skill of a name wins: `.agents/skills` from the working directory up to the repository root, `~/.den/skills`, `~/.agents/skills`. The option `off` names global skills that do not load; it never turns off one of the project. `/skill:<name>` inside a prompt adds the instructions after the text (a `prompt` handler).
 - **mcp** ([extensions/mcp/init.lua](extensions/mcp/init.lua), [ADR 0009](docs/adr/0009-mcp-servers.md)): connects in tasks from `session_start`; `before_turn` waits up to 10 s for servers that still start and whose tools are in the request. Its tools are deferred, except those of a `direct` server. So the system prompt has a line for each server, made only from `mcp.json` at the start of the session: a server that connects late or drops changes no byte of the request. A `tool_call` handler waits up to 60 s for the server of a tool that is not there yet, and the `deferred_tools` handler for a lookup. A stdio server is a `background` process, so a cancel stops the call and not the server. One that stopped starts again at the next call; den never repeats a call that was running. `shutdown` closes the input of each server and waits 500 ms. `/mcp` is a command list: each change of a state calls `den.ui.list_changed`, so the TUI opens it at once. In `den -p` it waits for the servers as a turn does.
-- **clipboard** ([extensions/clipboard/init.lua](extensions/clipboard/init.lua)): on Alt+V a clipboard program writes a PNG to the temp directory of the system, and `[Image #<n>] ` goes into the input. A `prompt` handler adds the path of each image the prompt still names, and the model uses `read`.
+- **clipboard** ([extensions/clipboard/init.lua](extensions/clipboard/init.lua)): on Alt+V a clipboard program writes a PNG to the temp directory of the system, and `[Image #<n>] ` goes into the input. A `prompt` handler adds the path of each image the prompt still names, and the model uses `read`. `insert` names the path too, for the answer of a form.
   - On Linux and macOS, `mktemp -d` makes a directory for each image that only the user can enter. On Windows, the temp directory belongs to the user.
   - den never deletes the images, so they are not from `den.fs.temp`. The system cleans up.
   - The numbers live until the exit. At `/reload`, a record takes them to the new extension, so a prompt that waits in the input keeps its images.

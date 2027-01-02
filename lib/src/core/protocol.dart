@@ -43,7 +43,7 @@ final clientMessages = <String, Fields>{
   'action': {'command': _string, 'key': _string, 'row': _string},
   // Ends the form with this id; see `form`. The core ignores it when that form is closed already. `submit`: with the
   // answers by the id of the question; a question can be missing. `decline`: the agent goes on without an answer.
-  // `cancel`: the turn that waits for the form stops too. clarify: the user asks for an explanation in place of an
+  // `cancel`: the turn that waits for the form stops too; none waits for one with `background`. clarify: the user asks for an explanation in place of an
   // answer; the notes say of what.
   'form_answer': {
     'id': _string,
@@ -359,8 +359,9 @@ final coreMessages = <String, Fields>{
   'tools': {'tools': _tools},
   // What loaded, after `/reload`. Null: the user turned it off, so what a client shows of it goes.
   'loaded': {'loaded': _optional(_loaded)},
-  // Text to put into the input at the cursor.
-  'insert': {'text': _string},
+  // Text to put at the cursor of the text field that has the focus: the input, or that of a form. image: the path of the
+  // image that the text stands for. In the input, the text is enough: the extension adds the image to the prompt.
+  'insert': {'text': _string, 'image': _optional(_string)},
 };
 
 /// What follows the name of a command or of a subcommand. choices: it takes only the values that `choices` gives.
@@ -409,6 +410,8 @@ final _form = <String, Check>{
   'id': _string,
   'from': _string,
   'title': _optional(_string),
+  // No turn waits for it, so the client lets the user go on. `cancel` then ends only the form.
+  'background': _optional(_bool),
   'questions': _listOf(
     _closed({
       'id': _string,
@@ -436,9 +439,10 @@ final _form = <String, Check>{
 };
 
 /// What the user wrote into a form. images: files on the computer of the core. The text can be missing beside them.
+/// mark: the part of the text that stands for the image, if there is one.
 final _words = _object({
   'text': _optional(_string),
-  'images': _optional(_listOf(_object({'path': _string}))),
+  'images': _optional(_listOf(_object({'path': _string, 'mark': _optional(_string)}))),
 });
 
 /// `{section: {field: value}}`.
