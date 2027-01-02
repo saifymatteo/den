@@ -296,7 +296,7 @@ In `extension.json`, name each capability that you use. The user sees the list b
 | `den.session.read(path)` | `fs` | yes | The text of a [session file](#session-files), without the data of its images |
 | `den.env(name)` | `env` | yes | A variable or nil. Without a name: a table of all. |
 | `den.secrets()` | `secrets` | yes | The secrets of every extension, by `"<extension>.<key>"` |
-| `den.fs.read(path)` | `fs` | yes | The text of a [file](#files) |
+| `den.fs.read(path, opts)` | `fs` | yes | The text of a [file](#files), or of its start |
 | `den.fs.write(path, content)` | `fs` | yes | Creates or replaces a file, with its directories |
 | `den.fs.list(path)` | `fs` | yes | The entries of a directory: `{name, type}`, `type` is `"dir"` or `"file"` |
 | `den.fs.image(path)` | `fs` | yes | Stores an image for the model, or gives nil. See [Tools](#tools). |
@@ -1243,6 +1243,8 @@ These rules hold for forms in the background:
 ## Files
 
 A relative path starts at the working directory. A failed read or write raises an error, so use `pcall` for a file that can be missing.
+
+`den.fs.read` gives the whole file. Use `den.fs.read(path, { max_bytes = 65536 })` for a file that can be very large: you get only its start, and den never cuts a character. A file that is no UTF-8 text raises an error.
 
 ### Session files
 
