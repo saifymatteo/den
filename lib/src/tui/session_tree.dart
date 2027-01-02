@@ -1,4 +1,5 @@
-/// A session that `/resume` shows, from the `sessions` message. [kind] says what it is to its [parent].
+/// A session that `/resume` shows, from the `sessions` message. [kind] says what it is to its [parent]: null for one that
+/// an extension opened from there.
 typedef SessionNode = ({String id, String label, String? ts, String? parent, String? kind});
 
 /// The sessions as a tree, from top to bottom: each one with the lines in front of it. A fork stands under its original

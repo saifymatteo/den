@@ -369,6 +369,18 @@ function den.prompt(text, opts)
     session = opts.session })
 end
 
+den.session = {}
+
+--- Opens a new session in place of this one, as /new does, and returns its id. Works only in a command that the user
+--- runs, once. spec = {model, level, parent, record, prompt, message, label}, all optional:
+--- model = "<provider>/<model>" and level: those of now without them. parent: the id of the session under which
+--- /resume shows it. record: a table that session_start gets in `records` there, as from den.record.
+--- prompt: the first prompt, as if the user typed it; "/skill:<name> text" runs that command. message: a text for the
+--- model after the prompt, or alone; clients show it as a closed block with the title `label`.
+--- den checks all of it first: after an error the old session is still open, and nothing was sent. It sends the
+--- prompt when the command ended without an error. Needs the `session.open` capability.
+function den.session.open(spec) return host("session.open", spec) end
+
 den.ui = {}
 
 --- Shows a status item. A later call with the same id replaces the item; text

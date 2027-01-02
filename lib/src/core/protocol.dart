@@ -107,7 +107,8 @@ final coreMessages = <String, Fields>{
     'draft': _optional(_string),
   },
   // The sessions of the directory with the current one, the one used last first. ts: the last prompt or name.
-  // parent: the original of a `fork`, or the session that started a `subagent`, by `kind`. It can be missing in the list.
+  // parent: the original of a `fork`, or the session that started a `subagent`, by `kind`. Without a kind: the session
+  // from which an extension opened this one. It can be missing in the list.
   'sessions': {
     'sessions': _listOf(
       _closed({
@@ -236,7 +237,8 @@ final coreMessages = <String, Fields>{
     'from': _optional(_string),
     // What extensions added to it, such as `skill grilling`.
     'notes': _optional(_listOf(_string)),
-    // The part of an extension's prompt that the user typed.
+    // The part of an extension's prompt that the user typed. When it is the whole label, or the text without one, clients
+    // show the prompt as one of the user.
     'request': _optional(_string),
     // The running turn took it, so it has no `turn_end` of its own.
     'steered': _bool,

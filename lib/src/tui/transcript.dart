@@ -2,6 +2,7 @@ import 'dart:math' show Random;
 
 import 'package:nocterm/nocterm.dart' show Component;
 
+import '../core/session_views.dart' show isRequest;
 import 'format.dart';
 import 'glow_rule.dart' show workTexts, workWords;
 import 'status.dart' show tilde;
@@ -457,7 +458,9 @@ class Transcript {
   void _addExtra(Map<String, Object?> m) {
     final (text, label) = ('${m['text']}', m['label'] as String?);
     final notes = (m['notes'] as List?)?.join(', ');
-    if (m['from'] == null) {
+    final typed = isRequest(m);
+    if (typed) blocks.add(Prompt('${m['request']}'));
+    if (m['from'] == null || typed) {
       if (notes == null) return;
       final added = label != null && text.startsWith(label) ? text.substring(label.length) : text;
       return blocks.add(Extra(notes, added.trim(), open: _expanded));

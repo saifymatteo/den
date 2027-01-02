@@ -30,7 +30,8 @@ abstract final class EntryType {
   static const record = 'record';
 
   /// Text of an extension for the model at this point of the conversation: `{extension, text, label}`. One with a
-  /// `label` came inside a turn, and clients show it. One without follows the prompt of its turn; clients do not get it.
+  /// `label` came inside a turn, or with the first prompt of an opened session, and clients show it. One without follows
+  /// the prompt of its turn; clients do not get it.
   static const message = 'message';
 
   /// A change of provider, model or thinking level: `{provider, model, level}`.
@@ -46,6 +47,7 @@ typedef SessionSummary = ({
   String? used,
   String? forkedFrom,
   String? subagentOf,
+  String? openedFrom,
 });
 
 /// Append-only JSONL log of one session. Each entry has `id`, `parent`,
@@ -105,6 +107,10 @@ class EventLog {
     return log;
   }
 
+  /// Whether one of [sessionDirs] has the session with this [id].
+  static bool exists(List<String> sessionDirs, String id) =>
+      sessionDirs.any((dir) => _sessionFile(dir, id).existsSync());
+
   /// The id of the session of [cwd] that was used last, or null. A session
   /// with no prompt and no name does not count: a den that was only opened.
   static String? latest(String sessionDir, String cwd) {
@@ -134,7 +140,7 @@ class EventLog {
   /// One summary per session, newest start first: the id, the `cwd` of the
   /// first entry, the label (the latest name, else the first prompt, else
   /// null), `ts` of the start, `used`, the time of the last prompt or name, and
-  /// the original of a fork or the session that started a subagent.
+  /// the original of a fork, the session that started a subagent, or the one that an extension gave as the parent.
   /// Cut lines are skipped.
   static Iterable<SessionSummary> summaries(String sessionDir) sync* {
     for (final file in _files(sessionDir)) {
@@ -147,7 +153,9 @@ class EventLog {
       final cwd = (entries.first['data'] as Map?)?['cwd'];
       // A fork has the starts of its original too, so its own one is the last with a parent.
       final started = entries.lastWhere(
-        (e) => e['type'] == EntryType.sessionStart && (data(e, 'forked_from') ?? data(e, 'subagent_of')) != null,
+        (e) =>
+            e['type'] == EntryType.sessionStart &&
+            (data(e, 'forked_from') ?? data(e, 'subagent_of') ?? data(e, 'opened_from')) != null,
         orElse: () => {},
       );
       final used = entries.where((e) => e['type'] == EntryType.user || e['type'] == EntryType.name).lastOrNull;
@@ -159,6 +167,7 @@ class EventLog {
         used: used?['ts'] as String?,
         forkedFrom: data(started, 'forked_from'),
         subagentOf: data(started, 'subagent_of'),
+        openedFrom: data(started, 'opened_from'),
       );
     }
   }

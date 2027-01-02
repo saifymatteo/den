@@ -252,6 +252,7 @@ In `extension.json`, name each capability that you use. The user sees the list b
 | `http.serve` | Run a web server that only this computer can reach |
 | `prompt` | Send prompts to the model |
 | `secrets` | Read the keys and tokens of every extension. For your own, use `den.setting`. |
+| `session.open` | Open a new session with any model, and send prompts and commands there |
 
 "While loading" says whether a function works at the top of `init.lua` or of a module. The others raise an error there. Call them in a handler, such as that of `session_start`.
 
@@ -283,6 +284,7 @@ In `extension.json`, name each capability that you use. The user sees the list b
 | `den.ui.list_changed(name)` | | no | Tells den that the [list](#lists) of a command changed |
 | `den.ui.insert(text)` | | no | Puts text into the input, at the cursor |
 | `den.prompt(text, opts)` | `prompt` | no | Sends a prompt. See below. |
+| `den.session.open(spec)` | `session.open` | no | Opens a [new session](#open-a-session) and gives its id |
 | `den.env(name)` | `env` | yes | A variable or nil. Without a name: a table of all. |
 | `den.secrets()` | `secrets` | yes | The secrets of every extension, by `"<extension>.<key>"` |
 | `den.fs.read(path)` | `fs` | yes | The text of a [file](#files) |
@@ -481,6 +483,79 @@ These rules hold for actions, and for rows that change:
 - An error in `run` shows at the list.
 - After each action den runs the command again with the same argument, and shows the new rows. The mark stays on its id. So keep the command fast, and let it change nothing.
 - When something else changes the rows, such as the end of a job, call `den.ui.list_changed("timers")`. den then runs the command again if the user has its list open. For a time that runs, use `since`: it needs no call.
+
+### Open a session
+
+`den.session.open(spec)` opens a new session in place of the one that is open, as `/new` does. It returns the id of the new session. All fields of `spec` are optional:
+
+| Field | Meaning |
+|---|---|
+| `model` | `"<provider>/<model>"`. Without it, the session keeps the model of now. |
+| `level` | The thinking level, such as `"high"`. Without it, the session keeps the level of now. |
+| `parent` | The id of the session under which `/resume` shows the new one |
+| `record` | A table that `session_start` of the new session gets in `records`, as from `den.record`. Only your extension gets it. |
+| `prompt` | The first prompt, as if the user typed it. `"/skill:tdd fix it"` runs that command of an extension. Commands of den, such as `/compact`, do not work here. |
+| `message` | A text of yours for the model, which follows the prompt. The user sees it as a closed block. Without a `prompt`, it starts the turn alone. |
+| `label` | The title of that block. Default: the name of your extension. |
+
+These rules hold for a new session:
+
+- The function works only in a command that the user runs, and once for each run. During a turn, and in a key, a tool or an action of a list, it raises an error. A command that the user types during a turn waits for the end of the turn, so it works.
+- den checks everything before it leaves the old session. After an error, such as for an unknown model, the old session is still open and nothing was sent. den cannot check the model of a provider that has no list of models.
+- `session_start` runs before the function returns. So `den.record` and `den.name` after it work on the new session.
+- den sends the prompt when your command ended. When the command fails, den sends nothing.
+
+This extension reviews the work of a session in a new one, and keeps the task. It is `review/extension.json`:
+
+```json
+{ "name": "review", "description": "Command: reviews your work in a new session", "capabilities": ["session.open"] }
+```
+
+`review/init.lua`:
+
+```lua
+local session, task
+
+den.on("session_start", function(event)
+  session = event.session_id
+  local last = event.records[#event.records]
+  task = last and last.task
+end)
+
+den.command("task", function(text)
+  task = text
+  den.record({ task = text })
+end, { description = "Say what you work on", argument = { name = "text", description = "The task", required = true } })
+
+den.command("review", function(text)
+  if not task then error("first use /task to say what you work on", 0) end
+  den.session.open({
+    level = "high",
+    parent = session,
+    record = { task = task },
+    prompt = text ~= "" and text or nil,
+    message = "Review the changes on this branch. The task was: " .. task,
+    label = "review",
+  })
+end, { description = "Review the work in a new session", argument = { name = "text", description = "What to look at" } })
+```
+
+`review/test/review_test.lua`:
+
+```lua
+local test = require("den.test")
+
+test("reviews in a new session, which knows the task", function()
+  test.fails(function() test.command("review") end, "first use /task")
+  test.command("task", "fix the footer")
+  test.replies({ { text = "Looks good." } })
+  test.command("review", "Look at the tests") -- waits for the end of the turn
+  local prompts = test.messages("prompt")
+  test.equal(prompts[1].text, "Look at the tests")
+  test.equal(prompts[2].text, "Review the changes on this branch. The task was: fix the footer")
+  test.equal(test.messages("session")[1].level, "high")
+end)
+```
 
 ### Command names inside a prompt
 
