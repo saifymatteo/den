@@ -1198,7 +1198,7 @@ The screen of den shows a page for each question, with the `label` as its name, 
 
 `own` and each note are a table `{text, images}`. One of the two can be missing. Each image is `{path, mark}`, in the order of the text. `mark` is the part of `text` that stands for the image, such as `[Image #1]`. It is missing when there is no such part.
 
-den refuses an answer with a path that is no image, and the form stays open. To show the images to the model, give each path to `den.fs.image` and put what it returns into the `images` of your [result](#tools). Use `pcall`: the file can be gone by then, or den cannot decode it. Say in the text which question each image belongs to, because the model gets the images after the text.
+den refuses an answer with an image that is gone, larger than 50 MB or no image, and the form stays open. To show the images to the model, give each path to `den.fs.image` and put what it returns into the `images` of your [result](#tools). Use `pcall`: the file can be gone by then, or den cannot decode it. Say in the text which question each image belongs to, because the model gets the images after the text.
 
 These rules hold for forms:
 

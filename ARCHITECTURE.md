@@ -252,7 +252,7 @@ The system prompt stays the same bytes in a session, or the prompt cache is lost
 - The `session` message has the open `forms`, so a client that joins can show them.
 - `checkForm` sends the image of each preview through the gate of the file functions (`ExtensionSet.fileOf`), and does not look at the file. `OptionPreview` of the TUI does.
 - `PreviewPlace` has one size for all options of a question, and `_keyRows` keeps the same number of rows, so the form does not move with the mark. An image counts as a square one, because its size comes only after an isolate read it.
-- `Forms.answer` looks at each image of an answer (`imageProblem`) and refuses one that is gone or no image. The TUI keeps the form until `form_closed`, so the user can correct the answer.
+- `Forms.answer` looks at each image of an answer (`checkImage`) and refuses one that is gone or no image. The TUI keeps the form until `form_closed`, so the user can correct the answer.
 - `insert` goes to the open text field of a form (`FormViewState.insert`), else to the input. The form keeps the path of each inserted image by its mark, and an answer has the images whose marks are still in its text.
 
 ## Images

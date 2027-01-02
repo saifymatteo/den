@@ -8,7 +8,7 @@ import 'dart:typed_data';
 import 'package:image/image.dart' as img;
 
 /// A file above this size is not decoded.
-const maxImageSource = 50 * 1024 * 1024;
+const _maxSource = 50 * 1024 * 1024;
 
 /// An image with more pixels is not decoded: a pixel takes up to 4 bytes of memory, and a small file can have very many.
 const _maxPixels = 50 * 1000 * 1000;
@@ -20,6 +20,11 @@ class ImageProblem implements Exception {
 
   @override
   String toString() => reason;
+}
+
+/// The file is an image, but one that is too large for den.
+class ImageTooLarge extends ImageProblem {
+  ImageTooLarge(super.reason);
 }
 
 /// The bytes of the PNG, JPEG, GIF or WebP file at [path]. Throws [ImageProblem].
@@ -34,16 +39,16 @@ void checkImage(String path) {
   if (type == FileSystemEntityType.notFound) throw ImageProblem('the file does not exist');
   // A read of a pipe can wait without an end.
   if (type != FileSystemEntityType.file) throw ImageProblem('it is no file');
-  final head = _reading(() {
+  final (head, length) = _reading(() {
     final file = File(path).openSync();
     try {
-      if (file.lengthSync() > maxImageSource) throw ImageProblem('it is larger than 50 MB');
-      return file.readSync(12);
+      return (file.readSync(12), file.lengthSync());
     } finally {
       file.closeSync();
     }
   });
   if (imageKind(head) == null) throw ImageProblem('it is no PNG, JPEG, GIF or WebP image');
+  if (length > _maxSource) throw ImageTooLarge('it is larger than 50 MB');
 }
 
 /// Throws [ImageProblem] when the header of [bytes] gives too many pixels. A header that it cannot read passes: the
@@ -56,7 +61,7 @@ void checkPixels(Uint8List bytes) {
     return;
   }
   if (size != null && size.width * size.height > _maxPixels) {
-    throw ImageProblem('it has ${size.width}x${size.height} pixels; den takes up to 50 million');
+    throw ImageTooLarge('it has ${size.width}x${size.height} pixels; den takes up to 50 million');
   }
 }
 

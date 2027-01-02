@@ -39,14 +39,15 @@ class ImageStore {
   /// Serves `den.fs.image`: stores a copy of the image at [path]. Null when the
   /// file is missing or no PNG, JPEG, GIF or WebP image.
   Future<Map<String, Object?>?> add(String path) async {
-    final file = File(path);
-    if (_kindOf(file) == null) return null;
-    if (await file.length() > maxImageSource) throw HostError('den.fs.image: $path is larger than 50 MB');
-    final source = await file.readAsBytes();
+    final Uint8List source;
     try {
+      checkImage(path);
+      source = await File(path).readAsBytes();
       checkPixels(source);
-    } on ImageProblem catch (e) {
+    } on ImageTooLarge catch (e) {
       throw HostError('den.fs.image: $path: $e');
+    } on ImageProblem {
+      return null;
     }
     final fitted = await Isolate.run(() => _fit(source));
     if (fitted == null) throw HostError('den.fs.image: cannot decode $path');
@@ -104,27 +105,6 @@ Iterable<String> imageIds(Object? value) => imageReferences(value).map((image) =
 String mediaTypeOf(String id) {
   final kind = id.split('.').last;
   return 'image/${kind == 'jpg' ? 'jpeg' : kind}';
-}
-
-/// Why the file at [path] is no image for the model; null when it looks like one.
-String? imageProblem(String path) {
-  if (!FileSystemEntity.isFileSync(path)) return 'is gone';
-  return _kindOf(File(path)) == null ? 'is no PNG, JPEG, GIF or WebP image' : null;
-}
-
-String? _kindOf(File file) {
-  // To open a named pipe would wait for its writer.
-  if (!FileSystemEntity.isFileSync(file.path)) return null;
-  try {
-    final opened = file.openSync();
-    try {
-      return imageKind(opened.readSync(12));
-    } finally {
-      opened.closeSync();
-    }
-  } on FileSystemException {
-    return null;
-  }
 }
 
 /// [source] as it is when it is within the limits, else scaled down: its

@@ -4,7 +4,7 @@ import '../lua/host.dart' show HostError;
 import 'confine.dart' show resolvePath;
 import 'control_characters.dart';
 import 'given.dart';
-import 'images.dart' show imageProblem;
+import 'image_file.dart';
 
 /// How a form ended, for the extension: `{action, answers, clarify, closed, reason}`.
 typedef FormResult = Map<String, Object?>;
@@ -221,8 +221,10 @@ Map<String, Object?>? _words(Object? given, String cwd) {
       {'path': image['path'] as String, 'mark': ?image['mark']},
   ];
   for (final {'path': path as String} in images) {
-    if (imageProblem(resolvePath(path, cwd)) case final problem?) {
-      throw HostError('the image $path $problem; remove it or add it again');
+    try {
+      checkImage(resolvePath(path, cwd));
+    } on ImageProblem catch (e) {
+      throw HostError('cannot take the image $path: $e; remove it or add it again');
     }
   }
   if (text.trim().isEmpty && images.isEmpty) return null;

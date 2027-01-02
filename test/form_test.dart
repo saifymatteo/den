@@ -183,7 +183,7 @@ void main() {
   });
 
   test(
-    'an image of an answer that is gone or no image gives an error that names it, and the form stays open',
+    'an image of an answer that is gone, too large or no image gives an error that names it, and the form stays open',
     () async {
       final h = Harness.create();
       final core = await start(_ask(_color), harness: h);
@@ -206,13 +206,24 @@ void main() {
       }
 
       for (final field in ['own', 'note', 'option_notes']) {
-        for (final problem in ['is gone', 'is no PNG, JPEG, GIF or WebP image']) {
-          if (problem != 'is gone') image.writeAsStringSync('text');
+        for (final (problem, write) in <(String, void Function()?)>[
+          ('the file does not exist', null),
+          ('it is no PNG, JPEG, GIF or WebP image', () => image.writeAsStringSync('text')),
+          (
+            'it is larger than 50 MB',
+            () =>
+                (image.openSync(mode: FileMode.write)
+                      ..writeFromSync(img.encodePng(img.Image(width: 8, height: 8)))
+                      ..truncateSync(51 * 1024 * 1024))
+                    .closeSync(),
+          ),
+        ]) {
+          write?.call();
           final error = _next(core, 'error');
           core.send({'type': 'form_answer', 'id': form['id'], ...withImage(field)});
           expect(
             (await error)['message'],
-            'client message form_answer: answers.color: the image ${image.path} $problem; remove it or add it again',
+            'client message form_answer: answers.color: cannot take the image ${image.path}: $problem; remove it or add it again',
           );
           if (image.existsSync()) image.deleteSync();
         }
