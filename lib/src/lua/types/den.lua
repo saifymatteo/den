@@ -81,6 +81,7 @@ den = {}
 ---@field content? string What the model gets
 ---@field is_error? boolean
 ---@field images? den.Image[]
+---@field record? table Only of a tool: comes back in `records`, as from den.record. The model does not get it.
 
 ---@class den.ToolSpec
 ---@field name string
@@ -232,6 +233,7 @@ function den.provider(spec) end
 ---@field level den.Level
 ---@field history den.Message[] Empty for a new session
 ---@field records table[] What this extension wrote with den.record, oldest first
+---@field reloaded? boolean true after /reload
 
 ---@class den.event.prompt
 ---@field text string
@@ -357,6 +359,8 @@ function den.on(event, handler, opts) end
 ---@field note? string The title to show when the text is an addition, such as "skill grilling"
 ---@field request? string With `note`: the part of the text that the user typed
 ---@field session? string The id of the session that the prompt is for
+---@field record? table Comes back in `records` once the prompt is in the conversation. Never write a secret.
+---@field starts_turn? boolean false: the prompt joins the running turn or the next one. Default: true.
 
 ---Sends a prompt, as the user does. Returns at once. Needs `prompt`.
 ---@param text string

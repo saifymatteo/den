@@ -24,3 +24,13 @@ A provider finds a prompt in its cache only when the request starts with the sam
 - The session file grows: each reply is in it twice, and the tool definitions once for each change of them.
 - A session from before this change writes its context again for up to two turns.
 - A record must never hold a secret. The content of a reply is in the log anyway.
+
+## A record beside a prompt or a tool result (2027-01-02)
+
+An extension that hands something to the model must know after a crash whether it arrived. With a record of its own before or after the prompt, a crash between the two loses the prompt or sends it twice. So `den.prompt` and the result of a tool take a `record`, and den writes it into the same line of the log. A line is there or it is not.
+
+- It comes back in `records` with the others. The model, the clients and the handlers of `tool_result` do not get it.
+- den drops a prompt that has a record and still waits, right before it gives out the records. The extension sends it again. Without that, a prompt that waited behind `/reload` would arrive twice.
+- `session_start` has `reloaded` after `/reload`. There an extension can go on at once. At the start of den it should not start a turn by itself: a terminal can reopen an old session.
+
+Rejected: an event that tells when a prompt arrived. A crash can come before the extension writes that down.

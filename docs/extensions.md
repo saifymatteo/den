@@ -310,6 +310,8 @@ In `extension.json`, name each capability that you use. The user sees the list b
 - `label`: a short text for it.
 - `note`: a title for an addition, such as `"skill grilling"`. `request` is then the part that the user typed.
 
+With `starts_turn = false`, the prompt starts no turn. It joins the running one, or waits for the next prompt of the user. Use it for news that the model needs later. The option `record` is for [records](#records).
+
 With the option `session`, den sends the prompt only while the session with this id is open. Give it for work that takes time, such as a process in the background: the user can start another session meanwhile.
 
 **`den.task`** goes on after a tool or a turn ended, until `/reload` or the exit of den.
@@ -320,6 +322,10 @@ With the option `session`, den sends the prompt only while the session with this
 
 You get all your records back in `session_start` and `branch`. So your state survives a restart, `/reload`, `/resume`, `/fork` and `/tree`.
 
+A crash can come between a prompt and its record. To write both at once, put the record into the prompt: `den.prompt(text, { record = { sent = 3 } })`. A tool does the same with `record` in its result. You get these records back with the others.
+
+A prompt can wait for the running turn, and a `/reload` or another session can come first. Then den drops a prompt that has a record. So look for the record in `session_start` and `branch`, and send the prompt again when it is missing.
+
 ## Tools
 
 `den.tool` takes `name`, `description`, `parameters` (a JSON Schema) and `run`. The model reads the description, so say what the tool does and when to use it. Tool names are unique over all extensions.
@@ -329,7 +335,7 @@ den does not check the input against the schema. Check what you need.
 `run(input, call)` returns the result for the model:
 
 - a text, or
-- `{content = text, is_error = true, images = {image}}`. `is_error` and `images` are optional.
+- `{content = text, is_error = true, images = {image}, record = {}}`. Only `content` is required. The model does not get the [record](#records).
 
 An error in `run` becomes a result with `is_error`, so the model can try again.
 
@@ -667,7 +673,7 @@ The user can choose another key in `/keys`. `action` is the name of the action i
 
 | Event | When | Data |
 |---|---|---|
-| `session_start` | A session opens: at the start, and after `/new`, `/resume`, `/fork` and `/reload` | `session_id`, `cwd`, `data_dir`, `interactive`, `resumed`, `provider`, `model`, `level`, `history`, `records` |
+| `session_start` | A session opens: at the start, and after `/new`, `/resume`, `/fork` and `/reload` | `session_id`, `cwd`, `data_dir`, `interactive`, `resumed`, `provider`, `model`, `level`, `history`, `records`, and `reloaded` after `/reload` |
 | `prompt` | Before a prompt enters the conversation | `text` |
 | `before_turn` | At the start of a turn, after `prompt` | `prompt`, `name`, `first_prompt`, `sent` |
 | `before_reply` | Before each call of the model in a turn, the first one too | `used`, `limit`, `compact_at`, `sent` |

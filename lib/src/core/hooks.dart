@@ -141,14 +141,15 @@ Map<String, Object?> _replaceResult(Map<String, Object?> soFar, Object? answer, 
 
 Map<String, Object?> _resultSoFar(Map<String, Object?> soFar) => soFar;
 
-/// The result `{content, is_error, images}` that [value] stands for, the answer of a tool or of a `tool_result`
-/// handler.
+/// The result `{content, is_error, images, record}` that [value] stands for, the answer of a tool or of a `tool_result`
+/// handler. Only the `record` of a tool counts.
 Map<String, Object?> toolResult(Object? value) => switch (value) {
   String text => {'content': text, 'is_error': false},
   Map map => {
     'content': '${map['content'] ?? ''}',
     'is_error': map['is_error'] == true,
     if (imageReferences(map['images']) case final images when images.isNotEmpty) 'images': images,
+    if (map['record'] case final Map<Object?, Object?> record) 'record': record,
   },
   _ => {'content': '${value ?? ''}', 'is_error': false},
 };

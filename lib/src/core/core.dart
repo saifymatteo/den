@@ -272,6 +272,10 @@ class Core {
     await _fireSessionStart(resumed: resumed);
   }
 
+  /// Before the extensions get their records: who sent a prompt with a record then sees that it did not arrive, and can
+  /// send it again.
+  void _dropUnrecorded() => _waiting.removeWhere((p) => p.record != null || !p.startsTurn);
+
   /// Takes the window of the current model from the model list, for a resumed session whose log does not
   /// have it. It runs before the next prompt: with a wrong window, den can compact far too early.
   Future<void> _lookUpWindow() async {
@@ -289,11 +293,12 @@ class Core {
     if (_window != null && last['context_window'] != _window) log.append(EntryType.model, _modelData);
   }
 
-  Future<void> _fireSessionStart({required bool resumed}) async {
+  Future<void> _fireSessionStart({required bool resumed, bool reloaded = false}) async {
     _systemParts = null;
+    _dropUnrecorded();
     // Those that the old session or the old extensions opened since [_finishStops].
     _forms.close();
-    final payload = _sessionStart(resumed: resumed);
+    final payload = {..._sessionStart(resumed: resumed), if (reloaded) 'reloaded': true};
     await _handle(Event.sessionStart, null, (extension) => {...payload, 'records': _recordsOf(extension)});
     await _tell(Event.meter, _meter);
   }
@@ -312,11 +317,10 @@ class Core {
     await _tell(Event.meter, _meter);
   }
 
-  /// What [extension] wrote with `den.record` on the active branch, oldest first.
+  /// What [extension] wrote on the active branch, with `den.record` or beside a prompt or a tool result, oldest first.
   List<Object?> _recordsOf(String extension) => [
     for (final entry in log.path)
-      if (entry['type'] == EntryType.record && (entry['data'] as Map)['extension'] == extension)
-        (entry['data'] as Map)['data'],
+      if (recordOf(entry) case {'extension': final from, 'data': final data} when from == extension) data,
   ];
 
   /// The messages of [extension] that the model still has, oldest first: a compaction takes them away.
@@ -370,7 +374,7 @@ class Core {
     _ui.clear();
     _out.add({'type': 'keys', 'keys': registry.keyInfo});
     _out.add({'type': 'theme', ..._preferences.look});
-    await _fireSessionStart(resumed: true);
+    await _fireSessionStart(resumed: true, reloaded: true);
     _out.add({'type': 'loaded', 'loaded': _whatLoaded});
     return ['Reloaded ${next.registry.count} extensions.', ...next.warnings].join('\n');
   }
@@ -543,6 +547,7 @@ class Core {
         if (model != null && '${_lastModel(log)}' != '$_modelData') log.append(EntryType.model, _modelData);
         // One can have opened while the model summed up.
         _forms.close();
+        _dropUnrecorded();
         final payload = {'session_id': log.sessionId, 'history': _history};
         await _handle(Event.branch, null, (extension) => {...payload, 'records': _recordsOf(extension)});
         await _tell(Event.meter, _meter);
@@ -733,10 +738,12 @@ class Core {
   }
 
   /// Runs [prompt] as a turn, or lets the running turn take it (see [_steer]).
-  /// Behind a queued command it only waits: `/new` and then a prompt means the new session.
+  /// Behind a queued command it only waits: `/new` and then a prompt means the new session. One with a record belongs
+  /// to this session, so it still joins the turn that runs before the command.
   void _prompt(_Prompt prompt) {
-    prompt.joins = _pending == 0;
+    prompt.joins = _pending == 0 || prompt.record != null;
     _waiting.add(prompt);
+    if (!prompt.startsTurn) return;
     Future<void> start() async {
       // The running turn took it, or the client took it back.
       if (!_waiting.remove(prompt)) return;
@@ -760,9 +767,10 @@ class Core {
 
   /// Adds the prompts that came in during the turn to the history. Runs only
   /// after the tool calls of a reply, where a provider accepts a user message.
-  Future<void> _steer() async {
+  /// With [atStart], before the first reply, only those that cannot start a turn.
+  Future<void> _steer({bool atStart = false}) async {
     while (true) {
-      final next = _waiting.where((p) => p.joins).firstOrNull;
+      final next = _waiting.where((p) => atStart ? !p.startsTurn : p.joins).firstOrNull;
       if (next == null) return;
       _waiting.remove(next);
       final prompt = await _rewritten(next);
@@ -783,6 +791,7 @@ class Core {
       notes: notes,
       request: prompt.request,
       received: receiver != null,
+      record: prompt.record,
     );
   }
 
@@ -794,7 +803,7 @@ class Core {
       if (prompt.notes.isNotEmpty) 'notes': prompt.notes,
       'request': ?prompt.request,
     };
-    log.append(EntryType.user, data);
+    log.append(EntryType.user, {...data, 'record': ?prompt.record});
     _out.add({'type': 'prompt', ...data, 'steered': steered, if (prompt.received) 'received': true});
   }
 
@@ -900,7 +909,7 @@ class Core {
 
   /// The entries of the active branch that clients can show.
   List<Map<String, Object?>> get _transcript =>
-      log.path.where((e) => e['type'] != EntryType.record && !_isHidden(e)).toList();
+      log.path.where((e) => e['type'] != EntryType.record && !_isHidden(e)).map(withoutRecord).toList();
 
   /// Whether clients do not get the message [entry]: one of `before_turn`, which has no label.
   static bool _isHidden(Entry entry) => entry['type'] == EntryType.message && (entry['data'] as Map)['label'] == null;
@@ -992,6 +1001,7 @@ class Core {
         log.append(EntryType.message, {'extension': message.extension, 'text': message.text});
       }
       if (sent.message case final message?) _addMessage(message);
+      await _steer(atStart: true);
       final system = [systemPrompt, for (final part in context.system) part.text].join('\n\n');
       var text = '';
       while (true) {
@@ -1363,6 +1373,7 @@ class Core {
     } else {
       result = await calls.run(tool, call['input'], call['id']);
     }
+    final record = result.remove('record');
     result = await _handle(Event.toolResult, {
       'id': call['id'],
       ...result,
@@ -1370,7 +1381,10 @@ class Core {
     final data = {'id': call['id'], 'parent': ?parent, ...result};
     // The model sees an image of an inner call only when the outer result names it too.
     if (parent == null) _keepImages(imageIds(result['images']));
-    log.append(parent == null ? EntryType.toolResult : EntryType.innerResult, data);
+    log.append(parent == null ? EntryType.toolResult : EntryType.innerResult, {
+      ...data,
+      if (record != null) 'record': {'extension': tool!.run.extension.name, 'data': record},
+    });
     _out.add({'type': 'tool_result', ...data});
     return result..remove('id');
   }
@@ -1462,12 +1476,25 @@ class _CoreFunctions implements CoreFunctions {
     if (label is! String?) throw HostError('den.prompt: label must be a string');
     final (note, request) = (args['note'], args['request']);
     if (note is! String? || request is! String?) throw HostError('den.prompt: note and request must be strings');
+    final record = args['record'];
+    if (record is! Map?) throw HostError('den.prompt: record must be a table with names');
+    final startsTurn = args['starts_turn'] ?? true;
+    if (startsTurn is! bool) throw HostError('den.prompt: starts_turn must be true or false');
     // The text can be for a session that `/new` replaced meanwhile.
     if (args['session'] case final id? when id != _core.log.sessionId) return;
     if (isReplaced(call)) return;
-    _core._prompted = true;
+    if (startsTurn) _core._prompted = true;
     _core._prompt(
-      _Prompt(text, label: label, from: ext.name, session: _core.log.sessionId, notes: [?note], request: request),
+      _Prompt(
+        text,
+        label: label,
+        from: ext.name,
+        session: _core.log.sessionId,
+        notes: [?note],
+        request: request,
+        record: record == null ? null : {'extension': ext.name, 'data': record},
+        startsTurn: startsTurn,
+      ),
     );
   }
 
@@ -1598,13 +1625,29 @@ class _Prompt {
   /// The session that was open when [from] sent it.
   final String? session;
 
+  /// The record `{extension, data}` that goes into the log line of the prompt, so one is never there without the other.
+  final Map<String, Object?>? record;
+
+  /// False: it waits until a turn runs.
+  final bool startsTurn;
+
   /// Whether a running turn may take it. False behind a queued command.
   var joins = false;
 
   /// What the extension that opened the session tells the model after this first prompt.
   Steering? message;
 
-  _Prompt(this.text, {this.label, this.from, this.session, this.notes = const [], this.request, this.received = false});
+  _Prompt(
+    this.text, {
+    this.label,
+    this.from,
+    this.session,
+    this.notes = const [],
+    this.request,
+    this.received = false,
+    this.record,
+    this.startsTurn = true,
+  });
 }
 
 class _Reply {

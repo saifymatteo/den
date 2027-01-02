@@ -238,7 +238,8 @@ den = { json = json, fs = {}, proc = {} }
 
 --- Registers a tool: {name, description, parameters (JSON schema), run = function(input, call)}.
 --- `run` returns a string, or {content = string, is_error = bool, images = {reference, ...}} with
---- references from den.fs.image. A provider finds them in the `images` of a tool_result block.
+--- references from den.fs.image. A provider finds them in the `images` of a tool_result block. `record = table` comes
+--- back in `records`, as from den.record: den writes it at once with the result, and the model does not get it.
 --- `call.id` is the tool call id; `call.output(text)` streams partial output to clients.
 --- `call.run(name, input)` calls another tool and returns its {content, is_error, images}; only this tool gets that,
 --- not the model. Handlers of tool_call and tool_result run as for a call of the model. `call.run_all({{name, input},
@@ -304,7 +305,8 @@ end
 --- point. The user sees it in the transcript, under the label or the name of the extension.
 --- steer gets {prompt}: a prompt that joined the running turn, for which before_turn does not run.
 --- branch gets {session_id, history, records} after /tree went to another point of the session.
---- session_start and branch have `records`: what the extension wrote with den.record, oldest first.
+--- session_start and branch have `records`: what the extension wrote with den.record, oldest first. session_start has
+--- `reloaded = true` after /reload.
 --- A model handler gets {provider, model, level} after a change of any of them (model nil: the default).
 --- A meter handler gets {used, limit}, the tokens in the context and its size, at the start of a session, after
 --- each reply, and after a change of the model or the context (limit 0: not known).
@@ -376,11 +378,14 @@ end
 --- Returns at once. `opts.label`: what clients show in place of a long text. `opts.note`: the title to show
 --- instead when the text is an addition, such as "skill grilling"; `opts.request` is then the part that the user
 --- typed. `opts.session`: the id of the session that the prompt is for; nothing happens when another one runs by now.
+--- `opts.record`: a table that comes back in `records` once the prompt is in the conversation, as from den.record. den
+--- writes both at once. Before it gives the records to session_start or branch, den drops such a prompt that still waits: when its
+--- record is missing there, send it again. `opts.starts_turn = false`: it joins the running turn or the next one.
 --- Needs the `prompt` capability.
 function den.prompt(text, opts)
   opts = opts or {}
   host("prompt", { text = text, label = opts.label, note = opts.note, request = opts.request,
-    session = opts.session })
+    session = opts.session, record = opts.record, starts_turn = opts.starts_turn })
 end
 
 den.session = {}
