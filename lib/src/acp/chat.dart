@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../core/core.dart';
 import 'rpc.dart';
+import 'tool_calls.dart';
 
 /// Why a prompt needs a provider, for a user who sees no terminal.
 const _noProvider =
@@ -13,19 +14,23 @@ const _stopReasons = {'max_tokens', 'refusal'};
 
 /// One chat of the editor: a client of its own [Core]. It turns the messages of the core into updates of ACP.
 class Chat {
-  /// [_messages] are all that [_core] sent from its start on. It keeps them until [start].
+  /// [_messages] are all that [_core] sent from its start on. It keeps them until [start]. [tools] shows the calls.
   Chat(
     this._core,
     this._messages, {
     required void Function(Map<String, Object?> update) update,
+    required ToolCalls tools,
     required void Function(String) warn,
   }) : _update = update,
+       _tools = tools,
        _warn = warn;
 
   final Core _core;
   final Stream<Map<String, Object?>> _messages;
   StreamSubscription<void>? _listening;
   final void Function(Map<String, Object?> update) _update;
+
+  final ToolCalls _tools;
 
   /// Takes the errors that are not the end of a turn. ACP has no place for them.
   final void Function(String message) _warn;
@@ -68,6 +73,7 @@ class Chat {
     await _core.terminate();
     // Work that den gave up on can still send. The editor must get nothing after the answer.
     await _listening?.cancel();
+    _tools.close();
     for (final prompt in _prompts) {
       prompt.stopReason.complete('cancelled');
     }
@@ -80,16 +86,17 @@ class Chat {
         _chunk('agent_message_chunk', text);
       case {'type': 'thinking_delta', 'text': final String text}:
         _chunk('agent_thought_chunk', text);
-      case {'type': 'tool_call', 'id': final id, 'name': final name, 'input': final input}:
-        _update({
-          'sessionUpdate': 'tool_call',
-          'toolCallId': id,
-          'title': name,
-          'status': 'in_progress',
-          'rawInput': input,
-        });
-      case {'type': 'tool_result', 'id': final id, 'is_error': final bool isError}:
-        _update({'sessionUpdate': 'tool_call_update', 'toolCallId': id, 'status': isError ? 'failed' : 'completed'});
+      case {'type': 'tool_call', 'id': final String id, 'name': final String name, 'input': final input}:
+        _tools.start(id, name, input);
+      case {'type': 'tool_output', 'id': final String id, 'text': final String text}:
+        _tools.output(id, text);
+      case {
+        'type': 'tool_result',
+        'id': final String id,
+        'content': final String content,
+        'is_error': final bool isError,
+      }:
+        _tools.end(id, content, isError: isError, images: message['images']);
       case {'type': 'prompt'}:
         _inTurn = true;
         final waiting = _prompts.where((p) => !p.taken);
@@ -116,6 +123,7 @@ class Chat {
 
   /// Answers the prompts that the turn took. The turn of an extension can end while a prompt still waits for its own.
   void _endTurn(Object? stopReason) {
+    _tools.endTurn();
     // A turn that fails at its start does not say which prompt it took.
     if (!_inTurn) _prompts.firstOrNull?.taken = true;
     final failure = _hasProvider ? _failure : _noProvider;

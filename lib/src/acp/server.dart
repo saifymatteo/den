@@ -6,6 +6,7 @@ import '../core/core.dart';
 import '../signals.dart';
 import 'chat.dart';
 import 'rpc.dart';
+import 'tool_calls.dart';
 
 /// The version of ACP that den speaks.
 const _protocolVersion = 1;
@@ -20,6 +21,7 @@ Future<int> serveAcp({
   required StringSink out,
   required StringSink err,
   required String version,
+  required String dataDir,
   required StartCore startCore,
   Stream<ProcessSignal> Function(ProcessSignal signal)? watchSignal,
 }) async {
@@ -29,7 +31,7 @@ Future<int> serveAcp({
   }
 
   final signals = onEndSignal((_) => end(), interrupt: true, watch: watchSignal);
-  final server = _Server(out, err, version, startCore);
+  final server = _Server(out, err, version, dataDir, startCore);
   final lines = survivingClosedOutput(
     () => input
         .transform(const Utf8Decoder(allowMalformed: true))
@@ -48,12 +50,13 @@ Future<int> serveAcp({
 }
 
 class _Server {
-  _Server(StringSink out, this._err, this._version, this._startCore) {
+  _Server(StringSink out, this._err, this._version, this._dataDir, this._startCore) {
     _rpc = Rpc(out, _handle);
   }
 
   final StringSink _err;
   final String _version;
+  final String _dataDir;
   final StartCore _startCore;
   late final Rpc _rpc;
 
@@ -136,10 +139,12 @@ class _Server {
     for (final warning in session['warnings']! as List<Object?>) {
       _warn('warning: $warning');
     }
+    void update(Map<String, Object?> update) => _rpc.notify('session/update', {'sessionId': id, 'update': update});
     final chat = _chats[id] = Chat(
       core,
       messages.stream,
-      update: (update) => _rpc.notify('session/update', {'sessionId': id, 'update': update}),
+      update: update,
+      tools: ToolCalls(session['cwd']! as String, _dataDir, update),
       warn: _warn,
     );
     // The editor knows the chat only after the answer, so the updates come after it.

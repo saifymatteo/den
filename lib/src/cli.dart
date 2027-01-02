@@ -205,6 +205,7 @@ Future<int> runCli(
         out: out,
         err: err,
         version: installedVersion(installedRoot()) ?? 'dev',
+        dataDir: dataDir,
         startCore: startCore,
         watchSignal: watchSignal,
       );
