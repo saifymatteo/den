@@ -218,7 +218,7 @@ The system prompt stays the same bytes in a session, or the prompt cache is lost
 - `CoreOptions.forms` says whether the client shows forms. The TUI does, `den -p` does not. It never changes while den runs.
 - `den.ui.form` waits for the end of its form. A form that opens during a turn belongs to that turn (`Processes.turnOfCaller`), as a process does; that of a `stop` handler does not.
 - `Core._cancel` closes the forms of the turn. A `form_answer` with `cancel` calls it for the turn of the form.
-- `Core._finishStops` closes all forms before it waits for the `stop` handlers, because one of these can wait for a form. `/new`, `/resume`, `/fork`, `/tree` and `/reload` call it. What opens after that closes right before `session_start` or `branch`.
+- `Core._finishStops` closes all forms before it waits for the `stop` handlers, because one of these can wait for a form. `/new`, `/resume`, `/fork`, `/tree`, `/reload` and `den.session.open` call it. What opens after that closes right before `session_start` or `branch`.
 - At the exit, a turn that waits for a form is cancelled, and a new form closes at once.
 - The `session` message has the open `forms`, so a client that joins can show them.
 
@@ -268,6 +268,7 @@ A function made with `HostFunction.ofCore` needs the running core, so it fails w
 | `http.serve` | `den.http.serve` and its request methods |
 | `prompt` | `den.prompt` |
 | `secrets` | `den.secrets` (the secrets of every extension; its own ones an extension gets from `den.setting`) |
+| `session.open` | `den.session.open` (only in a command that the user runs) |
 | none | `den.tool`, `den.remove_tool`, `den.cancelled`, `den.provider`, `den.on`, `den.command`, `den.key`, `den.ui.status`, `den.ui.style`, `den.ui.widget`, `den.ui.loaded`, `den.ui.list_changed`, `den.ui.insert`, `den.ui.form`, `den.ui.shows_forms`, `den.setting`, `den.platform`, `den.executable`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, `den.record`, `den.name`, `den.task`, tool output, provider `emit` |
 
 With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` for an extension with `"confinable": true` in its `extension.json`: `read`, `write` and `edit`. `bash` stays free, so this is no sandbox ([ADR 0015](docs/adr/0015-confine-file-tools.md)).
@@ -304,6 +305,11 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
 
 - `/name <text>` appends a `name` entry and sends a `name` message. The latest entry wins. An extension names the session with `den.name(text, {session})`, but only while it has no name, and only when `session` is still the running one.
 - `/new` closes the log and starts a new session in the same working directory: a new file, a `session_start` entry, the `session_start` hooks, then a new `session` message to the client.
+- `den.session.open` ([ADR 0037](docs/adr/0037-open-a-session.md)) starts a session as `/new` does, from a command of an extension ([session_request.dart](lib/src/core/session_request.dart) reads what it asks for):
+  - It works only while `_command` runs that command, because the queue then holds all other work. `Core._opener` stands for this time. The command waits for a call that a `den.task` of it left behind.
+  - Every check comes before the new log: the model against the list of its provider, the level, the parent, and the command in the prompt. After it, the order is that of `/new`, with `opened_from` in `session_start` and the record before the hooks.
+  - After `command_end`, the core starts the first prompt itself, in the same piece of queued work. So no prompt or `/new` that waits comes before it. For `/skill:<name>`, the core runs that command and takes the prompt that it sent out of `_waiting`.
+  - The prompt has `from`, and a `request` equal to its text. Clients and `/tree` show such a prompt as one of the user (`isRequest`). The message of the extension is a `message` entry with a label, after those of `before_turn`.
 - `/reload` loads every extension and `<data dir>/.env` again, and the session goes on (same log, model and level):
   - The core loads the new set (`ExtensionSet` in [extension_set.dart](lib/src/core/extension_set.dart)) before it stops the old one. A set that fails to load, or that lacks the current provider, is an `error`, and the old set stays.
   - Then the core waits for `stop` work, sends `reload`, fires `shutdown` on the old set, kills its processes, closes its servers and Lua states, removes all that it showed through `den.ui`, and fires `session_start` (`resumed: true`, with the history) on the new one.
@@ -313,7 +319,7 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
 - `/fork` copies the active branch into a new file, names it `<name> (fork)`, and goes on there. The copy has the records too, so the prompt cache of the old session serves the new one.
 - The `tree` client message asks for the entries of all branches; the core answers `tree`, without the entries that no user cares for. With `go: <id>` it moves: a `branch` entry `{from, summary}` whose `parent` is the target becomes the last entry, so the log is still only appended to, and a resume finds the place. A prompt of the user moves to its parent and comes back as `draft`. With `summarize` the provider first sums up what is left, and the summary stands in the derived history as a user message. The `branch` event gives extensions the new history and their records there.
 - `/resume <id>` closes the log, opens session `<id>`, continues on its last `model` entry, appends `session_start` (`resumed: true`) and fires the `session_start` hooks. Its `session` message (`Core.info`) also holds `transcript`: the entries of the log, which the TUI replays. A start with `--continue` or `--resume` gives the same. An unknown id is an `error`; the session stays.
-- The `sessions` client message asks for the sessions of the working directory. The core answers `sessions`, the one used last first, with the current session and the subagents. `kind` is `fork` or `subagent`, and `parent` the id of its original or of the session that started it, which can be missing in the list. Both come from the last `session_start` entry that has one, because a fork copies the entries of its original. A subagent without a parent is left out. The label is the session name, else the first prompt; a session with neither is left out.
+- The `sessions` client message asks for the sessions of the working directory. The core answers `sessions`, the one used last first, with the current session and the subagents. `kind` is `fork` or `subagent`, and `parent` the id of its original or of the session that started it, which can be missing in the list. A session that an extension opened has a `parent` and no `kind`. Both come from the last `session_start` entry that has one, because a fork copies the entries of its original. A subagent without a parent is left out. The label is the session name, else the first prompt; a session with neither is left out.
 - `--resume <id|path>` opens a session; `--continue` opens the session of the working directory that was used last: the one with the latest prompt or name. One that was only opened does not count. Two paths are the same directory when their absolute forms are, on Windows without case (`isSameDirectory` in [confine.dart](lib/src/core/confine.dart)); symlinks are not resolved.
 
 ### What clients ask for

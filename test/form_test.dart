@@ -307,11 +307,25 @@ void main() {
         ..script([
           {'text': 'Hi.'},
         ]);
-      final core = await start('den.on("stop", function() den.ui.form($_color) end)', harness: h);
-      await ask(core);
-      final end = _next(core, 'command_end');
-      core.send({'type': 'command', 'name': 'new'});
-      expect((await end)['failed'], isNull);
+      final ext = h.extension(
+        'asker',
+        '''
+        den.on("stop", function() den.ui.form($_color) end)
+        den.command("open", function() den.session.open({}) end)
+      ''',
+        capabilities: ['session.open'],
+      );
+      final core = await h.core(extensions: [ext], forms: true);
+      for (final name in ['new', 'open']) {
+        h.script([
+          {'text': 'Hi.'},
+          {'text': 'Hi.'},
+        ]);
+        await ask(core);
+        final end = _next(core, 'command_end');
+        core.send({'type': 'command', 'name': name});
+        expect((await end)['failed'], isNull, reason: name);
+      }
     });
   });
 }

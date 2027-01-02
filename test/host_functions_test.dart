@@ -54,6 +54,13 @@ final rows = <String, Row>{
   'env': row('env', 'den.env("GREETING")', 'from env'),
   'secrets': row('secrets', 'type(den.secrets())', 'table'),
   'prompt': row('prompt', 'den.prompt("hello")', null, loading: false),
+  // One that works replaces the session of this test.
+  'session.open': row(
+    'session.open',
+    'select(2, pcall(raw, "session.open", { parent = "none" }))',
+    'den.session.open: no session "none"',
+    loading: false,
+  ),
   'fs.read': row('fs', 'den.fs.read("a.txt")', 'alpha'),
   'fs.write': row('fs', 'den.fs.write("new.txt", "x")', null),
   'fs.list': row('fs', 'den.fs.list("dir")[1].name', 'b.txt'),
@@ -78,7 +85,7 @@ final rows = <String, Row>{
 };
 
 /// All but `fs:cwd`, which grants a part of `fs`.
-const capabilities = ['env', 'fs', 'http', 'http.serve', 'proc', 'prompt', 'secrets'];
+const capabilities = ['env', 'fs', 'http', 'http.serve', 'proc', 'prompt', 'secrets', 'session.open'];
 
 /// Calls a host function as the prelude does, but by its name in the core.
 const raw = '''

@@ -344,6 +344,24 @@ function den.on(event, handler, opts) end
 ---@param opts? den.PromptOptions
 function den.prompt(text, opts) end
 
+---@class den.session
+den.session = {}
+
+---@class den.SessionSpec
+---@field model? string "<provider>/<model>". Without it: the model of now
+---@field level? den.Level Without it: the level of now
+---@field parent? string The id of the session under which /resume shows the new one
+---@field record? table Comes back in `records` of "session_start" in the new session. Never write a secret.
+---@field prompt? string The first prompt, as if the user typed it, such as "/skill:tdd fix it"
+---@field message? string A text for the model after the prompt. Without a prompt, it starts the turn.
+---@field label? string The title of the message in the transcript. Default: the name of the extension
+
+---Opens a new session in place of this one and returns its id. Works only in a command that the user runs, once.
+---After an error the old session is still open. den sends the prompt when the command ended. Needs `session.open`.
+---@param spec den.SessionSpec
+---@return string
+function den.session.open(spec) end
+
 ---Writes a table with names into the session file, for this extension only. It comes back in `records` of
 ---"session_start" and "branch". Never write a secret.
 ---@param data table

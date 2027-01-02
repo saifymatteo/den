@@ -58,6 +58,10 @@
           {
             "const": "secrets",
             "description": "read the keys and tokens of every extension"
+          },
+          {
+            "const": "session.open",
+            "description": "open a new session with any model, and send prompts and commands there"
           }
         ]
       }

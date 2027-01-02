@@ -29,6 +29,7 @@ abstract interface class CoreFunctions {
   void startTask(HostCall call);
   void prompt(HostCall call);
   void record(HostCall call);
+  Future<String> openSession(HostCall call);
   void listChanged(HostCall call);
   bool nameSession(HostCall call);
   bool get cancelled;
@@ -80,6 +81,7 @@ final hostFunctions = <String, HostFunction>{
   'cancelled': HostFunction.ofCore((core, _) => core.cancelled),
   'tool.output': HostFunction.ofCore((core, call) => core.toolOutput(call)),
   'prompt': HostFunction.ofCore((core, call) => core.prompt(call), capability: 'prompt'),
+  'session.open': HostFunction.ofCore((core, call) => core.openSession(call), capability: 'session.open'),
 
   'ui.status': HostFunction.ofCore((core, call) => core.ui.status(call.args)),
   'ui.widget': HostFunction.ofCore(

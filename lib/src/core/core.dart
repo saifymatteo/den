@@ -8,6 +8,7 @@ import 'commands.dart';
 import 'confine.dart';
 import 'core_options.dart';
 import 'event_log.dart';
+import 'extension_command.dart';
 import 'extension_set.dart';
 import 'extension_ui.dart';
 import 'extensions.dart';
@@ -22,6 +23,7 @@ import 'meter.dart';
 import 'preferences.dart';
 import 'proc.dart';
 import 'protocol.dart';
+import 'session_request.dart';
 import 'session_views.dart';
 import 'settings.dart';
 
@@ -84,6 +86,9 @@ class Core {
 
   /// Whether the running command failed.
   var _failed = false;
+
+  /// The running command of an extension, which can open a session. Null while there is none.
+  SessionOpener? _opener;
 
   /// Whether the client cancelled the running turn. False between turns.
   var _cancelled = false;
@@ -239,7 +244,13 @@ class Core {
 
   /// Appends the `session_start` entry and fires the `session_start` hooks. A
   /// new session on a known model logs it too, so the next start finds it.
-  Future<void> _startSession({required bool resumed, String? forkedFrom, String? subagentOf}) async {
+  /// [opened] is what an extension asked for when it opened the session.
+  Future<void> _startSession({
+    required bool resumed,
+    String? forkedFrom,
+    String? subagentOf,
+    SessionRequest? opened,
+  }) async {
     _resumed = resumed;
     log.append(EntryType.sessionStart, {
       'cwd': options.cwd,
@@ -247,8 +258,10 @@ class Core {
       if (resumed) 'resumed': true,
       'forked_from': ?forkedFrom,
       'subagent_of': ?subagentOf,
+      'opened_from': ?opened?.parent,
     });
     if (!resumed && _model != null) log.append(EntryType.model, _modelData);
+    if (opened?.record case final record?) log.append(EntryType.record, {'extension': opened!.from, 'data': record});
     await _fireSessionStart(resumed: resumed);
   }
 
@@ -360,10 +373,100 @@ class Core {
   /// working directory. Sends a new `session` message.
   Future<void> _newSession() async {
     await _finishStops();
+    await _begin(EventLog.create(options.sessionDir));
+  }
+
+  /// Goes to the new session [next]. Sends a new `session` message.
+  Future<void> _begin(EventLog next, {SessionRequest? opened}) async {
     _log.close();
-    _log = EventLog.create(options.sessionDir);
-    await _startSession(resumed: false);
+    _log = next;
+    await _startSession(resumed: false, opened: opened);
     _out.add(info);
+  }
+
+  /// `den.session.open`: starts the session that [request] describes and returns its id. Every check comes before the
+  /// change, so after a [HostError] the old session goes on. [_firstPrompt] sends the prompt when the command ended.
+  Future<String> _openSession(SessionRequest request) async {
+    final SessionRequest(:model, :level, :parent, :prompt) = request;
+    if (level != null && !thinkingLevels.contains(level)) {
+      throw HostError('unknown thinking level "$level"; known: ${thinkingLevels.join(', ')}');
+    }
+    if (parent != null && !EventLog.exists([options.sessionDir, options.subagentDir], parent)) {
+      throw HostError('no session "$parent"');
+    }
+    if (prompt != null) await _commandIn(prompt);
+    final listed = model == null ? null : await _listed(model.provider, model.name);
+    if (model == null && _provider == null && request.sends) throw HostError(_noProvider);
+    await _finishStops();
+    final next = EventLog.create(options.sessionDir);
+    if (model != null) {
+      _provider = registry.providers[model.provider];
+      _model = model.name;
+      _window = listed?['context_window'] as int?;
+    }
+    _level = level ?? _level;
+    await _begin(next, opened: request);
+    return log.sessionId;
+  }
+
+  /// The command of an extension that the first prompt [text] runs, and its argument; null for other text. Throws
+  /// [HostError] for a command that cannot run.
+  Future<({ExtensionCommand command, String args})?> _commandIn(String text) async {
+    final typed = splitCommand(text.trim());
+    if (typed == null) return null;
+    final (name, args) = (typed.name, typed.rest ?? '');
+    final command = registry.commands[name];
+    if (command == null) {
+      final ofDen = coreCommands.containsKey(name) || clientCommands.containsKey(name);
+      throw HostError(ofDen ? '/$name cannot be the first prompt' : 'unknown command /$name');
+    }
+    try {
+      await _commandLists.check(command, args);
+    } on CommandProblem catch (e) {
+      throw HostError('$e');
+    }
+    return (command: command, args: args);
+  }
+
+  /// The model [name] as the provider [provider] lists it; null when that has no list, so nobody can tell. Throws
+  /// [HostError] for an unknown one.
+  Future<Map<String, Object?>?> _listed(String provider, String name) async {
+    final from = registry.providers[provider];
+    if (from == null) {
+      throw HostError('no provider "$provider" for the model "$name"; known: ${registry.providers.keys.join(', ')}');
+    }
+    final List<Map<String, Object?>>? list;
+    try {
+      list = await _listOf(from);
+    } on LuaError catch (e) {
+      throw HostError('cannot list the models of $provider: $e');
+    }
+    final model = list?.where((m) => m['model'] == name).firstOrNull;
+    if (list != null && model == null) throw HostError('unknown model "$provider/$name"; /model shows all');
+    return model;
+  }
+
+  /// The first prompt of the session that [request] opened, and what a command in it gave as a text.
+  Future<({_Prompt? first, String? text})> _firstPrompt(SessionRequest request) async {
+    final SessionRequest(:from, :prompt, :message, :label) = request;
+    final session = log.sessionId;
+    final typed = prompt == null ? null : await _commandIn(prompt);
+    _Prompt? first;
+    Object? answer;
+    if (typed != null) {
+      answer = await _commandLists.run(typed.command, typed.args);
+      final sender = typed.command.run.extension.name;
+      first = _waiting.where((p) => p.session == session && p.from == sender).firstOrNull;
+    } else if (prompt != null) {
+      first = _Prompt(prompt, from: from, session: session, request: prompt);
+    }
+    if (message != null) {
+      first == null
+          ? first = _Prompt(message, label: label, from: from, session: session)
+          : first.message = (extension: from, text: message, label: label ?? from);
+    }
+    if (first != null) _prompted = true;
+    return (first: first, text: answer is String ? answer : null);
   }
 
   /// `/resume <id>`: closes the current log and continues the session [id].
@@ -457,10 +560,8 @@ class Core {
           'id': s.id,
           'label': s.label,
           'ts': s.used,
-          if (s.forkedFrom ?? s.subagentOf case final parent?) ...{
-            'parent': parent,
-            'kind': s.forkedFrom != null ? 'fork' : 'subagent',
-          },
+          'parent': ?s.forkedFrom ?? s.subagentOf ?? s.openedFrom,
+          if (s.forkedFrom != null) 'kind': 'fork' else if (s.subagentOf != null) 'kind': 'subagent',
         },
     ];
   }
@@ -878,6 +979,7 @@ class Core {
       for (final message in context.messages) {
         log.append(EntryType.message, {'extension': message.extension, 'text': message.text});
       }
+      if (sent.message case final message?) _addMessage(message);
       final system = [systemPrompt, for (final part in context.system) part.text].join('\n\n');
       var text = '';
       while (true) {
@@ -977,11 +1079,12 @@ class Core {
 
   Future<void> _command(String name, String args) async {
     Object? answer;
+    _Prompt? first;
     _prompted = _failed = false;
     _commandLists.begin(name);
     try {
       if (registry.commands[name] case final extension?) {
-        answer = await _commandLists.run(extension, args);
+        (:answer, :first) = await _extensionCommand(extension, args);
       } else if (coreCommands[name]?.read(args) case final call?) {
         if (call.problem(const []) case final problem?) throw CommandProblem(problem);
         answer = await _coreCommand(name, call.value);
@@ -1002,6 +1105,30 @@ class Core {
       if (_failed) 'failed': true,
     });
     if (answer is CommandList) _commandLists.end(name);
+    // At once, so nothing that the user sent meanwhile comes before it in the new session.
+    if (first != null) {
+      _waiting.remove(first);
+      await _start(first);
+    }
+  }
+
+  /// Runs [command]. When it opened a session, [first] is the first prompt there, which did not start yet.
+  Future<({Object? answer, _Prompt? first})> _extensionCommand(ExtensionCommand command, String args) async {
+    final opener = _opener = SessionOpener(command.run.extension);
+    final Object? answer;
+    try {
+      answer = await _commandLists.run(command, args);
+    } finally {
+      // A task of the command can try again after an error.
+      while (opener.running != null) {
+        await opener.running;
+      }
+      _opener = null;
+    }
+    final opened = opener.opened;
+    if (opened == null) return (answer: answer, first: null);
+    final (:first, :text) = await _firstPrompt(opened);
+    return (answer: answer ?? text, first: first);
   }
 
   /// Runs one of [coreCommands] with the [argument] that it accepts. Returns a line for the client, or null.
@@ -1038,11 +1165,14 @@ class Core {
       (extension) => {..._meter, 'compact_at': _compactAt, 'sent': _sentBy(extension)},
       when: (_) => !_cancelled,
     );
-    for (final message in messages) {
-      final (:extension, :text, :label) = message;
-      log.append(EntryType.message, {'extension': extension, 'text': text, 'label': label});
-      _out.add({'type': 'prompt', 'text': text, 'label': label, 'from': extension, 'steered': true});
-    }
+    messages.forEach(_addMessage);
+  }
+
+  /// Gives [message] to the model at this point of the turn, and shows it.
+  void _addMessage(Steering message) {
+    final (:extension, :text, :label) = message;
+    log.append(EntryType.message, {'extension': extension, 'text': text, 'label': label});
+    _out.add({'type': 'prompt', 'text': text, 'label': label, 'from': extension, 'steered': true});
   }
 
   /// The tokens at which den compacts: the option `compact_at` is a percentage of the context window.
@@ -1310,6 +1440,32 @@ class _CoreFunctions implements CoreFunctions {
   }
 
   @override
+  Future<String> openSession(HostCall call) async {
+    if (_core._procs.turn != null) throw HostError('den.session.open does not work during a turn');
+    final opener = _core._opener;
+    // Only there the queue of the core waits for it.
+    if (opener == null || opener.extension != call.ext) {
+      throw HostError('den.session.open works only in a command that the user runs');
+    }
+    if (opener.opened != null || opener.running != null) {
+      throw HostError('den.session.open: a command opens one session');
+    }
+    final ended = Completer<void>();
+    opener.running = ended.future;
+    try {
+      final request = SessionRequest.from(call.manifest, call.args);
+      final id = await _core._openSession(request);
+      opener.opened = request;
+      return id;
+    } on HostError catch (e) {
+      throw HostError('den.session.open: ${e.message}');
+    } finally {
+      opener.running = null;
+      ended.complete();
+    }
+  }
+
+  @override
   void listChanged(HostCall call) {
     if (isReplaced(call)) return;
     final name = call.args['command'];
@@ -1394,6 +1550,9 @@ class _Prompt {
 
   /// Whether a running turn may take it. False behind a queued command.
   var joins = false;
+
+  /// What the extension that opened the session tells the model after this first prompt.
+  Steering? message;
 
   _Prompt(this.text, {this.label, this.from, this.session, this.notes = const [], this.request, this.received = false});
 }
