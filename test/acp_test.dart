@@ -278,14 +278,6 @@ void main() {
     expect(editor.chunks(chat, 'agent_message_chunk'), ['theirs', 'mine']);
   });
 
-  test('den ends although an extension hangs at the start of a chat', () async {
-    final hangs = h.extension('hangs', 'den.on("session_start", function() den.sleep(20000) end)');
-    final editor = await AcpClient.ready(h, args: ['-e', hangs, '--provider', 'echo']);
-    editor.open(h.workDir).ignore();
-
-    expect(await editor.end().timeout(const Duration(seconds: 10)), 0);
-  });
-
   test('a failed turn gives its reason, and the chat goes on', () async {
     h.script([]);
     final editor = await AcpClient.ready(h);
@@ -360,6 +352,15 @@ void main() {
   });
 
   group('as a process', () {
+    test('den ends although an extension hangs at the start of a chat', () async {
+      final hangs = h.extension('hangs', 'den.on("session_start", function() den.sleep(60000) end)');
+      final (editor, _) = await AcpClient.spawn(h, args: ['-e', hangs]);
+      await editor.initialize();
+      editor.open(h.workDir).ignore();
+
+      expect(await editor.end().timeout(const Duration(seconds: 20)), 0);
+    });
+
     test('print of an extension does not reach stdout', () async {
       final prints = h.extension('prints', 'print("loud", 1)');
       h.script([
