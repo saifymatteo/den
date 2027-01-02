@@ -147,10 +147,11 @@ local function start_job(command, proc, timeout)
     if #finished > max_finished then jobs[table.remove(finished, 1)] = nil end
     show_running()
     if job.stopped or job.owner ~= session then return end
-    local note = exit_note(job.exit, timeout, "[killed]")
-    den.prompt(string.format("Background job %d ended after %d s: %s\nCommand: %s\nThis is an automatic message. "
-      .. "Call bash with {\"job\": %d} to read the output.", id, (den.now() - job.started) // 1000, note,
-      first_line(command, 100), id), { label = string.format("Background job %d ended %s", id, note) })
+    -- The text starts with the title, so the transcript shows it once.
+    local title = string.format("Background job %d ended after %d s: %s", id, (den.now() - job.started) // 1000,
+      exit_note(job.exit, timeout, "[killed]"))
+    den.prompt(string.format("%s\nCommand: %s\nThis is an automatic message. "
+      .. "Call bash with {\"job\": %d} to read the output.", title, first_line(command, 100), id), { label = title })
   end)
   return id
 end

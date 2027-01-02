@@ -123,7 +123,8 @@ final coreMessages = <String, Fields>{
     // The open forms, oldest first. See `form`.
     'forms': _listOf(_closed(_form)),
     'meter': _closed(_meter),
-    // The entries of the active branch, as in the event log, without records and the messages of `before_turn`.
+    // The entries of the active branch, as in the event log, without records and the messages of `before_turn`. The
+    // data of a `compact` entry has all fields of the `compact` message.
     // The answer to `session` always has them. A message that the core sends by itself has them only when the session
     // goes on from an older log or branch.
     'transcript': _optional(_listOf(_object({'id': _string, 'type': _string, 'ts': _optional(_string)}))),

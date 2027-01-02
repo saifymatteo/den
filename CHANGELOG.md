@@ -39,6 +39,9 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ### Changed
 
+- While den compacts, a band at the end of the transcript says so, also inside a turn. When it is done, the same band has a `✓`, the sizes and what the summary replaced. A click opens the summary. `/resume` shows the same.
+- The text of a message of an extension, such as a report, no longer repeats its title. `copy text` still gives the whole text.
+- The title of a background job that ended also says how long it ran: `Background job 1 ended after 12 s: [exit code 0]`.
 - A tool call shows its first text argument, such as the query of a search, in place of JSON. Calls of tools without a text argument still show the JSON.
 - With the extension `codemode`, the tools of MCP servers no longer fill the context. The model gets one line for each server, with the new field `description` of `mcp.json`, and looks the tools up in a script. To show the tools of a server to the model as before, set `"direct": true` for it. Without `codemode`, nothing changes.
 - A session file holds the images that the model saw. You can copy it alone to another machine, and it goes on with them. den no longer writes to `~/.den/images`. An older session takes its images from there when you open it, so keep that directory while you have older sessions. When an image is gone, the model gets a note and the session goes on.

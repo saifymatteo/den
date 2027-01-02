@@ -309,7 +309,7 @@ In `extension.json`, name each capability that you use. The user sees the list b
 
 **`den.prompt`** starts a turn, or joins the running one. It returns at once. The options say what the user sees in place of a long text:
 
-- `label`: a short text for it.
+- `label`: a short text for it. When your text starts with exactly this label, the open block does not show it twice.
 - `note`: a title for an addition, such as `"skill grilling"`. `request` is then the part that the user typed.
 
 With the option `session`, den sends the prompt only while the session with this id is open. Give it for work that takes time, such as a process in the background: the user can start another session meanwhile.
