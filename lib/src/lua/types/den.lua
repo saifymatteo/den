@@ -659,6 +659,9 @@ function den.proc.which(cmd) end
 ---@field body? string|table A table goes as JSON
 ---@field timeout? number Milliseconds for the whole request. Default: 30000.
 
+---@class den.HttpStreamRequest: den.HttpRequest
+---@field idle_timeout? number In place of timeout: the milliseconds without any data after which the request ends
+
 ---@class den.HttpResult
 ---@field status integer
 ---@field body string
@@ -681,7 +684,7 @@ function Response:read() end
 function Response:close() end
 
 ---Sends a request and returns when the headers are there. Needs `http`.
----@param request den.HttpRequest
+---@param request den.HttpStreamRequest
 ---@return den.HttpStream
 function den.http.open(request) end
 

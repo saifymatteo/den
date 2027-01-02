@@ -586,6 +586,7 @@ function Response:read() return host("http.read", { id = self.id }) end
 function Response:close() host("http.close", { id = self.id }) end
 
 --- Opens a streaming request: {method = "GET", url, headers = {}, body, timeout = ms (whole request)}.
+--- In place of timeout, idle_timeout = ms ends the request when no data comes for that long. Use it for a reply of a model.
 --- In a body, a JSON string "den-image:<id>" (or a data URL that ends in ";base64,den-image:<id>")
 --- becomes the base64 bytes of that image.
 --- Returns after the response headers: {status, headers = {name = value, lower case}, read, close}.
