@@ -252,6 +252,21 @@ void main() {
     expect(editor.chunks(chat, 'agent_message_chunk'), ['Saw early', 'Saw mine']);
   });
 
+  test('extensions know that an editor shows no forms', () async {
+    final asks = h.extension('asks', '''
+      den.provider({ name = "asks", context_window = 1000, stream = function(_, emit)
+        local waits, background = den.ui.shows_forms(), den.ui.shows_forms({ background = true })
+        emit({ type = "text", text = tostring(waits) .. " " .. tostring(background) })
+      end })
+    ''');
+    final editor = await AcpClient.ready(h, args: ['-e', asks, '--provider', 'asks']);
+    final chat = await editor.open(h.workDir);
+
+    await editor.prompt(chat, 'hi');
+
+    expect(editor.chunks(chat, 'agent_message_chunk').join(), 'false false');
+  });
+
   test('a prompt of an extension that another one takes over does not answer the user', () async {
     final starts = h.extension(
       'starts',
