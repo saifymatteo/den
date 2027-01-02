@@ -303,20 +303,35 @@ class Menus {
     send({'type': 'models'});
   }
 
+  static String _modelId(Map<Object?, Object?> m) =>
+      m['model'] == null ? '${m['provider']}' : '${m['provider']}/${m['model']}';
+
+  static String _aboutModel(Map<Object?, Object?> m) =>
+      [?m['name'] as String?, if (m['context_window'] case final int window) formatTokens(window)].join(' · ');
+
+  /// The groups that a router puts its models into, such as `router/cx/` for the model `cx/gpt-6`, with how many
+  /// [models] each has.
+  static Map<String, int> _modelGroups(List<Map<Object?, Object?>> models) {
+    final groups = <String, int>{};
+    for (final m in models) {
+      final [group, ...rest] = '${m['model'] ?? ''}'.split('/');
+      if (rest.isNotEmpty) groups.update('${m['provider']}/$group/', (count) => count + 1, ifAbsent: () => 1);
+    }
+    return groups;
+  }
+
   /// Opens the picker of [models], as `provider/model`. A selection switches from the next turn.
   void _pickModel(List<Map<Object?, Object?>> models, String? loading) {
-    String label(Map m) => m['model'] == null ? '${m['provider']}' : '${m['provider']}/${m['model']}';
-    final byId = {for (final m in models) label(m): m};
+    final byId = {for (final m in models) _modelId(m): m};
     final now = session();
     String detail(String id, Map m) => [
-      ?m['name'] as String?,
-      if (m['context_window'] case final int window) formatTokens(window),
+      if (_aboutModel(m) case final about when about.isNotEmpty) about,
       if (id == now['default_model']) _default,
     ].join(' · ');
     _current = Picker(
       key: const ValueKey('models'),
       title: 'switch the model',
-      current: now['provider'] == null ? null : label(now),
+      current: now['provider'] == null ? null : _modelId(now),
       loading: loading,
       items: [
         for (final MapEntry(key: id, value: m) in byId.entries) PickerItem(id: id, label: id, detail: detail(id, m)),
@@ -825,7 +840,7 @@ class Menus {
   /// What shows at a [name] that is saved for [option] but is none of its choices; null when nothing is wrong.
   static String? _missing(Option option, String name) => switch (option.from) {
     _ when option.choices.contains(name) => null,
-    // In numbers, a provider can go on with the start of a model.
+    // In numbers, a provider can go on with a model or a group of models.
     'providers' =>
       option.type == 'numbers' && option.choices.contains(name.split('/').first) ? null : 'provider not loaded',
     'extensions' => 'extension not installed',
@@ -915,31 +930,33 @@ class Menus {
         onClose: () => back(marked: name),
       ),
     );
-    void askName(String title, {String before = '', required void Function() onClose}) => update(
+    void askName() => update(
       () => _current = LineInput(
         key: const ValueKey('name'),
-        title: title,
+        title: 'the new name',
         text: '',
         check: (text) => text.trim().isEmpty ? 'a name, please' : null,
-        onSubmit: (text) => ask('$before${text.trim()}'),
-        onClose: onClose,
+        onSubmit: (text) => ask(text.trim()),
+        onClose: () => back(marked: add),
       ),
     );
-    // Each provider has a row already, so only a part of its models is left to add.
-    void pickProvider({String? marked}) => update(
-      () => _current = Picker(
-        key: const ValueKey('provider'),
-        title: 'models of which provider?',
-        keys: 'enter takes it · esc goes back',
-        initial: marked,
-        empty: 'no provider is loaded',
-        items: [for (final name in _rowNames(option, const [])) PickerItem(id: name, label: name)],
-        onSelect: (provider) => askName(
-          'the start of the names of the models of $provider, such as gpt',
-          before: '$provider/',
-          onClose: () => pickProvider(marked: provider),
+    void pickModels() => _openModels(
+      (models, loading) => update(
+        () => _current = Picker(
+          key: const ValueKey('add models'),
+          title: 'add models',
+          keys: 'enter takes it · esc goes back',
+          loading: loading,
+          empty: 'no models',
+          items: [
+            for (final MapEntry(key: group, value: count) in _modelGroups(models).entries)
+              PickerItem(id: group, label: group, detail: count == 1 ? 'its 1 model' : 'all $count models'),
+            for (final m in models)
+              if (m['model'] != null) PickerItem(id: _modelId(m), label: _modelId(m), detail: _aboutModel(m)),
+          ],
+          onSelect: ask,
+          onClose: () => back(marked: add),
         ),
-        onClose: () => back(marked: add),
       ),
     );
 
@@ -956,7 +973,7 @@ class Menus {
             parts: [(name, _missing(option, name) == null ? null : 'warning')],
             detail: ['${numbers[name] ?? 'not set'}', ?_missing(option, name)].join(' · '),
           ),
-        PickerItem(id: add, label: ofProviders ? '+ add models of a provider' : '+ add a name'),
+        PickerItem(id: add, label: ofProviders ? '+ add models' : '+ add a name'),
       ],
       confirm: (event, name) => _deletes(event) && numbers.containsKey(name) ? 'removes $name' : null,
       onItemKey: (event, name) {
@@ -966,7 +983,7 @@ class Menus {
       },
       onSelect: (id) {
         if (id != add) return ask(id);
-        ofProviders ? pickProvider() : askName('the new name', onClose: () => back(marked: add));
+        ofProviders ? pickModels() : askName();
       },
       onClose: () => update(() => _pickSetting(settings, changes: changes, marked: i)),
     );
