@@ -46,7 +46,7 @@ class BlockView extends StatelessComponent {
   @override
   Component build(BuildContext context) => switch (block) {
     Note(:final text, :final color) => Text(text, style: TextStyle(color: palette.colorOf(color))),
-    Hint(:final text) => Text('· ${text.replaceAll('\n', '\n  ')}', style: _grey),
+    final Hint hint => _hint(hint),
     final Loaded loaded => _loaded(loaded),
     final Changelog changelog => _changelog(changelog),
     final Extra extra => _cell(() => [(label: 'copy text', text: extra.text)], _extra(extra)),
@@ -78,6 +78,19 @@ class BlockView extends StatelessComponent {
       (label: '$verb input', text: join((t) => const JsonEncoder.withIndent('  ').convert(t.input))),
     ];
   }
+
+  /// The result of a command. The name of the command stands over one with several lines.
+  Component _hint(Hint hint) {
+    final text = Text(hint.text, style: _grey);
+    if (!hint.text.contains('\n')) return text;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [_title('/${hint.command}'), text]);
+  }
+
+  /// The title of a block that is no part of the conversation.
+  Component _title(String title) => Text(
+    title,
+    style: TextStyle(color: palette.accent, fontWeight: FontWeight.bold),
+  );
 
   /// A sent prompt.
   Component _prompt(String text) => Band(
@@ -154,14 +167,7 @@ class BlockView extends StatelessComponent {
 
   Component _changelog(Changelog changelog) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Text(
-        changelog.title,
-        style: TextStyle(color: palette.accent, fontWeight: FontWeight.bold),
-      ),
-      const Text(''),
-      Markdown(changelog.text),
-    ],
+    children: [_title(changelog.title), const Text(''), Markdown(changelog.text)],
   );
 
   /// The end of a turn: `14:32 · 3.1s`.

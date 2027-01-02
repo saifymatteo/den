@@ -75,6 +75,10 @@ void main() {
     final error = seen.singleWhere((m) => m['type'] == 'error')['message'];
     expect(error, allOf(startsWith('/reload: '), contains('mine'), contains('the old extensions stay')));
     expect(core.info['status'], {'a': 'old'});
+    expect(seen.where((m) => m['type'] == 'work').map((m) => m['kind']), [
+      'reload',
+      null,
+    ], reason: 'its work ended too');
     final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
     core.send({'type': 'command', 'name': 'old', 'args': ''});
     expect((await done)['text'], 'works');

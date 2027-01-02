@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:args/args.dart';
 import 'package:nocterm/nocterm.dart' show runApp, shutdownApp;
 
+import 'core/commands.dart' show splitCommand;
 import 'core/confine.dart' show homeOf;
 import 'core/core.dart';
 import 'core/core_options.dart';
@@ -11,6 +12,7 @@ import 'core/event_log.dart';
 import 'core/proc.dart' show resumeTokenVariable;
 import 'extension_commands.dart';
 import 'extension_tests.dart';
+import 'list_text.dart';
 import 'moved.dart';
 import 'new_extension.dart';
 import 'release_notes.dart';
@@ -40,6 +42,10 @@ final _parser = ArgParser()
   ..addOption(
     'session-dir',
     help: 'The directory for the session files of this run. Default: sessions in the data dir.',
+  )
+  ..addOption(
+    'parent',
+    help: 'With -p: the id of the session that starts this run as a subagent. /resume lists it under that session.',
   )
   ..addOption('resume', abbr: 'r', help: 'Continue the session with this id or log file.')
   ..addFlag(
@@ -136,6 +142,11 @@ Future<int> runCli(
 
   final cwd = opts.option('cwd') ?? Directory.current.path;
   var resume = opts.option('resume');
+  final parent = opts.option('parent');
+  if (parent != null && (prompt == null || resume != null || opts.flag('continue'))) {
+    err.writeln('den: --parent needs --print, and no --resume or --continue');
+    return 64;
+  }
   if (opts.flag('continue')) {
     if (resume != null) {
       err.writeln('den: use --resume or --continue, not both');
@@ -164,6 +175,7 @@ Future<int> runCli(
         level: opts.option('level'),
         tools: opts.option('tools')?.split(',').map((t) => t.trim()).toSet(),
         sessionDir: opts.option('session-dir'),
+        parent: parent,
         extensionDirs: extraDirs,
         disabled: disabled,
         interactive: prompt == null,
@@ -409,18 +421,17 @@ Future<int> _headless(
       case 'command_end':
         failed = m['failed'] == true;
         if (m['prompted'] == true) break; // The answer is that of the turn the command started.
-        answer = (m['text'] as String?) ?? '';
+        final list = m['list'];
+        answer = list is Map ? listText(list) : (m['text'] as String?) ?? '';
         return true;
     }
     return false;
   });
   var isCommand = false;
-  final space = prompt.indexOf(' ');
-  final name = prompt.startsWith('/') ? prompt.substring(1, space < 0 ? null : space) : null;
-  if (name != null && commands.contains(name)) {
-    final args = space < 0 ? '' : prompt.substring(space + 1).trim();
+  final command = splitCommand(prompt);
+  if (command != null && commands.contains(command.name)) {
     isCommand = true;
-    core.send({'type': 'command', 'name': name, 'args': args});
+    core.send({'type': 'command', 'name': command.name, 'args': command.rest?.trim() ?? ''});
   } else {
     core.send({'type': 'prompt', 'text': prompt});
   }

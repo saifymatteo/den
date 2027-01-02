@@ -121,7 +121,7 @@ To load the extension in every den, put its directory, or a link to it, into `~/
 | Field | Meaning |
 |---|---|
 | `name` | Required. Small letters, digits, `-` and `_`. It starts with a letter or a digit. |
-| `description` | One line for `/extensions`. |
+| `description` | One line that says what it does, for `/extensions` and `/settings`. |
 | `capabilities` | A list of what the extension may do. See [Functions and capabilities](#functions-and-capabilities). |
 | `settings` | The options that `/settings` shows. |
 | `version` | Such as `"1.2.0"`. See [Publish](#publish). |
@@ -228,6 +228,7 @@ Name each capability that you use in `extension.json`. The user sees the list be
 | `den.ui.widget(id, widget)` | | no | Shows a [widget](#status-items-widgets-and-style) |
 | `den.ui.style(style)` | | no | Changes [colors](#status-items-widgets-and-style) |
 | `den.ui.loaded(kind, names)` | | no | Tells the user [what you loaded](#status-items-widgets-and-style) |
+| `den.ui.list_changed(name)` | | no | Tells den that the [list](#lists) of a command changed |
 | `den.ui.insert(text)` | | no | Puts text into the input, at the cursor |
 | `den.prompt(text, opts)` | `prompt` | no | Sends a prompt. See below. |
 | `den.env(name)` | `env` | yes | A variable or nil. Without a name: a table of all. |
@@ -278,19 +279,145 @@ An error in `run` becomes a result with `is_error`, so the model can try again.
 
 ## Commands and keys
 
-The user runs a command as `/name args`. This is `greet/init.lua`:
+The user runs a command as `/name`, with what it accepts after that. This is `greet/init.lua`:
 
 ```lua
 local greeting, loud = den.setting("greeting"), den.setting("loud")
 
 den.command("greet", function(name)
-  if name == "" then error("give a name, as in /greet Ada", 0) end
   local text = greeting .. ", " .. name .. "!"
   return loud and text:upper() or text
-end, { description = "<name> — Greet somebody" })
+end, {
+  description = "Greet somebody",
+  argument = { name = "name", description = "Who to greet", required = true },
+})
 ```
 
-The function gets the text after the name. The user sees the text that it returns. The model does not get it. Use `den.prompt` for that.
+The function gets the argument as a text, or `""` when the user gave none. The user sees the text that it returns, or a [list](#lists). The model does not get it. Use `den.prompt` for that.
+
+### Arguments
+
+Declare what stands after the name of a command. den then shows it in the popup, completes it, and refuses anything else with an error that lists what the command accepts. So your function needs no parser. ⚠ A command that declares nothing takes no argument.
+
+`argument` has these fields:
+
+| Field | Meaning |
+|---|---|
+| `name` | One word for it. The user sees `<name>`, or `[name]` when it is not required. |
+| `description` | One line for the popup |
+| `required` | `true`: den refuses the command without it. Default: `false`. |
+| `choices` | The only values that it can have: a list, or a function that returns one. Each is a text or `{value, description}`. Without choices, it is free text: all that follows, spaces and lines too. |
+
+For a command that does several things, give `subcommands` in place of `argument`. Each has a `name`, a `description`, a function `run` and, when it needs one, an `argument`. Add this to `greet/init.lua`:
+
+```lua
+local friends = { "Ada", "Grace" }
+
+local function remove(name)
+  for i, friend in ipairs(friends) do
+    if friend == name then table.remove(friends, i) end
+  end
+end
+
+den.command("friends", function() return table.concat(friends, ", ") end, {
+  description = "Show or change your friends",
+  subcommands = {
+    { name = "add", description = "Add a friend", run = function(name) friends[#friends + 1] = name end,
+      argument = { name = "name", description = "The new friend", required = true } },
+    { name = "remove", description = "Remove a friend", run = remove,
+      argument = { name = "friend", description = "Who goes", required = true, choices = function() return friends end } },
+    { name = "remove all", description = "Remove all friends", run = function() friends = {} end },
+  },
+})
+```
+
+- The function of the command itself runs for `/friends` alone.
+- The name of a subcommand can have several words. The longest match wins: `/friends remove all` removes everybody.
+- den calls a function of `choices` while the user types, also during a turn, and again before the command runs. So keep it fast. When it fails, the user sees the error and no choices.
+- A wrong declaration is an error when the extension loads, also a field that den does not know.
+
+### Lists
+
+A command, or a subcommand, can return a list in place of a text. den shows it as a menu: typing filters the rows, and a key runs an action on the marked one. `den -p` prints the rows as text. This is `timers/extension.json`:
+
+```json
+{ "name": "timers", "description": "Command: /timers shows your timers and stops them" }
+```
+
+And `timers/init.lua`:
+
+```lua
+local timers = {}
+
+local function list()
+  local rows = {}
+  for id, timer in ipairs(timers) do
+    rows[id] = timer.ended and { id = id, mark = "✓", color = "good", label = timer.label, group = "Over" }
+      or { id = id, mark = "◆", color = "info", label = timer.label, since = timer.started, group = "Running" }
+  end
+  return {
+    title = "timers",
+    empty = "no timers; /timers start <text> makes one",
+    rows = rows,
+    actions = {
+      { key = "enter", label = "shows it", run = function(id)
+        local timer = timers[tonumber(id)]
+        return "# " .. timer.label .. "\n\n" .. ((timer.ended or den.now()) - timer.started) // 1000 .. " s"
+      end },
+      { key = "ctrl+x", label = "stops it", run = function(id)
+        local timer = timers[tonumber(id)]
+        if timer.ended then error(timer.label .. " is over", 0) end
+        timer.ended = den.now()
+      end },
+    },
+  }
+end
+
+den.command("timers", list, { description = "Your timers", subcommands = {
+  { name = "start", description = "Start a timer", argument = { name = "label", description = "What for", required = true },
+    run = function(label)
+      local timer = { label = label, started = den.now() }
+      timers[#timers + 1] = timer
+      den.task(function()
+        den.sleep(60000)
+        timer.ended = timer.ended or den.now()
+        den.ui.list_changed("timers")
+      end)
+    end },
+} })
+```
+
+`timers/test/timers_test.lua`:
+
+```lua
+local test = require("den.test")
+
+test("stops a timer", function()
+  test.command("timers", "start tea")
+  test.equal(test.command("timers").rows[1].group, "Running")
+  local text, list = test.action("timers", "ctrl+x", 1)
+  test.equal(text, nil)
+  test.equal(list.rows[1].group, "Over")
+  test.fails(function() test.action("timers", "ctrl+x", 1) end, "tea is over")
+  test.contains(test.action("timers", "enter", 1), "# tea")
+end)
+```
+
+| Field of the list | Meaning |
+|---|---|
+| `title` | Required. The start of the top line, which also names the keys. |
+| `rows` | Each has the fields of a [widget row](#status-items-widgets-and-style), a required `id` of its own, and an optional `group`. The name of the group is a heading over its rows. Rows without a group come first. |
+| `actions` | Each has a `key`, a `label` and a function `run(id)` |
+| `empty` | What shows when there are no rows |
+
+- `key` is `"enter"` or `"ctrl+"` with one of the letters b, f, g, l, n, r, x and y. den or the terminal uses the others. A letter alone always filters.
+- `run` gets the id of the marked row as a text, also when you gave a number. It works during a turn too.
+- A text that `run` returns shows as a page in place of the conversation: as Markdown when it has such blocks. Put the output of a program into a code block. Return nothing for an action that only changes something.
+- An error in `run` shows at the list.
+- After each action den runs the command again with the same argument, and shows the new rows. The mark stays on its id. So keep the command fast, and let it change nothing.
+- When something else changes the rows, such as the end of a job, call `den.ui.list_changed("timers")`. den then runs the command again if the user has its list open. For a time that runs, use `since`: it needs no call.
+
+### Names inside a prompt, and keys
 
 **`inline`.** A command runs only when it starts the input. With `inline = true`, den also completes its name inside a text. den does not run the command there: the prompt goes to the model with the name in it. Handle it in a `prompt` handler. Add this to `greet/init.lua`:
 
@@ -343,6 +470,7 @@ Some handlers can return an answer:
 |---|---|---|
 | `prompt` | A text, or `{text, note, received}` | Replaces the prompt for the model. The user still sees what was sent, with the `note`. `received = true` shows it as a message that the extension received. |
 | `before_turn` | A text | Joins the system prompt. Only for text that stays the same in a session. |
+| `before_turn` | `{parts = {{title = "title", text = "text"}, …}}` | Each text joins the system prompt, with a blank line between them. `/context` shows each alone, under its title. |
 | `before_turn` | `{message = "text"}` | The model gets the text after this prompt, and still has it in later turns. The user sees it only in `/context`. |
 | `before_reply` | `{message = "text", label = "title"}` | The model gets the text at this point of the turn, and still has it later. The user sees it in the transcript as a closed block with the `label`, or the name of the extension. |
 | `tool_call` | `{block = "reason"}` | Stops the call. The model gets the reason. The first block counts. |
@@ -859,7 +987,8 @@ return title
 local cut = require("den.text")
 local title = require("text.title")
 
-den.command("title", function(text) return title.of(cut.chars(text, 60)) end)
+den.command("title", function(text) return title.of(cut.chars(text, 60)) end,
+  { argument = { name = "text", description = "What to write as a title" } })
 ```
 
 ### The modules of den
@@ -904,7 +1033,8 @@ Each extension has its own manifest and its own capabilities. `tools/loud/extens
 
 ```lua
 local clean = require("clean")
-den.command("loud", function(text) return clean(text):upper() end)
+den.command("loud", function(text) return clean(text):upper() end,
+  { argument = { name = "text", description = "What to write in capital letters" } })
 ```
 
 `tools/quiet/extension.json`:
@@ -917,7 +1047,8 @@ den.command("loud", function(text) return clean(text):upper() end)
 
 ```lua
 local clean = require("clean")
-den.command("quiet", function(text) return clean(text):lower() end)
+den.command("quiet", function(text) return clean(text):lower() end,
+  { argument = { name = "text", description = "What to write in small letters" } })
 ```
 
 - `require` looks in the extension first, then in `lib/`.
@@ -954,7 +1085,8 @@ In the root of a collection, `den new <name>` makes one more extension. It does 
 |---|---|
 | `test.tool(name, input)` | Calls a tool and returns `{content, is_error, images}`. No event handler runs. |
 | `test.event(name, data)` | Sends an event to your handlers and returns what their answers combine to. den adds nothing to `data`. |
-| `test.command(name, args)` | Runs a command and returns its text. Those of den work too, such as `"reload"`. Raises when it fails. |
+| `test.command(name, args)` | Runs a command and returns its text, or its [list](#lists) as data: `{title, empty, rows, actions}`. There the id of a row is a text, and each of its `values` is `{text, color}`. `args` is what the user types after the name, such as `"remove Ada"`. Those of den work too, such as `"reload"`. Raises when it fails, also for an argument that it does not accept. |
+| `test.action(name, key, id)` | Runs an action of the list that `test.command(name)` gave last, on the row with this id. Returns its text or nil, and the list after it. Raises when it fails. |
 | `test.replies(list)` | Adds replies of the model, one for each call: `{text, thinking, tool_calls, usage}` |
 | `test.prompt(text)` | Sends a prompt, waits for the end of the turn and returns the last text of the model. Raises when the turn fails, or a handler in it, such as `before_turn`. `stop` handlers run after the turn: use `test.event`. |
 | `test.messages(type)` | What den sent to its client, such as `"status"`, `"widget"`, `"prompt"` or `"error"`. [protocol.dart](https://github.com/saifymatteo/den/blob/main/lib/src/core/protocol.dart) lists all. |

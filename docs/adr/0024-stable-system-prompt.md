@@ -20,6 +20,7 @@ The Hindsight client for pi has no such problem: it answers `before_agent_start`
 - A `before_turn` handler returns a text for the system prompt, as before, or `{message = text}`. The first is for what never changes in a session: the working directory, the platform, the instructions, the list of skills.
 - The core appends each message to the event log as an entry `message` `{extension, text}`, after the `user` entry of the turn. It never changes or moves.
 - The derived history adds the text to that user message, as a text block of its own with the field `extension`. So the roles alternate, and each later request has the same bytes at that place: after a restart, `/reload`, `/resume`, `/fork` and `/tree`.
+- A handler can also return `{parts = {{title, text}, …}}` for the system prompt (added 2027-01-02). den joins the texts with a blank line, so the request has the same bytes as with one text. The titles are only for `/context`.
 - `before_turn` gets `sent`: the messages of this extension that the model still has. An extension compares it with what it wants to say. It needs no state of its own to know that a compaction or `/tree` took a message away.
 - Clients do not get the entries. `/context` shows each as a part `message · <extension>`, at its place in the conversation.
 - `context` sends the date as a message, and `hindsight` its guide, memory and reminder.

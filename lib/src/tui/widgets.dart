@@ -205,8 +205,7 @@ class _ItemListState extends State<ItemList> {
             child: partLine(width, title, count),
           ),
           if (!isFolded)
-            for (final row in (widget['rows'] as List).cast<Map<Object?, Object?>>())
-              _WidgetRow(row: row, width: width),
+            for (final row in (widget['rows'] as List).cast<Map<Object?, Object?>>()) WidgetRow(row: row, width: width),
         ],
       ),
     );
@@ -266,18 +265,21 @@ class ItemLine extends StatelessComponent {
   }
 }
 
-/// One row of a widget. With `since` it counts the time itself, so a second rebuilds only this row.
-class _WidgetRow extends StatefulComponent {
-  const _WidgetRow({required this.row, required this.width});
+/// One row of a widget, or of the list of a command. With `since` it counts the time itself, so a second rebuilds only this row.
+class WidgetRow extends StatefulComponent {
+  const WidgetRow({super.key, required this.row, required this.width, this.labelColor});
 
   final Map<Object?, Object?> row;
   final int width;
 
+  /// Null: the color of the terminal.
+  final Color? labelColor;
+
   @override
-  State<_WidgetRow> createState() => _WidgetRowState();
+  State<WidgetRow> createState() => _WidgetRowState();
 }
 
-class _WidgetRowState extends State<_WidgetRow> {
+class _WidgetRowState extends State<WidgetRow> {
   Timer? _timer;
 
   @override
@@ -287,7 +289,7 @@ class _WidgetRowState extends State<_WidgetRow> {
   }
 
   @override
-  void didUpdateComponent(_WidgetRow old) {
+  void didUpdateComponent(WidgetRow old) {
     super.didUpdateComponent(old);
     _follow();
   }
@@ -336,7 +338,10 @@ class _WidgetRowState extends State<_WidgetRow> {
     }
     return partLine(
       width,
-      [if (row['mark'] case final String mark) ('$mark ', TextStyle(color: color)), ('${row['label'] ?? ''}', null)],
+      [
+        if (row['mark'] case final String mark) ('$mark ', TextStyle(color: color)),
+        ('${row['label'] ?? ''}', TextStyle(color: component.labelColor)),
+      ],
       right,
       keepEnd: row['cut'] == 'start',
     );

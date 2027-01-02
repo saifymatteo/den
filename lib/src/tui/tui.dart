@@ -3,6 +3,7 @@ import 'dart:math' show max;
 
 import 'package:nocterm/nocterm.dart';
 
+import '../core/commands.dart';
 import '../release_notes.dart';
 import 'block_view.dart';
 import 'copy_area.dart';
@@ -41,7 +42,7 @@ import 'widgets.dart';
 /// then the draft. A click on a group line or a call line opens or
 /// closes it; a drag or a double click on any text copies it ([CopyArea]).
 /// A `/` opens a popup of the commands, inside a text one of the skills: Up and Down move the mark,
-/// Tab completes, Enter runs, Esc closes. An `@` opens one of the files. `/keys` changes the keys ([Keymap]); the keys above are the defaults.
+/// Tab completes, Enter runs, Esc closes. After the name of a command it shows what that accepts. An `@` opens one of the files. `/keys` changes the keys ([Keymap]); the keys above are the defaults.
 class DenTui extends StatefulComponent {
   const DenTui({
     super.key,
@@ -57,6 +58,7 @@ class DenTui extends StatefulComponent {
     this.home,
     this.version,
     this.opensLinks = false,
+    this.now = DateTime.now,
   });
 
   final Stream<Map<String, Object?>> messages;
@@ -91,13 +93,16 @@ class DenTui extends StatefulComponent {
   /// Whether the terminal opens links; else their URLs show too.
   final bool opensLinks;
 
+  /// The clock for the time of a turn and the words above the input; a test gives its own.
+  final DateTime Function() now;
+
   @override
   State<DenTui> createState() => _DenTuiState();
 }
 
 class _DenTuiState extends State<DenTui> {
   late final StreamSubscription<Map<String, Object?>> _sub;
-  late final _transcript = Transcript(version: component.version, home: component.home);
+  late final _transcript = Transcript(version: component.version, home: component.home, now: component.now);
   final _board = WidgetBoard();
   final _status = StatusItems();
   late final _keymap = component.keymap ?? Keymap.memory();
@@ -110,6 +115,11 @@ class _DenTuiState extends State<DenTui> {
     update: setState,
     onSubmit: _run,
     onCommandsNeeded: () => component.send({'type': 'commands'}),
+    onChoicesNeeded: (command, subcommand) {
+      if (clientCommands.containsKey(command)) return _ownChoices(command);
+      component.send({'type': 'choices', 'command': command, 'subcommand': ?subcommand});
+      return null;
+    },
     onFilesNeeded: (directory) => component.send({'type': 'files', 'directory': ?directory}),
     home: component.home,
   );
@@ -124,10 +134,9 @@ class _DenTuiState extends State<DenTui> {
     themes: _themes,
     theme: () => _theme,
     note: _transcript.note,
-    onSlow: (label) => _transcript.progress = label,
   );
 
-  /// The last `session` message, with each change of the model, the level and the name since then.
+  /// The last `session` message, with each change of the model, the level, the defaults and the name since then.
   late Map<String, Object?> _session;
   Map<String, Object?>? _meter;
 
@@ -226,6 +235,7 @@ class _DenTuiState extends State<DenTui> {
       case 'style':
         _setLook(m['style']);
       case 'theme':
+        _session = {..._session, ...m};
         _theme = '${m['theme']}';
         _setOptions(m);
       case 'keys':
@@ -240,6 +250,8 @@ class _DenTuiState extends State<DenTui> {
         if (m['text'] case final String text) _editor.takeBack(text);
       case 'commands':
         _editor.takeCommands(m);
+      case 'choices':
+        _editor.takeChoices(m);
       case 'files':
         _editor.takeFiles(m);
     }
@@ -300,11 +312,39 @@ class _DenTuiState extends State<DenTui> {
     if (_releaseNotes.of(name) case final text?) {
       return _transcript.blocks.add(Changelog('Changelog of $owner', text));
     }
-    final others = _releaseNotes.extensions;
-    _transcript.note(
-      ['no changelog of $owner', if (others.isNotEmpty) 'extensions with a changelog: ${others.join(', ')}'].join('; '),
-      'dim',
-    );
+    _transcript.note('no changelog of $owner', 'dim');
+  }
+
+  /// The values that the argument of [command], one of [clientCommands], can have now.
+  List<Choice> _ownChoices(String command) {
+    switch (command) {
+      case 'changelog':
+        return [for (final name in _releaseNotes.extensions) Choice(name)];
+      case 'theme':
+        // The user can have added a file.
+        _themes.load();
+        return [for (final name in _themes.names) Choice(name, description: _themes.about(name))];
+      case 'thinking':
+        final levels = (_session['levels'] as List?) ?? const [];
+        return [for (final level in levels) Choice('$level', description: _levelMeanings[level])];
+      default:
+        return const [];
+    }
+  }
+
+  static const _levelMeanings = {
+    'off': 'Answer without thinking',
+    'minimal': 'Think as little as possible',
+    'low': 'Think a little',
+    'medium': 'Think more',
+    'high': 'Think hard',
+    'xhigh': 'Think as hard as the model can',
+  };
+
+  /// Why the command [name] of the TUI does not accept [args]; null when it does, and for a command of the core.
+  String? _problemOf(String name, String args) {
+    final call = clientCommands[name]?.read(args);
+    return call?.problem(call.needsChoices ? _ownChoices(name) : const []);
   }
 
   /// Sends the prompt or runs the `/command` in [text]; the input stays.
@@ -312,15 +352,15 @@ class _DenTuiState extends State<DenTui> {
     // The reply shows also after a scroll up.
     _scroll.scrollToBottom();
     setState(() {
-      if (_menus.run(text)) return;
-      if (!text.startsWith('/')) {
+      final command = splitCommand(text);
+      if (command == null) {
         _transcript.sentPrompt(text);
         component.send({'type': 'prompt', 'text': text});
         return;
       }
-      final space = text.indexOf(' ');
-      final name = space < 0 ? text.substring(1) : text.substring(1, space);
-      final args = space < 0 ? '' : text.substring(space + 1).trim();
+      final (name, args) = (command.name, command.rest?.trim() ?? '');
+      if (_problemOf(name, args) case final problem?) return _transcript.note('error: $problem', 'bad');
+      if (_menus.run(name, args)) return;
       if (name == 'changelog') return _showChangelog(args);
       _transcript.sentCommand(text, name);
       component.send({'type': 'command', 'name': name, 'args': args});
@@ -506,9 +546,11 @@ class _DenTuiState extends State<DenTui> {
   }
 
   Work get _work => Work(
-    action: _quitting ? 'saving…' : _transcript.action,
+    shown: _quitting ? 'saving…' : _transcript.work,
     since: _quitting ? null : _transcript.turnStart,
+    firstWord: _transcript.firstWord,
     last: _transcript.lastTurn,
+    now: component.now,
   );
 
   List<ScreenItem> _items() => screenItems(

@@ -240,6 +240,7 @@ class _Calls {
     'test.tool': _tool,
     'test.event': _event,
     'test.command': _command,
+    'test.action': _action,
     'test.prompt': _prompt,
     'test.replies': _addReplies,
     'test.messages': (args) async {
@@ -314,7 +315,16 @@ class _Calls {
     final result = await end;
     if (result['failed'] == true) throw HostError(await _errorsSince(from));
     if (result['prompted'] == true) await turn;
-    return result['text'];
+    return result['list'] ?? result['text'];
+  }
+
+  Future<Object?> _action(Map<String, Object?> args) async {
+    final (command, key, row) = (args['command'], args['key'], args['row']);
+    final next = _core.messages.firstWhere((m) => m['type'] == 'list' && m['command'] == command)..ignore();
+    _core.send({'type': 'action', 'command': '$command', 'key': '$key', 'row': '$row'});
+    final answer = await next;
+    if (answer['problem'] case final String problem) throw HostError(problem);
+    return {'text': ?answer['text'], 'list': answer['list']};
   }
 
   Future<Object?> _prompt(Map<String, Object?> args) async {

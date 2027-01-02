@@ -68,7 +68,7 @@ Both transports use the same extension API.
 | `den.name(...)` | `pi.setSessionName` | new |
 
 - Events: `session_start`, `prompt` (changes the text the model gets), `before_turn` (adds to the system prompt, or a message to the conversation), `steer` (a prompt joined the running turn), `tool_call`, `tool_result`, `compact`, `branch` (after `/tree`), `meter` (the context use changed), `stop` (the agent stops; for example retain to memory).
-  - The system prompt stays the same in a session, so the prompt cache holds. A `before_turn` handler returns text that can change as `{message = text}`: the model gets it after the prompt of that turn, and the user sees it in `/context` ([ADR 0024](docs/adr/0024-stable-system-prompt.md)).
+  - The system prompt stays the same in a session, so the prompt cache holds. A `before_turn` handler returns a text for it, or several titled parts that `/context` shows apart, and text that can change as `{message = text}`: the model gets it after the prompt of that turn, and the user sees it in `/context` ([ADR 0024](docs/adr/0024-stable-system-prompt.md)).
   - A `tool_call` handler that returns `{block = "reason"}` blocks the call: the tool does not run and the model gets an error result with the reason. The first block wins.
   - A `tool_result` handler that returns a table `{content, is_error}` replaces the result, but keeps its images; later handlers see the replacement.
 - Host functions: `den.proc` (start a process, stream its output), `den.fs` (with `den.fs.list`, `den.fs.image` and `den.fs.temp`), `den.http`, `den.task` (work that goes on after a call returns). Small ones: `den.env`, `den.sleep`, `den.cwd`, `den.date`, `den.now`, `den.platform`, `den.executable` and `den.proc.which`. The [capabilities table](ARCHITECTURE.md#capabilities) lists all, with the capability each needs. [ADR 0007](docs/adr/0007-host-functions-for-daily-extensions.md) gives the reasons for the newer ones.
@@ -78,16 +78,18 @@ Both transports use the same extension API.
 - `den test <directory>` runs the Lua tests of an extension with the den binary alone: no Dart, no model, no data of the user. A test calls a tool, sends an event or runs a command. den does not test the screen for extensions.
 - [docs/extensions.md](docs/extensions.md) is the guide for authors. It and the types for the Lua language server name every `den.*` function; a test compares them with the code.
 - An extension that is not bundled can have a `version` in `extension.json` and a `CHANGELOG.md`. After an update, the TUI shows what changed, as for den itself. `/changelog` shows all releases of den, `/changelog <name>` those of an extension ([ADR 0020](docs/adr/0020-changelogs.md)).
-- Custom TUI overlays are out of version 1.
+- A command declares its argument or its subcommands, with descriptions and choices. den completes them, refuses the rest and explains a mistake, so an extension has no parser ([ADR 0034](docs/adr/0034-declared-arguments.md)). The commands of den do the same.
+- A command can return a list with actions as data. den draws it as its own menus: typing filters, and a key runs an action on the marked row ([ADR 0034](docs/adr/0034-declared-arguments.md)).
+- Custom TUI overlays are out of version 1: an extension gives data, and the client draws it.
 
 ### Bundled extensions
 
 den bundles what a new den needs to work without the network, and all of it is on. The hidden `echo` plays a script, for the tests of den and of extensions. The other extensions of den are in the collection [den-extensions](https://github.com/saifymatteo/den-extensions) ([ADR 0022](docs/adr/0022-den-extensions-repository.md)). After the update, den shows the install command for each of them that was on, and installs nothing itself.
 
-- `bash`, `read`, `edit`, `write`: Lua scripts on top of the host functions. If `edit` is hard to write in Lua, the API is wrong. `bash` also runs background jobs: the footer shows them, `/jobs` lists them, and a prompt tells the model when one ends. `read` also shows images.
+- `bash`, `read`, `edit`, `write`: Lua scripts on top of the host functions. If `edit` is hard to write in Lua, the API is wrong. `bash` also runs background jobs: the footer shows them, `/jobs` lists them with a key for the output and one to stop, and a prompt tells the model when one ends. `read` also shows images.
 - `context`: tells the model the date, in a message when it is new, and adds the working directory, platform and the instructions to the system prompt: the global `AGENTS.md` (or `CLAUDE.md`) of `~/.den`, else of `~/.agents`, then those of the parent directories and of the working directory. It also names the directory of the guides that den ships, so the agent can change den for its user ([ADR 0030](docs/adr/0030-docs-for-the-agent.md)).
 - `skills`: lists [Agent Skills](https://agentskills.io) in the system prompt and adds `/skill:<name>` for each, which also works inside a prompt. It reads `.agents/skills` of the project, `~/.den/skills` and `~/.agents/skills`. An option turns off global skills by name ([ADR 0023](docs/adr/0023-no-files-of-other-harnesses.md)).
-- `mcp`: the tools of MCP servers, from `~/.den/mcp.json` ([ADR 0009](docs/adr/0009-mcp-servers.md)). `/mcp` turns a server on or off.
+- `mcp`: the tools of MCP servers, from `~/.den/mcp.json` ([ADR 0009](docs/adr/0009-mcp-servers.md)). `/mcp` lists the servers, and a key turns one on or off or restarts it.
 - `clipboard`: Alt+V puts the image on the clipboard into the prompt as `[Image #1]`, as often as needed.
 
 ## Sessions
@@ -149,7 +151,7 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md), [AD
 - **Motion**: while the agent works, a light runs along the rule above the input, and it flashes at the end of a turn. Bars slide to a new value. At rest nothing moves. The option `motion` is `full` (the default), `calm` or `off`; `/widgets` has it too.
 - **Room**: a picture in half blocks at the top of the sidebar, on a screen of 26 rows or more. Its lamp is on while the agent works. It is an item, so `/widgets` hides it.
 - The option `icons` puts icons of a nerd font into the line under the input. It is off, because a terminal cannot tell whether its font has them.
-- **Items**: each fact of the sidebar is one. `/widgets` shows, hides and orders them, also those of den. An item stays in its part, info or status.
+- **Items**: each fact of the sidebar is one. `/widgets` shows, hides and orders them, also those of den. An item stays in its part, and the parts are the headings of `/widgets`: `Info`, `Status` and `Above the input`. Under `Look` it has the motion and the icons.
 - **Themes** ([ADR 0019](docs/adr/0019-themes.md)): `/theme` lists them and shows the marked one at once. A file `~/.den/themes/<name>.json` adds one. The background of the screen and the text of replies stay those of the terminal.
 - **Line under the input**, on a narrower screen or with the sidebar hidden: the items in short, such as `folder · branch`, `model • level`, the context (a bar, orange from 50%, red from 70%) and the summary of each widget. The first item is at the left, the others at the right end. Items that do not fit are left out from the end; a status that tells of a problem goes first.
 - A prompt of the user, a message of an extension to the model and a group of tool calls are tinted **bands** over the whole width of the transcript, with a bar at the left and a blank row above and below. Each kind has its own colors. What the model says has no band.
@@ -159,6 +161,8 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md), [AD
 - A code block has a line above with its language and its button, and a line below. It has no sides, so a selection of the terminal gets only the code.
 - A table is a grid with a line between the rows; long cells wrap. The buttons `copy table` (markdown), `TSV` and `CSV` stand in its top border, so a small table gets a wider last column. A narrow screen keeps only the first of them. When the columns fit no grid, each cell gets a line of its own: `Header: cell`.
 - **What loaded** ([ADR 0027](docs/adr/0027-show-what-loaded.md)): a new session starts with the version of den, then a line for each kind: context files, skills, MCP servers, extensions. A click or Ctrl+O shows all names, under the directory, file or source that they come from. It shows after `/new` and `/reload` too, but not in a session that goes on. The option `show_loaded` turns it off.
+- A list that a command of an extension returns is a menu as all others. Its top line names the keys, a key runs its action on the marked row, and the list stays open and shows the new state. A text that an action gives shows as a page, as in `/context`. Its error stands under the rows.
+- The result of a command is grey, with no sign before it. The command, such as `/hindsight`, stands over a result of several lines.
 - The last line of a turn is `14:32 · 3.1s`.
 - Replies render as markdown: headings without `#` (h1 underlined and bold, h2 bold, the others only in color), `- ` bullets, inline code and headings in color, one blank line between blocks, one column of left padding. A link is an OSC 8 link of the terminal and shows only its text; the URL follows it where the terminal is not known to open links, or cannot open that target. den renders it itself (`lib/src/tui/markdown.dart`), because Nocterm's `MarkdownText` cannot change bullets or spacing. Thinking text and tool output stay plain text, but a file that `read` shows has the colors of its language ([ADR 0025](docs/adr/0025-colors-in-blocks.md)).
 - Thinking shows as one dim italic `Thinking...` line. A click on it, Ctrl+T or Ctrl+O shows the text.
@@ -169,7 +173,7 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md), [AD
   - A failed call always shows its line, also in a closed group.
   - A `read` of a `SKILL.md` leaves the group and gets a block of its own, `▸ ✓ skill tdd`, in the colors of `/skill:tdd`. So the user sees each skill that the model uses.
   - The sign `▸` shows only on a block that hides something.
-- The input sits between two rules, next to the sidebar: no sides, no prompt sign, no placeholder. Its text is in line with the replies. The rule above it tells what the agent does: `bash $ dart test · 12s`, then `✓ done · 14s` or `✗ stopped · 14s`. Esc cancels.
+- The input sits between two rules, next to the sidebar: no sides, no prompt sign, no placeholder. Its text is in line with the replies. During a turn, the rule above it shows a word that changes every few seconds, and the time: `Cooking · 12s`, then `✓ done · 14s` or `✗ stopped · 14s` ([ADR 0032](docs/adr/0032-words-above-the-input.md)). It has the real text for what the transcript does not show, such as `Compacting the context`, also when that happens inside a turn. Esc cancels.
 - **Widgets** ([ADR 0017](docs/adr/0017-widgets.md)): the sidebar shows them. On a narrower screen, a click on the line under the input or Ctrl+P opens all items in a panel above the input, and Esc closes it. The panel has the info in columns, and the statuses under a line, as the sidebar. A click on a title folds a widget. A widget can replace its status item while it shows.
 - Nocterm bugs, such as #23, get a workaround in den code. An upstream report or a fork is the last resort.
 
@@ -188,7 +192,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 | Enter | Send the prompt; during a turn, it reaches the model after the running tool calls |
 | Shift+Enter, Ctrl+J | New line (Ctrl+J also works in tmux without `extended-keys`) |
 | Up, Down | Move by a line on the screen; on the top or bottom line, go to the start or end of the text. Up at the start shows the earlier prompts, and Down then goes back to the later ones |
-| `/` | Open a popup of the commands under the input: Up and Down move, Tab completes, Enter runs, Esc closes. Inside a text it offers the skills; Enter completes there |
+| `/` | Open a popup of the commands under the input: Up and Down move, Tab completes, Enter runs, Esc closes. After the name of a command it shows its subcommands and values; Enter completes one that still needs a value, and with no row marked it runs the command as it stands. Inside a text it offers the skills; Enter completes there |
 | `@` | Open a popup of the files and directories under the working directory: Enter and Tab complete the path, and Tab on a directory shows what is in it. `@~/`, `@../` and `@/` show one directory at a time; `~` becomes the full path. The matches and their order follow pi. The prompt gets only the path; the model reads the file when it needs it |
 | Esc | Cancel the running turn |
 | Mouse drag | Select text of the transcript, the sidebar or the line under the input; it is copied when the button is released, and `Copied` shows for 2 seconds |
@@ -220,22 +224,22 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 #### Sessions
 
 - `/new` starts a new session in the same working directory.
-- `/resume` opens a picker of the sessions of the working directory, the one used last first. The label is the session name, or the first prompt. The TUI replays the history of the selected session.
-- `/reload` loads the extensions and `.env` again without a restart; the session goes on. A broken extension changes nothing. The core itself (Dart) needs `den update` and a restart.
+- `/resume` opens a picker of the sessions of the working directory, as a tree ([ADR 0033](docs/adr/0033-the-tree-of-resume.md)): a fork stands under its original, a subagent under the session that started it, and the group used last comes first. `•` marks the current session. A filter gives a flat list. The label is the session name, or the first prompt. A subagent goes on as a normal session with all tools, but not while it still runs. The TUI replays the history of the selected session.
+- `/reload` loads the extensions and `.env` again without a restart; the session goes on. The transcript keeps only the conversation, as in pi, and shows the result and the warnings of this reload: the results and errors of earlier commands go. The error of a reply that failed or was cancelled stays. A reload by `/settings` or `/extensions` does the same. A broken extension changes nothing. The core itself (Dart) needs `den update` and a restart.
 - `/extensions` turns extensions on or off, for every project. `den install`, `den remove`, `den list` and `den update` manage third-party ones. The installed extensions of a git collection share one checkout and update together.
 - `/settings` changes the options of den (model and thinking level of a new den, when to compact, whether `read`, `write` and `edit` stay in the working directory) and those that extensions declare ([ADR 0010](docs/adr/0010-settings-screen.md)). Keys and tokens go to `auth.json`.
 - `schemas/` has a JSON schema for each file that a user or an author edits. A file can name it in `$schema`; den ignores that line and keeps it.
 - `/widgets` orders, shows and hides the widgets, for every project: Enter shows or hides, Alt+Up and Alt+Down move.
-- `/context` shows what the model gets: each part of the system prompt, the tools and the conversation, and each message of an extension at its place, with an estimate of its tokens. Enter shows the full text as rendered Markdown, and Enter again the exact text.
-- `/tree` goes to another point of the session, as in pi: Enter on a prompt puts it back into the input to edit it, on another entry the session goes on after it. The branch that is left stays in the tree, and the model can get a summary of it. Ctrl+O shows more or fewer entries.
+- `/context` shows what the model gets: each part of the system prompt, such as one instruction file, the tools and the conversation, and each message of an extension at its place, with an estimate of its tokens. Enter shows the full text as rendered Markdown, and Enter again the exact text.
+- `/tree` goes to another point of the session, as in pi: Enter on a prompt puts it back into the input to edit it, on another entry the session goes on after it. The branch that is left stays in the tree, and the model can get a summary of it. Ctrl+O shows more or fewer entries. `user:` and `assistant:` in colors say who wrote an entry; tools, notes and summaries are dim.
 - `/fork` goes on in a copy of the session as it is now, as pi's `/clone`. pi's `/fork` starts from an earlier prompt; in den `/fork` and then `/tree` does that.
 - `/name <text>` names the session. It appends a `name` entry to the event log.
 
 #### Models and providers
 
-- `/model` opens one picker with the models of every provider, as `provider/model`. Typing filters the list.
+- `/model` opens one picker with the models of every provider, as `provider/model`. Typing filters the list. `•` marks the current model and the word `default` the one of the option `model`, when it is not `last`. `/thinking` does the same for the levels.
 - A switch applies from the next turn. It can change the provider in the middle of a session ([ADR 0005](docs/adr/0005-provider-switch-mid-session.md)). The event log records the switch, so `/resume` continues on the last model.
-- **Thinking level:** `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, as in pi. Each provider maps the level to its own API. The default is `medium`. `/thinking` opens a picker of them, `/thinking high` sets one, and Shift+Tab sets the next.
+- **Thinking level:** `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, as in pi. Each provider maps the level to its own API. The default is `medium`. `/thinking` opens a picker of them, `/thinking high` sets one (the popup offers them too), and Shift+Tab sets the next.
 - den reads `~/.den/.env` at the start (`.env` in the data dir), in the format of pi's `.env`. The variables reach extensions and every child process, bash calls included; a variable already set in the environment wins. The file is for what those commands need. Keys and tokens of den go through `/settings` into `~/.den/auth.json` ([ADR 0012](docs/adr/0012-secrets-in-auth-json.md)): the token of `claude-code` there makes `claude auth login` unnecessary. `DEN_PROVIDER` and `DEN_MODEL` work only from the real environment.
 - `claude-code` stays its own extension. Its models show in `/model`.
 - A new bundled extension, `http-providers`, reads `~/.den/providers.json`:

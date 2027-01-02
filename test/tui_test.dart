@@ -52,6 +52,9 @@ const reply =
 
 final palette = builtInThemes[defaultTheme]!;
 
+/// The rule above the input at the start of a turn: a word and the time.
+final working = matches(RegExp(r'━ [A-Z][a-z]+ · 0s ━━'));
+
 void main() {
   test('consecutive tool calls show as one closed group line', () async {
     final h = Harness.create()
@@ -197,12 +200,16 @@ void main() {
         await end('reload', 'Reloaded 16 extensions.');
         await end('reload', 'Reloaded 17 extensions.');
         expect(tester.terminalState, isNot(containsText('Reloaded 16')));
-        final at = tester.terminalState.findText('· Reloaded 17 extensions.').single;
+        final at = tester.terminalState.findText('Reloaded 17 extensions.').single;
+        expect(at.x, 1, reason: 'no sign before it');
         expect(tester.terminalState.getText().split('\n')[at.y + 1].trim(), '', reason: 'off the rule');
         expect(tester.terminalState.getCellAt(at.x, at.y)!.style.color, palette.dim);
 
         await end('jobs', 'job 1\njob 2');
         expect(tester.terminalState, isNot(containsText('Reloaded')));
+        final lines = tester.terminalState.getText().split('\n').map((l) => l.trimRight()).toList();
+        final list = lines.indexOf(' job 1');
+        expect(lines.sublist(list - 1, list + 2), [' /jobs', ' job 1', ' job 2'], reason: 'the command names the list');
         await end('reload', 'Reloaded 17 extensions.');
         expect(tester.terminalState, containsText('job 2'));
       });
@@ -245,6 +252,35 @@ void main() {
         expect(tester.terminalState.findText('┃ first'), hasLength(1));
       });
     });
+
+    for (final (name, shown) in [('compact', 'Compacting the context'), ('reload', 'Reloading the extensions')]) {
+      test('a queued /$name leaves the queue when it starts, and its text shows; the next one still waits', () async {
+        await testNocterm('queued command', (tester) async {
+          final messages = await pump(tester);
+          for (final text in ['first', '/$name', '/$name']) {
+            await tester.enterText(text);
+            await tester.sendEnter();
+          }
+          await send(tester, messages, {'type': 'prompt', 'text': 'first', 'steered': false});
+          int waiting() => tester.terminalState.findText('   /$name').length;
+
+          // den does it by itself inside the turn: the commands of the user still wait.
+          await send(tester, messages, {'type': 'work', 'kind': name});
+          expect(waiting(), 2);
+          await send(tester, messages, {'type': 'work'});
+          await send(tester, messages, {'type': 'turn_end', 'text': 'One.'});
+
+          await send(tester, messages, {'type': 'work', 'kind': name});
+          expect(tester.terminalState, containsText(' $shown ━━'));
+          expect(waiting(), 1);
+          await send(tester, messages, {'type': 'work'});
+          await send(tester, messages, {'type': 'command_end', 'name': name, 'text': null});
+          expect(waiting(), 1);
+          await send(tester, messages, {'type': 'work', 'kind': name});
+          expect(tester.terminalState, isNot(containsText('queued')));
+        });
+      });
+    }
 
     test('Alt+Up takes the last queued prompt back into the input, above what is there', () async {
       await testNocterm('take back', (tester) async {
@@ -613,7 +649,11 @@ void main() {
     });
   });
   test('the context meter is a bar that changes color at 50% and 70% (#67)', () async {
-    expect([950, 8622, 159000, 1000000].map(formatTokens), ['950', '8.6k', '159k', '1.0M']);
+    final sizes = {
+      950: '950', 8000: '8k', 8622: '8.6k', 9960: '10k', 159000: '159k', 200000: '200k', //
+      999999: '1M', 1000000: '1M', 1048576: '1M', 1500000: '1.5M',
+    };
+    expect({for (final tokens in sizes.keys) tokens: formatTokens(tokens)}, sizes);
     final core = await Harness.create().core();
     final messages = StreamController<Map<String, Object?>>.broadcast();
 
@@ -730,7 +770,10 @@ void main() {
   });
   test('a /command shows its result and not itself, as in pi', () async {
     final h = Harness.create();
-    final ext = h.extension('hello', 'den.command("hello", function(args) return "hi " .. args end)');
+    final ext = h.extension(
+      'hello',
+      'den.command("hello", function(args) return "hi " .. args end, { argument = { name = "who", description = "Whom to greet" } })',
+    );
     final core = await h.core(extensions: [ext]);
 
     await testNocterm('command', (tester) async {
@@ -759,9 +802,12 @@ void main() {
       await pumpTui(tester, core);
       await submit(tester, core, 'first');
       await submit(tester, core, 'second');
+      final runs = core.messages.firstWhere((m) => m['type'] == 'work');
       final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
       await tester.enterText('/compact');
       await tester.sendEnter();
+      await runs;
+      await tester.pump();
       expect(tester.terminalState, containsText('Compacting the context'));
       expect(tester.terminalState, isNot(containsText('/compact')));
 
@@ -1190,13 +1236,14 @@ void main() {
 
     Future<void> withTurn(
       String motion,
-      Future<void> Function(NoctermTester tester, Future<void> Function(Map<String, Object?>) receive) body,
-    ) async {
+      Future<void> Function(NoctermTester tester, Future<void> Function(Map<String, Object?>) receive) body, {
+      DateTime Function() now = DateTime.now,
+    }) async {
       final info = {...(await Harness.create().core()).info, 'motion': motion};
       final messages = StreamController<Map<String, Object?>>.broadcast(sync: true);
       addTearDown(messages.close);
       await testNocterm('rule', (tester) async {
-        await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: info));
+        await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: info, now: now));
         await tester.enterText('hi');
         await tester.sendEnter();
         await body(tester, (m) async {
@@ -1228,24 +1275,46 @@ void main() {
       });
     });
 
-    test('it names what the agent does, and how the turn ended', () async {
-      await withTurn('full', (tester, receive) async {
-        expect(tester.terminalState, containsText(' working · 0s ━━'));
-        await receive({'type': 'prompt', 'text': 'hi'});
-        await receive({'type': 'thinking_delta', 'text': 'Hm.'});
-        expect(tester.terminalState, containsText(' thinking · 0s ━━'));
-        await receive({
-          'type': 'tool_call',
-          'id': '1',
-          'name': 'bash',
-          'input': {'command': 'dart\ttest ${'x' * 90}'},
+    for (final motion in ['full', 'off']) {
+      test('it shows a word that changes every few seconds, and the time, with the motion $motion', () async {
+        final start = DateTime(2027);
+        var now = start;
+        await withTurn(motion, now: () => now, (tester, receive) async {
+          await receive({'type': 'prompt', 'text': 'hi'});
+          await receive({
+            'type': 'tool_call',
+            'id': '1',
+            'name': 'bash',
+            'input': {'command': 'dart test'},
+          });
+          // The word of each second.
+          final words = <String>[];
+          for (var second = 0; second < 60; second++) {
+            now = start.add(Duration(seconds: second));
+            await receive({'type': 'tool_output', 'id': '1', 'text': '.'});
+            final shown = RegExp('━ ([A-Z][a-z]+) · ${second}s ━━').firstMatch(tester.terminalState.getText());
+            expect(shown, isNotNull, reason: 'no word and time at $second s, or the rule names the tool');
+            words.add(shown![1]!);
+          }
+          final changes = [
+            for (var i = 1; i < words.length; i++)
+              if (words[i] != words[i - 1]) i,
+          ];
+          expect(changes.length, inInclusiveRange(6, 30));
+          for (var i = 1; i < changes.length; i++) {
+            expect(changes[i] - changes[i - 1], changes.first, reason: 'never the same word twice in a row');
+          }
         });
-        expect(tester.terminalState.getText(), matches(RegExp(r'━━ bash \$ dart test x+… ━━')));
-        await receive({'type': 'tool_result', 'id': '1', 'content': 'ok'});
-        await receive({'type': 'text_delta', 'text': 'Good.'});
-        expect(tester.terminalState, containsText(' writing · 0s ━━'));
+      });
+    }
+
+    test('it tells how the turn ended, and how long it took', () async {
+      var now = DateTime(2027);
+      await withTurn('full', now: () => now, (tester, receive) async {
+        await receive({'type': 'prompt', 'text': 'hi'});
+        now = now.add(const Duration(seconds: 14));
         await receive({'type': 'turn_end', 'text': 'Good.'});
-        expect(tester.terminalState, containsText(' ✓ done · 0s ━━'));
+        expect(tester.terminalState, containsText(' ✓ done · 14s ━━'));
 
         await receive({'type': 'prompt', 'text': 'again'});
         await receive({'type': 'turn_end', 'text': null});
@@ -1260,6 +1329,30 @@ void main() {
         await receive({'type': 'prompt', 'text': 'last'});
         await receive({'type': 'turn_end', 'text': 'Good.'});
         expect(tester.terminalState, containsText(' ✓ done · 0s ━━'));
+      });
+    });
+
+    test('work that the conversation does not show has its own text, also inside a turn', () async {
+      await withTurn('full', (tester, receive) async {
+        const texts = {
+          'compact': 'Compacting the context',
+          'reload': 'Reloading the extensions',
+          'summary': 'Summarizing the branch',
+        };
+        // den compacts by itself before a reply.
+        await receive({'type': 'prompt', 'text': 'hi'});
+        await receive({'type': 'work', 'kind': 'compact'});
+        expect(tester.terminalState, containsText(' Compacting the context ━━'));
+        await receive({'type': 'work'});
+        expect(tester.terminalState.getText(), contains(RegExp(r'━ [A-Z][a-z]+ · 0s ━━')));
+
+        await receive({'type': 'turn_end', 'text': 'Good.'});
+        for (final MapEntry(key: kind, value: text) in texts.entries) {
+          await receive({'type': 'work', 'kind': kind});
+          expect(tester.terminalState, containsText(' $text ━━'));
+          await receive({'type': 'work'});
+          expect(tester.terminalState, containsText(' ✓ done · 0s ━━'));
+        }
       });
     });
 
@@ -1646,7 +1739,7 @@ void main() {
       await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info, onQuit: () {}));
       await tester.enterText('hi');
       await tester.sendEnter();
-      expect(tester.terminalState, containsText(' working · 0s ━━'));
+      expect(tester.terminalState.getText(), working);
 
       await tester.sendKeyEvent(ctrl(LogicalKey.keyD));
 
@@ -1671,7 +1764,7 @@ void main() {
       final end = core.messages.firstWhere((m) => m['type'] == 'turn_end');
       await tester.enterText('hi there');
       await tester.sendEnter();
-      expect(tester.terminalState, containsText(' working · 0s ━━'));
+      expect(tester.terminalState.getText(), working);
       await end;
       await tester.pump();
       expect(tester.terminalState, containsText(' ✓ done · 0s ━━'));
@@ -2088,7 +2181,7 @@ void main() {
     final h = Harness.create();
     final ext = h.extension('two', r'''
       den.provider({ name = "alpha", context_window = 1000, stream = function() end,
-        models = function() return { { id = "a-fast", name = "Fast" }, { id = "a-deep", context_window = 2000 } } end })
+        models = function() return { { id = "a-fast", name = "Fast" }, { id = "a-deep", context_window = 1048576 } } end })
       den.provider({ name = "beta", context_window = 1000, stream = function() end,
         models = function() return { { id = "b-small", context_window = 500 } } end })
     ''');
@@ -2104,11 +2197,11 @@ void main() {
 
       expect(tester.terminalState, containsText('alpha/a-fast'));
       expect(tester.terminalState, containsText('Fast'));
-      expect(tester.terminalState, containsText('alpha/a-deep'));
+      expect(tester.terminalState.getText(), matches(RegExp(r'alpha/a-deep +1M')));
       expect(tester.terminalState, containsText('beta/b-small'));
 
       await tester.enterText('beta');
-      expect(tester.terminalState, containsText('› beta/b-small'));
+      expect(tester.terminalState, containsText('›   beta/b-small'));
       expect(tester.terminalState, isNot(containsText('alpha/a-fast')));
 
       final told = core.messages.firstWhere((m) => m['type'] == 'meter');
@@ -2146,10 +2239,10 @@ void main() {
         await tester.pump();
         expect(tester.terminalState, containsText('loading slow, slower …'));
         await tester.sendArrowDown();
-        expect(tester.terminalState, containsText('› fast/two'));
+        expect(tester.terminalState, containsText('›   fast/two'));
         answer(['fast/tone', 'fast/two', 'slow/other', 'slow/big'], ['slower']);
         await tester.pump();
-        expect(tester.terminalState, containsText('› fast/two'));
+        expect(tester.terminalState, containsText('›   fast/two'));
         expect(tester.terminalState, containsText('slow/other'));
         expect(tester.terminalState, isNot(containsText('slow/big')));
 
@@ -2161,6 +2254,62 @@ void main() {
     },
   );
 
+  test('/model and /thinking mark the current value and the default; `default` finds it', () async {
+    final core = await Harness.create().core();
+    final messages = StreamController<Map<String, Object?>>.broadcast(sync: true);
+    await testNocterm('marks', (tester) async {
+      await tester.pumpComponent(
+        DenTui(
+          messages: messages.stream,
+          send: (_) {},
+          info: {
+            ...core.info,
+            'provider': 'slow', 'model': 'big', 'level': 'low', //
+            'default_model': 'fast/big', 'default_level': 'high',
+          },
+        ),
+      );
+      Future<void> open(String command) async {
+        await tester.enterText(command);
+        await tester.sendEnter();
+        if (command == '/model') {
+          messages.add({
+            'type': 'models',
+            'models': [
+              {'provider': 'fast', 'model': 'big', 'name': 'Big', 'context_window': 200000},
+              {'provider': 'slow', 'model': 'big'},
+            ],
+          });
+        }
+        await tester.pump();
+      }
+
+      List<String> rows(String part) => [
+        for (final line in tester.terminalState.getText().split('\n'))
+          if (line.startsWith(RegExp(' [› ] [• ] .*$part'))) line.trim().replaceAll(RegExp(' {2,}'), ' | '),
+      ];
+
+      await open('/model');
+      expect(rows('/big'), ['› | fast/big | Big · 200k · default', '• slow/big']);
+      await tester.enterText('default');
+      expect(rows('/big'), ['› | fast/big | Big · 200k · default']);
+      await tester.sendEscape();
+
+      await open('/thinking');
+      expect(rows('low'), ['› • low']);
+      expect(rows('high'), contains('high | default'));
+      expect(tester.terminalState.findText('default'), hasLength(1));
+      await tester.sendEscape();
+
+      messages.add({
+        'type': 'theme', 'theme': 'den', 'motion': 'full', 'icons': false, //
+        'default_model': null, 'default_level': null,
+      });
+      await open('/thinking');
+      expect(tester.terminalState, isNot(containsText('default')), reason: 'the last level counts now');
+    });
+  });
+
   test('/thinking opens a picker on the current level; /thinking <level> sets it at once', () async {
     final core = await Harness.create().core();
 
@@ -2169,7 +2318,7 @@ void main() {
       await tester.enterText('/thinking');
       await tester.sendEnter();
       await tester.pump();
-      expect(tester.terminalState, containsText('› medium'));
+      expect(tester.terminalState, containsText('› • medium'));
       expect(tester.terminalState, containsText('xhigh'));
 
       await tester.sendArrowDown();
@@ -2184,10 +2333,13 @@ void main() {
       await tester.sendEnter();
       expect((await typed)['level'], 'low');
 
-      final refused = core.messages.firstWhere((m) => m['type'] == 'error');
       await tester.enterText('/thinking max');
       await tester.sendEnter();
-      expect((await refused)['message'], allOf(contains('max'), contains('xhigh')));
+      await tester.pump();
+      expect(
+        tester.terminalState,
+        containsText('error: /thinking does not accept "max"; it accepts: off, minimal, low'),
+      );
       expect(core.info['level'], 'low');
     });
   });
@@ -2372,7 +2524,7 @@ void main() {
         await type(tester, core, '/');
         final lines = tester.terminalState.getText().split('\n');
         final rule = lines.lastIndexWhere((l) => l.startsWith('─'));
-        expect(lines[rule + 1], matches(RegExp(r'^ → changelog +\[extension\]')));
+        expect(lines[rule + 1], matches(RegExp(r'^ → changelog +Show what changed')));
         expect(tester.terminalState, containsText('Show what the model gets'), reason: '/context runs in the TUI');
 
         await tester.enterText('res');

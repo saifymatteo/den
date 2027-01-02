@@ -87,13 +87,51 @@ function den.remove_tool(name) end
 ---@return boolean
 function den.cancelled() end
 
+---@class den.Choice
+---@field value string|number
+---@field description? string One line for the completion popup
+
+---@alias den.Choices string[]|number[]|den.Choice[]|(string|number|den.Choice)[]
+
+---@class den.Argument All that follows the name of a command or a subcommand.
+---@field name string One word. The user sees <name>, or [name] when it is not required.
+---@field description string One line for the completion popup
+---@field required? boolean den refuses the command without it
+---@field choices? den.Choices|fun(): den.Choices The only values that it can have. Without choices, it is free text.
+
+---@class den.Subcommand
+---@field name string One or several words, such as "refresh all". The longest match wins.
+---@field description string One line for the completion popup
+---@field run fun(argument: string): string|den.List|nil Gets "" when the user gave no argument. What it returns shows to the user.
+---@field argument? den.Argument
+
+---@class den.ListRow: den.WidgetRow
+---@field id string|number
+---@field group? string The heading over the rows of this group
+
+---@class den.Action
+---@field key string "enter", or "ctrl+" with a letter that den does not use: b, f, g, l, n, r, x or y
+---@field label string What it does, for the top line of the list
+---@field run fun(id: string): string? Gets the id of the marked row. A text that it returns shows as a page.
+
+---A menu of rows. After each action den runs the command again for the new rows.
+---@class den.List
+---@field title string
+---@field rows? den.ListRow[]
+---@field actions? den.Action[]
+---@field empty? string What shows when there are no rows
+
 ---@class den.CommandOptions
 ---@field description? string One line for the completion popup
 ---@field inline? boolean Completes the command inside a prompt too. den does not run it there: read the text in a "prompt" handler.
+---@field argument? den.Argument What the user can type after the name. Without it and `subcommands`, nothing.
+---@field subcommands? den.Subcommand[] In place of `argument`, for a command that does several things. `run` of the command is then for the name alone.
 
----Registers the command /name. `run` gets the text after the name. A text that it returns shows to the user.
+---Registers the command /name. `run` gets the argument, or "" without one. A text or a list that it returns shows to
+---the user.
+---den completes what you declare and refuses the rest.
 ---@param name string
----@param run fun(args: string): string?
+---@param run fun(argument: string): string|den.List|nil
 ---@param opts? den.CommandOptions
 function den.command(name, run, opts) end
 
@@ -194,6 +232,13 @@ function den.provider(spec) end
 ---@class den.TurnMessage
 ---@field message string Text for the model after this prompt. It stays there in later turns.
 
+---@class den.SystemPart
+---@field title string What /context shows, such as the path of a file
+---@field text string Joins the system prompt
+
+---@class den.SystemParts
+---@field parts den.SystemPart[] In the order of the system prompt, which has a blank line between them
+
 ---@class den.event.before_reply
 ---@field used integer Tokens in the context
 ---@field limit integer The size of the context, 0 when den does not know it
@@ -270,7 +315,7 @@ function den.provider(spec) end
 ---Registers a handler of an event.
 ---@overload fun(event: "session_start", handler: fun(event: den.event.session_start))
 ---@overload fun(event: "prompt", handler: fun(event: den.event.prompt): string|den.PromptAnswer|nil)
----@overload fun(event: "before_turn", handler: (fun(event: den.event.before_turn): string|den.TurnMessage|nil), opts?: den.OnOptions)
+---@overload fun(event: "before_turn", handler: (fun(event: den.event.before_turn): string|den.SystemParts|den.TurnMessage|nil), opts?: den.OnOptions)
 ---@overload fun(event: "before_reply", handler: fun(event: den.event.before_reply): den.SteeringMessage?)
 ---@overload fun(event: "steer", handler: fun(event: den.event.steer))
 ---@overload fun(event: "tool_call", handler: fun(event: den.event.tool_call): den.Block?)
@@ -381,6 +426,10 @@ function den.ui.widget(id, widget) end
 ---@param kind string One word, such as "skills"
 ---@param names? (string|den.LoadedItem)[]
 function den.ui.loaded(kind, names) end
+
+---Tells den that the list of a command of this extension changed. When the user has it open, den runs the command again.
+---@param name string The name of the command
+function den.ui.list_changed(name) end
 
 ---Puts text into the input, at the cursor.
 ---@param text string

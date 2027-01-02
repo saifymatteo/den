@@ -46,7 +46,7 @@ void main() {
   test('den.command adds a command; its result ends the command', () async {
     final h = Harness.create();
     final ext = h.extension('hello', '''
-      den.command("hello", function(args) return "hello " .. args end)
+      den.command("hello", function(args) return "hello " .. args end, { argument = { name = "who", description = "Whom to greet" } })
     ''');
     final core = await h.core(extensions: [ext]);
 
@@ -70,7 +70,8 @@ void main() {
     await prompt(core, 'two');
     await _command(core, 'compact');
 
-    expect((await _command(core, 'compact')).first['message'], '/compact: nothing to compact');
+    final again = await _command(core, 'compact');
+    expect(again.singleWhere((m) => m['type'] == 'error')['message'], '/compact: nothing to compact');
     expect(h.entries.where((e) => e['type'] == 'compact'), hasLength(1));
   });
 
@@ -84,7 +85,7 @@ void main() {
 
     final seen = await _command(core, 'compact');
 
-    expect(seen.first, {'type': 'error', 'message': '/compact: nothing to compact'});
+    expect(seen, contains(equals({'type': 'error', 'message': '/compact: nothing to compact'})));
     expect(h.entries.where((e) => e['type'] == 'compact'), isEmpty);
   });
 

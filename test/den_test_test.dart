@@ -109,8 +109,9 @@ void main() {
       den.command("greet", function(name)
         if name == "" then error("who?", 0) end
         return "Hello " .. name
-      end)
-      den.command("ask", function(text) den.prompt(text) end)
+      end, { argument = { name = "name", description = "Whom to greet" } })
+      den.command("ask", function(text) den.prompt(text) end,
+        { argument = { name = "text", description = "The question", required = true } })
       den.command("later", function() den.task(function() den.sleep(20) den.ui.status("s", "late") end) end)
       ''',
       '''
@@ -134,6 +135,46 @@ void main() {
       test("the TUI", { interactive = true }, function() test.equal(test.messages("widget")[1].widget.title, "TUI") end)
       ''',
       capabilities: ['prompt'],
+    );
+  });
+
+  test('a test gets the list of a command as data and runs its actions', () async {
+    await passes(
+      '''
+      local jobs = { { name = "build", state = "runs" }, { name = "lint", state = "done" } }
+      den.command("jobs", function()
+        local rows = {}
+        for i, job in ipairs(jobs) do rows[i] = { id = i, label = job.name, values = { job.state } } end
+        return { title = "jobs", empty = "no jobs", rows = rows, actions = {
+          { key = "enter", label = "output", run = function(id) return "output of " .. id end },
+          { key = "ctrl+x", label = "stop", run = function(id)
+            local job = jobs[tonumber(id)]
+            if job.state ~= "runs" then error(job.name .. " is over", 0) end
+            job.state = "stopped"
+            den.ui.list_changed("jobs")
+          end },
+        } }
+      end)
+      ''',
+      '''
+      test("the list", function()
+        test.equal(test.command("jobs"), { title = "jobs", empty = "no jobs",
+          rows = { { id = "1", label = "build", values = { { text = "runs" } } },
+            { id = "2", label = "lint", values = { { text = "done" } } } },
+          actions = { { key = "enter", label = "output" }, { key = "ctrl+x", label = "stop" } } })
+      end)
+      test("its actions", function()
+        test.fails(function() test.action("jobs", "enter", 1) end, "/jobs shows no list")
+        test.command("jobs")
+        test.equal(test.action("jobs", "enter", 2), "output of 2")
+        local text, list = test.action("jobs", "ctrl+x", 1)
+        test.equal(text, nil)
+        test.equal(list.rows[1].values[1].text, "stopped")
+        test.equal(#test.messages("list_changed"), 1)
+        test.equal(test.fails(function() test.action("jobs", "ctrl+x", 2) end), "mine/test/mine_test.lua:16: lint is over")
+        test.fails(function() test.action("jobs", "enter", 9) end, "the row is gone")
+      end)
+      ''',
     );
   });
 

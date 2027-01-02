@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:io';
 
 import '../lua/host.dart';
+import 'command_list.dart';
+import 'command_lists.dart';
+import 'commands.dart';
 import 'confine.dart';
 import 'core_options.dart';
 import 'event_log.dart';
@@ -86,6 +89,10 @@ class Core {
   final _stops = <Future<void>>[];
 
   late final _ui = ExtensionUi(_out.add);
+  late final _commandLists = CommandLists((name) => registry.commands[name], (message) {
+    // den can exit while a command still makes its list.
+    if (!_out.isClosed) _out.add(message);
+  });
   late final _preferences = Preferences(
     options,
     loaded: () => _loaded,
@@ -130,7 +137,9 @@ class Core {
       // Without --provider, a session continues on its own last model, and a
       // new session on the last model of the newest session (as pi does).
       final previous = resume == null && options.provider == null ? EventLog.lastModel(options.sessionDir) : null;
-      final log = resume == null ? EventLog.create(options.sessionDir) : EventLog.open(options.sessionDir, resume);
+      final log = resume == null
+          ? EventLog.create(options.sessionDir, locked: options.parent != null)
+          : _openLog(options, resume);
       final fixed = previous == null && (resume != null || options.provider != null)
           ? null
           : _modelNamed(loaded.option('model') as String, previous);
@@ -168,10 +177,14 @@ class Core {
       rethrow;
     }
     if (onMessage != null) core.messages.listen(onMessage);
-    await core._startSession(resumed: options.resume != null);
+    await core._startSession(resumed: options.resume != null, subagentOf: options.parent);
     if (options.resume != null) core._queueLast(core._lookUpWindow);
     return core;
   }
+
+  /// Opens the session [id] of the user or of a subagent.
+  static EventLog _openLog(CoreOptions options, String id) =>
+      EventLog.open([options.sessionDir, options.subagentDir], id);
 
   /// The option value [model] (`provider/model`) as the data of a `model` entry, with what
   /// [previous] knows of the same model. Null for [lastUsed].
@@ -224,13 +237,14 @@ class Core {
 
   /// Appends the `session_start` entry and fires the `session_start` hooks. A
   /// new session on a known model logs it too, so the next start finds it.
-  Future<void> _startSession({required bool resumed, String? forkedFrom}) async {
+  Future<void> _startSession({required bool resumed, String? forkedFrom, String? subagentOf}) async {
     _resumed = resumed;
     log.append(EntryType.sessionStart, {
       'cwd': options.cwd,
       'provider': _provider?.name,
       if (resumed) 'resumed': true,
       'forked_from': ?forkedFrom,
+      'subagent_of': ?subagentOf,
     });
     if (!resumed && _model != null) log.append(EntryType.model, _modelData);
     await _fireSessionStart(resumed: resumed);
@@ -298,7 +312,9 @@ class Core {
   /// `/reload`: loads every extension and the `.env` file again; the session
   /// goes on. The new set loads before the old one stops, so a broken
   /// extension throws here and changes nothing. Returns a line for the client.
-  Future<String> _reload() async {
+  Future<String> _reload() => _showWork('reload', _replaceExtensions);
+
+  Future<String> _replaceExtensions() async {
     final ExtensionSet next;
     try {
       next = await ExtensionSet.load(options, skipBroken: false);
@@ -311,6 +327,8 @@ class Core {
       throw StateError('provider "${_provider!.name}" is gone; the old extensions stay');
     }
     await Future.wait(List.of(_stops));
+    // Before the old extensions stop: an error of theirs is one of this reload.
+    _out.add({'type': 'reload'});
     await _fireShutdown('reload');
     final old = _loaded;
     _loaded = next..core = _CoreFunctions(this);
@@ -342,7 +360,7 @@ class Core {
   /// Sends a `session` message with the `transcript` of the old session.
   Future<void> _resume(String id) async {
     if (id.isEmpty) return _fail('/resume: give a session id');
-    final next = EventLog.open(options.sessionDir, id);
+    final next = _openLog(options, id);
     await Future.wait(List.of(_stops));
     _log.close();
     _log = next;
@@ -391,7 +409,9 @@ class Core {
         final kept = {for (final e in pathTo(log.entries, target)) e['id']};
         final left = compactedPath(log.path).where((e) => !kept.contains(e['id'])).toList();
         String? summary;
-        if (summarize && messagesOf(left).isNotEmpty) summary = await _summarize(messagesOf(left));
+        if (summarize && messagesOf(left).isNotEmpty) {
+          summary = await _showWork('summary', () => _summarize(messagesOf(left)));
+        }
         final model = _lastModel(log);
         log.append(EntryType.branch, {'from': log.leaf, 'summary': ?summary}, parent: target);
         // The model stays; the other branch may have ended on another one.
@@ -408,16 +428,28 @@ class Core {
     _out.add({'type': 'command_end', 'name': 'tree', 'text': text});
   }
 
-  /// The sessions of the working directory, the one used last first, without the
-  /// current one: `{id, label, ts}` (ts: the last prompt). The label is the session name, or the
-  /// first prompt. A session with neither is left out.
+  /// The sessions of the working directory, the one used last first: `{id, label, ts, parent, kind}` (ts: the last
+  /// prompt). The label is the session name, or the first prompt. A session with neither is left out, and so is a
+  /// subagent that does not know its parent. The parent of another one can be gone.
   List<Map<String, Object?>> get sessions {
-    final others = EventLog.summaries(
-      options.sessionDir,
-    ).where((s) => isSameDirectory(s.cwd, options.cwd) && s.label != null && s.id != log.sessionId).toList();
-    others.sort((a, b) => (b.used ?? '').compareTo(a.used ?? ''));
+    final found = [
+      ...EventLog.summaries(options.sessionDir),
+      ...EventLog.summaries(options.subagentDir).where((s) => s.forkedFrom != null || s.subagentOf != null),
+    ].where((s) => isSameDirectory(s.cwd, options.cwd) && s.label != null);
+    // With `--session-dir`, both directories can be the same one.
+    final all = {for (final s in found) s.id: s}.values.toList();
+    all.sort((a, b) => (b.used ?? '').compareTo(a.used ?? ''));
     return [
-      for (final s in others) {'id': s.id, 'label': s.label, 'ts': s.used},
+      for (final s in all)
+        {
+          'id': s.id,
+          'label': s.label,
+          'ts': s.used,
+          if (s.forkedFrom ?? s.subagentOf case final parent?) ...{
+            'parent': parent,
+            'kind': s.forkedFrom != null ? 'fork' : 'subagent',
+          },
+        },
     ];
   }
 
@@ -474,18 +506,19 @@ class Core {
       case 'widgets':
         _preferences.placeWidgets(message['set']);
       case 'commands':
-        final names = [...coreCommands.keys, ...registry.commands.keys]..sort();
+        final all = [...coreCommands.values, for (final c in registry.commands.values) c.command]
+          ..sort((a, b) => a.name.compareTo(b.name));
         _out.add({
           'type': 'commands',
-          'commands': [
-            for (final name in names)
-              {
-                'name': name,
-                'description': ?(coreCommands[name] ?? registry.commandDescriptions[name]),
-                if (registry.inlineCommands.contains(name)) 'inline': true,
-              },
-          ],
+          'commands': [for (final command in all) command.toJson()],
         });
+      case 'choices':
+        unawaited(_sendChoices(message['command'] as String, message['subcommand'] as String?));
+      case 'list':
+        unawaited(_commandLists.sendNow(message['command'] as String));
+      case 'action':
+        final (command, key, row) = (message['command'], message['key'], message['row']);
+        unawaited(_commandLists.act(command as String, key as String, row as String));
       case 'files':
         unawaited(_sendFiles(message['directory'] as String?));
       case 'cancel':
@@ -496,6 +529,25 @@ class Core {
       default:
         _error('unknown client message ${message['type']}');
     }
+  }
+
+  /// Asks the extension at once, also during a turn: the user is typing. Without choices the client shows none.
+  Future<void> _sendChoices(String name, String? subcommand) async {
+    final asked = registry;
+    var choices = const <Choice>[];
+    try {
+      choices = await asked.commands[name]?.choicesOf(subcommand) ?? const [];
+    } catch (e) {
+      // A reload or the exit can close the extension first.
+      if (asked == registry && _closing == null) _error('${['/$name', ?subcommand].join(' ')}: $e');
+    }
+    if (_out.isClosed) return;
+    _out.add({
+      'type': 'choices',
+      'command': name,
+      'subcommand': ?subcommand,
+      'choices': [for (final choice in choices) choice.toJson()],
+    });
   }
 
   Future<void> _sendFiles(String? directory) async {
@@ -550,7 +602,7 @@ class Core {
     if (_terminated || prompt.from != null && (_closing != null || prompt.session != log.sessionId)) return;
     if (_provider == null) {
       // The prompt stays out of the log: no model ever saw it.
-      _error(_noProvider);
+      _error(_noProvider, endsTurn: true);
       return _out.add({'type': 'turn_end', 'text': null});
     }
     await Processes.insideTurn(() => _turn(prompt));
@@ -817,11 +869,11 @@ class Core {
         if (_cancelled) break;
         await _steer();
       }
-      if (_cancelled) _error('cancelled');
+      if (_cancelled) _error('cancelled', endsTurn: true);
       _out.add({'type': 'turn_end', 'text': text});
       _stop({'text': text});
     } catch (e) {
-      _error('$e');
+      _error('$e', endsTurn: true);
       _out.add({'type': 'turn_end', 'text': null});
       _stop({'text': null, 'error': '$e'});
     } finally {
@@ -856,8 +908,8 @@ class Core {
         ? await _contribute('', preview: true)
         : (system: sent, messages: const <Contribution>[]);
     final parts = contextParts(
-      system: [(extension: 'den', text: systemPrompt), ...system],
-      tools: registry.tools.values.where((t) => _offers(t.name)),
+      system: [(extension: 'den', title: null, text: systemPrompt), ...system],
+      tools: _offeredTools,
       path: log.path,
       next: messages,
     );
@@ -883,48 +935,54 @@ class Core {
   }
 
   Future<void> _command(String name, String args) async {
-    String? text;
+    Object? answer;
     _prompted = _failed = false;
+    _commandLists.begin(name);
     try {
-      if (name == 'compact') {
-        if (!await _compact(manual: true)) _fail('/compact: nothing to compact');
-      } else if (name == 'new') {
-        await _newSession();
-      } else if (name == 'resume') {
-        await _resume(args.trim());
-      } else if (name == 'fork') {
-        await _fork();
-      } else if (name == 'name') {
-        _name(args.trim());
-      } else if (name == 'reload') {
-        text = await _reload();
+      if (registry.commands[name] case final extension?) {
+        answer = await _commandLists.run(extension, args);
+      } else if (coreCommands[name]?.read(args) case final call?) {
+        if (call.problem(const []) case final problem?) throw CommandProblem(problem);
+        answer = await _coreCommand(name, call.value);
       } else {
-        final handler = registry.commands[name];
-        if (handler == null) {
-          _fail('unknown command /$name');
-        } else {
-          final result = await handler.call([args]);
-          if (result is String) text = result;
-        }
+        _fail('unknown command /$name');
       }
+    } on CommandProblem catch (e) {
+      _fail('$e');
     } catch (e) {
       _fail('/$name: $e');
     }
     _out.add({
       'type': 'command_end',
       'name': name,
-      'text': text,
+      'text': answer is String ? answer : null,
+      if (answer is CommandList) 'list': answer.json,
       if (_prompted) 'prompted': true,
       if (_failed) 'failed': true,
     });
+    if (answer is CommandList) _commandLists.end(name);
+  }
+
+  /// Runs one of [coreCommands] with the [argument] that it accepts. Returns a line for the client, or null.
+  Future<String?> _coreCommand(String name, String argument) async {
+    switch (name) {
+      case 'compact':
+        if (!await _compact(manual: true)) _fail('/compact: nothing to compact');
+      case 'new':
+        await _newSession();
+      case 'resume':
+        await _resume(argument);
+      case 'fork':
+        await _fork();
+      case 'name':
+        _setName(argument);
+      case 'reload':
+        return _reload();
+    }
+    return null;
   }
 
   /// Names the session: appends a `name` entry and tells clients.
-  void _name(String text) {
-    if (text.isEmpty) return _fail('/name: give a name, as in /name fix the footer');
-    _setName(text);
-  }
-
   void _setName(String name) {
     log.append(EntryType.name, {'name': name});
     _out.add({'type': 'name', 'name': name});
@@ -986,7 +1044,9 @@ class Core {
   /// message that stays, or postpone: not when the user asked ([manual]) or the context is nearly full.
   /// The `compact` hook can change the summary. Appends one `compact` entry.
   /// Returns false when there was nothing new to compact, or a handler postponed.
-  Future<bool> _compact({bool manual = false}) async {
+  Future<bool> _compact({bool manual = false}) => _showWork('compact', () => _replaceStart(manual: manual));
+
+  Future<bool> _replaceStart({required bool manual}) async {
     final path = compactedPath(log.path);
     final starts = <Entry?>[];
     final before = _meter;
@@ -1080,9 +1140,7 @@ class Core {
         {
           'system': system,
           'messages': messages,
-          'tools': stream
-              ? [for (final t in registry.tools.values.where((t) => _offers(t.name))) t.schema]
-              : const <Object?>[],
+          'tools': stream ? [for (final t in _offeredTools) t.schema] : const <Object?>[],
           'purpose': purpose,
           'model': ?_model,
           'level': _level,
@@ -1095,6 +1153,11 @@ class Core {
     }
     return reply;
   }
+
+  /// The tools that the model gets, by name: they stand at the start of a request, and the order in which they
+  /// registered can differ after a resume. MCP servers register theirs when they answer.
+  List<Tool> get _offeredTools =>
+      registry.tools.values.where((t) => _offers(t.name)).toList()..sort((a, b) => a.name.compareTo(b.name));
 
   bool _offers(Object? tool) => options.tools?.contains(tool) ?? true;
 
@@ -1136,21 +1199,33 @@ class Core {
     }
   }
 
+  /// Runs [work] and tells the clients meanwhile what den does: no other message shows it.
+  Future<T> _showWork<T>(String kind, Future<T> Function() work) async {
+    _out.add({'type': 'work', 'kind': kind});
+    try {
+      return await work();
+    } finally {
+      _out.add({'type': 'work'});
+    }
+  }
+
   /// Reports why the running command failed.
   void _fail(String message) {
     _failed = true;
     _error(message);
   }
 
-  /// Tells the client, also when the log cannot be written, such as on a full disk.
-  void _error(String message) {
+  /// Tells the client, also when the log cannot be written, such as on a full disk. [endsTurn]: a turn failed or was
+  /// cancelled, so this is the reason why its prompt has no answer.
+  void _error(String message, {bool endsTurn = false}) {
     if (_out.isClosed) return;
+    final data = {'message': message, if (endsTurn) 'ends_turn': true};
     try {
-      log.append(EntryType.error, {'message': message});
+      log.append(EntryType.error, data);
     } on FileSystemException {
       // The write that matters failed too, and that is an error of its own.
     }
-    _out.add({'type': 'error', 'message': message});
+    _out.add({'type': 'error', ...data});
   }
 }
 
@@ -1189,6 +1264,16 @@ class _CoreFunctions implements CoreFunctions {
     _core._prompt(
       _Prompt(text, label: label, from: ext.name, session: _core.log.sessionId, notes: [?note], request: request),
     );
+  }
+
+  @override
+  void listChanged(HostCall call) {
+    if (isReplaced(call)) return;
+    final name = call.args['command'];
+    if (_core.registry.commands[name]?.run.extension != call.ext) {
+      throw HostError('den.ui.list_changed: this extension has no command "$name"');
+    }
+    _core._commandLists.change(name as String);
   }
 
   @override

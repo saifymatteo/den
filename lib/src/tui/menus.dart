@@ -3,42 +3,40 @@ import 'dart:math' show max;
 
 import 'package:nocterm/nocterm.dart';
 
-import '../core/extensions.dart' show clientCommands;
+import '../core/commands.dart';
 import '../core/settings.dart' show Option, lastUsed;
 import '../core/widgets.dart' show WidgetPlace, widgetPlacesJson;
 import 'format.dart';
 import 'items.dart';
 import 'keymap.dart';
+import 'line.dart' show cutText, textWidth;
 import 'long_column.dart';
 import 'markdown.dart';
 import 'motion.dart';
 import 'picker.dart';
+import 'session_tree.dart';
 import 'source_text.dart';
 import 'theme.dart';
 import 'tree.dart';
 import 'widgets.dart';
 
-/// A command that the user can type. An [inline] one also works inside a prompt.
-typedef Command = ({String name, String? description, bool inline});
-
 /// The commands of a `commands` message and [clientCommands], by name.
 List<Command> commandsOf(Map<String, Object?> message) => [
-  for (final MapEntry(:key, :value) in clientCommands.entries) (name: key, description: value, inline: false),
-  for (final c in (message['commands'] as List? ?? const []).cast<Map>())
-    (name: '${c['name']}', description: c['description'] as String?, inline: c['inline'] == true),
+  ...clientCommands.values,
+  for (final c in (message['commands'] as List? ?? const []).cast<Map>()) Command.fromJson(c),
 ]..sort((a, b) => a.name.compareTo(b.name));
-
-/// The commands that take a while, with the text for the rule above the input.
-const slowCommands = {'compact': 'Compacting the context', 'reload': 'Reloading the extensions'};
 
 /// An option in `/settings`: the extension that has it, and its saved value.
 typedef _Setting = ({String owner, Option option, Object? value});
+
+/// The list of /[command] in its [menu]. [problem]: the error of its last action.
+typedef _CommandList = ({Component menu, String command, Map<Object?, Object?> list, String? problem});
 
 /// Opens a menu with [models]. [loading]: what it still waits for, or null.
 typedef _ShowModels = void Function(List<Map<Object?, Object?>> models, String? loading);
 
 /// The commands that open a menu: `/resume`, `/model`, `/thinking`, `/theme`, `/extensions`, `/keys`, `/tree`,
-/// `/context`, `/settings` and `/widgets`.
+/// `/context`, `/settings` and `/widgets`, and the commands of extensions that return a list.
 ///
 /// [run] starts one. Most ask the core first, so [receive] gets each message
 /// and opens the menu when the answer comes. [current] is the open menu, which
@@ -56,7 +54,6 @@ class Menus {
     required this.themes,
     required this.theme,
     required this.note,
-    required this.onSlow,
   });
 
   final void Function(Map<String, Object?> message) send;
@@ -82,9 +79,6 @@ class Menus {
   /// Adds a line to the transcript.
   final void Function(String text, String color) note;
 
-  /// Called when a menu starts work of the core that takes a while, with the text for the rule above the input.
-  final void Function(String label) onSlow;
-
   /// The open [Picker], [LineInput] or [KeyInput]; null when none shows.
   Component? get current => _current;
   Component? _current;
@@ -106,6 +100,9 @@ class Menus {
   Component? _page;
   final pageScroll = ScrollController();
 
+  /// The last list of a command that showed, also after its menu closed.
+  _CommandList? _list;
+
   /// Whether the next `commands` message opens `/keys`.
   bool _keysDue = false;
 
@@ -117,33 +114,29 @@ class Menus {
 
   void _close() => update(() => _current = _page = null);
 
-  /// Runs the command in [text]; false when it opens no menu.
-  bool run(String text) {
-    switch (text) {
-      case '/resume':
+  /// Runs the command [name] with [args], which it accepts; false when it opens no menu.
+  bool run(String name, String args) {
+    switch (name) {
+      case 'resume' when args.isEmpty:
         send({'type': 'sessions'});
-      case '/model':
+      case 'model':
         _openModels(_pickModel);
-      case '/thinking':
-        _pickLevel();
-      case _ when text.startsWith('/thinking '):
-        setLevel(text.substring('/thinking '.length).trim());
-      case '/theme':
-        _pickTheme();
-      case _ when text.startsWith('/theme '):
-        _setTheme(text.substring('/theme '.length).trim());
-      case '/extensions':
+      case 'thinking':
+        args.isEmpty ? _pickLevel() : setLevel(args);
+      case 'theme':
+        args.isEmpty ? _pickTheme() : _setTheme(args);
+      case 'extensions':
         send({'type': 'extensions'});
-      case '/keys':
+      case 'keys':
         _keysDue = true;
         send({'type': 'commands'});
-      case '/tree':
+      case 'tree':
         send({'type': 'tree'});
-      case '/context':
+      case 'context':
         send({'type': 'context'});
-      case '/settings':
+      case 'settings':
         send({'type': 'settings'});
-      case '/widgets':
+      case 'widgets':
         _pickItem(placesOf(items(), board.places));
       default:
         return false;
@@ -171,30 +164,129 @@ class Menus {
       case 'context':
         _showContext(m);
       case 'settings':
+        _descriptions = m['descriptions'] as Map? ?? const {};
         _pickSetting([
           for (final s in (m['settings'] as List? ?? const []).cast<Map>())
             (owner: '${s['extension']}', option: Option.fromJson('${s['key']}', s), value: s['value']),
         ]);
+      case 'command_end' when m['list'] is Map:
+        final command = '${m['name']}';
+        // It can come after a turn, when the user does something else: the other menu can have unsaved changes.
+        if (_current != null) return note('/$command is ready: close this menu and run it again', 'dim');
+        _showList(command, m['list'] as Map);
+      case 'list' when _openList?.command == m['command']:
+        final (menu: _, :command, :list, :problem) = _openList!;
+        _showList(command, m['list'] as Map? ?? list, problem: m['problem'] as String? ?? problem);
+        if (m['text'] case final String text) {
+          _showPage([if (hasMarkdownBlocks(text)) Markdown(text) else ..._lines(text)]);
+        }
+      case 'list_changed' when _openList?.command == m['command']:
+      // After `/reload`, the new extension has the list.
+      case 'loaded' when _openList != null:
+        send({'type': 'list', 'command': _openList!.command});
       case 'commands' when _keysDue:
         _keysDue = false;
         _pickKey(commandsOf(m));
     }
   }
 
-  /// Opens the picker of the sessions in a `sessions` message.
+  /// [_list] while its menu is open.
+  _CommandList? get _openList => identical(_current, _list?.menu) ? _list : null;
+
+  /// Shows [list], the rows of /[command] as they are now. A key runs its action on the marked row, and the answer draws
+  /// the list again. [problem] shows under the rows.
+  void _showList(String command, Map<Object?, Object?> list, {String? problem}) {
+    final actions = (list['actions'] as List).cast<Map<Object?, Object?>>();
+    bool act(String? key, String id) {
+      if (!actions.any((action) => action['key'] == key)) return false;
+      update(() => _showList(command, list));
+      send({'type': 'action', 'command': command, 'key': key, 'row': id});
+      return true;
+    }
+
+    final menu = Picker(
+      key: ValueKey('list $command'),
+      title: '${list['title']}',
+      keys: [for (final action in actions) '${action['key']} ${action['label']}', 'esc closes'].join(' · '),
+      empty: '${list['empty'] ?? 'nothing to show'}',
+      problem: problem,
+      items: [
+        for (final row in (list['rows'] as List).cast<Map<Object?, Object?>>())
+          PickerItem.row(id: '${row['id']}', row: row, group: row['group'] as String?),
+      ],
+      onSelect: (id) => act('enter', id),
+      onItemKey: (event, id) => act(Keymap.nameOf(event), id),
+      onKey: _scrollPage,
+      onClose: _close,
+    );
+    _current = menu;
+    _list = (menu: menu, command: command, list: list, problem: problem);
+  }
+
+  /// Shows [parts] in place of the transcript, from the top.
+  void _showPage(List<Component> parts) {
+    _page = LongColumn(children: parts);
+    pageScroll.jumpTo(0);
+  }
+
+  static List<Component> _lines(String text) => [for (final line in text.split('\n')) Text(line)];
+
+  /// Scrolls the page, when one shows, by a key that a picker does not use.
+  bool _scrollPage(KeyboardEvent event) {
+    if (_page == null) return false;
+    switch (event.logicalKey) {
+      case LogicalKey.pageUp:
+        pageScroll.pageUp();
+      case LogicalKey.pageDown:
+        pageScroll.pageDown();
+      default:
+        return false;
+    }
+    return true;
+  }
+
+  /// Opens the picker of the sessions in a `sessions` message, as a tree. Enter on the current one only closes it.
   void _pickSession(List<Object?> sessions) {
-    if (sessions.isEmpty) return note('no other session in this directory', 'dim');
+    final rows = sessionRows([
+      for (final s in sessions.cast<Map>())
+        (
+          id: '${s['id']}',
+          label: '${s['label']}',
+          ts: s['ts'] as String?,
+          parent: s['parent'] as String?,
+          kind: s['kind'] as String?,
+        ),
+    ]);
+    final current = '${session()['id']}';
+    final others = rows.where((row) => row.$1.id != current);
+    if (others.isEmpty) return note('no other session in this directory', 'dim');
     String time(Object? ts) => DateTime.tryParse('$ts')?.toLocal().toString().substring(0, 16) ?? '';
     _current = Picker(
       title: 'resume a session',
-      items: [for (final s in sessions.cast<Map>()) (id: '${s['id']}', label: '${s['label']}', detail: time(s['ts']))],
+      initial: others.first.$1.id,
+      // A session without a prompt is not in the list.
+      current: others.length < rows.length ? current : null,
+      items: [
+        for (final (s, lines) in rows)
+          PickerItem.parts(id: s.id, lines: lines, parts: _sessionLabel(s), detail: time(s.ts)),
+      ],
       onSelect: (id) {
         _close();
-        send({'type': 'command', 'name': 'resume', 'args': id});
+        if (id != current) send({'type': 'command', 'name': 'resume', 'args': id});
       },
       onClose: _close,
     );
   }
+
+  /// The label of [s], with what it is to its parent. `/fork` put that into the name of a fork too.
+  static List<LabelPart> _sessionLabel(SessionNode s) => switch (s.kind) {
+    'fork' => [('fork: ', 'accent'), (s.label.replaceFirst(RegExp(r' \(fork\)$'), ''), null)],
+    'subagent' => [('subagent: ', 'info'), (s.label, null)],
+    _ => [(s.label, null)],
+  };
+
+  /// The word at the model or level of a new den, for the eye and the filter.
+  static const _default = 'default';
 
   /// Opens the menu of [show] at once, and asks for the models: each `models` message draws it again.
   void _openModels(_ShowModels show) {
@@ -208,14 +300,19 @@ class Menus {
   void _pickModel(List<Map<Object?, Object?>> models, String? loading) {
     String label(Map m) => m['model'] == null ? '${m['provider']}' : '${m['provider']}/${m['model']}';
     final byId = {for (final m in models) label(m): m};
+    final now = session();
+    String detail(String id, Map m) => [
+      ?m['name'] as String?,
+      if (m['context_window'] case final int window) formatTokens(window),
+      if (id == now['default_model']) _default,
+    ].join(' · ');
     _current = Picker(
       key: const ValueKey('models'),
       title: 'switch the model',
+      current: now['provider'] == null ? null : label(now),
       loading: loading,
       items: [
-        for (final MapEntry(key: id, value: m) in byId.entries)
-          if ([?m['name'] as String?, if (m['context_window'] case final int w) '$w tokens'] case final detail)
-            (id: id, label: id, detail: detail.isEmpty ? null : detail.join(' · ')),
+        for (final MapEntry(key: id, value: m) in byId.entries) PickerItem(id: id, label: id, detail: detail(id, m)),
       ],
       onSelect: (id) {
         _close();
@@ -242,7 +339,11 @@ class Menus {
     _current = Picker(
       title: 'thinking level',
       initial: '${session()['level']}',
-      items: [for (final level in _levels) (id: level, label: level, detail: null)],
+      current: '${session()['level']}',
+      items: [
+        for (final level in _levels)
+          PickerItem(id: level, label: level, detail: level == session()['default_level'] ? _default : null),
+      ],
       onSelect: (level) {
         _close();
         setLevel(level);
@@ -264,16 +365,7 @@ class Menus {
   }
 
   List<PickerItem> get _themeItems => [
-    for (final name in themes.names)
-      (
-        id: name,
-        label: name,
-        detail: themes.isOwn(name)
-            ? 'from your themes'
-            : lightThemes.contains(name)
-            ? 'for a light terminal'
-            : null,
-      ),
+    for (final name in themes.names) PickerItem(id: name, label: name, detail: themes.about(name)),
   ];
 
   /// Opens the picker of the themes, on the current one. The screen shows the marked one at once.
@@ -289,6 +381,7 @@ class Menus {
       keys: 'enter takes it · esc goes back',
       labelWidth: themes.names.fold<int>(0, (longest, name) => max(longest, name.length)),
       initial: theme(),
+      current: theme(),
       items: _themeItems,
       onMark: (name) => update(() => _markedTheme = name),
       onSelect: (name) {
@@ -319,7 +412,8 @@ class Menus {
       keys: 'enter turns on or off · esc saves',
       labelWidth: '[x] '.length + longestName,
       items: [
-        for (final e in all) (id: '${e['name']}', label: '${on(e) ? '[x]' : '[ ]'} ${e['name']}', detail: detail(e)),
+        for (final e in all)
+          PickerItem(id: '${e['name']}', label: '${on(e) ? '[x]' : '[ ]'} ${e['name']}', detail: detail(e)),
       ],
       onSelect: (id) {
         final extension = byName[id]!;
@@ -329,17 +423,14 @@ class Menus {
         update(() => _pickExtensions(extensions, next));
       },
       onClose: () {
-        update(() {
-          _current = null;
-          if (changes.isNotEmpty) onSlow(slowCommands['reload']!);
-        });
+        update(() => _current = null);
         if (changes.isNotEmpty) send({'type': 'extensions', 'set': changes});
       },
     );
   }
 
   /// Opens the picker of the items of the screen. Enter shows or hides the marked one, Alt+Up and Alt+Down move it in
-  /// its part; the screen follows at once, and Esc saves. The last rows have the motion and the icons. [changed]: the options
+  /// its part; the screen follows at once, and Esc saves. The last group has the motion and the icons. [changed]: the options
   /// that the user changed since it opened.
   void _pickItem(List<WidgetPlace> places, [Map<String, Object?> changed = const {}]) {
     _changedOptions = changed;
@@ -350,18 +441,17 @@ class Menus {
     });
     String title(String id) => byId[id]?.title ?? ScreenItem.nameOf(id);
     String detail(String id) {
-      final part = ScreenItem.partOf(id);
       final item = byId[id];
       return [
-        part.name.padRight('status'.length),
         ?item?.detail,
-        if (item == null && part == ItemPart.info)
+        if (item == null && ScreenItem.partOf(id) == ItemPart.info)
           '${id.split('/').first} · its extension is off'
         else if (item == null || item.empty)
           'nothing to show now',
       ].join(' · ');
     }
 
+    const look = 'Look';
     final shown = {...options, ...changed};
     final motion = Motion.named(shown['motion']);
     final icons = shown['icons'] == true;
@@ -372,9 +462,14 @@ class Menus {
       labelWidth: '[x] '.length + longest,
       items: [
         for (final place in places)
-          (id: place.id, label: '${place.visible ? '[x]' : '[ ]'} ${title(place.id)}', detail: detail(place.id)),
-        (id: 'motion', label: '    Motion', detail: '${motion.name} · enter changes it'),
-        (id: 'icons', label: '${icons ? '[x]' : '[ ]'} Icons', detail: 'needs a nerd font'),
+          PickerItem(
+            id: place.id,
+            label: '${place.visible ? '[x]' : '[ ]'} ${title(place.id)}',
+            detail: detail(place.id),
+            group: ScreenItem.partOf(place.id).title,
+          ),
+        PickerItem(id: 'motion', label: '    Motion', detail: '${motion.name} · enter changes it', group: look),
+        PickerItem(id: 'icons', label: '${icons ? '[x]' : '[ ]'} Icons', detail: 'needs a nerd font', group: look),
       ],
       onSelect: (id) {
         change(
@@ -417,7 +512,9 @@ class Menus {
     final parts = (m['parts'] as List).cast<Map>();
     final meter = m['meter'] as Map;
     final all = parts.fold<int>(0, (sum, p) => sum + (p['tokens'] as int));
-    final longest = parts.fold<int>(0, (longest, p) => max(longest, '${p['title']}'.length));
+    // The end of a long path tells more. The page of the part has the whole title.
+    final labels = [for (final p in parts) cutText('${p['title']}', 50, keepEnd: true)];
+    final longest = labels.map(textWidth).fold(0, max);
     // The part that shows rendered.
     String? rendered;
     _current = Picker(
@@ -432,9 +529,9 @@ class Menus {
       labelWidth: longest,
       items: [
         for (final (i, p) in parts.indexed)
-          (
+          PickerItem(
             id: '$i',
-            label: '${p['title']}',
+            label: labels[i],
             detail:
                 '${formatTokens(p['tokens'] as int).padLeft(5)}  '
                 '${(100 * (p['tokens'] as int) / max(1, all)).round().toString().padLeft(3)}%',
@@ -444,40 +541,27 @@ class Menus {
         final part = parts[int.parse(id)];
         final text = '${part['text']}';
         rendered = rendered == id ? null : id;
-        _page = LongColumn(
-          children: [
-            Text('${part['title']}', style: const TextStyle(fontWeight: FontWeight.bold)),
-            const Text(''),
-            if (part['plain'] == true)
-              for (final line in text.split('\n')) Text(line)
-            else if (rendered != null && hasMarkdownBlocks(text))
-              Markdown(separateTags(text))
-            else
-              SourceText(text, language: markdownFile, onBand: false),
-          ],
-        );
-        pageScroll.jumpTo(0);
+        _showPage([
+          Text('${part['title']}', style: const TextStyle(fontWeight: FontWeight.bold)),
+          const Text(''),
+          if (part['plain'] == true)
+            ..._lines(text)
+          else if (rendered != null && hasMarkdownBlocks(text))
+            Markdown(separateTags(text))
+          else
+            SourceText(text, language: markdownFile, onBand: false),
+        ]);
       }),
-      onKey: (event) {
-        switch (event.logicalKey) {
-          case LogicalKey.pageUp:
-            pageScroll.pageUp();
-          case LogicalKey.pageDown:
-            pageScroll.pageDown();
-          default:
-            return false;
-        }
-        return true;
-      },
+      onKey: _scrollPage,
       onClose: _close,
     );
   }
 
-  /// The text of a node of the `tree` message: what it is, then its first line.
+  /// The first line of a node of the `tree` message, after what it is. [_entryLabel] says who wrote a prompt or a
+  /// reply.
   static String _entryText(Map<Object?, Object?> node) {
     final text = '${node['text']}'.split('\n').first;
     return switch (node['kind']) {
-      'prompt' => '> $text',
       'tool' => '${node['tool']} ${callArgument('${node['tool']}', _decoded(text))}',
       'compact' => 'compacted: $text',
       'branch' => 'summary of a branch: $text',
@@ -485,6 +569,16 @@ class Menus {
       _ => text,
     };
   }
+
+  /// The label of [node]: the conversation names who wrote it, and all else is dim. [prefix] are the lines of the tree.
+  static List<LabelPart> _entryLabel(TreeNode node, String prefix) => [
+    (prefix, null),
+    ...switch (node.kind) {
+      'prompt' => [('user: ', 'accent'), (node.text, null)],
+      'reply' => [('assistant: ', 'good'), (node.text, null)],
+      _ => [(node.text, 'dim')],
+    },
+  ];
 
   /// The JSON value [text], or [text] itself when it was cut.
   static Object? _decoded(String text) {
@@ -508,7 +602,7 @@ class Menus {
       initial: marked ?? here,
       items: [
         for (final (node, prefix) in rows)
-          (id: node.id, label: '$prefix${node.text}', detail: node.id == here ? '← here' : null),
+          PickerItem.parts(id: node.id, parts: _entryLabel(node, prefix), detail: node.id == here ? '← here' : null),
       ],
       onKey: (event) {
         if (!event.matches(LogicalKey.keyO, ctrl: true)) return false;
@@ -523,15 +617,12 @@ class Menus {
             key: const ValueKey('summary'),
             title: 'the branch you leave stays in the tree',
             keys: 'enter goes there · esc goes back',
-            items: const [
-              (id: 'no', label: 'Go there', detail: null),
-              (id: 'yes', label: 'Go there, and give the model a summary of what I leave', detail: null),
+            items: [
+              PickerItem(id: 'no', label: 'Go there'),
+              PickerItem(id: 'yes', label: 'Go there, and give the model a summary of what I leave'),
             ],
             onSelect: (answer) {
-              update(() {
-                _current = null;
-                if (answer == 'yes') onSlow('Summarizing the branch');
-              });
+              update(() => _current = null);
               send({'type': 'tree', 'go': id, 'summarize': answer == 'yes'});
             },
             onClose: () => update(() => _pickEntry(nodes, leaf, filter: filter, marked: id)),
@@ -541,6 +632,9 @@ class Menus {
       onClose: _close,
     );
   }
+
+  /// What each extension in `/settings` does, by name.
+  Map<Object?, Object?> _descriptions = const {};
 
   /// Opens the picker of the options. With [marked], a position in [settings], it shows the
   /// options of the same owner and starts on that one; else one row for each owner, and typing
@@ -565,6 +659,7 @@ class Menus {
         title: settings[i].option.label,
         keys: 'enter takes it · esc goes back',
         initial: '${now(i)}',
+        current: '${now(i)}',
         loading: loading,
         items: items,
         onSelect: (id) => change(i, id),
@@ -579,7 +674,7 @@ class Menus {
           : now(i) == true || now(i) is String && now(i) != ''
           ? 'set'
           : 'not set';
-      return (id: '$i', label: label, detail: [value, ?option.description].join(' · '));
+      return PickerItem(id: '$i', label: label, detail: [value, ?option.description].join(' · '));
     }
 
     final owner = marked == null ? null : settings[marked].owner;
@@ -594,7 +689,11 @@ class Menus {
         ? [for (final i in groups[owner]!) row(i, settings[i].option.label)]
         : [
             for (final MapEntry(:key, :value) in groups.entries)
-              (id: groupId(key), label: key, detail: value.length == 1 ? '1 option' : '${value.length} options'),
+              PickerItem(
+                id: groupId(key),
+                label: key,
+                detail: _descriptions[key] as String? ?? (value.length == 1 ? '1 option' : '${value.length} options'),
+              ),
           ];
     final deeper = [
       if (owner == null)
@@ -617,7 +716,7 @@ class Menus {
           case 'bool':
             change(i, now(i) != true);
           case 'choice':
-            choose(i, [for (final c in option.choices) (id: c, label: c, detail: null)]);
+            choose(i, [for (final c in option.choices) PickerItem(id: c, label: c)]);
           case 'theme':
             choose(i, _themeItems);
           case 'model':
@@ -629,7 +728,7 @@ class Menus {
                 for (final m in models)
                   if (m['model'] != null) '${m['provider']}/${m['model']}',
               };
-              choose(i, [for (final id in ids) (id: id, label: id, detail: null)], loading: loading);
+              choose(i, [for (final id in ids) PickerItem(id: id, label: id)], loading: loading);
             });
           default:
             final number = option.type == 'number';
@@ -652,10 +751,7 @@ class Menus {
       },
       onClose: () {
         if (owner != null) return update(() => _pickSetting(settings, changes: changes, from: owner));
-        update(() {
-          _current = null;
-          if (changes.keys.any((i) => settings[i].owner != 'den')) onSlow(slowCommands['reload']!);
-        });
+        update(() => _current = null);
         if (changes.isEmpty) return;
         send({
           'type': 'settings',
@@ -722,7 +818,7 @@ class Menus {
       initial: '$marked',
       items: [
         for (final (i, a) in all.indexed)
-          (
+          PickerItem(
             id: '$i',
             label: name(a),
             detail: [keys(a).isEmpty ? '-' : keys(a), if (a.id.startsWith('/')) a.description else a.id].join(' · '),

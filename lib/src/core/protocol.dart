@@ -35,6 +35,12 @@ final clientMessages = <String, Fields>{
   'models': {},
   // Asks for `commands`.
   'commands': {},
+  // Asks for `choices`: what the argument of a command, or of its subcommand, can be now.
+  'choices': {'command': _string, 'subcommand': _optional(_string)},
+  // Asks for `list`: the rows of now of a command that gave a list in `command_end`. It works during a turn.
+  'list': {'command': _string},
+  // Runs an action of that list on the row with this id. It works during a turn. Gives `list`.
+  'action': {'command': _string, 'key': _string, 'row': _string},
   // Asks for `files`. With `directory`, absolute or relative to the working directory: for what is right in it.
   'files': {'directory': _optional(_string)},
   // Asks for `context`.
@@ -84,6 +90,7 @@ final coreMessages = <String, Fields>{
     'theme': _string,
     'motion': _string,
     'icons': _bool,
+    ..._defaults,
     'keys': _keys,
     // Null: the user turned it off. See `loaded`.
     'loaded': _optional(_loaded),
@@ -96,9 +103,18 @@ final coreMessages = <String, Fields>{
     // The text of the prompt that `tree` went to, to edit it.
     'draft': _optional(_string),
   },
-  // The other sessions of the directory, the one used last first. ts: the last prompt or name.
+  // The sessions of the directory with the current one, the one used last first. ts: the last prompt or name.
+  // parent: the original of a `fork`, or the session that started a `subagent`, by `kind`. It can be missing in the list.
   'sessions': {
-    'sessions': _listOf(_closed({'id': _string, 'label': _string, 'ts': _optional(_string)})),
+    'sessions': _listOf(
+      _closed({
+        'id': _string,
+        'label': _string,
+        'ts': _optional(_string),
+        'parent': _optional(_string),
+        'kind': _optional(_oneOf(const ['fork', 'subagent'])),
+      }),
+    ),
   },
   // The models of every provider. A provider without a list has one item without a model: its default.
   // loading: the providers that did not answer yet. Another message follows for each; the last one has no `loading`.
@@ -113,9 +129,26 @@ final coreMessages = <String, Fields>{
       }),
     ),
   },
-  // The core and extension commands, sorted, without the `/`. inline: it also works inside a prompt.
+  // The core and extension commands, sorted, without the `/`. inline: it also works inside a prompt. It has an argument
+  // or subcommands; one with neither takes nothing after its name.
   'commands': {
-    'commands': _listOf(_closed({'name': _string, 'description': _optional(_string), 'inline': _optional(_bool)})),
+    'commands': _listOf(
+      _closed({
+        'name': _string,
+        'description': _optional(_string),
+        'inline': _optional(_bool),
+        'argument': _optional(_argument),
+        'subcommands': _optional(
+          _listOf(_closed({'name': _string, 'description': _string, 'argument': _optional(_argument)})),
+        ),
+      }),
+    ),
+  },
+  // The answer to `choices`. Empty: it is free text, there is no choice now, or an `error` says why it failed.
+  'choices': {
+    'command': _string,
+    'subcommand': _optional(_string),
+    'choices': _listOf(_closed({'value': _string, 'description': _optional(_string)})),
   },
   // The files under the working directory and their directories, sorted, relative to it, with `/` between the parts.
   // A directory ends with `/`. With `directory`, the one that was asked for: only the names in it.
@@ -136,7 +169,9 @@ final coreMessages = <String, Fields>{
   },
   // The options that a client can change. extension: `den` for those of the core. The other fields are those of
   // `Option`; the value of a `secret` is only whether it is set.
+  // descriptions: what each extension does, by name, for those that say it.
   'settings': {
+    'descriptions': _mapOf(_string),
     'settings': _listOf(
       _closed({
         'extension': _string,
@@ -230,15 +265,32 @@ final coreMessages = <String, Fields>{
     'prompts': _int,
     'tool_calls': _int,
   },
-  // text: what to show. prompted: the command sent a prompt, so a turn follows. failed: an `error` says why.
+  // text: what to show. list: what to show in place of a text, see [_commandList]. prompted: the command sent a prompt, so a turn follows. failed: an `error` says why.
   'command_end': {
     'name': _string,
     'text': _optional(_string),
+    'list': _optional(_commandList),
     'prompted': _optional(_bool),
     'failed': _optional(_bool),
   },
-  // Also a problem that ends nothing, such as a handler that failed.
-  'error': {'message': _string},
+  // What den does now that no other message shows, also inside a turn: it compacts, loads the extensions again, or sums
+  // up the branch that `tree` leaves. Without a kind: that is over.
+  'work': {
+    'kind': _optional(_oneOf(const ['compact', 'reload', 'summary'])),
+  },
+  // The list of a command as it is now: the answer to `list` and `action`. Without a list, the one before stays. text:
+  // what the action wants to show. problem: why the action or the list failed.
+  'list': {
+    'command': _string,
+    'list': _optional(_commandList),
+    'text': _optional(_string),
+    'problem': _optional(_string),
+  },
+  // The list of this command changed. A client that shows it asks for `list`.
+  'list_changed': {'command': _string},
+  // Also a problem that ends nothing, such as a handler that failed. ends_turn: a turn failed or was cancelled, and its
+  // `turn_end` follows.
+  'error': {'message': _string, 'ends_turn': _optional(_bool)},
 
   // A status item of an extension. Without a text: it is gone. color: `#rrggbb` or a name of `colors.dart`.
   'status': {'id': _string, 'text': _optional(_string), 'position': _optional(_position), 'color': _optional(_string)},
@@ -250,7 +302,10 @@ final coreMessages = <String, Fields>{
   'style': {'style': _style},
   // The options that a client draws with, after a change of the options and after `/reload`. motion: `full`, `calm` or
   // `off`. icons: whether to show those of a nerd font.
-  'theme': {'theme': _string, 'motion': _string, 'icons': _bool},
+  'theme': {'theme': _string, 'motion': _string, 'icons': _bool, ..._defaults},
+  // The new extensions loaded and take the place of the old ones. What commands showed before is out of date. Errors of
+  // this reload follow, then `keys`, `theme`, `loaded` and `command_end`. A reload that fails does not send it.
+  'reload': {},
   // After `/reload`.
   'keys': {'keys': _keys},
   // What loaded, after `/reload`. Null: the user turned it off, so what a client shows of it goes.
@@ -258,6 +313,17 @@ final coreMessages = <String, Fields>{
   // Text to put into the input at the cursor.
   'insert': {'text': _string},
 };
+
+/// What follows the name of a command or of a subcommand. choices: it takes only the values that `choices` gives.
+final _argument = _closed({
+  'name': _string,
+  'description': _string,
+  'required': _optional(_bool),
+  'choices': _optional(_bool),
+});
+
+/// The model (`provider/model`) and the thinking level of a new den. Null: those used last.
+final _defaults = <String, Check>{'default_model': _optional(_string), 'default_level': _optional(_string)};
 
 final _meter = <String, Check>{'used': _int, 'limit': _int};
 
@@ -277,6 +343,25 @@ final _places = _listOf(_closed({'id': _string, 'visible': _bool}));
 /// `{section: {field: value}}`.
 final _style = _mapOf(_mapOf(_any));
 
+/// What `CommandList` gives. empty: what to show when there are no rows. key: `enter`, or `ctrl+` with a letter. A row has
+/// the fields of a widget row. The rows of a group, whose name is their heading, stand together.
+final _commandList = _closed({
+  'title': _string,
+  'empty': _optional(_string),
+  'rows': _listOf(_closed({'id': _string, 'group': _optional(_string), ..._row})),
+  'actions': _listOf(_closed({'key': _string, 'label': _string})),
+});
+
+final _row = <String, Check>{
+  'mark': _optional(_string),
+  'label': _optional(_string),
+  'cut': _optional(_oneOf(const ['start', 'end'])),
+  'color': _optional(_string),
+  'bar': _optional(_number),
+  'since': _optional(_int),
+  'values': _optional(_listOf(_closed({'text': _string, 'color': _optional(_string)}))),
+};
+
 /// What `checkWidget` gives. replaces: the id of the status item with the same data. since: a time in milliseconds.
 final _widget = _closed({
   'title': _string,
@@ -284,17 +369,7 @@ final _widget = _closed({
   'summary': _optional(_string),
   'color': _optional(_string),
   'replaces': _optional(_string),
-  'rows': _listOf(
-    _closed({
-      'mark': _optional(_string),
-      'label': _optional(_string),
-      'cut': _optional(_oneOf(const ['start', 'end'])),
-      'color': _optional(_string),
-      'bar': _optional(_number),
-      'since': _optional(_int),
-      'values': _optional(_listOf(_closed({'text': _string, 'color': _optional(_string)}))),
-    }),
-  ),
+  'rows': _listOf(_closed(_row)),
 });
 
 final _position = _oneOf(const ['left', 'right']);

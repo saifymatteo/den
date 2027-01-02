@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -8,7 +9,7 @@ import 'package:test/test.dart';
 
 import 'core_test.dart' show prompt;
 import 'support/harness.dart';
-import 'tui_test.dart' show inputLine, pumpTui;
+import 'tui_test.dart' show ctrl, inputLine, palette, pumpTui;
 
 /// Answers with the texts of the messages it got, `a|b`; a summary request gets `SUMMARY of a|b`.
 const _mirror = '''
@@ -75,7 +76,7 @@ void main() {
         resume: core.log.sessionId,
       );
       expect(_texts(resumed), ['one', '1:one', 'two', '3:two', 'three', '5:three']);
-      expect((resumed.sessions.single)['id'], old);
+      expect(resumed.sessions.map((s) => s['id']), [core.log.sessionId, old]);
     });
 
     test('a session without a prompt has nothing to fork; a fork of a fork keeps one mark', () async {
@@ -164,6 +165,52 @@ void main() {
       expect(treeRows(nodes, 't', TreeFilter.noTools).here, 'a');
     });
 
+    test('in the TUI: each entry says who wrote it; tools, notes and summaries are dim', () async {
+      final core = await Harness.create().core();
+      final messages = StreamController<Map<String, Object?>>.broadcast(sync: true);
+      await testNocterm('tree labels', (tester) async {
+        await tester.pumpComponent(DenTui(messages: messages.stream, send: (_) {}, info: core.info));
+        messages.add({
+          'type': 'tree',
+          'nodes': [
+            {'id': 'a', 'parent': null, 'kind': 'prompt', 'text': 'fix it\nplease'},
+            {'id': 'b', 'parent': 'a', 'kind': 'note', 'text': 'job 1 ended'},
+            {'id': 'c', 'parent': 'b', 'kind': 'compact', 'text': 'the start'},
+            {'id': 'd', 'parent': 'c', 'kind': 'branch', 'text': 'a try'},
+            {'id': 'e', 'parent': 'c', 'kind': 'tool', 'text': '{"path":"a.txt"}', 'tool': 'read'},
+            {'id': 'f', 'parent': 'e', 'kind': 'reply', 'text': 'Done.'},
+          ],
+          'leaf': 'f',
+        });
+        await tester.pump();
+        await tester.sendKeyEvent(ctrl(LogicalKey.keyO));
+        await tester.sendKeyEvent(ctrl(LogicalKey.keyO));
+
+        final lines = tester.terminalState.getText().split('\n').map((l) => l.trimRight()).toList();
+        final first = lines.indexOf('   • user: fix it');
+        expect(lines.sublist(first, first + 6), [
+          '   • user: fix it',
+          '   • ▸ job 1 ended',
+          '   • compacted: the start',
+          '   ├─• read a.txt',
+          ' › │ • assistant: Done.  ← here',
+          '   └─  summary of a branch: a try',
+        ]);
+        Object? colorOf(String text) {
+          final at = tester.terminalState.findText(text).single;
+          return tester.terminalState.getCellAt(at.x, at.y)!.style.color;
+        }
+
+        final plain = colorOf('├─');
+        expect(colorOf('user:'), palette.accent);
+        expect(colorOf('fix it'), plain);
+        expect(colorOf('assistant:'), palette.good);
+        for (final text in ['▸ job', 'compacted:', 'read a.txt', 'summary of a']) {
+          expect(colorOf(text), palette.dim, reason: text);
+        }
+      });
+    });
+
     test('in the TUI: choose a prompt, then edit it', () async {
       final h = Harness.create();
       final core = await _core(h);
@@ -176,7 +223,7 @@ void main() {
         await tester.sendEnter();
         await listed;
         await tester.pump();
-        expect(tester.terminalState.getText(), matches(RegExp('› • 3:two +← here')));
+        expect(tester.terminalState.getText(), matches(RegExp('› • assistant: 3:two +← here')));
         await tester.sendArrowUp();
         await tester.sendEnter();
         expect(tester.terminalState, containsText('› Go there'));

@@ -1,5 +1,7 @@
 import '../lua/host.dart';
+import 'control_characters.dart';
 import 'extensions.dart';
+import 'given.dart' show asList;
 import 'images.dart';
 import 'session_views.dart';
 
@@ -48,14 +50,37 @@ typedef CompactAnswer = ({bool postpone, String? summary, int? keep});
 
 void _ignore(void soFar, Object? answer, String extension) {}
 
-/// Collect: each text joins the system prompt, and each `{message = text}` the messages.
+/// Collect: each text and each of the `{parts = {{title, text}, ...}}` joins the system prompt, and each
+/// `{message = text}` the messages.
 TurnContext _collect(TurnContext soFar, Object? answer, String extension) {
-  final (:system, :messages) = soFar;
-  if (answer is String) return (system: [...system, (extension: extension, text: answer)], messages: messages);
   final message = _messageOf(answer);
-  if (message == null) return soFar;
-  return (system: system, messages: [...messages, (extension: extension, text: message)]);
+  return (
+    system: [
+      ...soFar.system,
+      if (answer is String) (extension: extension, title: null, text: answer),
+      if (answer case {'parts': final Object parts}) ..._partsOf(parts, extension),
+    ],
+    messages: [...soFar.messages, if (message != null) (extension: extension, title: null, text: message)],
+  );
 }
+
+/// The titled [parts] of a system prompt, without those that have no text. Throws [LuaError] for a wrong one.
+List<Contribution> _partsOf(Object parts, String extension) {
+  final all = [
+    for (final part in asList(parts) ?? (throw _wrongParts))
+      switch (part) {
+        {'title': final String title, 'text': final String text} => (
+          extension: extension,
+          title: oneLine(title),
+          text: text,
+        ),
+        _ => throw _wrongParts,
+      },
+  ];
+  return all.where((part) => part.text.trim().isNotEmpty).toList();
+}
+
+final _wrongParts = LuaError('parts must be a list of {title, text}');
 
 /// Collect: each `{message = text, label = text}`. Without a label, the user sees the name of the extension.
 List<Steering> _collectSteering(List<Steering> soFar, Object? answer, String extension) {

@@ -1,6 +1,8 @@
 import '../lua/host.dart';
 import 'colors.dart';
+import 'control_characters.dart';
 import 'extensions.dart' show Extension;
+import 'given.dart' show listOf;
 import 'widgets.dart';
 
 /// What the extensions show through `den.ui`: the status items, the look, the widgets and what they loaded.
@@ -81,11 +83,8 @@ class ExtensionUi {
     final (kind, given) = (args['kind'], args['names']);
     if (kind is! String || kind.isEmpty) throw HostError('den.ui.loaded: kind must be a string');
     if (kind == 'extensions') throw HostError('den.ui.loaded: den itself tells the extensions; use another kind');
-    // Lua has one empty table for a list and an object.
-    final names = given == null || given is Map && given.isEmpty ? const <Object?>[] : given;
-    if (names is! List) throw HostError('den.ui.loaded: names must be a list');
-    final items = names.map(_loadedItem).toList();
-    if (!replaced) _loaded.putIfAbsent(_oneLine(kind), () => {})[extension] = items;
+    final items = listOf('den.ui.loaded: names', given ?? const []).map(_loadedItem).toList();
+    if (!replaced) _loaded.putIfAbsent(oneLine(kind), () => {})[extension] = items;
   }
 
   /// Serves `den.ui.insert`.
@@ -116,14 +115,11 @@ class ExtensionUi {
 
 /// A name that `den.ui.loaded` got: a string, or `{name, from}`.
 Map<String, Object?> _loadedItem(Object? item) => switch (item) {
-  final String name => {'name': _oneLine(name)},
-  {'name': final String name, 'from': final String from} => {'name': _oneLine(name), 'from': _oneLine(from)},
-  {'name': final String name} when !item.containsKey('from') => {'name': _oneLine(name)},
+  final String name => {'name': oneLine(name)},
+  {'name': final String name, 'from': final String from} => {'name': oneLine(name), 'from': oneLine(from)},
+  {'name': final String name} when !item.containsKey('from') => {'name': oneLine(name)},
   _ => throw HostError('den.ui.loaded: a name must be a string or {name, from}'),
 };
-
-/// A file name must not reach the terminal as an escape sequence.
-String _oneLine(String text) => text.replaceAll(RegExp(r'[\x00-\x1f\x7f-\x9f]'), ' ');
 
 /// Places of a status item: the left or right end of the last line.
 const _statusPositions = {'left', 'right'};

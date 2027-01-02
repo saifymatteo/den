@@ -16,8 +16,11 @@ const _memory = '''
 /// The date of the first turn of [longSession].
 const firstDay = '2020-01-01';
 
-/// Runs four turns with all that once changed the system prompt: a memory, a new day with a restart, a reminder and
-/// a `/reload`.
+/// The requests of [longSession]: one for each turn, and one for the summary of the `/compact` before the last.
+const longSessionRequests = 7;
+
+/// Runs six turns with all that could change the start of a request: a memory, a new day with a resume, a reminder, a
+/// `/reload`, a `/fork` and a `/compact`.
 Future<void> longSession(Harness h, {required String provider, String? model}) async {
   final memory = h.extension('memory', _memory);
   Future<Core> start([String? resume]) async {
@@ -58,20 +61,29 @@ Future<void> longSession(Harness h, {required String provider, String? model}) a
   await send(core, {'type': 'prompt', 'text': 'three'}, 'turn_end');
   await send(core, {'type': 'command', 'name': 'reload'}, 'command_end');
   await send(core, {'type': 'prompt', 'text': 'four'}, 'turn_end');
+  await send(core, {'type': 'command', 'name': 'fork'}, 'command_end');
+  await send(core, {'type': 'prompt', 'text': 'five'}, 'turn_end');
+  await send(core, {'type': 'command', 'name': 'compact'}, 'command_end');
+  await send(core, {'type': 'prompt', 'text': 'six'}, 'turn_end');
   await core.close();
 }
 
 /// Checks that each of the requests [bodies] of a [longSession] starts with the bytes of the one before it, so the
-/// prompt cache of the API holds, and that each message came once, at its turn.
+/// prompt cache of the API holds, and that each message came once, at its turn. After the compaction, only the
+/// conversation is new: the system prompt and the tools stay.
 void expectStable(List<Map<String, Object?>> bodies) {
-  expect(bodies, hasLength(4));
+  expect(bodies, hasLength(longSessionRequests));
   String bytes(Object? value) => jsonEncode(_unmarked(value)).replaceAll(RegExp(r"(?<=Today's date: )[\d-]+"), 'DAY');
   final system = bytes(bodies.first['system']);
   expect(system, contains('Working directory: '));
   expect(system, isNot(contains("Today's date")));
-  for (final (i, body) in bodies.indexed.skip(1)) {
-    expect(bytes(body['system']), system, reason: 'the system prompt of call $i');
-    expect(bytes(body['tools']), bytes(bodies.first['tools']), reason: 'the tools of call $i');
+  expect(bodies.first['tools'], isNotEmpty);
+  final beforeCompaction = bodies.sublist(0, 5);
+  for (final (i, body) in [...beforeCompaction, bodies.last].indexed) {
+    expect(bytes(body['system']), system, reason: 'the system prompt of turn $i');
+    expect(bytes(body['tools']), bytes(bodies.first['tools']), reason: 'the tools of turn $i');
+  }
+  for (final (i, body) in beforeCompaction.indexed.skip(1)) {
     final before = bodies[i - 1]['messages']! as List;
     final now = body['messages']! as List;
     expect(now.length, greaterThan(before.length));
@@ -79,7 +91,7 @@ void expectStable(List<Map<String, Object?>> bodies) {
   }
 
   final prompts = [
-    for (final m in (bodies.last['messages']! as List).cast<Map>())
+    for (final m in (beforeCompaction.last['messages']! as List).cast<Map>())
       if (m['role'] == 'user') [for (final block in m['content'] as List) '${(block as Map)['text']}'],
   ];
   final today = DateTime.now().toIso8601String().substring(0, 10);
@@ -88,6 +100,7 @@ void expectStable(List<Map<String, Object?>> bodies) {
     ['two', "Today's date: $today"],
     ['three', 'REMINDER'],
     ['four'],
+    ['five'],
   ]);
 }
 

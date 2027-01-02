@@ -140,13 +140,25 @@ void main() {
 void commandTests() {
   test('den -p "/name args" runs a registered command and prints its result', () async {
     final h = Harness.create()..script([]);
-    final ext = h.extension('cmd', 'den.command("greet", function(args) return "hello " .. args end)');
+    final ext = h.extension(
+      'cmd',
+      'den.command("greet", function(args) return "hello " .. args end, { argument = { name = "who", description = "Whom to greet" } })',
+    );
 
     final (code, out, err) = await h.cli(['--provider', 'echo', '--extension', ext, '-p', '/greet world']);
 
     expect(err, isEmpty);
     expect(code, 0);
     expect(out, 'hello world\n');
+  });
+
+  test('den -p runs a command whose text starts on the next line', () async {
+    final h = Harness.create()..script([]);
+    final ext = h.extension(
+      'cmd',
+      'den.command("say", function(text) return "said " .. text end, { argument = { name = "text", description = "What" } })',
+    );
+    expect(await h.cli(['--provider', 'echo', '-e', ext, '-p', '/say\nhello\nyou']), (0, 'said hello\nyou\n', ''));
   });
 
   test('den -p "/unknown" goes to the model as a prompt', () async {

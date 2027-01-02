@@ -283,7 +283,8 @@ end
 --- With `received = true` clients show the text as a message that the extension received, not as one of the user.
 --- before_turn gets {prompt, name, first_prompt, sent}: the session name, and the first prompt that the user typed in
 --- this session (each can be nil). A string it returns joins the system prompt: only for text that stays the same, or
---- the prompt cache is lost. {message = text} goes to the model after this prompt and stays there in later turns.
+--- the prompt cache is lost. {parts = {{title, text}, ...}} does the same with several texts, which den joins with a
+--- blank line; /context shows each alone, under its title. {message = text} goes to the model after this prompt and stays there in later turns.
 --- `sent` lists the messages of this extension that the model still has: a compaction takes them away.
 --- before_reply gets {used, limit, compact_at, sent} before each call of the model in a turn: the tokens in the
 --- context, its size, and the tokens at which den compacts. {message = text, label = text} goes to the model at this
@@ -310,13 +311,42 @@ function den.on(event, fn, opts)
   host("register", { kind = "event", event = event, handler = handler(fn), preview = opts and opts.preview })
 end
 
---- Registers a command the user runs as `/name args`. `fn(args)` gets the
---- text after the name; a string it returns goes to the client.
+-- `value` with `id_of(fn)` in the place of each function, because JSON has no functions.
+local function with_ids(value, id_of)
+  if type(value) == "function" then return { ["function"] = id_of(value) } end
+  if type(value) ~= "table" or value == json.null then return value end
+  local copy = {}
+  for key, item in pairs(value) do copy[key] = with_ids(item, id_of) end
+  return copy
+end
+
+-- The id of a function of a command. In a list that it returns, each function gets an id too. den frees them when it
+-- no longer needs the list.
+local function command_handler(fn)
+  if type(fn) ~= "function" then error("expected a function", 3) end
+  return handler(function(argument)
+    local value = fn(argument)
+    return type(value) == "table" and with_ids(value, handler) or value
+  end)
+end
+
+--- Registers a command the user runs as `/name`. A string that `fn` returns goes to the client.
 --- `opts.description`: one line for the completion popup. `opts.inline = true`: the popup also completes the name
 --- inside a prompt; the command does not run there, so a prompt handler must read the text.
+--- `opts.argument` = {name, description, required, choices} is what follows the name: `fn` gets it as a text, "" when the
+--- user gave none. `choices` is a list, or a function that returns one: each item a text or {value, description}.
+--- Without `choices`, any text will do. A command that declares no argument takes none.
+--- `opts.subcommands` = {{name, description, run, argument}, ...} instead: `/name <subcommand>` calls its `run`, and
+--- `fn` runs when the user gave no subcommand. A name can have several words; the longest match wins.
+--- den completes, checks and explains all of this.
+--- `fn` and the `run` of a subcommand can return a list in place of a text: {title, rows, actions, empty}. The client
+--- shows it as a menu, and `den -p` prints its rows. A row is one of den.ui.widget with an `id`, and a `group` if it has a
+--- heading. An action = {key, label, run}: `key` is "enter" or "ctrl+" with a letter that den does not use; `run(id)`
+--- gets the id of the marked row as a text. A text that it returns shows as a page. It works during a turn too. After
+--- each action den runs the command again for the new rows. `empty` is the text when there are no rows.
 function den.command(name, fn, opts)
-  host("register", { kind = "command", name = name, handler = handler(fn), description = opts and opts.description,
-    inline = opts and opts.inline })
+  host("register", { kind = "command", name = name, handler = command_handler(fn),
+    options = with_ids(opts, command_handler) })
 end
 
 --- Runs `fn()` when the user presses `key` in the TUI, also during a turn: "alt+v", "ctrl+g" or "ctrl+alt+x"
@@ -364,6 +394,10 @@ function den.ui.widget(id, widget) host("ui.widget", { id = id, widget = widget 
 --- string or {name, from}: `from` is the directory or file it comes from. The client shows it when a new session starts and after /reload, so call it in session_start. A later call with the
 --- same kind replaces the names of this extension; nil or an empty list removes them. Needs no capability.
 function den.ui.loaded(kind, names) host("ui.loaded", { kind = kind, names = names }) end
+
+--- Tells den that the list of the command `name` of this extension changed, such as when a job ended. When the user has
+--- it open, den runs the command again. Needs no capability.
+function den.ui.list_changed(name) host("ui.list_changed", { command = name }) end
 
 --- Puts text into the input of the client, at the cursor. Needs no capability.
 function den.ui.insert(text) host("ui.insert", { text = text }) end
@@ -599,7 +633,7 @@ function require(name)
   return loaded[name].value
 end
 
--- Entry point of every task the core starts: load the extension, or call a handler. The shim keeps
+-- Entry point of every task the core starts: load the extension, call a handler, or free some. The shim keeps
 -- it out of the globals, where an extension could replace it.
 return function(input)
   local msg = json.decode(input)
@@ -609,6 +643,10 @@ return function(input)
       local chunk, err = raw_load(msg.source, "@" .. msg.name, "t")
       if not chunk then error(err, 0) end
       return chunk()
+    end
+    if msg.op == "release" then
+      for _, id in ipairs(msg.handlers) do handlers[id] = nil end
+      return
     end
     local fn = handlers[msg.handler]
     if not fn then error("unknown handler " .. tostring(msg.handler), 0) end

@@ -1,12 +1,16 @@
 import 'dart:convert';
 
-/// [tokens] in short form, as pi: `950`, `8.6k`, `159k`, `1.0M`.
-String formatTokens(int tokens) => switch (tokens) {
-  < 1000 => '$tokens',
-  < 10000 => '${(tokens / 1000).toStringAsFixed(1)}k',
-  < 1000000 => '${(tokens / 1000).round()}k',
-  _ => '${(tokens / 1000000).toStringAsFixed(1)}M',
-};
+/// [tokens] in short form: `950`, `8.6k`, `200k`, `1M`. A whole number has no decimals.
+String formatTokens(int tokens) {
+  String short(double size, int decimals) => size.toStringAsFixed(decimals).replaceFirst(RegExp(r'\.0$'), '');
+  return switch (tokens) {
+    < 1000 => '$tokens',
+    < 10000 => '${short(tokens / 1000, 1)}k',
+    // From here the thousands round up to a million.
+    < 999500 => '${short(tokens / 1000, 0)}k',
+    _ => '${short(tokens / 1000000, 1)}M',
+  };
+}
 
 /// `[verb, one, many]` of the group summary, by tool name. Tools with the
 /// same verb and noun count together, as in pi-compact-tools.

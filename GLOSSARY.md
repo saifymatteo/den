@@ -11,6 +11,10 @@
 - **Collection**: one repository or directory that holds several extensions and the modules they share. The user installs all of its extensions or some of them. The bundled extensions are one too.
 - **Provider**: an extension handler, registered with `den.provider`, that sends the derived history to a model and emits text, tool calls and usage.
 - **Prelude**: the Lua file `lib/src/lua/prelude.lua` that runs first in each extension state. It defines the `den` API and `den.json`.
+- **Argument**: what stands after the name of a command or of a subcommand, such as the server in `/mcp on <server>`. The command declares it; it is free text, or one of its **choices** (ADR 0034).
+- **Subcommand**: a part of a command with a name and a function of its own, such as `on` in `/mcp on <server>`.
+- **Command list**: a list that a command returns as data, such as that of `/jobs`: rows, and actions for them. The client draws it as a **picker** (ADR 0034).
+- **Action**: something that the user can do with the marked row of a command list, with a key, such as Ctrl+X to stop a job.
 - **Hook**: a handler that an extension registers with `den.on` for a core event, such as `before_turn` or `stop`.
 - **Transport**: how an extension talks to the core. Either Lua (in-process) or process (JSON-RPC over stdio).
 - **Host function**: a core function that Lua extensions call, such as `den.proc`, `den.fs` or `den.http`.
@@ -28,7 +32,7 @@
 - **Endpoint**: an entry in `~/.den/providers.json`: a named provider reached over HTTP with one API format, such as `openai-completions`. The bundled `http-providers` extension registers one provider for each entry.
 - **API format**: the wire format of an endpoint, its `api` field: `openai-completions` (Chat Completions) or `anthropic-messages` (the Anthropic Messages API). Any other value is an error.
 - **Decision model**: a model that does not chat. It answers typed questions about JSON data with probabilities. It never shows in `/model`.
-- **Picker**: the TUI list to choose one item from; typing filters it. `/resume` and `/model` use it.
+- **Picker**: the TUI list to choose one item from; typing filters it. Every menu, such as `/resume` and `/model`, uses it. It can have **headings** over groups of items.
 - **Steering**: a prompt sent during a turn joins that turn after the running tool calls, so the model can change course.
 - **Prompt label**: the short text a client shows in place of a long prompt, such as `/skill:tdd` for the instructions of that skill.
 - **Background job**: a command that `bash` runs outside the turn. It has a number, and its end sends a prompt.
@@ -46,7 +50,7 @@
 - **Item**: one fact around the conversation that the user can hide and order with `/widgets`: a widget, a status item, or one of den itself, such as the model.
 - **Sidebar**: the column at the right of a wide screen. Its **info** part has the items of den and the widgets, its **status** part the status items.
 - **Item line**: the line under the input of a narrow screen with the items in short. It opens a panel with all of them.
-- **Subagent**: a den process that works on one task for the main session and sends back a report. Its **agent file** gives its name, tools, model and instructions.
+- **Subagent**: a den process that works on one task for the main session and sends back a report. Its **agent file** gives its name, tools, model and instructions. Its session has a **parent**: the session that started it, from the flag `--parent`. `/resume` shows it there.
 - **Option**: a value that `/settings` changes, of den or of an extension.
 - **herdr**: a terminal workspace manager for coding agents. The extension `herdr` of den-extensions reports den's state to the pane den runs in.
 - **Herdr GUI**: a desktop app for terminals and agents (`herdr-app` with `herdr-core`), separate from herdr. It reads the program status of den.

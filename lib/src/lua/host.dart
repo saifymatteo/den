@@ -81,6 +81,11 @@ class LuaExtension {
   /// Calls the Lua function registered as [handler] with [args].
   Future<Object?> call(int handler, List<Object?> args) => _task({'op': 'call', 'handler': handler, 'args': args});
 
+  /// Frees the Lua functions registered as [handlers]: nothing calls them any more.
+  void release(Iterable<int> handlers) {
+    if (!_closed) _task({'op': 'release', 'handlers': handlers.toList()}).ignore();
+  }
+
   void close() {
     if (_closed) return;
     _closed = true;
