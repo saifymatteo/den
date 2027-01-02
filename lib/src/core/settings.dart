@@ -129,7 +129,20 @@ class Option {
       },
       _ => saved,
     };
-    return accepts(value) ? value : byDefault;
+    if (!accepts(value)) return byDefault;
+    return type == 'numbers' && from == 'providers' ? _oneForEachProvider(value as Map) : value;
+  }
+
+  /// [numbers] with `openai/` as `openai`: both mean all models of the provider. The one with the `/` wins, because only
+  /// the user can have typed it.
+  static Map<Object?, Object?> _oneForEachProvider(Map<Object?, Object?> numbers) {
+    bool endsWithSlash(Object? name) => '$name'.length > 1 && '$name'.indexOf('/') == '$name'.length - 1;
+    return {
+      for (final MapEntry(key: name, value: number) in numbers.entries)
+        if (!endsWithSlash(name)) name: number,
+      for (final MapEntry(key: name, value: number) in numbers.entries)
+        if (endsWithSlash(name)) '$name'.substring(0, '$name'.length - 1): number,
+    };
   }
 
   /// Whether [a] and [b] are the same value: the order of names does not count.

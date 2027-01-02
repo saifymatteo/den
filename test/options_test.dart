@@ -545,6 +545,16 @@ void main() {
       return ((jsonDecode(file.readAsStringSync()) as Map)['options'] as Map?)?['named'];
     }
 
+    test('numbers of providers have one name for all models: the one with a / at the end wins', () async {
+      final h = Harness.create();
+      File('${h.dataDir}/settings.json').writeAsStringSync(
+        '{"options": {"named": {"hosts": {"away/": 10, "away": 25, "away/a/": 3, "echo/": 2}, "times": {"one/": 1}}}}',
+      );
+      final core = await h.core(extensions: [_named(h)]);
+      expect((await option(core, 'hosts'))['value'], {'away': 10, 'away/a/': 3, 'echo': 2});
+      expect((await option(core, 'times'))['value'], {'one/': 1}, reason: 'these are no providers');
+    });
+
     test('a list is a checklist: enter turns a name on or off, and a name that is not found stays', () async {
       final left = await inGroup(
         {
