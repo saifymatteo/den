@@ -76,45 +76,71 @@ class EventLog {
   final _images = <String, LinePlace>{};
   final RandomAccessFile _sink;
 
-  /// Held until [close], so that no den moves the file.
+  /// Held until [close], so no other den can open this session.
   final SessionLock _lock;
 
   /// Problems found while loading an existing log, for clients to show.
   final List<String> warnings = [];
 
-  EventLog._(this.sessionId, this.file, this._sink, this._lock);
+  EventLog._(this.sessionId, this.file, this._sink, this._lock) {
+    if (_lock.problem case final problem?) {
+      warnings.add('another den can open this session too, and mix up its history: cannot lock it ($problem)');
+    }
+  }
 
-  /// Creates a new session file in [sessionDir]. With [locked], no den can [open] it until [close] or the end of this
-  /// process.
-  static EventLog create(String sessionDir, {bool locked = false}) {
+  /// Creates a new session file in [sessionDir].
+  static EventLog create(String sessionDir) {
     final now = DateTime.now().toUtc();
     final stamp = now.toIso8601String().replaceAll(RegExp(r'[:.]'), '-');
     final sessionId = '$stamp-${_randomId()}';
     final file = _sessionFile(sessionDir, sessionId);
     file.parent.createSync(recursive: true);
     // First the lock: another den lists the session as soon as its file is there.
-    final lock =
-        SessionLock.open(file, exclusive: locked) ?? (throw StateError('another den has session "$sessionId"'));
+    final lock = SessionLock.take(file)!; // Nobody knows the new id.
     return EventLog._(sessionId, file, file.openSync(mode: FileMode.append), lock);
   }
 
   /// Opens an existing session to append to it. [session] is the id of one in
   /// [sessionDirs] or a path to a log file. A line that is not a JSON entry
   /// (for example a line cut by a crash) is skipped with a warning. Throws
-  /// [StateError] for a subagent that still runs.
+  /// [StateError] for a session that is open already.
   static EventLog open(List<String> sessionDirs, String session) {
     final places = [File(session), for (final dir in sessionDirs) _sessionFile(dir, session)];
     final missing = StateError('no session "$session" in ${sessionDirs.first}');
     final file = places.where((f) => f.existsSync()).firstOrNull ?? (throw missing);
-    final lock = SessionLock.open(File(file.resolveSymbolicLinksSync()));
-    if (lock == null) {
-      throw StateError('the subagent of session "${_idOf(file)}" still runs; wait for its end, or stop it');
-    }
-    // A cleanup can have moved it before this den had the lock. To open it then would make an empty file.
+    final lock = _take(file);
+    // A cleanup can have moved the file before this den had the lock. To open it then would make an empty one.
     if (!file.existsSync()) {
-      lock.release();
+      lock?.release();
       throw missing;
     }
+    if (lock == null) throw StateError(_whyOpen(file));
+    try {
+      return _read(file, lock);
+    } catch (_) {
+      lock.release();
+      rethrow;
+    }
+  }
+
+  /// The lock of [file], or null when it is open. Tries twice: a cleanup that only looks has each lock for an instant.
+  static SessionLock? _take(File file) {
+    final lock = SessionLock.take(file);
+    if (lock != null) return lock;
+    sleep(const Duration(milliseconds: 50));
+    return SessionLock.take(file);
+  }
+
+  /// Why nobody can open the session [file] now, and what to do.
+  static String _whyOpen(File file) {
+    final started = _entriesIn(file).lastWhere((e) => e['type'] == EntryType.sessionStart, orElse: () => {})['data'];
+    // One that the user continued starts again, without a parent.
+    return started is Map && started['subagent_of'] != null
+        ? 'the subagent of session "${_idOf(file)}" still runs; wait for its end, or stop it'
+        : 'session "${_idOf(file)}" is already open; close it there first, with /new or the exit of that den';
+  }
+
+  static EventLog _read(File file, SessionLock lock) {
     final log = EventLog._(_idOf(file), file, file.openSync(mode: FileMode.append), lock);
     final size = log._sink.lengthSync();
     var end = 0;

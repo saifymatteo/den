@@ -150,9 +150,7 @@ class Core {
       // Without --provider, a session continues on its own last model, and a
       // new session on the last model of the newest session (as pi does).
       final previous = resume == null && options.provider == null ? EventLog.lastModel(options.sessionDir) : null;
-      final log = resume == null
-          ? EventLog.create(options.sessionDir, locked: options.parent != null)
-          : _openLog(options, resume);
+      final log = resume == null ? EventLog.create(options.sessionDir) : _openLog(options, resume);
       final fixed = previous == null && (resume != null || options.provider != null)
           ? null
           : _modelNamed(loaded.option('model') as String, previous);
@@ -488,9 +486,10 @@ class Core {
   /// Sends a `session` message with the `transcript` of the old session.
   Future<void> _resume(String id) async {
     if (id.isEmpty) return _fail('/resume: give a session id');
-    final next = _openLog(options, id);
+    // The lock refuses the session that is open here too.
+    final next = id == _log.sessionId ? _log : _openLog(options, id);
     await _finishStops();
-    _log.close();
+    if (next != _log) _log.close();
     _log = next;
     _restoreModel(_lastModel(next), next.warnings);
     await _startSession(resumed: true);

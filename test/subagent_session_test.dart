@@ -68,10 +68,7 @@ void main() {
     expect((code, out), (0, 'Found it.\n'), reason: err);
     final log = _logs(h).single;
     expect(_entries(log).first, containsPair('data', containsPair('subagent_of', 'p1')));
-    expect(
-      Directory('${h.dataDir}/sessions').listSync().whereType<File>().where((f) => f.path.endsWith('.jsonl')),
-      isEmpty,
-    );
+    expect(Directory('${h.dataDir}/sessions').listSync().whereType<File>(), isEmpty);
     final (continued, _, why) = await h.cli(['--provider', 'echo', '--continue', '-p', 'x']);
     expect(continued, 1);
     expect(why, contains('no session to continue'));

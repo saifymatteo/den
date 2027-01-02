@@ -410,6 +410,7 @@ void main() {
     final end = first.messages.firstWhere((m) => m['type'] == 'turn_end');
     first.send({'type': 'prompt', 'text': 'my long prompt'});
     await end;
+    await first.close();
 
     final core = await h.core(provider: null, resume: first.log.sessionId, extensions: [ext]);
 
@@ -439,6 +440,7 @@ void main() {
       expect(tester.terminalState, containsText('Wrap up now.'));
     });
 
+    await first.close();
     final again = await h.core(resume: first.log.sessionId);
     await testNocterm('steered before', (tester) async {
       await pumpTui(tester, again);
@@ -473,6 +475,7 @@ void main() {
     final done = first.messages.firstWhere((m) => m['type'] == 'command_end');
     first.send({'type': 'command', 'name': 'name', 'args': 'old work'});
     await done;
+    await first.close();
     final core = await h.core(resume: first.log.sessionId);
 
     await testNocterm('resume name', size: const Size(130, 24), (tester) async {
@@ -2106,11 +2109,13 @@ void main() {
       final done = first.messages.firstWhere((m) => m['type'] == 'turn_end');
       first.send({'type': 'prompt', 'text': 'fix the footer'});
       await done;
+      await first.close();
       await Future<void>.delayed(const Duration(milliseconds: 5));
       final second = await h.core();
       final named = second.messages.firstWhere((m) => m['type'] == 'command_end');
       second.send({'type': 'command', 'name': 'name', 'args': 'named work'});
       await named;
+      await second.close();
       await Future<void>.delayed(const Duration(milliseconds: 5));
       return h.core();
     }
@@ -2147,11 +2152,8 @@ void main() {
     test('enter replays the session: text, thinking and tool groups; the next prompt appends to it', () async {
       final h = Harness.create();
       final core = await twoOldSessions(h);
-      final logs =
-          Directory(
-              '${h.dataDir}/sessions',
-            ).listSync().whereType<File>().where((f) => f.path.endsWith('.jsonl')).toList()
-            ..sort((a, b) => a.path.compareTo(b.path));
+      final logs = Directory('${h.dataDir}/sessions').listSync().whereType<File>().toList()
+        ..sort((a, b) => a.path.compareTo(b.path));
       final oldLog = logs.first;
 
       await testNocterm('replay', (tester) async {

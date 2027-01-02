@@ -275,10 +275,7 @@ void main() {
     expect(up.chats.last.headers['authorization'], 'Bearer $cmdKey');
     expect(claude.received.single.headers['x-api-key'], _key);
     final logs = [
-      for (final f in Directory(
-        '${h.dataDir}/sessions',
-      ).listSync().whereType<File>().where((f) => f.path.endsWith('.jsonl')))
-        f.readAsStringSync(),
+      for (final f in Directory('${h.dataDir}/sessions').listSync().whereType<File>()) f.readAsStringSync(),
     ].join();
     for (final text in [out1, err1, out2, err2, out3, err3, logs]) {
       expect(text, isNot(contains(_key)));

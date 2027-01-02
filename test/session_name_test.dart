@@ -63,6 +63,7 @@ void main() {
     final h = Harness.create();
     final first = await h.core();
     await name(first, 'named');
+    await first.close();
 
     final resumed = await h.core(resume: first.log.sessionId);
 

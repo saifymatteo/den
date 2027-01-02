@@ -1,129 +1,87 @@
-import 'dart:convert';
 import 'dart:io';
 
-/// A lock that tells all dens which sessions are open, and who cleans up (docs/adr/0042-cleanup-of-sessions.md).
+import 'package:crypto/crypto.dart';
+
+/// The lock of a den on the session that it has open, so that no other one writes the log
+/// (docs/adr/0041-one-den-for-a-session.md).
 ///
-/// All locks of a session directory are bytes of one file, `open.lock`. Nobody deletes it: else one den could lock the
-/// deleted file, and another one a new file of the same name. The log itself has no lock: on Windows that stops others
-/// from reading. The system frees the locks when the process ends, also after a crash.
+/// All sessions of a directory share the file `locks/sessions.lock` in it, and each session is one byte of that file. The
+/// bytes need not exist. The system frees a lock when the process ends, also after a crash, so nothing is left to clean
+/// up. The file stays: a den that deletes it could delete the one that another den locks at that moment.
 class SessionLock {
-  final _LockFile _file;
+  SessionLock._(this._file, this._byte, [this.problem]);
+
+  /// Null when the system cannot lock.
+  final _LockFile? _file;
   final int _byte;
-  var _held = true;
-  SessionLock._(this._file, this._byte);
 
-  /// The byte that no session has.
-  static const _cleanupByte = 0;
+  /// Why the session has no protection, on a file system without locks. Null: it has.
+  final String? problem;
 
-  /// How often [open] tries. A cleanup that only looks holds a lock for an instant.
-  static const _tries = 10;
-
-  /// Marks the session of [log] as open, in this den and for all others. Several dens can do so, but none while one
-  /// holds it [exclusive]. Returns null then. On a file system without locks, this gives one that holds nothing.
-  static SessionLock? open(File log, {bool exclusive = false}) {
-    for (var left = _tries; ; left--) {
-      try {
-        final lock = _take(log.parent, _byteOf(log), exclusive: exclusive);
-        if (lock != null || left <= 1) return lock;
-      } on FileSystemException {
-        return SessionLock._(_LockFile.none, 0);
-      }
-      sleep(const Duration(milliseconds: 20));
+  /// Takes the lock of the session [log], whose directory must exist. Null when a den has it open, this one included.
+  static SessionLock? take(File log) {
+    final byte = _byteOf(log);
+    final _LockFile file;
+    try {
+      file = _LockFile.of(log.parent);
+    } on FileSystemException catch (e) {
+      return SessionLock._(null, byte, '$e');
     }
+    // The system does not refuse a second lock of the same process.
+    if (file.held.contains(byte)) return null;
+    try {
+      file.handle.lockSync(FileLock.exclusive, byte, byte + 1);
+    } on FileSystemException catch (e) {
+      file.closeUnused();
+      return _heldCodes.contains(e.osError?.errorCode) ? null : SessionLock._(null, byte, '$e');
+    }
+    file.held.add(byte);
+    return SessionLock._(file, byte);
   }
 
-  /// Takes the session of [log] for a move, or returns null when a den has it open. Throws [FileSystemException] when
-  /// nobody can tell.
-  static SessionLock? closed(File log) => _take(log.parent, _byteOf(log), exclusive: true);
-
-  /// The lock of the one den that cleans up [sessions], or null when another one does.
-  static SessionLock? cleanup(Directory sessions) => _take(sessions, _cleanupByte, exclusive: true);
-
-  /// The file with the locks of the sessions in [dir].
-  static String fileIn(Directory dir) => '${dir.resolveSymbolicLinksSync()}${Platform.pathSeparator}open.lock';
+  /// The lock file of the directory [sessions]. ⚠ Only this class opens it.
+  static String pathIn(Directory sessions) =>
+      [sessions.resolveSymbolicLinksSync(), 'locks', 'sessions.lock'].join(Platform.pathSeparator);
 
   void release() {
-    if (!_held) return;
-    _held = false;
-    _file.unlock(_byte);
+    final file = _file;
+    if (file == null || !file.held.remove(_byte)) return;
+    file.handle.unlockSync(_byte, _byte + 1);
+    file.closeUnused();
   }
 
-  static SessionLock? _take(Directory dir, int byte, {required bool exclusive}) {
-    final file = _LockFile.of(dir);
-    return file.lock(byte, exclusive: exclusive) ? SessionLock._(file, byte) : null;
-  }
+  /// What the system answers when another process has the lock: EAGAIN on Linux and macOS, EACCES, and
+  /// ERROR_LOCK_VIOLATION on Windows.
+  static final _heldCodes = Platform.isWindows ? const {33} : const {11, 13, 35};
 
-  /// The same in every den and on every system. Two sessions with the same byte only stay longer than they must.
+  /// The byte of the session [log]: 48 bits of the hash of its id, so two sessions do not meet.
   static int _byteOf(File log) {
-    // FNV-1a, 32 bits.
-    var hash = 0x811c9dc5;
-    for (final byte in utf8.encode(log.uri.pathSegments.last.toLowerCase())) {
-      hash = ((hash ^ byte) * 0x01000193) & 0xffffffff;
-    }
-    return _cleanupByte + 1 + hash;
+    final id = log.uri.pathSegments.last.toLowerCase();
+    return sha256.convert(id.codeUnits).bytes.take(6).fold(0, (sum, byte) => sum << 8 | byte);
   }
 }
 
-/// The `open.lock` of one directory, and what this process locks there. On Linux and macOS, a process never conflicts
-/// with itself and loses all its locks of a file when it closes any handle of it. So there is one handle for each
-/// file, and den counts its own locks.
+/// The open lock file of a directory. This process has only one handle of it: on Linux and macOS it loses all locks of a
+/// file when it closes any handle of that file.
 class _LockFile {
-  final String? _path;
-  RandomAccessFile? _handle;
+  _LockFile(this.path, this.handle);
 
-  /// The number of shared locks by byte; -1 for an exclusive one.
-  final _own = <int, int>{};
-  _LockFile._(this._path);
+  final String path;
+  final RandomAccessFile handle;
 
-  static final none = _LockFile._(null);
-  static final _all = <String, _LockFile>{};
+  /// The bytes that this process locked.
+  final held = <int>{};
 
-  static _LockFile of(Directory dir) {
-    final path = SessionLock.fileIn(dir);
-    return _all[path] ??= _LockFile._(path);
+  static final _open = <String, _LockFile>{};
+
+  static _LockFile of(Directory sessions) {
+    final path = SessionLock.pathIn(sessions);
+    return _open[path] ??= _LockFile(path, (File(path)..parent.createSync()).openSync(mode: FileMode.append));
   }
 
-  /// Returns false when someone else has a lock that does not go with this one.
-  bool lock(int byte, {required bool exclusive}) {
-    final own = _own[byte] ?? 0;
-    if (own < 0 || own > 0 && exclusive) return false;
-    if (own == 0) {
-      final handle = _handle ??= File(_path!).openSync(mode: FileMode.append);
-      try {
-        handle.lockSync(exclusive ? FileLock.exclusive : FileLock.shared, byte, byte + 1);
-      } on FileSystemException catch (e) {
-        _closeUnused();
-        if (_isTaken(e)) return false;
-        rethrow;
-      }
-    }
-    _own[byte] = exclusive ? -1 : own + 1;
-    return true;
+  void closeUnused() {
+    if (held.isNotEmpty) return;
+    _open.remove(path);
+    handle.closeSync();
   }
-
-  void unlock(int byte) {
-    final own = _own[byte];
-    if (own == null) return;
-    if (own > 1) {
-      _own[byte] = own - 1;
-      return;
-    }
-    _own.remove(byte);
-    if (_own.isNotEmpty) _handle?.unlockSync(byte, byte + 1);
-    _closeUnused();
-  }
-
-  /// Closing the file frees what is left.
-  void _closeUnused() {
-    if (_own.isNotEmpty) return;
-    _handle?.closeSync();
-    _handle = null;
-  }
-
-  /// EACCES or EAGAIN (Linux 11, macOS 35), or ERROR_LOCK_VIOLATION.
-  static bool _isTaken(FileSystemException e) => switch (e.osError?.errorCode) {
-    33 when Platform.isWindows => true,
-    13 || 11 || 35 when !Platform.isWindows => true,
-    _ => false,
-  };
 }

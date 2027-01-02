@@ -209,10 +209,19 @@ void main() {
   test('only one den cleans up at a time', () async {
     final h = Harness.create();
     final core = await _core(h);
-    final lock = SessionLock.cleanup(Directory('${h.dataDir}/sessions'));
+    final lock = SessionLock.take(File('${h.dataDir}/sessions/cleanup'));
     await expectLater(_run(core, 'return s.groups()'), throwsA(predicate((e) => '$e'.contains('another cleanup'))));
     lock!.release();
     expect(await _run(core, 'return s.groups()'), hasLength(1));
+  });
+
+  test('nothing moves where den cannot lock', () async {
+    final h = Harness.create();
+    _session(h, '2026-a');
+    File('${h.dataDir}/sessions/locks').writeAsStringSync('no directory');
+    final core = await _core(h);
+    await expectLater(_trash(core, '2026-a'), throwsA(predicate((e) => '$e'.contains('cannot tell which sessions'))));
+    expect(_files(h, 'sessions'), contains('2026-a.jsonl'));
   });
 
   test('a link stays with its group, and a loop of parents is one group', () async {

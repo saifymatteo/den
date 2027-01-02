@@ -1,12 +1,12 @@
 # 0042: Old sessions go to a trash, and den knows which ones are open
 
-Status: accepted (2027-01-02). Replaces one point of [ADR 0033](0033-the-tree-of-resume.md): the lock of a subagent on a file of its own.
+Status: accepted (2027-01-02).
 
 ## Context
 
 Sessions stay forever, and `/resume` gets longer each day. The extension `session-cleanup` of den-extensions moves groups that nobody used for 30 days to a trash, and deletes them after 30 more days, as `pi-session-retention` does.
 
-This deletes conversations. An idle den can have an old session open, and until now only a subagent had a lock.
+This deletes conversations, and an idle den can have an old session open.
 
 ## Decision
 
@@ -17,14 +17,14 @@ This deletes conversations. An idle den can have an old session open, and until 
 - The functions work on `<data dir>/sessions` and its `agents`, never on the directory of `--session-dir`.
 - den deletes only from the trash, never from `sessions`.
 
-### Each open session has a lock
+### What is open
 
-- A den holds a lock on each session that it has open, also an idle one. All locks of a directory are in one file, `open.lock`: each session has one byte there, by the hash of its id. Nobody deletes this file, so no process can hold the lock of a file that is gone.
-- The lock is shared, because the user can open a session in two dens. A subagent holds it exclusively until its run ends, so nobody else can open its session.
-- To move a group, den takes the exclusive lock of each of its sessions. If one fails, the whole group stays. Else no den can open one of them until the move ends.
-- To open a session, den first takes the lock and then looks for the file. So a session that moves meanwhile is "not found", and never a new empty file.
-- Byte 0 is the lock of the cleanup: only one den at a time lists, moves, restores or deletes.
-- The system frees all of them when the process ends, also after a crash.
+[ADR 0041](0041-one-den-for-a-session.md) says how a den locks the session that it has open. The cleanup uses that lock:
+
+- To move a group, den takes the lock of each of its sessions. If one is open, the whole group stays. Else no den can open one of them until the move ends.
+- To open a session, den first takes the lock and then looks again for the file. So a session that moves meanwhile is "not found", and never a new empty file.
+- The cleanup itself has a lock in the same file, under a name that no session has. Only one den at a time lists, moves, restores or deletes.
+- Where the system cannot lock, den moves and deletes nothing.
 
 ### A den of an older version
 
@@ -54,8 +54,6 @@ One gap is left on Linux and macOS: an older den opens an old session in the mom
 
 ## Considered options
 
-- **A lock file for each session**, as subagents had. Someone has to delete it, and then one den can lock the deleted file while another one locks a new file of the same name.
-- **A file with the process id.** It stays after a crash, and the system can give the id to another process.
 - **Only ask the system which files are open.** It does not see a den in a container, and a session could open in the middle of a move.
 - **Look for processes with the name `den`**, as the pi extension does. It does not tell which session they have, so each older den would stop the cleanup.
 - **A manifest in each group**, as in pi. The names of the directories say the same.
@@ -64,8 +62,7 @@ One gap is left on Linux and macOS: an older den opens an old session in the mom
 
 ## Consequences
 
-- On a file system without locks, den opens sessions as before, and the cleanup does nothing.
-- A subagent of a den between ADR 0033 and this one holds the old lock. `/resume` does not see it, but the cleanup does, because its file is open.
+- While another den lists the groups, it has each lock for an instant. So den tries a second time before it refuses to open a session.
 - The cleanup sees no older den in a container, or one of another user.
 - Sessions that `session-rename` starts stay: they are in a directory of their own.
 - An older den does not load an extension that names `sessions`.

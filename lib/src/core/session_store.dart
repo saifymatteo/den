@@ -42,6 +42,9 @@ class SessionStore {
   static const _deleting = '.deleting';
   static const _agents = 'agents';
 
+  /// What the one den that cleans up locks, as if it were a session. Those end with `.jsonl`.
+  static const _cleanup = 'cleanup';
+
   /// A group in the trash: when it came, and the id that it had.
   static final _trashName = RegExp(r'^(\d{1,15})-(.+)$');
 
@@ -67,7 +70,7 @@ class SessionStore {
       final locks = <SessionLock>[];
       try {
         for (final session in sessions) {
-          locks.add(SessionLock.closed(File(session.path)) ?? (throw _Stays('it is open')));
+          locks.add(_lockOf(session) ?? (throw _Stays('it is open')));
         }
         if (_hasOpenFile(sessions, openFiles)) throw _Stays('it is open');
         if (sessions.any(_hasChanged)) throw _Stays('it was used');
@@ -123,7 +126,7 @@ class SessionStore {
   /// Runs [work] while no other den cleans up, after [_recover].
   Future<T> _alone<T>(Future<T> Function() work) async {
     _sessions.createSync(recursive: true);
-    final lock = SessionLock.cleanup(_sessions);
+    final lock = _take(_placeIn(_sessions, const [_cleanup]));
     if (lock == null) throw StateError('another cleanup of the sessions runs; try again later');
     try {
       _recover();
@@ -131,6 +134,16 @@ class SessionStore {
     } finally {
       lock.release();
     }
+  }
+
+  /// The lock of a closed session, or null when a den has it open.
+  static SessionLock? _lockOf(_Session session) => _take(session.path);
+
+  /// Throws where the system cannot lock: then nobody knows what is open.
+  static SessionLock? _take(String path) {
+    final lock = SessionLock.take(File(path));
+    if (lock?.problem case final problem?) throw StateError('cannot tell which sessions are open: $problem');
+    return lock;
   }
 
   Map<String, Object?> _each(List<String> ids, void Function(String id) work) {
@@ -216,7 +229,7 @@ class SessionStore {
   bool _isOpen(List<_Session> sessions, Set<String> openFiles) {
     if (_hasOpenFile(sessions, openFiles)) return true;
     for (final session in sessions) {
-      final lock = SessionLock.closed(File(session.path));
+      final lock = _lockOf(session);
       if (lock == null) return true;
       lock.release();
     }
@@ -237,7 +250,7 @@ class SessionStore {
     if (Platform.isWindows) return const {};
     final files = Platform.isLinux ? await Isolate.run(_openFilesOfLinux) : await _openFilesOfMac();
     // This den has the file of the locks open, so a complete answer names it.
-    if (files.contains(SessionLock.fileIn(_sessions))) return files;
+    if (files.contains(SessionLock.pathIn(_sessions))) return files;
     throw StateError('cannot tell which sessions are open in other programs');
   }
 

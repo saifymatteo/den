@@ -136,7 +136,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/core/forms.dart](lib/src/core/forms.dart) | The open forms of `den.ui.form`: checks each form and its answer, and closes them. See "Forms". |
 | [lib/src/core/event_log.dart](lib/src/core/event_log.dart) | Append-only JSONL event log. |
 | [lib/src/core/log_lines.dart](lib/src/core/log_lines.dart) | Reads the lines of a session file, and jumps over the data of images. |
-| [lib/src/core/session_lock.dart](lib/src/core/session_lock.dart) | The lock of a subagent on its session while it runs, in a file beside the log. |
+| [lib/src/core/session_lock.dart](lib/src/core/session_lock.dart) | The lock of a den on the session that it has open. |
 | [lib/src/core/history.dart](lib/src/core/history.dart) | Derived history and compacted path. Pure functions. |
 | [lib/src/core/meter.dart](lib/src/core/meter.dart) | Token meter. Pure function. |
 | [lib/src/core/proc.dart](lib/src/core/proc.dart) | `den.proc`: processes, streamed output, tree kill. On Linux and macOS each process gets a session of its own (`den_own_session` in the shim), so an interactive shell cannot take the terminal from den; a program that asks for a password on the terminal, such as `sudo`, fails. |
@@ -318,8 +318,8 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
 ### Files and entries
 
 - `--session-dir` (`CoreOptions.sessionDir`) names the directory of the event logs; the default is `<data-dir>/sessions`. The sessions of subagents are in `sessions/agents`, those that `session-rename` starts in `sessions/session-rename`. `--continue` and the last model read only the files right in the session directory, so they never pick one of those.
-- `--parent <session id>` (`CoreOptions.parent`, [ADR 0033](docs/adr/0033-the-tree-of-resume.md)) starts a subagent of that session: its `session_start` entry has the id as `subagent_of`, as that of a fork has `forked_from`. Without `--session-dir`, its session goes to `sessions/agents`. An id for `--resume` or `/resume` can be that of a session in either directory. A continued subagent is a normal session: no limit of its first run is in the log. While the run with `--parent` goes on, `EventLog.open` refuses the session.
-- **Locks** ([ADR 0042](docs/adr/0042-cleanup-of-sessions.md)): each open `EventLog` holds a [SessionLock](lib/src/core/session_lock.dart), a byte of `open.lock` in the directory of the log: shared, or exclusive for a subagent. Nothing deletes that file. Never open it elsewhere, and never lock the log itself: on Linux and macOS, a process loses its locks of a file when it closes any handle of it, and on Windows others could not read a locked log.
+- `--parent <session id>` (`CoreOptions.parent`, [ADR 0033](docs/adr/0033-the-tree-of-resume.md)) starts a subagent of that session: its `session_start` entry has the id as `subagent_of`, as that of a fork has `forked_from`. Without `--session-dir`, its session goes to `sessions/agents`. An id for `--resume` or `/resume` can be that of a session in either directory. A continued subagent is a normal session: no limit of its first run is in the log.
+- **One den for each session** ([ADR 0041](docs/adr/0041-one-den-for-a-session.md)): an open `EventLog` holds a [SessionLock](lib/src/core/session_lock.dart), and `EventLog.open` refuses a session that is open in any den or in another core of this process. All sessions of a directory share `locks/sessions.lock` in it, one byte for each. Never open that file elsewhere, and never lock the log itself: on Linux and macOS a lock goes when the process closes any handle of the file, and on Windows others could not read the log.
 - One session is one file: `<data-dir>/sessions/<UTC start time>-<random id>.jsonl`. The default data dir is `~/.den`.
 - Each line is one entry: `{id, parent, type, ts, data}`. `ts` is UTC ISO 8601.
 - Entry types: `session_start`, `user`, `assistant`, `tool_call`, `tool_result`, `inner_call`, `inner_result`, `compact`, `branch`, `error`, `name`, `model`, `record`, `message`, `image`, `shown_image`.
@@ -336,7 +336,7 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
 - A group moves through `trash/<time>-<id>.moving`, and the final name comes last. Only a directory with a final name is a group of the trash.
 - Between the locks of a group and the last rename there is no `await`, so the exit of den cannot come in between.
 - Nothing overwrites, copies, or deletes in `sessions`.
-- `_openFiles` finds the dens without a lock. Its answer must name `open.lock`, which this den has open. Else it is not complete, and nothing moves.
+- `_openFiles` finds the dens without a lock. Its answer must name the lock file, which this den has open. Else it is not complete, and nothing moves.
 
 ### Models and the context window
 
