@@ -537,18 +537,19 @@ class Core {
       if (target == log.leaf) {
         text = 'Already at this point.';
       } else {
-        await _finishStops();
         final kept = {for (final e in pathTo(log.entries, target)) e['id']};
         final left = compactedPath(log.path).where((e) => !kept.contains(e['id'])).toList();
         String? summary;
         if (summarize && _messagesOf(left).isNotEmpty) {
           summary = await _showWork('summary', () => _summarize(_messagesOf(left)));
         }
+        // Only now, because it closes the forms: without the summary, the user stays here and can still answer them.
+        await _finishStops();
         final model = _lastModel(log);
         log.append(EntryType.branch, {'from': log.leaf, 'summary': ?summary}, parent: target);
         // The model stays; the other branch may have ended on another one.
         if (model != null && '${_lastModel(log)}' != '$_modelData') log.append(EntryType.model, _modelData);
-        // One can have opened while the model summed up.
+        // One can have opened while the `stop` work ended.
         _forms.close();
         _dropUnrecorded();
         final payload = {'session_id': log.sessionId, 'history': _history};

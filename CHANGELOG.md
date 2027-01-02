@@ -79,6 +79,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - Esc no longer waits for a slow text search in an extension: den stops a pattern that runs too long.
 - An endless loop in an extension can no longer freeze den when the message handler of `xpcall` or a `__close` has it: den stops it, as any other.
 - No process stays behind when den closes while it starts one, such as an MCP server.
+- A question in the background stays when `/tree` fails to get the summary of a branch.
 - For extension authors: a process that ended keeps its output and its exit until you read them. Before, a late `read` failed with `no process`.
 - Several tools of one MCP server can run at the same time. Some of these calls failed with `StreamSink is bound to a stream`.
 - den refuses an image with more than 50 million pixels. Before, a small file could unpack to an image that takes about 1 GB of memory.
