@@ -252,7 +252,7 @@ final coreMessages = <String, Fields>{
   'tool_call': {'id': _string, 'name': _string, 'input': _any},
   // A part of the output of a tool that runs.
   'tool_output': {'id': _string, 'text': _string},
-  // images: references to the files in `<data dir>/images`.
+  // images: references to images in the session file.
   'tool_result': {
     'id': _string,
     'content': _string,

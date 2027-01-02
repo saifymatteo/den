@@ -21,10 +21,10 @@ class ExtensionSet {
   final CoreOptions _options;
   final Map<String, String> _dotenv;
   final registry = Registry();
-  final ImageStore images;
-  final HttpStreams http;
   final Processes procs;
   final TempFiles temps;
+  late final images = ImageStore(_options.dataDir, temps, (id) => core?.imageData(id));
+  late final http = HttpStreams(images);
 
   /// The enabled extensions that did not load, and why.
   final warnings = <String>[];
@@ -50,10 +50,9 @@ class ExtensionSet {
   /// The settings that the extensions see: they change only with a reload.
   final Settings _settingsAtLoad;
 
-  ExtensionSet._(this._options, this._dotenv, this.images, this.settings)
+  ExtensionSet._(this._options, this._dotenv, this.settings)
     : _settingsAtLoad = settings,
       procs = Processes(_options.env, _dotenv),
-      http = HttpStreams(images),
       temps = TempFiles(_options.env['TMPDIR'] ?? Directory.systemTemp.path);
 
   /// The value of the core option [key].
@@ -64,7 +63,7 @@ class ExtensionSet {
   static Future<ExtensionSet> load(CoreOptions options, {required bool skipBroken}) async {
     final dotenv = readDotEnv(options.dataDir, options.env);
     final settings = Settings.read(options.dataDir);
-    final loaded = ExtensionSet._(options, dotenv, ImageStore(options.dataDir), settings);
+    final loaded = ExtensionSet._(options, dotenv, settings);
     final extensions = findExtensions(
       options.dataDir,
       settings,

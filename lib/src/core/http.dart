@@ -144,7 +144,7 @@ class HttpStreams {
       headers.forEach((name, value) => request.headers.set('$name', '$value'));
       if (body != null) {
         if (body is! String) request.headers.contentType ??= ContentType.json;
-        request.add(utf8.encode(await _images.fill(body is String ? body : jsonEncode(body))));
+        request.add(utf8.encode(_images.fill(body is String ? body : jsonEncode(body))));
       }
       final response = await request.close();
       open.start(response);

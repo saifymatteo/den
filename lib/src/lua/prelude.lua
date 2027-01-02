@@ -440,7 +440,7 @@ function den.fs.temp(name, content) return host("fs.temp", { name = name, conten
 --- what it points to. Needs `fs`.
 function den.fs.list(path) return host("fs.list", { path = path }) end
 
---- Stores a copy of the PNG, JPEG, GIF or WebP image at `path` in the data dir, scaled down when model
+--- Takes a copy of the PNG, JPEG, GIF or WebP image at `path`, scaled down when model
 --- APIs would refuse its size. Returns {id, media_type, width, height}, or nil when the file is missing or no
 --- image. A tool returns such references in `images`. Needs `fs`.
 function den.fs.image(path) return host("fs.image", { path = path }) end

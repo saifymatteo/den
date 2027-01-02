@@ -1,0 +1,150 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:den/den.dart';
+import 'package:image/image.dart' as img;
+import 'package:test/test.dart';
+
+import 'core_test.dart' show prompt;
+import 'support/fake_openai.dart';
+import 'support/harness.dart';
+
+/// A PNG image whose color is [red], so that two of them differ.
+List<int> _png(int red) => img.encodePng(img.fill(img.Image(width: 30, height: 20), color: img.ColorRgb8(red, 0, 0)));
+
+/// The reply that reads the image [name].
+ChatReply _reads(String name) => ChatReply([
+  toolChunk(0, id: 'r-$name', name: 'read', arguments: jsonEncode({'path': name})),
+  finishChunk('tool_calls'),
+]);
+
+final _says = ChatReply([textChunk('Seen.'), finishChunk('stop')]);
+
+/// A model that takes images and answers with [replies].
+Future<FakeOpenAI> _model(Harness h, List<ChatReply> replies) async {
+  final up = await FakeOpenAI.start(replies);
+  providersFile(h, {
+    'local': {
+      'api': 'openai-completions',
+      'baseUrl': up.url,
+      'apiKey': r'$LOCAL_KEY',
+      'models': [
+        {
+          'id': 'm1',
+          'input': ['text', 'image'],
+        },
+      ],
+    },
+  });
+  return up;
+}
+
+/// The images in the last request, as base64 texts.
+List<String> _sentImages(FakeOpenAI up) => [
+  for (final message in _sent(up))
+    if (message['content'] case final List<Object?> blocks)
+      for (final block in blocks.cast<Map<Object?, Object?>>())
+        if (block['image_url'] case {'url': final String url}) url.split(',').last,
+];
+
+List<Map<Object?, Object?>> _sent(FakeOpenAI up) =>
+    ((up.chats.last.body as Map)['messages'] as List).cast<Map<Object?, Object?>>();
+
+List<Map<String, Object?>> _entries(File log) => [
+  for (final line in log.readAsLinesSync()) jsonDecode(line) as Map<String, Object?>,
+];
+
+List<Map<Object?, Object?>> _images(File log) => [
+  for (final e in _entries(log))
+    if (e['type'] == 'image') e['data'] as Map,
+];
+
+/// Sends [message] and waits for the end of the command. An `error` fails the test.
+Future<void> _command(Core core, Map<String, Object?> message) async {
+  final end = core.messages.firstWhere((m) {
+    expect(m['type'], isNot('error'), reason: '$m');
+    return m['type'] == 'command_end';
+  });
+  core.send(message);
+  await end;
+}
+
+void main() {
+  late Harness h;
+  final (red, blue) = (_png(200), _png(10));
+
+  setUp(() {
+    h = Harness.create();
+    File('${h.workDir}/red.png').writeAsBytesSync(red);
+    File('${h.workDir}/blue.png').writeAsBytesSync(blue);
+  });
+
+  test('a session file holds each image once, and the images directory is not used', () async {
+    final up = await _model(h, [_reads('red.png'), _reads('red.png'), _reads('blue.png'), _says]);
+    final core = await h.core(provider: 'local');
+
+    final seen = await prompt(core, 'look');
+
+    expect(_sentImages(up), [base64.encode(red), base64.encode(red), base64.encode(blue)]);
+    final stored = _images(h.logFile);
+    expect([for (final image in stored) image['data']], [base64.encode(red), base64.encode(blue)]);
+    expect(stored.first, containsPair('media_type', 'image/png'));
+    expect(stored.first, containsPair('bytes', red.length));
+    expect(Directory('${h.dataDir}/images').existsSync(), isFalse);
+
+    // Only the references go anywhere else.
+    final results = _entries(h.logFile).where((e) => e['type'] == 'tool_result').map((e) => e['data'] as Map);
+    expect(((results.first['images'] as List).single as Map)['id'], stored.first['id']);
+    expect(jsonEncode([seen, core.info]), isNot(contains(base64.encode(red))));
+  });
+
+  test('a session file that is copied alone to another data directory goes on with its images', () async {
+    final up = await _model(h, [_reads('red.png'), _says, _says]);
+    final core = await h.core(provider: 'local');
+    await prompt(core, 'look');
+    await core.close();
+    final copy = '${h.root.path}/elsewhere/sessions/copy.jsonl';
+    File(copy).createSync(recursive: true);
+    h.logFile.copySync(copy);
+    Directory(h.dataDir).deleteSync(recursive: true);
+    File('${h.workDir}/red.png').deleteSync();
+
+    final resumed = await h.core(provider: 'local', dataDir: '${h.root.path}/elsewhere', resume: 'copy');
+    await prompt(resumed, 'and now?');
+
+    expect(_sentImages(up), [base64.encode(red)]);
+    expect(resumed.log.warnings, isEmpty);
+    expect(_images(File(copy)), hasLength(1));
+  });
+
+  test('/fork takes the images of its branch only, and /tree finds an image from any branch', () async {
+    final up = await _model(h, [_reads('red.png'), _says, _reads('red.png'), _reads('blue.png'), _says, _says, _says]);
+    final core = await h.core(provider: 'local');
+    await prompt(core, 'first');
+    final first = core.log.entries.firstWhere((e) => e['type'] == 'user')['id'];
+
+    // The other branch names the red image, which the first one brought into the log.
+    await _command(core, {'type': 'tree', 'go': first});
+    await prompt(core, 'second');
+    final original = core.log.file;
+    expect(_images(original), hasLength(2));
+
+    await _command(core, {'type': 'command', 'name': 'fork'});
+    await prompt(core, 'in the fork');
+    expect(_sentImages(up), [base64.encode(red), base64.encode(blue)]);
+    expect(_images(core.log.file), _images(original));
+
+    // Back in the original: a fork of the first branch has no use for the blue image.
+    await _command(core, {
+      'type': 'command',
+      'name': 'resume',
+      'args': original.uri.pathSegments.last.split('.').first,
+    });
+    final reply = core.log.entries.firstWhere((e) => e['type'] == 'assistant' && (e['data'] as Map)['text'] == 'Seen.');
+    await _command(core, {'type': 'tree', 'go': reply['id']});
+    await _command(core, {'type': 'command', 'name': 'fork'});
+    await prompt(core, 'in the other fork');
+    expect(_sentImages(up), [base64.encode(red)]);
+    expect([for (final image in _images(core.log.file)) image['data']], [base64.encode(red)]);
+  });
+}

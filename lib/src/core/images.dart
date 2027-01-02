@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' as img;
 
 import '../lua/host.dart';
+import 'files.dart';
 
 /// The model APIs refuse a larger image, and a refused image in the history
 /// would fail every later turn. So den scales it down, as pi does.
@@ -21,13 +22,21 @@ final _id = RegExp(r'^[0-9a-f]{64}\.(png|jpg|gif|webp)$');
 /// The marker of an image in a request body: a whole JSON string, or the end of a data URL.
 final _marker = RegExp(r'(?<="|;base64,)den-image:([0-9a-f]{64}\.(?:png|jpg|gif|webp))(?=")');
 
-/// Images of sessions: copies in `<dataDir>/images/`, named by their content.
-/// The event log and Lua hold references `{id, media_type, bytes}` only.
+/// The images that are not in the log of the session, or not yet. Each has an id made from its content. Lua, the
+/// clients and the tool results in the log hold references `{id, media_type, bytes}` only.
 class ImageStore {
-  final String _dir;
-  ImageStore(String dataDir) : _dir = '$dataDir${Platform.pathSeparator}images';
+  /// Where den kept the images before they were in the log. It only reads there.
+  final String _oldDir;
 
-  File _file(String id) => File('$_dir${Platform.pathSeparator}$id');
+  final TempFiles _temps;
+
+  /// The images of [add], by id: the log takes one when a tool result names it.
+  final _added = <String, File>{};
+
+  /// The base64 data of an image in the log of the session, or null.
+  final String? Function(String id) _inSession;
+
+  ImageStore(String dataDir, this._temps, this._inSession) : _oldDir = '$dataDir${Platform.pathSeparator}images';
 
   /// Serves `den.fs.image`: stores a copy of the image at [path]. Null when the
   /// file is missing or no PNG, JPEG, GIF or WebP image.
@@ -40,29 +49,34 @@ class ImageStore {
     if (fitted == null) throw HostError('den.fs.image: cannot decode $path');
     final (bytes, kind, width, height) = fitted;
     final id = '${sha256.convert(bytes)}.$kind';
-    final copy = _file(id);
-    if (!await copy.exists()) {
-      await copy.parent.create(recursive: true);
-      // A cut copy must never stand under the final name.
-      final part = File('${copy.path}.$pid.part');
-      await part.writeAsBytes(bytes, flush: true);
-      await part.rename(copy.path);
+    try {
+      // At once: another extension that stores the same image must not read half of it.
+      _added[id] = _temps.fileOf(this, id)..writeAsBytesSync(bytes);
+    } on FileSystemException catch (e) {
+      throw HostError('den.fs.image: cannot keep $path: $e');
     }
-    return {'id': id, 'media_type': _mediaType(kind), 'bytes': bytes.length, 'width': width, 'height': height};
+    return {'id': id, 'media_type': mediaTypeOf(id), 'bytes': bytes.length, 'width': width, 'height': height};
+  }
+
+  /// The base64 data of the image [id] that the log does not have. Null when it is gone.
+  String? find(String id) {
+    for (final file in [?_added[id], File('$_oldDir${Platform.pathSeparator}$id')]) {
+      try {
+        return base64.encode(file.readAsBytesSync());
+      } on FileSystemException {
+        // Not there, or not readable: the next place.
+      }
+    }
+    return null;
   }
 
   /// [body], a JSON text, with each `den-image:<id>` replaced by the base64 bytes of that image.
-  Future<String> fill(String body) async {
+  String fill(String body) {
     if (!body.contains('den-image:')) return body;
     final data = <String, String>{};
     for (final match in _marker.allMatches(body)) {
       final id = match[1]!;
-      if (data.containsKey(id)) continue;
-      try {
-        data[id] = base64.encode(await _file(id).readAsBytes());
-      } on FileSystemException {
-        throw HostError('den.http: the image $id is missing in $_dir');
-      }
+      data[id] ??= _inSession(id) ?? find(id) ?? (throw HostError('den.http: the image $id is gone'));
     }
     return body.replaceAllMapped(_marker, (match) => data[match[1]]!);
   }
@@ -75,12 +89,19 @@ List<Map<String, Object?>> imageReferences(Object? value) => [
       if (image is Map && image['id'] is String && _id.hasMatch(image['id'] as String))
         {
           'id': image['id'],
-          'media_type': _mediaType((image['id'] as String).split('.').last),
+          'media_type': mediaTypeOf(image['id'] as String),
           if (image['bytes'] case final int bytes) 'bytes': bytes,
         },
 ];
 
-String _mediaType(String kind) => 'image/${kind == 'jpg' ? 'jpeg' : kind}';
+/// The ids of the valid image references in [value].
+Iterable<String> imageIds(Object? value) => imageReferences(value).map((image) => image['id'] as String);
+
+/// The media type of the image [id], whose end names the format.
+String mediaTypeOf(String id) {
+  final kind = id.split('.').last;
+  return 'image/${kind == 'jpg' ? 'jpeg' : kind}';
+}
 
 Future<String?> _kindOf(File file) async {
   try {

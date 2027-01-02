@@ -127,6 +127,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/core/command_list.dart](lib/src/core/command_list.dart) | Checks the list that a command returned, and runs its actions. |
 | [lib/src/core/command_lists.dart](lib/src/core/command_lists.dart) | Runs the commands of extensions and keeps the last list of each: serves the messages `list` and `action`, and sends `list_changed`. |
 | [lib/src/core/event_log.dart](lib/src/core/event_log.dart) | Append-only JSONL event log. |
+| [lib/src/core/log_lines.dart](lib/src/core/log_lines.dart) | Reads the lines of a session file, and jumps over the data of images. |
 | [lib/src/core/session_lock.dart](lib/src/core/session_lock.dart) | The lock of a subagent on its session while it runs, in a file beside the log. |
 | [lib/src/core/history.dart](lib/src/core/history.dart) | Derived history and compacted path. Pure functions. |
 | [lib/src/core/meter.dart](lib/src/core/meter.dart) | Token meter. Pure function. |
@@ -211,8 +212,11 @@ The system prompt stays the same bytes in a session, or the prompt cache is lost
 
 ## Images
 
-- `den.fs.image(path)` stores a copy in `<data-dir>/images/<sha256>.<ext>` and returns `{id, media_type, width, height}`. It scales down an image above 2000 pixels or 3.75 MB, in an isolate, and writes a cut JPEG anew.
+- `den.fs.image(path)` keeps a copy in a private temp file and returns `{id, media_type, bytes, width, height}`; the id is `<sha256>.<ext>`. It scales down an image above 2000 pixels or 3.75 MB, in an isolate, and writes a cut JPEG anew.
 - A tool returns such references in `images`. The `tool_result` entry, the client message and the derived history hold `{id, media_type, bytes}` only; the meter counts 1600 tokens for each.
+- Just before that `tool_result` entry, `Core._keepImages` writes an `image` entry `{id, media_type, bytes, data}` for each image that the log lacks ([ADR 0038](docs/adr/0038-images-in-the-session-file.md)). `EventLog.addImage` is the only writer. No entry has an `image` as its parent, and `EventLog.entries` and `path` leave them out.
+- `EventLog` knows only the place of each `image` line, and reads the data at a request. `/fork` copies the images that its branch names.
+- [log_lines.dart](lib/src/core/log_lines.dart) reads every session file. It jumps over the data of an `image` line with its `bytes`, so the fields before `data` keep their order.
 - A provider writes `den-image:<id>` where its API takes base64. `den.http.open` replaces the marker with the bytes, so they never enter a Lua state. The marker must be a whole JSON string or end a base64 data URL; in running text it stays text.
 - `claude-code` sends Claude Code the text of such a result only; the relay puts the image into the request.
 - `anthropic-messages` sends image blocks inside the tool result, except to a model whose `input` lists no `image`.
@@ -270,7 +274,7 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
 - `--parent <session id>` (`CoreOptions.parent`, [ADR 0033](docs/adr/0033-the-tree-of-resume.md)) starts a subagent of that session: its `session_start` entry has the id as `subagent_of`, as that of a fork has `forked_from`. Without `--session-dir`, its session goes to `sessions/agents`. An id for `--resume` or `/resume` can be that of a session in either directory. A continued subagent is a normal session: no limit of its first run is in the log. While the run with `--parent` goes on, it holds a [SessionLock](lib/src/core/session_lock.dart) on `<session id>.lock` beside the log, and `EventLog.open` refuses the session. Never lock the log itself: on Windows others could not read it, and on Linux and macOS the lock goes when the process closes any handle of the file.
 - One session is one file: `<data-dir>/sessions/<UTC start time>-<random id>.jsonl`. The default data dir is `~/.den`.
 - Each line is one entry: `{id, parent, type, ts, data}`. `ts` is UTC ISO 8601.
-- Entry types: `session_start`, `user`, `assistant`, `tool_call`, `tool_result`, `compact`, `branch`, `error`, `name`, `model`, `record`, `message`.
+- Entry types: `session_start`, `user`, `assistant`, `tool_call`, `tool_result`, `compact`, `branch`, `error`, `name`, `model`, `record`, `message`, `image`.
 - **Records** ([ADR 0014](docs/adr/0014-records-of-extensions.md)): `den.record(data)` appends a `record` entry `{extension, data}`. The extension gets its own records of the active branch as `records` in `session_start` and `branch`. The derived history, the meter and the `transcript` leave them out. `claude-code` and `http-providers` keep there what the start of the next request depends on, so the prompt cache holds after a restart, `/reload`, `/fork` and `/tree`.
 - The core appends and flushes each entry. It never rewrites the file. A cut line is skipped with a warning.
 - Everything that the model gets, the meter and the transcript come from `EventLog.path`, the active branch. The name and the prompt list of `/resume` come from the whole file.
@@ -473,6 +477,6 @@ A change must keep all of these true.
 - A signal leaves no child process behind (see "Signals").
 - No child process gets `OSC7577_TOKEN`; with it, a command could register what the terminal runs after a restart.
 - A cancel kills every process the turn started, with its children, except `background` ones. The exit of den kills all.
-- Image bytes never enter a Lua state, the event log or a client message.
+- Image bytes never enter a Lua state or a client message. In the event log, only `image` entries have them.
 - `lib/src/bundled.g.dart` matches `prelude.lua`, `test.lua`, `den/` and `types/` in `lib/src/lua/`, `extensions/` and `CHANGELOG.md`.
 - Linux, macOS and Windows all work.

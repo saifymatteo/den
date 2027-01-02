@@ -333,6 +333,8 @@ An error in `run` becomes a result with `is_error`, so the model can try again.
 
 To give the model an image, put what `den.fs.image(path)` returned into `images`. The function takes PNG, JPEG, GIF and WebP. It returns nil when the file is missing or no image. It raises an error when the image is larger than 50 MB or den cannot decode it.
 
+When a tool result names the image, den writes it into the session file, where it stays. Before that, den keeps it only until `/reload` or the exit, so do not save such a value for later.
+
 When the user cancels the turn, den kills the processes and requests of the turn. A tool that waits with `den.sleep` must ask `den.cancelled()` itself.
 
 ## Commands and keys

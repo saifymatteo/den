@@ -37,7 +37,8 @@
 - **Prompt label**: the short text a client shows in place of a long prompt, such as `/skill:tdd` for the instructions of that skill.
 - **Background job**: a command that `bash` runs outside the turn. It has a number, and its end sends a prompt.
 - **Skill**: a directory with a `SKILL.md`: instructions for one kind of task, in the Agent Skills format. The model reads it when its description matches; `/skill:<name>` sends it.
-- **Image reference**: `{id, media_type, bytes}` of an image (`bytes` is its size) in `<data-dir>/images/`. The event log and Lua hold references, never image bytes.
+- **Image reference**: `{id, media_type, bytes}` of an image (`bytes` is its size) in the event log. Tool results, Lua and clients hold references, never image bytes.
+- **Image entry**: an entry of the event log with the bytes of an image that the model saw. Each image has one in a session. It is in no branch (ADR 0038).
 - **Prompt history**: the prompts sent in one working directory, which the TUI browses with Up and Down. The TUI keeps it in `<data-dir>/history/`; it is not part of the event log.
 - **Tool group**: tool calls in a row, shown in the TUI as one line that opens into one line per call. A call that reads a skill has a group of its own.
 - **Look**: how the TUI draws the session. den has one look of its own (ADR 0018); extensions change parts of it with `den.ui.style`.

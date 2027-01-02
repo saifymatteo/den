@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'confine.dart';
+import 'images.dart' show imageIds, mediaTypeOf;
 import 'log_lines.dart';
 import 'session_lock.dart';
 
@@ -35,6 +36,10 @@ abstract final class EntryType {
   /// the prompt of its turn; clients do not get it.
   static const message = 'message';
 
+  /// An image that a tool result names: `{id, media_type, bytes, data}`, with the data as base64. It is in no branch:
+  /// see [EventLog.addImage].
+  static const image = 'image';
+
   /// A change of provider, model or thinking level: `{provider, model, level}`.
   static const model = 'model';
 }
@@ -57,6 +62,9 @@ class EventLog {
   final String sessionId;
   final File file;
   final List<Entry> _entries = [];
+
+  /// Where the line of each image is, by its id. The data stays on disk.
+  final _images = <String, LinePlace>{};
   final RandomAccessFile _sink;
 
   /// Held until [close], for a subagent.
@@ -98,6 +106,8 @@ class EventLog {
       end = place.start + place.length;
       if (entry == null) {
         log.warnings.add('${file.path}: line $number is not a valid entry; skipped');
+      } else if (entry case {'type': EntryType.image, 'data': {'id': final String id}}) {
+        log._images.putIfAbsent(id, () => place);
       } else {
         log._entries.add(entry);
       }
@@ -195,6 +205,7 @@ class EventLog {
 
   static String _idOf(File file) => file.uri.pathSegments.last.replaceFirst(RegExp(r'\.jsonl$'), '');
 
+  /// All entries but the images.
   List<Entry> get entries => List.unmodifiable(_entries);
 
   /// The session name: the data of the latest `name` entry, or null.
@@ -208,18 +219,56 @@ class EventLog {
   /// The active branch: the entries from the root to the last one, following `parent`.
   List<Entry> get path => pathTo(_entries, leaf);
 
-  /// Starts a new session with a copy of [path].
-  static EventLog fork(String sessionDir, List<Entry> path) {
+  /// Starts a new session with a copy of [path] and of the images that it names.
+  EventLog fork(String sessionDir) {
     final log = create(sessionDir);
+    final path = this.path;
     log._sink
       ..writeStringSync([for (final entry in path) '${jsonEncode(entry)}\n'].join())
       ..flushSync();
     log._entries.addAll(path);
+    for (final image in imagesNamedIn(path)) {
+      if (imageData(image) case final data?) log.addImage(image, data);
+    }
     return log;
   }
 
   /// Appends one entry under [parent] (default: the current leaf) and flushes it to disk.
   Entry append(String type, Map<String, Object?> data, {String? parent}) {
+    final entry = _write(type, data, parent: parent);
+    _entries.add(entry);
+    return entry;
+  }
+
+  /// The ids of the images in this log.
+  Set<String> get images => _images.keys.toSet();
+
+  /// Writes the image [id] with its base64 [data], if the log does not have it. No entry gets an image as its parent,
+  /// so every branch can use it, and no compaction takes it away.
+  void addImage(String id, String data) {
+    if (_images.containsKey(id)) return;
+    final start = _sink.positionSync();
+    // The reader of the log needs `bytes` right before `data`: it tells how long the data is.
+    _write(EntryType.image, {
+      'id': id,
+      'media_type': mediaTypeOf(id),
+      'bytes': data.length ~/ 4 * 3 - '='.allMatches(data).length,
+      'data': data,
+    });
+    _images[id] = (start: start, length: _sink.positionSync() - start - 1);
+  }
+
+  /// The base64 data of the image [id], or null when this log does not have it.
+  String? imageData(String id) {
+    final place = _images[id];
+    final entry = place == null ? null : readLineAt(_sink, place);
+    return switch (entry?['data']) {
+      {'data': final String data} => data,
+      _ => null,
+    };
+  }
+
+  Entry _write(String type, Map<String, Object?> data, {String? parent}) {
     final entry = <String, Object?>{
       'id': _randomId(),
       'parent': parent ?? leaf,
@@ -230,7 +279,6 @@ class EventLog {
     _sink
       ..writeStringSync('${jsonEncode(entry)}\n')
       ..flushSync();
-    _entries.add(entry);
     return entry;
   }
 
@@ -249,6 +297,12 @@ List<Entry> pathTo(List<Entry> entries, Object? leaf) {
   }
   return path.reversed.toList();
 }
+
+/// The ids of the images that the tool results in [entries] name, each once.
+Set<String> imagesNamedIn(Iterable<Entry> entries) => {
+  for (final entry in entries)
+    if (entry['type'] == EntryType.toolResult) ...imageIds((entry['data'] as Map)['images']),
+};
 
 File _sessionFile(String sessionDir, String sessionId) => File('$sessionDir${Platform.pathSeparator}$sessionId.jsonl');
 

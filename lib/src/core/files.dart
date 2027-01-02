@@ -43,16 +43,16 @@ Future<T> _atPath<T>(String name, String cwd, Map<String, Object?> args, Future<
 
 String _reason(FileSystemException e) => e.osError == null ? '' : ' (${e.osError!.message})';
 
-/// `den.fs.temp`: files that only the user can read, in one directory for each extension.
+/// Files that only the user can read, until den exits or reloads: those of `den.fs.temp`, in one directory for each
+/// extension, and images.
 class TempFiles {
   TempFiles(this._parent);
 
   /// Where the directories go.
   final String _parent;
-  final _dirs = <LuaExtension, Directory>{};
+  final _dirs = <Object, Directory>{};
 
-  /// Writes a temp file of [ext] and returns its path. Its directory is private before the file is in it, so
-  /// no other user ever reaches the file, not even after a crash.
+  /// Serves `den.fs.temp`: writes a temp file of [ext] and returns its path.
   Future<String> write(LuaExtension ext, Map<String, Object?> args) async {
     final (name, content) = (args['name'], args['content']);
     if (name is! String || !RegExp(r'^\w[\w.-]*$').hasMatch(name)) {
@@ -60,19 +60,25 @@ class TempFiles {
     }
     if (content is! String) throw HostError('den.fs.temp: content must be a string');
     try {
-      var dir = _dirs[ext];
-      // The system may have cleaned up its temp directory since the last call.
-      if (dir == null || !dir.existsSync()) {
-        dir = Directory(_parent).createTempSync('den-');
-        _makePrivate(dir);
-        _dirs[ext] = dir;
-      }
-      final file = File('${dir.path}${Platform.pathSeparator}$name');
+      final file = fileOf(ext, name);
       await file.writeAsString(content, flush: true);
       return file.path;
     } on FileSystemException catch (e) {
       throw HostError('den.fs.temp: ${e.message}: ${e.path}${_reason(e)}');
     }
+  }
+
+  /// The place of the file [name] in the directory of [owner]. The directory is private before a file is in it, so no
+  /// other user ever reaches the file, not even after a crash.
+  File fileOf(Object owner, String name) {
+    var dir = _dirs[owner];
+    // The system may have cleaned up its temp directory since the last call.
+    if (dir == null || !dir.existsSync()) {
+      dir = Directory(_parent).createTempSync('den-');
+      _makePrivate(dir);
+      _dirs[owner] = dir;
+    }
+    return File('${dir.path}${Platform.pathSeparator}$name');
   }
 
   /// Lets only the user enter [dir]. createTemp makes it 0700 on macOS, but 0755 on Linux. The temp directory of
@@ -85,7 +91,7 @@ class TempFiles {
       // No chmod on PATH.
     }
     dir.deleteSync();
-    throw HostError('den.fs.temp: cannot make ${dir.path} private');
+    throw FileSystemException('cannot make the directory private', dir.path);
   }
 
   Future<void> delete() async {

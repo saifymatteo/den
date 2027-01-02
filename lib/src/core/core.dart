@@ -18,6 +18,7 @@ import 'history.dart';
 import 'hooks.dart';
 import 'host_functions.dart';
 import 'http.dart';
+import 'images.dart';
 import 'meter.dart';
 import 'preferences.dart';
 import 'proc.dart';
@@ -477,13 +478,12 @@ class Core {
   /// now. The old session stays as it is. Its cache still counts for the
   /// provider, because the history is the same.
   Future<void> _fork() async {
-    final path = log.path;
-    final first = path.where((e) => e['type'] == EntryType.user).firstOrNull?['data'] as Map?;
+    final first = log.path.where((e) => e['type'] == EntryType.user).firstOrNull?['data'] as Map?;
     if (first == null) return _fail('/fork: the session has no prompt yet');
     await Future.wait(List.of(_stops));
     final title = '${log.name ?? first['label'] ?? first['text']}'.split('\n').first;
     final short = title.length > 60 ? '${title.substring(0, 60).trimRight()}…' : title;
-    final next = EventLog.fork(options.sessionDir, path);
+    final next = log.fork(options.sessionDir);
     final from = log.sessionId;
     _log.close();
     _log = next;
@@ -1311,8 +1311,16 @@ class Core {
       result = await callTool(tool, call['input'], call['id']);
     }
     result = await _handle(Event.toolResult, {'id': call['id'], ...result}, (_) => {'name': call['name']});
+    _keepImages(imageIds(result['images']));
     log.append(EntryType.toolResult, result);
     _out.add({'type': 'tool_result', ...result});
+  }
+
+  /// Puts the images [ids] into the log, if it does not have them. One that is gone stays out.
+  void _keepImages(Iterable<String> ids) {
+    for (final id in ids.toSet().difference(log.images)) {
+      if (_loaded.images.find(id) case final data?) log.addImage(id, data);
+    }
   }
 
   /// [runHandlers] on the loaded extensions. A failed handler becomes an error message.
@@ -1465,6 +1473,9 @@ class _CoreFunctions implements CoreFunctions {
 
   @override
   bool get cancelled => _core._cancelled;
+
+  @override
+  String? imageData(String id) => _core.log.imageData(id);
 
   @override
   Future<void> toolOutput(HostCall call) async {

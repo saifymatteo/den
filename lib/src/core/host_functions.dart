@@ -34,6 +34,9 @@ abstract interface class CoreFunctions {
   bool nameSession(HostCall call);
   bool get cancelled;
   Future<void> toolOutput(HostCall call);
+
+  /// The base64 data of the image [id] in the log of the session, or null.
+  String? imageData(String id);
 }
 
 /// Declares one host function: the capability it needs, when it works, and what serves it.

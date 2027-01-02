@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:den/den.dart';
 import 'package:image/image.dart' as img;
@@ -32,6 +33,10 @@ Future<Map> _read(Harness h) async {
   return h.entries.singleWhere((e) => e['type'] == 'tool_result')['data'] as Map;
 }
 
+/// The bytes of the one image in the session file.
+List<int> _stored(Harness h) =>
+    base64.decode((h.entries.singleWhere((e) => e['type'] == 'image')['data'] as Map)['data'] as String);
+
 /// Reads `shot.png` through the endpoint `local` and returns the exit code and stderr.
 Future<(int, String)> _ask(Harness h, Map<String, Object?> entry) async {
   providersFile(h, {
@@ -42,7 +47,7 @@ Future<(int, String)> _ask(Harness h, Map<String, Object?> entry) async {
 }
 
 void main() {
-  test('read stores the image and logs a reference, without its bytes', () async {
+  test('read stores the image, and its result has a reference', () async {
     final h = Harness.create();
     final bytes = _png(30, 20);
     File('${h.workDir}/shot.png').writeAsBytesSync(bytes);
@@ -52,8 +57,8 @@ void main() {
     expect(result['content'], '[image image/png, 30x20]');
     final image = (result['images'] as List).single as Map;
     expect(image['media_type'], 'image/png');
-    expect(File('${h.dataDir}/images/${image['id']}').readAsBytesSync(), bytes);
-    expect(h.logFile.readAsStringSync(), isNot(contains(base64.encode(bytes))));
+    expect(image.keys, ['id', 'media_type', 'bytes']);
+    expect(_stored(h), bytes);
   });
 
   test('an image that is too large for the model APIs is scaled down', () async {
@@ -63,8 +68,7 @@ void main() {
     final result = await _read(h);
 
     expect(result['content'], '[image image/png, 2000x500]');
-    final stored = File('${h.dataDir}/images/${((result['images'] as List).single as Map)['id']}');
-    expect(img.decodePng(stored.readAsBytesSync())!.width, 2000);
+    expect(img.decodePng(Uint8List.fromList(_stored(h)))!.width, 2000);
   });
 
   test('a broken image is an error result, and a text file named .png is read as text', () async {
@@ -221,9 +225,8 @@ void main() {
     final result = await _read(h);
 
     final id = ((result['images'] as List).single as Map)['id'];
-    final stored = File('${h.dataDir}/images/$id').readAsBytesSync();
     expect(id, endsWith('.png'));
-    expect(img.decodePng(stored)!.width, 200);
+    expect(img.decodePng(Uint8List.fromList(_stored(h)))!.width, 200);
   });
 
   test('images that would make the request too large leave the history, oldest first', () {
