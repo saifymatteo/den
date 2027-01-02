@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../core/control_characters.dart' show oneLine;
+
 /// [tokens] in short form: `950`, `8.6k`, `200k`, `1M`. A whole number has no decimals.
 String formatTokens(int tokens) {
   String short(double size, int decimals) => size.toStringAsFixed(decimals).replaceFirst(RegExp(r'\.0$'), '');
@@ -48,8 +50,8 @@ String? skillOf(String name, Object? input) {
 }
 
 /// The main argument of a call, as the call line shows it: the path of a
-/// file tool, `$ command` for bash (`& command` in the background), the pattern of a search, else the input
-/// as JSON.
+/// file tool, `$ command` for bash (`& command` in the background), the pattern of a search, else the first text
+/// argument, and the input as JSON when it has none.
 String callArgument(String name, Object? input) {
   final args = input is Map ? input : const {};
   return switch ((name, args)) {
@@ -58,6 +60,12 @@ String callArgument(String name, Object? input) {
     ('bash', {'job': final int job}) => args['stop'] == true ? 'stop job $job' : 'job $job',
     (_, {'path': final String path}) => path,
     (_, {'pattern': final String pattern}) => pattern,
-    _ => jsonEncode(input),
+    _ => args.values.whereType<String>().map(_firstLine).nonNulls.firstOrNull ?? jsonEncode(input),
   };
+}
+
+/// The first line of [text] that is not blank, or null. The model wrote it, so it can have control characters.
+String? _firstLine(String text) {
+  final line = oneLine(text.trim().split('\n').first).trim();
+  return line.isEmpty ? null : line;
 }
