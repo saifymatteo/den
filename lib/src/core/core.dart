@@ -97,7 +97,7 @@ class Core {
   final _stops = <Future<void>>[];
 
   late final _ui = ExtensionUi(_out.add);
-  late final _forms = Forms(_out.add);
+  late final _forms = Forms(_out.add, cwd: options.cwd);
   late final _commandLists = CommandLists((name) => registry.commands[name], (message) {
     // den can exit while a command still makes its list.
     if (!_out.isClosed) _out.add(message);

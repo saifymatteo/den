@@ -48,7 +48,9 @@ void main() {
     final core = await h.core();
     for (final (i, shot) in shots.indexed) {
       _wlPaste(h, shot);
-      expect(await _paste(core), {'type': 'insert', 'text': '[Image #${i + 1}] '});
+      final inserted = await _paste(core);
+      expect(inserted, {'type': 'insert', 'text': '[Image #${i + 1}] ', 'image': isA<String>()});
+      expect(File('${inserted['image']}').readAsBytesSync(), shot);
     }
 
     const text = 'Compare [Image #1] with [Image #3]';

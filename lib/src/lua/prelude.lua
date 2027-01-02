@@ -450,8 +450,10 @@ function den.ui.loaded(kind, names) host("ui.loaded", { kind = kind, names = nam
 --- it open, den runs the command again. Needs no capability.
 function den.ui.list_changed(name) host("ui.list_changed", { command = name }) end
 
---- Puts text into the input of the client, at the cursor. Needs no capability.
-function den.ui.insert(text) host("ui.insert", { text = text }) end
+--- Puts text at the cursor of the text field that has the focus: the input, or that of a form. `opts.image`: the path
+--- of the image that the text stands for, such as "[Image #1] ". An answer of a form then has the image. To a prompt,
+--- your `prompt` handler adds it. Needs no capability.
+function den.ui.insert(text, opts) host("ui.insert", { text = text, image = opts and opts.image }) end
 
 --- Whether the client can show a form. Ask it before you register a tool that needs one. Works while the extension
 --- loads, and stays the same while den runs. Needs no capability.
@@ -463,8 +465,8 @@ function den.ui.shows_forms() return host("ui.shows_forms") end
 --- Returns {action, answers, clarify, closed}. action: "submit", "decline" (go on without an answer) or "cancel", which
 --- also stops the turn. closed: den closed the form, not the user. answers, only for "submit", has for each question that
 --- the user answered, by its id: {values, own, note, option_notes}. values: the chosen options, a list that can be
---- empty. own: the user's own words; own, note and each option note are {text, images = {{path}, ...}}. clarify: the
---- user wants an explanation first. Never ask for a secret. In session_start, call it inside den.task.
+--- empty. own: the user's own words; own, note and each option note are {text, images = {{path, mark}, ...}}. mark:
+--- the part of the text that stands for the image, if any. clarify: the user wants an explanation first. Never ask for a secret. In session_start, call it inside den.task.
 --- Needs no capability.
 function den.ui.form(form) return host("ui.form", { form = form }) end
 

@@ -350,8 +350,9 @@ final coreMessages = <String, Fields>{
   'keys': {'keys': _keys},
   // What loaded, after `/reload`. Null: the user turned it off, so what a client shows of it goes.
   'loaded': {'loaded': _optional(_loaded)},
-  // Text to put into the input at the cursor.
-  'insert': {'text': _string},
+  // Text to put at the cursor of the text field that has the focus: the input, or that of a form. image: the path of the
+  // image that the text stands for. In the input, the text is enough: the extension adds the image to the prompt.
+  'insert': {'text': _string, 'image': _optional(_string)},
 };
 
 /// What follows the name of a command or of a subcommand. choices: it takes only the values that `choices` gives.
@@ -413,9 +414,10 @@ final _form = <String, Check>{
 };
 
 /// What the user wrote into a form. images: files on the computer of the core. The text can be missing beside them.
+/// mark: the part of the text that stands for the image, if there is one.
 final _words = _object({
   'text': _optional(_string),
-  'images': _optional(_listOf(_object({'path': _string}))),
+  'images': _optional(_listOf(_object({'path': _string, 'mark': _optional(_string)}))),
 });
 
 /// `{section: {field: value}}`.

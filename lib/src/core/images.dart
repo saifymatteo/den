@@ -42,7 +42,7 @@ class ImageStore {
   /// file is missing or no PNG, JPEG, GIF or WebP image.
   Future<Map<String, Object?>?> add(String path) async {
     final file = File(path);
-    if (await _kindOf(file) == null) return null;
+    if (_kindOf(file) == null) return null;
     if (await file.length() > _maxSource) throw HostError('den.fs.image: $path is larger than 50 MB');
     final source = await file.readAsBytes();
     final fitted = await Isolate.run(() => _fit(source));
@@ -103,11 +103,22 @@ String mediaTypeOf(String id) {
   return 'image/${kind == 'jpg' ? 'jpeg' : kind}';
 }
 
-Future<String?> _kindOf(File file) async {
+/// Why the file at [path] is no image for the model; null when it looks like one.
+String? imageProblem(String path) {
+  if (!FileSystemEntity.isFileSync(path)) return 'is gone';
+  return _kindOf(File(path)) == null ? 'is no PNG, JPEG, GIF or WebP image' : null;
+}
+
+String? _kindOf(File file) {
+  // To open a named pipe would wait for its writer.
+  if (!FileSystemEntity.isFileSync(file.path)) return null;
   try {
-    final head = BytesBuilder();
-    await file.openRead(0, 12).forEach(head.add);
-    return _kind(head.takeBytes());
+    final opened = file.openSync();
+    try {
+      return _kind(opened.readSync(12));
+    } finally {
+      opened.closeSync();
+    }
   } on FileSystemException {
     return null;
   }

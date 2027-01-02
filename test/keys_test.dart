@@ -106,6 +106,23 @@ void main() {
     });
   });
 
+  test('an image that a key inserts needs a text that stands for it, and a path', () async {
+    final h = Harness.create();
+    final ext = h.extension('keyed', '''
+      den.key("alt+g", function() den.ui.insert(" ", { image = "a.png" }) end)
+      den.key("alt+h", function() den.ui.insert("[a]", { image = 1 }) end)
+    ''');
+    final core = await h.core(extensions: [ext]);
+    for (final (key, problem) in [
+      ('alt+g', 'an image needs a text that stands for it'),
+      ('alt+h', 'image must be a path'),
+    ]) {
+      final error = core.messages.firstWhere((m) => m['type'] == 'error');
+      core.send({'type': 'key', 'key': key});
+      expect((await error)['message'], contains('den.ui.insert: $problem'));
+    }
+  });
+
   test('wrong entries give a warning and leave the default; a broken file leaves all of them', () async {
     final h = Harness.create();
     final core = await h.core();

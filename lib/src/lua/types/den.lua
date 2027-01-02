@@ -501,9 +501,10 @@ function den.ui.loaded(kind, names) end
 ---@param name string The name of the command
 function den.ui.list_changed(name) end
 
----Puts text into the input, at the cursor.
+---Puts text at the cursor of the text field that has the focus: the input, or that of a form.
 ---@param text string
-function den.ui.insert(text) end
+---@param opts? {image: string?} image: the path of the image that the text stands for. An answer of a form then has it.
+function den.ui.insert(text, opts) end
 
 ---Whether the client can show a form. It stays the same while den runs.
 ---@return boolean
@@ -533,7 +534,11 @@ function den.ui.shows_forms() end
 
 ---@class den.Words What the user wrote. One of the two can be missing.
 ---@field text? string
----@field images? {path: string}[]
+---@field images? den.WordsImage[]
+
+---@class den.WordsImage
+---@field path string
+---@field mark? string The part of the text that stands for the image
 
 ---@class den.Answer
 ---@field values string[] The chosen options. Empty when the user chose none.

@@ -1,8 +1,8 @@
--- Bundled `clipboard` extension: Alt+V puts the image on the clipboard into the prompt.
+-- Bundled `clipboard` extension: Alt+V puts the image on the clipboard into the prompt or the answer of a form.
 -- It saves the image as a PNG file in the temp directory and inserts "[Image #1] " at the cursor, as in pi.
 -- A sent prompt gets the path of each image it still names; the model sees them with the read
--- tool. A deleted mark drops its image. The bytes go from the clipboard program to the file and never
--- through Lua. Programs: wl-paste or xclip on Linux, osascript on macOS, PowerShell on Windows.
+-- tool. The answer of a form gets its images from den. A deleted mark drops its image. The bytes go
+-- from the clipboard program to the file and never through Lua. Programs: wl-paste or xclip on Linux, osascript on macOS, PowerShell on Windows.
 -- DEN_WL_PASTE replaces wl-paste.
 
 local paths = require("den.paths")
@@ -71,7 +71,7 @@ den.key("alt+v", function()
   local _, _, exit = proc:collect()
   if exit.exit ~= 0 or not den.fs.image(path) then error("the clipboard has no image", 0) end
   images[#images + 1] = path
-  den.ui.insert("[Image #" .. #images .. "] ")
+  den.ui.insert("[Image #" .. #images .. "] ", { image = path })
 end, { action = "app.clipboard.pasteImage", description = "Put the image on the clipboard into the prompt" })
 
 den.on("prompt", function(event)
