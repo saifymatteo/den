@@ -135,46 +135,81 @@ class Preferences {
     }
   }
 
-  /// Saves [changes], a list of `{extension, key, value}`. Extensions read their options while they
-  /// load, so a change of theirs reloads; when that fails, the old values come back.
-  Future<void> setOptions(List<Object?> changes) async {
-    String? text;
+  /// The options that [saveOptions] changed, by extension and key. [applyOptions] looks only at these, and not at what
+  /// the user wrote into the file.
+  final _edited = <(String, String)>{};
+
+  /// Saves [changes], a list of `{extension, key, value}`. Nothing uses them before [applyOptions]. Returns whether it
+  /// saved them; it saves none when one is wrong.
+  bool saveOptions(List<Object?> changes) {
     try {
-      final settings = Settings.read(_options.dataDir);
-      final next = <(String, Option), Object?>{};
-      for (final {'extension': owner, 'key': key, 'value': value} in changes.cast<Map<Object?, Object?>>()) {
-        final found = _all.where((o) => o.$1 == owner && o.$2.key == key).firstOrNull;
-        if (found == null) throw StateError('no setting "$key" of $owner');
-        if (!found.$2.accepts(value)) {
-          throw StateError('${found.$2.type == 'secret' ? 'the value' : '"$value"'} does not fit ${found.$2.label}');
-        }
-        next[found] = value;
-      }
-      final old = {for (final (owner, option) in next.keys) (owner, option): settings.valueOf(owner, option)};
-      void save(Map<(String, Option), Object?> values) => Settings.change(_options.dataDir, (settings) {
-        for (final MapEntry(key: (owner, option), :value) in values.entries) {
+      final next = _checked(changes);
+      _edited.addAll([for (final (owner, option) in next.keys) (owner, option.key)]);
+      Settings.change(_options.dataDir, (settings) {
+        for (final MapEntry(key: (owner, option), :value) in next.entries) {
           settings.setOption(owner, option, value);
         }
       });
-      save(next);
-      if (next.keys.any((o) => o.$1 != 'den')) {
-        try {
-          text = await reload();
-        } catch (_) {
-          save(old);
-          rethrow;
+      return true;
+    } catch (e) {
+      onError('/settings: $e');
+      return false;
+    }
+  }
+
+  /// [changes] by option. Throws [StateError] when one is wrong.
+  Map<(String, Option), Object?> _checked(List<Object?> changes) {
+    final next = <(String, Option), Object?>{};
+    for (final {'extension': owner, 'key': key, 'value': value} in changes.cast<Map<Object?, Object?>>()) {
+      final found = _all.where((o) => o.$1 == owner && o.$2.key == key).firstOrNull;
+      if (found == null) throw StateError('no setting "$key" of $owner');
+      if (!found.$2.accepts(value)) {
+        throw StateError('${found.$2.type == 'secret' ? 'the value' : '"$value"'} does not fit ${found.$2.label}');
+      }
+      next[found] = value;
+    }
+    return next;
+  }
+
+  /// Applies what [saveOptions] saved, if [saved], and ends the command. Extensions read their options while they load,
+  /// so a change of theirs reloads; when that fails, the values of the running extensions come back.
+  Future<void> applyOptions({required bool saved}) async {
+    String? text;
+    var reloaded = false;
+    try {
+      if (saved) {
+        final running = loaded().settings;
+        final file = Settings.read(_options.dataDir);
+        final changed = [
+          for (final (owner, option) in _all)
+            if (owner != 'den' && _edited.contains((owner, option.key)))
+              if (!Option.same(file.valueOf(owner, option), running.valueOf(owner, option))) (owner, option),
+        ];
+        _edited.clear();
+        if (changed.isEmpty) {
+          loaded().settings = file;
+          text = 'Saved the settings.';
+        } else {
+          try {
+            text = await reload();
+            reloaded = true;
+          } catch (_) {
+            Settings.change(_options.dataDir, (settings) {
+              for (final (owner, option) in changed) {
+                // The user can have changed it again during the reload.
+                if (!Option.same(settings.valueOf(owner, option), file.valueOf(owner, option))) continue;
+                settings.setOption(owner, option, running.valueOf(owner, option));
+              }
+            });
+            rethrow;
+          }
         }
-      } else {
-        loaded().settings = Settings.read(_options.dataDir);
-        text = 'Saved the settings.';
-        // As after a reload: the file can have another theme by now.
-        send({'type': 'theme', ...look});
       }
     } catch (e) {
       onError('/settings: $e');
-      // A client can show the new values already.
-      send({'type': 'theme', ...look});
     }
+    // A reload sends the theme itself. Else a client can show other values already, and the file can have another theme.
+    if (!reloaded) send({'type': 'theme', ...look});
     send({'type': 'command_end', 'name': 'settings', 'text': text});
   }
 

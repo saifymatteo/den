@@ -311,8 +311,22 @@ void main() {
           if (RegExp(r'^ctrl\+[a-z]$').hasMatch(key)) key,
     };
     expect(used, isNotEmpty);
-    expect(used.where((key) => listKeyProblem(key) == null), isEmpty);
-    expect(['enter', 'ctrl+r', 'ctrl+x'].map(listKeyProblem), everyElement(isNull));
+    expect(used.where((key) => listKeyProblem(key) == null), ['ctrl+d'], reason: 'it exits only from the empty input');
+    expect(['enter', 'ctrl+d', 'ctrl+r', 'ctrl+x'].map(listKeyProblem), everyElement(isNull));
+  });
+
+  test('an action can ask for a second press of its key', () async {
+    final h = Harness.create();
+    final ext = h.extension('notes', '''
+      den.command("notes", function() return { title = "notes", actions = {
+        { key = "ctrl+d", label = "deletes", confirm = true, run = function() end },
+        { key = "ctrl+x", label = "stops", confirm = false, run = function() end } } } end)
+    ''');
+    final list = (await command(await h.core(extensions: [ext]), 'notes'))['list'] as Map;
+    expect(list['actions'], [
+      {'key': 'ctrl+d', 'label': 'deletes', 'confirm': true},
+      {'key': 'ctrl+x', 'label': 'stops'},
+    ]);
   });
 
   test('den -p prints the rows as text', () async {

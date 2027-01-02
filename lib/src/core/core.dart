@@ -501,8 +501,14 @@ class Core {
         final changes = message['set'];
         changes is Map ? _enqueue(() => _preferences.setExtensions(changes)) : _preferences.sendExtensions();
       case 'settings':
-        final changes = message['set'];
-        changes is List ? _enqueue(() => _preferences.setOptions(changes)) : _preferences.sendOptions();
+        switch (message['set']) {
+          case final List<Object?> changes:
+            // This changes only the file. So it does not wait for the end of a turn, and never replaces a newer change.
+            final saved = _preferences.saveOptions(changes);
+            if (message['apply'] != false) _enqueue(() => _preferences.applyOptions(saved: saved));
+          default:
+            _preferences.sendOptions();
+        }
       case 'widgets':
         _preferences.placeWidgets(message['set']);
       case 'commands':

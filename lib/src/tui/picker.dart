@@ -2,6 +2,7 @@ import 'dart:math' show max;
 
 import 'package:nocterm/nocterm.dart';
 
+import 'keymap.dart' show Keymap;
 import 'theme.dart';
 import 'widgets.dart' show WidgetRow;
 
@@ -69,6 +70,7 @@ class Picker extends StatefulComponent {
     this.current,
     this.onKey,
     this.onItemKey,
+    this.confirm,
     this.deeper = const [],
     this.onMove,
     this.onMark,
@@ -103,6 +105,10 @@ class Picker extends StatefulComponent {
   /// As [onKey], with the id of the marked item. It gets no key while no item shows.
   final bool Function(KeyboardEvent event, String id)? onItemKey;
 
+  /// What a key deletes at the marked item, such as `removes red`; null when the key needs no second press. It gets Enter
+  /// too. The second press of the same key does it, and any other key cancels.
+  final String? Function(KeyboardEvent event, String id)? confirm;
+
   /// Alt+Up and Alt+Down move the marked item by [step] in the whole list; false when it cannot go there. Null: the
   /// order is fixed.
   final bool Function(String id, int step)? onMove;
@@ -129,6 +135,9 @@ class Picker extends StatefulComponent {
 class _PickerState extends State<Picker> {
   final _filter = TextEditingController();
   late var _marked = component.items.indexWhere((i) => i.id == component.initial).clamp(0, component.items.length);
+
+  /// The key that waits for its second press, the item that it is for, and what it does there.
+  ({String? key, String id, String does})? _asked;
 
   List<PickerItem> get _shown => _shownOf(component);
 
@@ -163,8 +172,20 @@ class _PickerState extends State<Picker> {
     if (shown.isNotEmpty) component.onMark?.call(shown[_marked].id);
   }
 
+  /// Whether [event] only asks for a second press, or cancels the first one.
+  bool _takenByConfirm(KeyboardEvent event, List<PickerItem> shown) {
+    final before = _asked;
+    final id = shown.isEmpty ? null : shown[_marked.clamp(0, shown.length - 1)].id;
+    final does = id == null ? null : component.confirm?.call(event, id);
+    final now = does == null ? null : (key: Keymap.nameOf(event), id: id!, does: does);
+    if (before == null && now == null) return false;
+    setState(() => _asked = before == null ? now : null);
+    return now == null || now != before;
+  }
+
   bool _onKey(KeyboardEvent event) {
     final shown = _shown;
+    if (_takenByConfirm(event, shown)) return true;
     if (component.onMove case final move? when event.isAltPressed) {
       final step = switch (event.logicalKey) {
         LogicalKey.arrowUp => -1,
@@ -307,6 +328,12 @@ class _PickerState extends State<Picker> {
           Text('  ${component.items.isEmpty ? component.empty : 'no match'}', style: grey),
         for (final row in rows.skip(first).take(Picker.rows)) row(),
         if (component.loading case final loading?) Text('  loading $loading …', style: grey, maxLines: 1),
+        if (_asked case (:final key, id: _, :final does)?)
+          Text(
+            '  $key again $does · any other key cancels',
+            style: TextStyle(color: Palette.of(context).warning),
+            maxLines: 1,
+          ),
         if (component.problem case final problem?) Text('  $problem', style: TextStyle(color: Palette.of(context).bad)),
       ],
     );

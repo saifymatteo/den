@@ -205,7 +205,7 @@ The rows of both types come from one of these places:
 - `from`: names that den knows. `"extensions"` gives the other extensions, and `"providers"` gives the providers.
 - `den.setting("off", { choices = names })` in `init.lua`: names that you find while the extension loads. `extension.json` still declares the option. The call also returns the value.
 
-A saved name can be missing from the rows, such as that of a removed extension. Your code still gets it, so ignore a name that you do not know. In `numbers`, the user can also add a name.
+A saved name can be missing from the rows, such as that of a removed extension. Your code still gets it, so ignore a name that you do not know. In `numbers`, the user can also add a name. With `from = "providers"`, such a name is a provider, `/` and the start of the names of its models. A name never ends right after the provider with a `/`.
 
 Some options are known only when the extension runs, such as a key for each server in a file of the user. Declare such an option in `init.lua`, with the same fields: `den.setting("home", { type = "secret", label = "Key of home" })`. The call also returns the value. You can declare an option only while the extension loads, and once for each key.
 
@@ -468,12 +468,14 @@ end)
 |---|---|
 | `title` | Required. The start of the top line, which also names the keys. |
 | `rows` | Each has the fields of a [widget row](#status-items-widgets-and-style), a required `id` of its own, and an optional `group`. The name of the group is a heading over its rows. Rows without a group come first. |
-| `actions` | Each has a `key`, a `label` and a function `run(id)` |
+| `actions` | Each has a `key`, a `label`, a function `run(id)` and an optional `confirm` |
 | `empty` | What shows when there are no rows |
 
 These rules hold for actions, and for rows that change:
 
-- `key` is `"enter"` or `"ctrl+"` with one of the letters b, f, g, l, n, r, x and y. den or the terminal uses the others. A letter alone always filters.
+- `key` is `"enter"` or `"ctrl+"` with one of the letters b, d, f, g, l, n, r, x and y. den or the terminal uses the others. A letter alone always filters.
+- Use `ctrl+d` to delete the marked row and `ctrl+x` to stop it, as den and its extensions do.
+- Set `confirm = true` on an action that deletes something. den then asks for a second press of the key, and any other key cancels. `test.action` runs the action at once.
 - `run` gets the id of the marked row as a text, also when you gave a number. It works during a turn too.
 - When `run` returns a text, den shows it as a page in place of the conversation. A text with Markdown blocks shows as Markdown. Put the output of a program into a code block. Return nothing for an action that only changes something.
 - An error in `run` shows at the list.

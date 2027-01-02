@@ -51,8 +51,11 @@ final clientMessages = <String, Fields>{
   // Asks for `extensions`. With `set`, such as `{"web": true}`: turns them on or off and reloads. Ends with `command_end`.
   'extensions': {'set': _optional(_mapOf(_bool))},
   // Asks for `settings`. With `set`: saves these options, and reloads for one of an extension. Ends with `command_end`.
+  // With `apply: false`, for a menu that is still open: only saves, and gives nothing. Send all of them again without it
+  // when the menu closes.
   'settings': {
     'set': _optional(_listOf(_object({'extension': _string, 'key': _string, 'value': _present}))),
+    'apply': _optional(_bool),
   },
   // Saves the order and visibility of the widgets. Gives `widget_places`.
   'widgets': {
@@ -345,13 +348,13 @@ final _places = _listOf(_closed({'id': _string, 'visible': _bool}));
 /// `{section: {field: value}}`.
 final _style = _mapOf(_mapOf(_any));
 
-/// What `CommandList` gives. empty: what to show when there are no rows. key: `enter`, or `ctrl+` with a letter. A row has
-/// the fields of a widget row. The rows of a group, whose name is their heading, stand together.
+/// What `CommandList` gives. empty: what to show when there are no rows. key: `enter`, or `ctrl+` with a letter. confirm:
+/// the client asks for a second press of the key, because the action deletes something. A row has the fields of a widget row. The rows of a group, whose name is their heading, stand together.
 final _commandList = _closed({
   'title': _string,
   'empty': _optional(_string),
   'rows': _listOf(_closed({'id': _string, 'group': _optional(_string), ..._row})),
-  'actions': _listOf(_closed({'key': _string, 'label': _string})),
+  'actions': _listOf(_closed({'key': _string, 'label': _string, 'confirm': _optional(_bool)})),
 });
 
 final _row = <String, Check>{

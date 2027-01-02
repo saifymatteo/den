@@ -110,9 +110,10 @@ function den.cancelled() end
 ---@field group? string The heading over the rows of this group
 
 ---@class den.Action
----@field key string "enter", or "ctrl+" with a letter that den does not use: b, f, g, l, n, r, x or y
+---@field key string "enter", or "ctrl+" with a letter that den does not use: b, d, f, g, l, n, r, x or y. Use ctrl+d to delete the row and ctrl+x to stop it.
 ---@field label string What it does, for the top line of the list
 ---@field run fun(id: string): string? Gets the id of the marked row. A text that it returns shows as a page.
+---@field confirm? boolean Whether the user must press the key twice. Set it for an action that deletes.
 
 ---A menu of rows. After each action den runs the command again for the new rows.
 ---@class den.List

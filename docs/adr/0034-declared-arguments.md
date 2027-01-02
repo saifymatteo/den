@@ -24,7 +24,7 @@ After `/mcp `, nothing told the user what the command offers. An extension got t
 - **An action has a key, a label and a function that gets the id of the row.** The key is Enter, or Ctrl with a letter that neither the filter line, nor den, nor a terminal uses. Ctrl+X is free for it, although it cuts text in the filter line: nobody cuts there, and it is a good key for "stop". A letter alone always filters.
 - **den asks the command again for the rows**, after each action and when the extension calls `den.ui.list_changed`. So the extension keeps no copy of what the screen shows, and den does not poll. The mark stays on its id. The requests run one after another, so an old answer never replaces a newer one.
 - **An action runs at once**, outside the queue, also during a turn, as an extension key does. Its error shows at the list and not in the session. A text that it returns shows as a page.
-- **The core keeps the functions.** Clients get only the key and the label of an action, and send the command, the key and the id of the row. The core refuses a row that is gone.
+- **The core keeps the functions.** Clients get only the key and the label of an action, and whether it needs a second press ([ADR 0036](0036-delete-with-ctrl-d.md)), and send the command, the key and the id of the row. The core refuses a row that is gone.
 - **The client without a screen makes the text.** `den -p` prints a line for each row. So the core sends the same message to each client.
 
 ## Rejected options

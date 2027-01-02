@@ -216,6 +216,13 @@ class Menus {
       ],
       onSelect: (id) => act('enter', id),
       onItemKey: (event, id) => act(Keymap.nameOf(event), id),
+      confirm: (event, id) {
+        final key = Keymap.nameOf(event);
+        final action = actions.where((action) => action['key'] == key && action['confirm'] == true).firstOrNull;
+        if (action == null) return null;
+        final row = (list['rows'] as List).cast<Map<Object?, Object?>>().firstWhere((row) => row['id'] == id);
+        return ['${action['label']}', ?row['label']].join(': ');
+      },
       onKey: _scrollPage,
       onClose: _close,
     );
@@ -639,8 +646,8 @@ class Menus {
   /// Opens the picker of the options. With [marked], a position in [settings], it shows the
   /// options of the same owner and starts on that one; else one row for each owner, and typing
   /// finds the options of all. Enter changes an option: it flips a `bool`, and opens a list or a
-  /// line for the others. Esc goes back to the owners, and from there saves the [changes] (by
-  /// position) at once, because an option of an extension needs a reload. [from]: the owner to start on.
+  /// line for the others, and den saves each change at once. Esc goes back to the owners, and from there applies all
+  /// [changes] (by position) together, because an option of an extension needs a reload. [from]: the owner to start on.
   void _pickSetting(List<_Setting> settings, {Map<int, Object?> changes = const {}, int? marked, String? from}) {
     Object? now(int i) => changes.containsKey(i) ? changes[i] : settings[i].value;
     String shown(int i) => switch (now(i)) {
@@ -651,13 +658,15 @@ class Menus {
         '${settings[i].option.choices.where((name) => !off.contains(name)).length} on',
         if (off.isNotEmpty) '${off.length} off',
       ].join(', '),
-      final Map<Object?, Object?> numbers when numbers.isEmpty => '(not set)',
-      final Map<Object?, Object?> numbers => [for (final e in numbers.entries) '${e.key} ${e.value}'].join(', '),
+      final Map<Object?, Object?> numbers => switch (_numbersToShow(settings[i].option, numbers)) {
+        final shown when shown.isEmpty => '(not set)',
+        final shown => [for (final e in shown.entries) '${e.key} ${e.value}'].join(', '),
+      },
       final value => '$value',
     };
     void open(int i, [Map<int, Object?>? next]) =>
         update(() => _pickSetting(settings, changes: next ?? changes, marked: i));
-    void change(int i, Object? value) => open(i, _withChange(settings, changes, i, value));
+    void change(int i, Object? value) => open(i, _change(settings, changes, i, value));
     void choose(int i, List<PickerItem> items, {String? loading}) => update(
       () => _current = Picker(
         key: const ValueKey('choice'),
@@ -672,11 +681,13 @@ class Menus {
       ),
     );
 
+    bool hasSecret(int i) => settings[i].option.type == 'secret' && now(i) != false && now(i) != '';
+
     PickerItem row(int i, String label) {
       final option = settings[i].option;
       final value = option.type != 'secret'
           ? shown(i)
-          : now(i) == true || now(i) is String && now(i) != ''
+          : hasSecret(i)
           ? 'set'
           : 'not set';
       return PickerItem(id: '$i', label: label, detail: [value, ?option.description].join(' · '));
@@ -707,11 +718,27 @@ class Menus {
     _current = Picker(
       key: ValueKey('settings $owner'),
       title: ['settings', ?owner].join(' · '),
-      keys: owner == null ? 'enter opens · esc saves' : 'enter changes · esc goes back',
+      keys: owner == null
+          ? [
+              'enter opens',
+              if (settings.indexed.any((s) => hasSecret(s.$1))) '$_deleteKeys a key',
+              'esc closes',
+            ].join(' · ')
+          : ['enter changes', if (groups[owner]!.any(hasSecret)) _deleteKeys, 'esc goes back'].join(' · '),
       labelWidth: items.fold<int>(0, (longest, item) => max(longest, item.label.length)),
       initial: marked != null ? '$marked' : groupId(from ?? ''),
       items: items,
       deeper: deeper,
+      confirm: (event, id) {
+        final i = int.tryParse(id);
+        return _deletes(event) && i != null && hasSecret(i) ? 'removes ${settings[i].option.label}' : null;
+      },
+      onItemKey: (event, id) {
+        final i = int.tryParse(id);
+        if (!_deletes(event) || i == null || !hasSecret(i)) return false;
+        change(i, '');
+        return true;
+      },
       onSelect: (id) {
         final group = groups.entries.where((g) => groupId(g.key) == id).firstOrNull;
         if (group != null) return open(group.value.first);
@@ -745,11 +772,15 @@ class Menus {
             Object? parse(String text) => number ? int.tryParse(text) : text;
             update(
               () => _current = LineInput(
-                title: [option.label, if (secret) 'empty removes it', ?option.description].join(' · '),
+                title: [
+                  option.label,
+                  if (secret && hasSecret(i)) 'empty keeps the old one',
+                  ?option.description,
+                ].join(' · '),
                 text: secret ? '' : '${now(i)}',
                 hidden: secret,
                 check: (text) => option.accepts(parse(text)) ? null : _numberPlease(option),
-                onSubmit: (text) => change(i, parse(text)),
+                onSubmit: (text) => secret && text.isEmpty ? open(i) : change(i, parse(text)),
                 onClose: () => open(i),
               ),
             );
@@ -761,24 +792,53 @@ class Menus {
         if (changes.isEmpty) return;
         send({
           'type': 'settings',
-          'set': [
-            for (final MapEntry(key: i, :value) in changes.entries)
-              {'extension': settings[i].owner, 'key': settings[i].option.key, 'value': value},
-          ],
+          'set': [for (final MapEntry(key: i, :value) in changes.entries) _setTo(settings[i], value)],
         });
       },
     );
   }
 
-  /// [changes] with [value] for the option at [i]; without it when that is the saved value.
-  Map<int, Object?> _withChange(List<_Setting> settings, Map<int, Object?> changes, int i, Object? value) =>
-      Option.same(value, settings[i].value) ? ({...changes}..remove(i)) : {...changes, i: value};
+  static Map<String, Object?> _setTo(_Setting setting, Object? value) => {
+    'extension': setting.owner,
+    'key': setting.option.key,
+    'value': value,
+  };
+
+  /// Saves [value] for the option at [i], and returns [changes] with it.
+  Map<int, Object?> _change(List<_Setting> settings, Map<int, Object?> changes, int i, Object? value) {
+    send({
+      'type': 'settings',
+      'set': [_setTo(settings[i], value)],
+      'apply': false,
+    });
+    return {...changes, i: value};
+  }
 
   String _numberPlease(Option option) =>
       'a whole number${option.min == null ? '' : ' from ${option.min}'}'
       '${option.max == null ? '' : ' to ${option.max}'}, please';
 
-  static const _notFound = 'not found here';
+  static const _deleteKeys = 'ctrl+d removes';
+
+  static bool _deletes(KeyboardEvent event) => event.matches(LogicalKey.keyD, ctrl: true);
+
+  /// What shows at a [name] that is saved for [option] but is none of its choices; null when nothing is wrong.
+  static String? _missing(Option option, String name) => switch (option.from) {
+    _ when option.choices.contains(name) => null,
+    // In numbers, a provider can go on with the start of a model.
+    'providers' =>
+      option.type == 'numbers' && option.choices.contains(name.split('/').first) ? null : 'provider not loaded',
+    'extensions' => 'extension not installed',
+    // Without choices, den does not know which names are right.
+    _ => option.type == 'numbers' && option.choices.isEmpty ? null : 'not available now',
+  };
+
+  /// [numbers] without the defaults that the user did not change and cannot use now, such as that of a provider that is
+  /// not loaded: nobody typed those names.
+  static Map<String, Object?> _numbersToShow(Option option, Map<Object?, Object?> numbers) => {
+    for (final MapEntry(key: name as String, value: number) in numbers.entries)
+      if (_missing(option, name) == null || (option.byDefault as Map)[name] != number) name: number,
+  };
 
   /// The choices of an option, then the other [names], each part in the order of the alphabet.
   List<String> _rowNames(Option option, Iterable<Object?> names) {
@@ -787,15 +847,15 @@ class Menus {
   }
 
   /// Opens the checklist of the `list` at [i] of [settings]: Enter turns the marked name on or off, and Esc goes back.
-  /// A saved name that is not among the choices shows in the color of a warning. It stays until the user turns it on.
+  /// A saved name that is not among the choices shows in the color of a warning. Nothing but a delete is left to do with
+  /// it, so Enter does that too.
   void _pickNames(List<_Setting> settings, Map<int, Object?> changes, int i) {
     final (owner: _, :option, value: saved) = settings[i];
     final off = ((changes[i] ?? saved) as List).cast<String>();
-    // With those of the saved value, a name that the user just turned on does not go away.
-    final names = _rowNames(option, [...saved as List, ...off]);
+    final names = _rowNames(option, off);
     PickerItem row(String name) {
-      final found = option.choices.contains(name);
-      final color = !found
+      final missing = _missing(option, name);
+      final color = missing != null
           ? 'warning'
           : off.contains(name)
           ? 'dim'
@@ -803,82 +863,110 @@ class Menus {
       return PickerItem.parts(
         id: name,
         parts: [('${off.contains(name) ? '[ ]' : '[x]'} $name', color)],
-        detail: found ? null : _notFound,
+        detail: missing,
       );
     }
 
+    void toggle(String name) {
+      final next = off.contains(name) ? [...off.where((other) => other != name)] : [...off, name];
+      update(() => _pickNames(settings, _change(settings, changes, i, next), i));
+    }
+
+    bool isMissing(String name) => _missing(option, name) != null;
     _current = Picker(
       key: const ValueKey('names'),
       title: option.label,
-      keys: 'enter turns on or off · esc goes back',
+      keys: ['enter turns on or off', if (names.any(isMissing)) _deleteKeys, 'esc goes back'].join(' · '),
       labelWidth: '[x] '.length + names.fold(0, (longest, name) => max(longest, name.length)),
       empty: 'nothing to turn on or off',
       items: [for (final name in names) row(name)],
-      onSelect: (name) {
-        final next = off.contains(name) ? [...off.where((other) => other != name)] : [...off, name];
-        update(() => _pickNames(settings, _withChange(settings, changes, i, next), i));
+      confirm: (event, name) =>
+          isMissing(name) && (_deletes(event) || event.logicalKey == LogicalKey.enter) ? 'removes $name' : null,
+      onItemKey: (event, name) {
+        if (!_deletes(event) || !isMissing(name)) return false;
+        toggle(name);
+        return true;
       },
+      onSelect: toggle,
       onClose: () => update(() => _pickSetting(settings, changes: changes, marked: i)),
     );
   }
 
-  /// Opens the names of the `numbers` at [i] of [settings], on [marked]: Enter changes the number of a name, and Esc goes
-  /// back. The last row adds a name.
+  /// Opens the names of the `numbers` at [i] of [settings], on [marked]: Enter changes the number of a name, Ctrl+D
+  /// removes it, and Esc goes back. The last row adds a name.
   void _pickNumbers(List<_Setting> settings, Map<int, Object?> changes, int i, {String? marked}) {
     final (owner: _, :option, value: saved) = settings[i];
     final numbers = ((changes[i] ?? saved) as Map).cast<String, Object?>();
-    final names = _rowNames(option, [...(saved as Map).keys, ...numbers.keys]);
-    // A name of a provider can go on with the start of a model. Without choices, den does not know which names are right.
-    bool found(String name) =>
-        option.choices.isEmpty ||
-        option.choices.contains(name) ||
-        option.from == 'providers' && option.choices.contains(name.split('/').first);
+    final names = _rowNames(option, _numbersToShow(option, numbers).keys);
+    final ofProviders = option.from == 'providers';
     // A space keeps the last row apart from a name.
     const add = ' add';
     void back({String? marked}) => update(() => _pickNumbers(settings, changes, i, marked: marked));
+    void change(Map<String, Object?> next, {String? marked}) =>
+        update(() => _pickNumbers(settings, _change(settings, changes, i, next), i, marked: marked));
 
     void ask(String name) => update(
       () => _current = LineInput(
         key: const ValueKey('number'),
-        title: [name, 'empty removes it', ?option.description].join(' · '),
+        title: [name, ?option.description].join(' · '),
         text: '${numbers[name] ?? ''}',
-        check: (text) => text.isEmpty || option.accepts({name: int.tryParse(text)}) ? null : _numberPlease(option),
-        onSubmit: (text) {
-          final next = {...numbers, name: int.tryParse(text)}..removeWhere((_, number) => number == null);
-          update(() => _pickNumbers(settings, _withChange(settings, changes, i, next), i, marked: name));
-        },
+        check: (text) => option.accepts({name: int.tryParse(text)}) ? null : _numberPlease(option),
+        onSubmit: (text) => change({...numbers, name: int.parse(text)}, marked: name),
         onClose: () => back(marked: name),
+      ),
+    );
+    void askName(String title, {String before = '', required void Function() onClose}) => update(
+      () => _current = LineInput(
+        key: const ValueKey('name'),
+        title: title,
+        text: '',
+        check: (text) => text.trim().isEmpty ? 'a name, please' : null,
+        onSubmit: (text) => ask('$before${text.trim()}'),
+        onClose: onClose,
+      ),
+    );
+    // Each provider has a row already, so only a part of its models is left to add.
+    void pickProvider({String? marked}) => update(
+      () => _current = Picker(
+        key: const ValueKey('provider'),
+        title: 'models of which provider?',
+        keys: 'enter takes it · esc goes back',
+        initial: marked,
+        empty: 'no provider is loaded',
+        items: [for (final name in _rowNames(option, const [])) PickerItem(id: name, label: name)],
+        onSelect: (provider) => askName(
+          'the start of the names of the models of $provider, such as gpt',
+          before: '$provider/',
+          onClose: () => pickProvider(marked: provider),
+        ),
+        onClose: () => back(marked: add),
       ),
     );
 
     _current = Picker(
       key: const ValueKey('numbers'),
       title: option.label,
-      keys: 'enter changes · esc goes back',
+      keys: ['enter changes', if (names.any(numbers.containsKey)) _deleteKeys, 'esc goes back'].join(' · '),
       labelWidth: names.fold<int>(0, (longest, name) => max(longest, name.length)),
       initial: marked,
       items: [
         for (final name in names)
           PickerItem.parts(
             id: name,
-            parts: [(name, found(name) ? null : 'warning')],
-            detail: ['${numbers[name] ?? 'not set'}', if (!found(name)) _notFound].join(' · '),
+            parts: [(name, _missing(option, name) == null ? null : 'warning')],
+            detail: ['${numbers[name] ?? 'not set'}', ?_missing(option, name)].join(' · '),
           ),
-        PickerItem(id: add, label: '+ add a name'),
+        PickerItem(id: add, label: ofProviders ? '+ add models of a provider' : '+ add a name'),
       ],
+      confirm: (event, name) => _deletes(event) && numbers.containsKey(name) ? 'removes $name' : null,
+      onItemKey: (event, name) {
+        if (!_deletes(event) || !numbers.containsKey(name)) return false;
+        change({...numbers}..remove(name));
+        return true;
+      },
       onSelect: (id) {
         if (id != add) return ask(id);
-        final example = option.from == 'providers' ? 'a provider, or <provider>/<start of a model>' : 'the new name';
-        update(
-          () => _current = LineInput(
-            key: const ValueKey('name'),
-            title: example,
-            text: '',
-            check: (text) => text.isEmpty ? 'a name, please' : null,
-            onSubmit: ask,
-            onClose: () => back(marked: add),
-          ),
-        );
+        ofProviders ? pickProvider() : askName('the new name', onClose: () => back(marked: add));
       },
       onClose: () => update(() => _pickSetting(settings, changes: changes, marked: i)),
     );
