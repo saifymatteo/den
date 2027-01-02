@@ -78,7 +78,8 @@ void main() {
     File('${h.workDir}/a.png').writeAsBytesSync(_png(100, 40));
     final core = await _session(h, ['a.png']);
     final terminal = FakeTerminal.ghostty();
-    await testNocterm('image', (tester) async {
+    // A wide screen: the path of the temp directory is long on macOS, and must not wrap.
+    await testNocterm('image', size: const Size(200, 25), (tester) async {
       await _open(tester, core, terminal);
       await submit(tester, core, 'go');
       final commands = await _sent(tester, terminal);
