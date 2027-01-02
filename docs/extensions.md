@@ -350,19 +350,23 @@ When the user cancels the turn, den kills the processes and requests of the turn
 
 ### How the calls show
 
-The user sees the calls of a tool in the transcript. Two optional fields of `den.tool` make them easy to read. The model gets neither.
+The user sees the calls of a tool in the transcript. Four optional fields of `den.tool` say how they look. The model gets none of them.
 
 | Field | What it does | Example |
 |---|---|---|
 | `words` | Names the calls where den counts them. It needs `verb`, `one` and `many`. | `{verb = "searched the web", one = "time", many = "times"}` gives `Searched the web 2 times` |
 | `subject` | Says what a call shows after the name of the tool. It is a template, or a list of them. | `"{query}"` gives `web_search capital of Peru` |
+| `top_level` | Makes the tool a top-level tool: its calls always show, and no count has them. | `true` |
+| `open` | Lets the result of a top-level call start open | `true` |
 
 In a template, `{name}` stands for the first line of that argument. A tool with several uses needs several templates, such as `{"{query} on {site}", "{query}"}`. The first one whose arguments are all there wins. An empty text counts as missing.
+
+Use `top_level` only when each call matters to the user, such as a question to them. Most tools do not need it: a closed group of calls hides them until a click. The user has the last word, with `Top-level tools` in `/settings`.
 
 - Without `words`, the user reads `Called 2 tools`.
 - Without a `subject`, or when no template fits, den shows the `path` or the `pattern`, then the first text argument. It shows JSON only when there is none.
 - den does not store the fields in the session file. An old session shows the calls with the fields of today.
-- An older den ignores both fields, so you need no second version.
+- An older den ignores these fields, so you need no second version.
 
 ### Calls of other tools
 

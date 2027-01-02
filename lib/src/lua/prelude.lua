@@ -244,6 +244,8 @@ den = { json = json, fs = {}, proc = {} }
 --- `words` and `subject` say how the calls show, for the user only. `words = {verb = "searched the web", one = "time",
 --- many = "times"}` gives "Searched the web 2 times". `subject = "{query}"` shows the first line of that argument after
 --- the name of the tool. With a list of templates, the first one whose arguments are all there wins.
+--- `top_level = true` always shows the calls at the left edge, and no count has them. `open = true` lets the result of
+--- such a call start open. The user can change `top_level` in /settings.
 --- `call.id` is the tool call id; `call.parent` the id of the calling tool call, nil when the model calls.
 --- `call.output(text)` streams partial output to clients.
 --- `call.run(name, input)` calls another tool and returns its {content, is_error, images}; only this tool gets that,
@@ -263,7 +265,7 @@ function den.tool(spec)
   end
   host("register", { kind = "tool", name = spec.name, description = spec.description,
     parameters = spec.parameters, deferred = spec.deferred, finds_deferred = spec.finds_deferred,
-    words = spec.words, subject = spec.subject, handler = handler(run) })
+    words = spec.words, subject = spec.subject, top_level = spec.top_level, open = spec.open, handler = handler(run) })
 end
 
 --- Takes away a tool that this extension registered. No error when there is none. The model

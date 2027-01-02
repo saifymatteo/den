@@ -5,12 +5,17 @@ library;
 import '../lua/host.dart' show HostError;
 import 'given.dart';
 
-/// Checks the facts in [args] of `den.tool` and gives them as the clients get them: `{words, subject}`, each only when
-/// it is there, and `subject` always as a list.
+/// Checks the facts in [args] of `den.tool` and gives them as the clients get them: `{words, subject, top_level, open}`,
+/// each only when it is there, and `subject` always as a list.
 Map<String, Object?> toolFacts(Map<String, Object?> args) => {
   if (args['words'] case final words?) 'words': _words(words),
   if (args['subject'] case final subject?) 'subject': _subject(subject),
+  for (final name in const ['top_level', 'open'])
+    if (args[name] case final value?) name: _yesOrNo(name, value),
 };
+
+bool _yesOrNo(String name, Object given) =>
+    given is bool ? given : throw HostError('den.tool: $name must be true or false');
 
 const _wordNames = {'verb', 'one', 'many'};
 

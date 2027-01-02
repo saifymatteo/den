@@ -162,7 +162,7 @@ void main() {
     test('every field of den.tool', () {
       final code = RegExp(r'^function den\.tool\(spec\)\n.*?^end$', multiLine: true, dotAll: true);
       final fields = all(r'\bspec\.(\w+)', code.firstMatch(prelude)![0]!);
-      expect(fields, containsAll(['name', 'run', 'words', 'subject']));
+      expect(fields, containsAll(['name', 'run', 'words', 'subject', 'top_level', 'open']));
       expect(typedFields('den.ToolSpec'), fields);
       expect(all(r'`(\w+)(?: = [^`]*)?`', _section('Tools')), containsAll(fields));
     });

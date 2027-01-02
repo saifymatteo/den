@@ -26,6 +26,12 @@ class ToolFacts {
 
   final Map<Object?, Object?> _tools;
 
+  /// Whether the calls of [tool] always show at the left edge of their group.
+  bool isTopLevel(String tool) => _of(tool, 'top_level') == true;
+
+  /// Whether the result of a top-level call of [tool] starts open.
+  bool startsOpen(String tool) => _of(tool, 'open') == true;
+
   Object? _of(String tool, String field) => switch (_tools[tool]) {
     final Map<Object?, Object?> facts => facts[field],
     _ => null,

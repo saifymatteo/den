@@ -416,9 +416,9 @@ class BlockView extends StatelessComponent {
   /// only when there is more to see. A call that runs opens too, because its line can be cut.
   /// The name is bold when the row is [atEdge], the left edge of the band.
   ///
-  /// The calls that the tool made itself ([isInner]) stand between the line and the output, one step to the right. They
+  /// The calls that the tool made itself stand between the line and the output, one step to the right. They
   /// have click areas of their own, beside those of the call.
-  Component _tool(ToolCall tool, Color background, {bool atEdge = false, bool isInner = false}) {
+  Component _tool(ToolCall tool, Color background, {bool atEdge = false}) {
     final result = tool.result;
     final (lines, folds) = (tool.lines, tool.folds);
     final limit = tool.open ? lines.length : tool.closedLines;
@@ -430,7 +430,7 @@ class BlockView extends StatelessComponent {
     };
     final inner = (tool.open ? tool.inner : tool.closedInner).toList();
     // An inner call belongs to its caller, so a skill does not stand out there.
-    final skill = isInner ? null : tool.skill;
+    final skill = tool.isInner ? null : tool.skill;
     Component area(List<Component> children) => GestureDetector(
       onTap: folds || result == null ? () => _flip(tool) : null,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
@@ -469,10 +469,9 @@ class BlockView extends StatelessComponent {
             maxLines: tool.open || result != null && !folds ? null : 1,
           ),
           // For an inner call the sign is enough: many can run at the same time.
-          if (result == null && !isInner && inner.isEmpty) Text('    running…', style: _grey),
+          if (result == null && !tool.isInner && inner.isEmpty) Text('    running…', style: _grey),
         ]),
-        for (final call in inner)
-          Padding(padding: const EdgeInsets.only(left: 2), child: _tool(call, background, isInner: true)),
+        for (final call in inner) Padding(padding: const EdgeInsets.only(left: 2), child: _tool(call, background)),
         area([
           if (limit > 0 && lines.isNotEmpty)
             Padding(

@@ -97,6 +97,8 @@ den = {}
 ---@field finds_deferred? boolean Whether the tool finds and calls deferred tools for the model
 ---@field words? den.ToolWords How the user sees a count of calls. The model does not get it.
 ---@field subject? string|string[] What a call shows after the name of the tool, such as "{query}": a template, or several. `{name}` is the first line of that argument. The first template whose arguments are all there wins.
+---@field top_level? boolean Whether the calls always show at the left edge of their group, and no count has them. The user can change it in /settings.
+---@field open? boolean Whether the result of a top-level call starts open
 ---@field run fun(input: table, call: den.ToolCall): string|den.ToolResult|nil
 
 ---Registers a tool for the model. An error in `run` becomes a result with is_error.
