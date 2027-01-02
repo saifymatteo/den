@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:den/den.dart';
@@ -216,5 +217,31 @@ void main() {
     final before = _sent(up);
     await prompt(resumed, 'and on');
     expect(_sent(up).take(before.length), before, reason: 'the prompt cache holds');
+  });
+
+  test('a list of sessions and a resume read what stands after a large image, and a cut image is skipped', () async {
+    final random = Random(1);
+    final noise = img.Image(width: 500, height: 400);
+    for (final pixel in noise) {
+      pixel.setRgb(random.nextInt(256), random.nextInt(256), random.nextInt(256));
+    }
+    final large = img.encodePng(noise);
+    File('${h.workDir}/large.png').writeAsBytesSync(large);
+    final up = await _model(h, [_reads('large.png'), _reads('red.png'), _says, _says]);
+    final core = await h.core(provider: 'local');
+    await prompt(core, 'look');
+    await _command(core, {'type': 'command', 'name': 'name', 'args': 'after the images'});
+    await core.close();
+    final log = h.logFile;
+    final image = log.readAsLinesSync().firstWhere((line) => line.contains('"type":"image"'));
+    log.writeAsStringSync(image.substring(0, image.length ~/ 2), mode: FileMode.append); // a crash during a write
+
+    final other = await h.core(provider: 'local');
+    expect(other.sessions.map((s) => s['label']), ['after the images']);
+    final resumed = await h.core(provider: 'local', resume: log.uri.pathSegments.last.split('.').first);
+    await prompt(resumed, 'on');
+
+    expect(_sentImages(up), [base64.encode(large), base64.encode(red)]);
+    expect(resumed.log.warnings.single, contains('is not a valid entry'));
   });
 }
