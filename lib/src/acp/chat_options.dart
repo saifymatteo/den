@@ -44,7 +44,7 @@ class ChatOptions {
       case {'type': 'session' || 'model', 'level': final String level}:
         _model = _modelOf(message);
         _level = level;
-        if (_model.model != null) _used.add(_model);
+        if (hasProvider) _used.add(_model);
         // Only the oldest: a newer choice can have the same value.
         if (_choices.firstOrNull case (:final model, level: final chosen) when model == _model || chosen == level) {
           _choices.removeAt(0);

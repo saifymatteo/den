@@ -179,6 +179,31 @@ void main() {
     expect(_option(back, 'model')['currentValue'], 'fast/custom');
   });
 
+  test('the default of a provider stays in the list after another choice', () async {
+    final editor = await AcpClient.ready(h, args: args(['--provider', 'fast']));
+    final answer = await open(editor);
+    expect(_option(answer, 'model')['currentValue'], 'fast');
+
+    await set(editor, answer['sessionId'], 'model', 'fast/two');
+    final back = await set(editor, answer['sessionId'], 'model', 'fast');
+
+    expect(_option(back, 'model')['currentValue'], 'fast');
+  });
+
+  test('a provider with an empty list is not gone', () async {
+    final empty = h.extension('empty', '''
+      den.provider({ name = "empty", context_window = 1000, stream = function() end, models = function() return den.json.decode("[]") end })
+    ''');
+    final editor = await AcpClient.ready(h, args: args(['-e', empty, '--provider', 'empty', '--model', 'custom']));
+    final answer = await open(editor);
+    expect(_values(_option(answer, 'model')), containsAll(['empty', 'empty/custom']));
+
+    await set(editor, answer['sessionId'], 'model', 'fast/two');
+    final back = await set(editor, answer['sessionId'], 'model', 'empty/custom');
+
+    expect(_option(back, 'model')['currentValue'], 'empty/custom');
+  });
+
   test('a model that den sets itself shows in the editor', () async {
     h.script([
       {

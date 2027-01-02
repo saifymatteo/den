@@ -681,10 +681,11 @@ class Core {
       if (_out.isClosed) return;
       if (failure != null) _error('provider ${p.name}: cannot list its models: $failure');
       models.addAll(
-        list ??
-            [
-              {'provider': p.name, 'model': null},
-            ],
+        list == null || list.isEmpty
+            ? [
+                {'provider': p.name, 'model': null},
+              ]
+            : list,
       );
       loading.remove(p.name);
       tell();
