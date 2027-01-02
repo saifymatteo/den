@@ -76,6 +76,9 @@ class ProgramStatus {
         if (_running > 1) _running--;
       case {'type': 'taken_back', 'text': String _}:
         if (_running > 0 && --_running == 0) _report('idle');
+      // The cancel of a form stops the turn too, without the message `cancel`.
+      case {'type': 'error', 'message': 'cancelled', 'ends_turn': true}:
+        _cancelled = true;
       case {'type': 'error'}:
         _lastError = '${m['message']}';
       case {'type': 'turn_end'}:
