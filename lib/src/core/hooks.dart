@@ -15,6 +15,7 @@ enum Event<T> {
   steer<void>('steer', _ignore),
   toolCall<String?>('tool_call', _firstBlock),
   toolOutput<String>('tool_output', _lastText, _textSoFar),
+  deferredTools<List<String>>('deferred_tools', _collectTexts),
   toolResult<Map<String, Object?>>('tool_result', _replaceResult, _resultSoFar),
   beforeCompact<CompactAnswer?>('before_compact', _firstCompaction),
   compact<String>('compact', _lastText),
@@ -97,6 +98,10 @@ String? _messageOf(Object? answer) {
   return message is String && message.trim().isNotEmpty ? message : null;
 }
 
+/// Collect: each text.
+List<String> _collectTexts(List<String> soFar, Object? answer, String extension) =>
+    answer is String ? [...soFar, answer] : soFar;
+
 /// First answer wins: false, or a table with `summary`, `keep` or both.
 CompactAnswer? _firstCompaction(CompactAnswer? soFar, Object? answer, String extension) {
   if (soFar != null) return soFar;
@@ -155,9 +160,9 @@ Map<String, Object?> toolResult(Object? value) => switch (value) {
 };
 
 /// Runs [tool] for the call [id] and returns its [toolResult]. An error in the tool is a result too.
-Future<Map<String, Object?>> callTool(Tool tool, Object? input, Object? id) async {
+Future<Map<String, Object?>> callTool(Tool tool, Object? input, Object? id, Object? parent) async {
   try {
-    return toolResult(await tool.run.call([input, id]));
+    return toolResult(await tool.run.call([input, id, parent]));
   } on LuaError catch (e) {
     return {'content': e.message, 'is_error': true};
   }

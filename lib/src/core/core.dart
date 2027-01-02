@@ -334,6 +334,7 @@ class Core {
     'session_id': log.sessionId,
     'cwd': options.cwd,
     'interactive': options.interactive,
+    'tools': options.tools?.toList(),
     'data_dir': Directory(options.dataDir).absolute.path,
     'resumed': resumed,
     'provider': _provider?.name,
@@ -1074,7 +1075,7 @@ class Core {
         : (system: sent, messages: const <Contribution>[]);
     final parts = contextParts(
       system: [(extension: 'den', title: null, text: systemPrompt), ...system],
-      tools: _offeredTools,
+      tools: _requestTools,
       path: log.path,
       next: messages,
     );
@@ -1342,7 +1343,7 @@ class Core {
         {
           'system': system,
           'messages': messages,
-          'tools': stream ? [for (final t in _offeredTools) t.schema] : const <Object?>[],
+          'tools': stream ? [for (final t in _requestTools) t.schema] : const <Object?>[],
           'purpose': purpose,
           'model': ?_model,
           'level': _level,
@@ -1356,7 +1357,14 @@ class Core {
     return reply;
   }
 
-  /// The tools that the model gets, by name: they stand at the start of a request, and the order in which they
+  /// The tools in a request. The deferred ones are not in it while another tool finds them (ADR 0040).
+  List<Tool> get _requestTools {
+    final offered = _offeredTools;
+    if (!offered.any((tool) => tool.findsDeferred)) return offered;
+    return offered.where((tool) => tool.deferred == null).toList();
+  }
+
+  /// The tools that can be called, by name: they stand at the start of a request, and the order in which they
   /// registered can differ after a resume. MCP servers register theirs when they answer.
   List<Tool> get _offeredTools =>
       registry.tools.values.where((t) => _offers(t.name)).toList()..sort((a, b) => a.name.compareTo(b.name));
@@ -1380,7 +1388,7 @@ class Core {
       // The cancel came while the handlers ran.
       result = {'content': 'cancelled', 'is_error': true};
     } else {
-      result = await calls.run(tool, call['input'], call['id']);
+      result = await calls.run(tool, call['input'], call['id'], parent: parent);
     }
     final record = result.remove('record');
     result = await _handle(Event.toolResult, {
@@ -1600,7 +1608,21 @@ class _CoreFunctions implements CoreFunctions {
   String? imageData(String id) => _core.log.imageData(id);
 
   @override
-  List<Map<String, Object?>> get tools => [for (final tool in _core._offeredTools) tool.schema];
+  List<Map<String, Object?>> get tools => [for (final tool in _core._offeredTools) tool.info];
+
+  @override
+  Future<Map<String, Object?>> deferredTools(HostCall call) async {
+    final group = call.args['group'];
+    if (group is! String?) throw HostError('den.deferred_tools: group must be a string');
+    final notes = await _core._handle(Event.deferredTools, const <String>[], (_) => {'group': group});
+    final tools = _core._offeredTools.where(
+      (tool) => tool.deferred != null && (tool.deferred == group || group == null),
+    );
+    return {
+      'tools': [for (final tool in tools) tool.info],
+      'notes': notes,
+    };
+  }
 
   @override
   Future<List<ToolResultData>> runTools(HostCall call) async {
