@@ -143,7 +143,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/core/session_lock.dart](lib/src/core/session_lock.dart) | The lock of a den on the session that it has open. |
 | [lib/src/core/history.dart](lib/src/core/history.dart) | Derived history and compacted path. Pure functions. |
 | [lib/src/core/meter.dart](lib/src/core/meter.dart) | Token meter. Pure function. |
-| [lib/src/core/proc.dart](lib/src/core/proc.dart) | `den.proc`: processes, streamed output, tree kill. On Linux and macOS each process gets a session of its own (`den_own_session` in the shim), so an interactive shell cannot take the terminal from den; a program that asks for a password on the terminal, such as `sudo`, fails. |
+| [lib/src/core/proc.dart](lib/src/core/proc.dart) | `den.proc`: processes, streamed output, tree kill. On Linux and macOS each process gets a session of its own (`den_own_session` in the shim), so an interactive shell cannot take the terminal from den; a program that asks for a password on the terminal, such as `sudo`, fails. `Processes.output` runs a program for den itself, such as `git` or `lsof`, so that it also ends with den and never gets `OSC7577_TOKEN`. |
 | [lib/src/core/http.dart](lib/src/core/http.dart) | `den.http`, `den.http.open`, `den.http.serve`. |
 | [lib/src/core/images.dart](lib/src/core/images.dart) | `den.fs.image`: the image store, scaling, and the bytes in request bodies. |
 | [lib/src/core/image_file.dart](lib/src/core/image_file.dart) | Reads, checks and decodes an image file, for the core and the TUI. |

@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:den/src/core/proc.dart' show which;
+import 'package:den/src/core/proc.dart' show Processes, resumeTokenVariable, which;
 import 'package:test/test.dart';
 
 import 'support/harness.dart';
@@ -110,6 +110,68 @@ void main() {
 
     await Future<void>.delayed(const Duration(milliseconds: 200));
     expect('${(await Process.run('ps', ['-A', '-o', 'args='])).stdout}', isNot(contains('sleep $marker')));
+  }, testOn: '!windows');
+
+  group('a program that den runs for itself', () {
+    /// Runs the shell [script] as den runs `lsof`, in an environment with the token.
+    Future<({int exitCode, String stdout})?> run(Processes procs, String script, {int seconds = 20}) => procs.output(
+      'sh',
+      ['-c', script],
+      cwd: Directory.systemTemp.path,
+      timeout: Duration(seconds: seconds),
+    );
+    Processes processes() => Processes({...Platform.environment, resumeTokenVariable: 'secret'}, const {});
+    Future<bool> runs(String text) async => '${(await Process.run('ps', ['-A', '-o', 'args='])).stdout}'.contains(text);
+
+    test('gives its output and its exit code, and never gets the token of the terminal', () async {
+      final answer = await run(processes(), 'echo "token:\$$resumeTokenVariable"; exit 1');
+      expect(answer, (exitCode: 1, stdout: 'token:\n'));
+    });
+
+    test('is killed at the timeout, and a part of its output does not count', () async {
+      final marker = 'sleep 96${DateTime.now().microsecondsSinceEpoch % 10000000}';
+      expect(await run(processes(), 'echo part; $marker; echo end', seconds: 1), isNull);
+      expect(await runs(marker), isFalse);
+    });
+
+    test('is killed when den closes, and no other one starts', () async {
+      final marker = 'sleep 95${DateTime.now().microsecondsSinceEpoch % 10000000}';
+      final procs = processes();
+      final answer = run(procs, 'echo part; $marker; echo end');
+      while (!await runs(marker)) {}
+      await procs.close();
+      expect(await answer, isNull);
+      expect(await runs(marker), isFalse);
+      expect(await run(procs, 'echo late'), isNull);
+    });
+  }, testOn: '!windows');
+
+  test('the ps of a kill does not get the token of the terminal', () async {
+    final h = Harness.create();
+    final seen = '${h.root.path}/seen';
+    final real = which('ps', Platform.environment, windows: false);
+    final fake = File('${h.root.path}/bin/ps')..createSync(recursive: true);
+    fake.writeAsStringSync('#!/bin/sh\necho "token:\$$resumeTokenVariable" >> "$seen"\nexec $real "\$@"\n');
+    Process.runSync('chmod', ['700', fake.path]);
+    h.script([
+      {'text': 'Done.'},
+    ]);
+    final ext = h.extension(
+      'kills',
+      'den.on("session_start", function() den.proc.spawn({ cmd = "sleep", args = { "60" } }):kill() end)',
+      capabilities: ['proc'],
+    );
+    final result = await Process.run(
+      Platform.resolvedExecutable,
+      ['run', 'bin/den.dart', '--data-dir', h.dataDir, '--cwd', h.workDir, '-e', ext, '--provider', 'echo', '-p', 'hi'],
+      environment: {
+        ...h.env,
+        'PATH': '${fake.parent.path}:${Platform.environment['PATH']}',
+        resumeTokenVariable: 'secret',
+      },
+    );
+    expect(result.exitCode, 0, reason: '${result.stderr}');
+    expect(File(seen).readAsLinesSync().toSet(), {'token:'});
   }, testOn: '!windows');
 
   test('a process that ended keeps its output and its exit for the extension', () async {

@@ -108,7 +108,7 @@ final hostFunctions = <String, HostFunction>{
   'session.history': HostFunction.ofCore((core, _) => core.history),
   for (final name in const ['groups', 'trash', 'trashed', 'restore', 'delete'])
     'sessions.$name': HostFunction.ofCore(
-      (core, call) => serveSessions(name, core.dataDir, call.args),
+      (core, call) => serveSessions(name, core.dataDir, call.set.procs, call.args),
       capability: 'sessions',
     ),
 

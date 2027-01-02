@@ -100,6 +100,36 @@ class Processes {
     return started;
   }
 
+  /// Runs [cmd] for den itself, not for an extension, and returns its exit code and its stdout. Null when it cannot start
+  /// or does not end within [timeout]: a part of the output must not pass for all of it. A cancel of the turn does not
+  /// stop it.
+  Future<({int exitCode, String stdout})?> output(
+    String cmd,
+    List<String> args, {
+    required String cwd,
+    required Duration timeout,
+  }) async {
+    final owner = Object();
+    final out = StringBuffer();
+    try {
+      final started = await spawn(owner, {
+        'cmd': cmd,
+        'args': args,
+        'timeout': timeout.inMilliseconds,
+        'background': true,
+      }, cwd);
+      while (true) {
+        final event = await read(owner, {'id': started['id']});
+        if (event['stream'] == 'stdout') out.write(event['data']);
+        if (event['exit'] case final int code) {
+          return event['killed'] == true ? null : (exitCode: code, stdout: '$out');
+        }
+      }
+    } on HostError {
+      return null;
+    }
+  }
+
   Future<Map<String, Object?>> _spawn(Object owner, Map<String, Object?> args, String cwd) async {
     final cmd = args['cmd'];
     if (cmd is! String || cmd.isEmpty) throw HostError('den.proc.spawn: cmd is required');
@@ -282,7 +312,7 @@ class _Proc {
 /// faster than `ps` reads it.
 Future<void> _killTree(int pid) async {
   if (Platform.isWindows) {
-    await Process.run('taskkill', ['/F', '/T', '/PID', '$pid']);
+    await _runOfSystem('taskkill', ['/F', '/T', '/PID', '$pid']);
     return;
   }
   final tree = {pid};
@@ -303,9 +333,17 @@ Future<void> _killTree(int pid) async {
   }
 }
 
+/// Runs a program of the system that ends by itself, in the environment of den without [resumeTokenVariable].
+Future<ProcessResult> _runOfSystem(String cmd, List<String> args) => Process.run(
+  cmd,
+  args,
+  environment: {...Platform.environment}..remove(resumeTokenVariable),
+  includeParentEnvironment: false,
+);
+
 Future<Map<int, List<int>>> _childrenByParent() async {
   final children = <int, List<int>>{};
-  final ps = await Process.run('ps', ['-A', '-o', 'pid=,ppid=']);
+  final ps = await _runOfSystem('ps', ['-A', '-o', 'pid=,ppid=']);
   for (final line in '${ps.stdout}'.split('\n')) {
     final fields = line.trim().split(RegExp(r'\s+')).map(int.tryParse).toList();
     if (fields.length == 2 && fields[0] != null && fields[1] != null) {
