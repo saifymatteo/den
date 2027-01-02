@@ -326,6 +326,13 @@ final _mcp = _object(
           },
           'enabled': {..._bool('Whether den starts it. /mcp changes it.'), 'default': true},
           'timeout': {'type': 'number', 'description': 'Seconds for one call', 'default': 60},
+          'description': _text(
+            'What the server offers, in one line. The model reads it to decide when to use the server.',
+          ),
+          'direct': {
+            ..._bool('Whether the model always gets all tools, also with codemode, which else looks them up.'),
+            'default': false,
+          },
         }, others: _anything),
         'oneOf': [
           {

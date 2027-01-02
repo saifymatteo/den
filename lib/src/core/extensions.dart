@@ -369,9 +369,18 @@ class Tool {
   final String description;
   final Object? parameters;
   final Handler run;
-  Tool(this.name, this.description, this.parameters, this.run);
 
+  /// The group of a **deferred tool**, such as the name of an MCP server; null: a normal tool. A deferred tool is not
+  /// in the request while the model has a tool that [findsDeferred] (ADR 0040).
+  final String? deferred;
+  final bool findsDeferred;
+  Tool(this.name, this.description, this.parameters, this.run, {this.deferred, this.findsDeferred = false});
+
+  /// What a provider gets.
   Map<String, Object?> get schema => {'name': name, 'description': description, 'parameters': parameters};
+
+  /// What an extension gets.
+  Map<String, Object?> get info => {...schema, 'deferred': ?deferred, if (findsDeferred) 'finds_deferred': true};
 }
 
 class Provider {
@@ -416,7 +425,16 @@ class Registry {
       case 'tool':
         if (name == null || name.isEmpty) throw HostError('den.tool: name is required');
         if (tools.containsKey(name)) throw HostError('den.tool: tool "$name" already exists');
-        tools[name] = Tool(name, args['description'] as String? ?? '', args['parameters'], handler);
+        final deferred = args['deferred'];
+        if (deferred is! String? || deferred == '') throw HostError('den.tool: deferred must be the name of a group');
+        tools[name] = Tool(
+          name,
+          args['description'] as String? ?? '',
+          args['parameters'],
+          handler,
+          deferred: deferred,
+          findsDeferred: args['finds_deferred'] == true,
+        );
       case 'provider':
         if (name == null || name.isEmpty) throw HostError('den.provider: name is required');
         if (providers.containsKey(name)) throw HostError('den.provider: provider "$name" already exists');

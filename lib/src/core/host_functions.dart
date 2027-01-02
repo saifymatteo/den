@@ -41,8 +41,11 @@ abstract interface class CoreFunctions {
   bool nameSession(HostCall call);
   bool get cancelled;
 
-  /// The tools that an extension can call, by name: `{name, description, parameters}`.
+  /// The tools that an extension can call, by name: `{name, description, parameters, deferred, finds_deferred}`.
   List<Map<String, Object?>> get tools;
+
+  /// `{tools, notes}`: the deferred tools of one group or of all, after the extensions had time to complete them.
+  Future<Map<String, Object?>> deferredTools(HostCall call);
 
   /// Makes the inner calls that a running tool asks for, and returns their results.
   Future<List<ToolResultData>> runTools(HostCall call);
@@ -97,6 +100,7 @@ final hostFunctions = <String, HostFunction>{
   'cancelled': HostFunction.ofCore((core, _) => core.cancelled),
   'tool.output': HostFunction.ofCore((core, call) => core.toolOutput(call)),
   'tools': HostFunction.ofCore((core, _) => core.tools),
+  'deferred_tools': HostFunction.ofCore((core, call) => core.deferredTools(call)),
   'tool.run': HostFunction.ofCore((core, call) => core.runTools(call), capability: 'tools'),
   'prompt': HostFunction.ofCore((core, call) => core.prompt(call), capability: 'prompt'),
   'session.open': HostFunction.ofCore((core, call) => core.openSession(call), capability: 'session.open'),
