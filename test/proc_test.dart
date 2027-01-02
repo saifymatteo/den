@@ -58,6 +58,39 @@ void main() {
     expect(await running(), isFalse);
   }, testOn: '!windows');
 
+  test('tasks that write to one process at the same time all reach it, and a close waits for them', () async {
+    final h = Harness.create();
+    h.file('count.dart', r'''
+      import 'dart:io';
+      void main() {
+        var bytes = 0;
+        for (String? l; (l = stdin.readLineSync()) != null;) bytes += l!.length;
+        print(bytes);
+      }
+    ''');
+    final ext = h.extension(
+      'writers',
+      '''
+      den.tool({ name = "writers", run = function()
+        local p = den.proc.spawn({ cmd = ${jsonEncode(Platform.resolvedExecutable)}, args = { "count.dart" }, lines = true })
+        local problems = {}
+        for i = 1, 8 do
+          den.task(function()
+            local ok, problem = pcall(p.write, p, ("x"):rep(100000) .. "\\n")
+            if not ok then problems[#problems + 1] = problem end
+          end)
+        end
+        den.sleep(1)
+        p:close_stdin()
+        return p:read().data .. table.concat(problems)
+      end })
+    ''',
+      capabilities: ['proc'],
+    );
+
+    expect((await runTool(h, [ext], 'writers'))['content'], '800000');
+  });
+
   test('den.proc keeps stdin writable while stdout streams line by line', () async {
     final h = Harness.create();
     // A conversation: each answer is read before the next line is written.

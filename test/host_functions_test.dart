@@ -69,6 +69,8 @@ final rows = <String, Row>{
     'den.session.open: no session "none"',
     loading: false,
   ),
+  // This session has no prompt yet.
+  'session.history': row(null, '#den.session.history()', 0, loading: false),
   'fs.read': row('fs', 'den.fs.read("a.txt")', 'alpha'),
   'fs.write': row('fs', 'den.fs.write("new.txt", "x")', null),
   'fs.list': row('fs', 'den.fs.list("dir")[1].name', 'b.txt'),

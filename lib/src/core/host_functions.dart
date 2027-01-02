@@ -6,6 +6,7 @@ import 'extension_set.dart';
 import 'extension_ui.dart';
 import 'extensions.dart';
 import 'files.dart';
+import 'history.dart' show Message;
 import 'http.dart';
 import 'tool_calls.dart';
 
@@ -31,6 +32,9 @@ abstract interface class CoreFunctions {
   void prompt(HostCall call);
   void record(HostCall call);
   Future<String> openSession(HostCall call);
+
+  /// The derived history of the open session.
+  List<Message> get history;
   void listChanged(HostCall call);
   bool nameSession(HostCall call);
   bool get cancelled;
@@ -94,6 +98,7 @@ final hostFunctions = <String, HostFunction>{
   'tool.run': HostFunction.ofCore((core, call) => core.runTools(call), capability: 'tools'),
   'prompt': HostFunction.ofCore((core, call) => core.prompt(call), capability: 'prompt'),
   'session.open': HostFunction.ofCore((core, call) => core.openSession(call), capability: 'session.open'),
+  'session.history': HostFunction.ofCore((core, _) => core.history),
 
   'ui.status': HostFunction.ofCore((core, call) => core.ui.status(call.args)),
   'ui.widget': HostFunction.ofCore(

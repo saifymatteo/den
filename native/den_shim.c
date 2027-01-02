@@ -8,8 +8,9 @@
  * call that code there: no global lookups (_G can have a metatable), and no
  * finalizers, which Lua runs with the hooks off.
  *
- * Limit: the hook counts Lua instructions. One long call of a C function, such
- * as string.find with a pattern that backtracks, counts as one. */
+ * The hook counts Lua instructions, and a call of a C function counts as one.
+ * A pattern can backtrack for minutes in one call, so lstrlib.c has a change of
+ * den: it also takes each compared character from the budget (den_charge). */
 #include <stdlib.h>
 #ifndef _WIN32
 #include <pthread.h>
@@ -49,18 +50,29 @@ static void *limited_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
   return block;
 }
 
-static void budget_hook(lua_State *L, lua_Debug *ar) {
-  (void)ar;
+static void budget_hook(lua_State *L, lua_Debug *ar);
+
+static void charge(lua_State *L, int instructions) {
   void *ud;
   lua_getallocf(L, &ud);
   DenLimits *lim = (DenLimits *)ud;
-  lim->budget -= HOOK_EVERY;
+  lim->budget -= instructions;
   if (lim->budget <= 0) {
     /* A pcall may swallow this error; fire again on the next instruction so
      * the error also escapes outside any pcall. */
     lua_sethook(L, budget_hook, LUA_MASKCOUNT, 1);
     luaL_error(L, "instruction budget exceeded");
   }
+}
+
+static void budget_hook(lua_State *L, lua_Debug *ar) {
+  (void)ar;
+  charge(L, HOOK_EVERY);
+}
+
+/* Called by lstrlib.c. The main state has no hook and no budget. */
+void den_charge(lua_State *L, int steps) {
+  if (lua_gethook(L) == budget_hook) charge(L, steps);
 }
 
 /* setmetatable of Lua without __gc: Lua calls finalizers with the hooks off,

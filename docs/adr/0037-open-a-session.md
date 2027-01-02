@@ -17,6 +17,7 @@ A workflow has phases, such as plan, build and review. Each one works best in a 
 - **`record`** is in the log before `session_start` runs, so the extension finds its state there as after a restart ([ADR 0014](0014-records-of-extensions.md)).
 - **The first prompt starts when the command ended, before all that waits.** When the command fails after it opened the session, den sends nothing.
 - **`parent`** goes into the `session_start` entry as `opened_from`. `/resume` shows the session under it, without a word such as `fork`. One whose parent is gone stands at the top level.
+- **`den.session.history()`** gives the conversation of the open session, in the form of `messages` of `before_compact`. A command can hand it over to the session that it opens. It needs no capability, because `session_start` and `before_compact` give the same.
 
 ## Considered options
 
