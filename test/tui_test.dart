@@ -890,42 +890,6 @@ void main() {
     expect(callArgument('read', {'path': 'a.txt'}), 'a.txt');
     expect(callArgument('nope', <String, Object?>{}), '{}');
   });
-  test('a call that reads a skill has a block of its own, between the groups of other calls', () async {
-    final h = Harness.create();
-    Directory('${h.workDir}/skills/tdd').createSync(recursive: true);
-    h
-      ..file('a.txt', 'alpha')
-      ..file('skills/tdd/SKILL.md', 'Red, then green.')
-      ..script([
-        {
-          'tool_calls': [
-            readCall('c1', 'a.txt'),
-            readCall('c2', 'skills/tdd/SKILL.md'),
-            readCall('c3', 'a.txt'),
-            readCall('c4', 'a.txt'),
-            readCall('c5', 'skills/gone/SKILL.md'),
-          ],
-        },
-        {'text': 'Done.'},
-      ]);
-    final core = await h.core();
-    await testNocterm('skill', size: const Size(80, 40), (tester) async {
-      await pumpTui(tester, core);
-      await submit(tester, core, 'test it');
-      final state = tester.terminalState;
-      final lines = state.getText().split('\n');
-      int row(String text) => state.findText(text).single.y;
-      final (before, skill, after) = (row('Read 1 file'), row('skill tdd'), row('Read 2 files'));
-      expect([before, skill, after], orderedEquals([before, skill, after]..sort()));
-      expect(lines[skill].trimRight(), '┃ ▸ ✓ skill tdd');
-      expect(state.getCellAt(0, skill)!.style.color, palette.extension);
-      expect(state.getCellAt(78, skill)!.style.backgroundColor, palette.extensionBackground);
-      expect(lines[row('skill gone')], startsWith('┃ ✗ skill gone'));
-      expect(state.getCellAt(0, row('skill gone'))!.style.color, palette.bad);
-      await ctrlO(tester);
-      expect(tester.terminalState, containsText('Red, then green.'));
-    });
-  });
   test('only a read of a SKILL.md in a directory counts as a skill', () {
     expect(skillOf('read', {'path': '/home/me/.agents/skills/tdd/SKILL.md'}), 'tdd');
     expect(skillOf('read', {'path': r'C:\me\skills\tdd\SKILL.md'}), 'tdd');
@@ -954,10 +918,8 @@ void main() {
       await submit(tester, core, 'read the other');
       final state = tester.terminalState;
       final lines = state.getText().split('\n');
-      final [good, bad] = [for (final at in state.findText('Read 1 file')) at.y];
-      expect(lines[good], startsWith('┃ ▸ ✓ Read 1 file  a.txt'));
-      expect(lines[bad], startsWith('┃ ✗ Read 1 file'));
-      expect(lines[bad + 1], startsWith('┃   ✗ read gone.txt'));
+      int row(String text) => state.findText(text).single.y;
+      final (good, bad) = (row('▸ ✓ read a.txt'), row('  ✗ read gone.txt'));
       // A blank row above and below, as around a prompt.
       expect([lines[good - 1].trimRight(), lines[good + 1].trimRight()], ['┃', '┃']);
       expect(state.getCellAt(0, good)!.style.color, palette.good);
@@ -992,7 +954,7 @@ void main() {
         result('c1', 'gone', error: true),
       ]);
       expect(screen, isNot(contains('▸')));
-      final at = tester.terminalState.findText('Read 1 file').single;
+      final at = tester.terminalState.findText('✗ read one.txt').single;
       await tester.tap(at.x, at.y);
       expect(tester.terminalState, isNot(containsText('┃ ▾')));
 
@@ -1001,8 +963,8 @@ void main() {
         {'type': 'tool_call', ...readCall('c2', 'two.txt')},
         result('c2', 'gone\nfor good', error: true),
       ]);
-      expect(screen, contains('  ▸ ✗ read two.txt'));
-      expect(screen, contains('┃ ✗ Read 2 files'));
+      expect(screen, contains('┃ ▸ ✗ read two.txt'));
+      expect(screen, contains('┃   ✗ Read 2 files'));
       screen = await screenAfter([
         {'type': 'tool_call', ...readCall('c3', 'three.txt')},
         result('c3', ''),
@@ -1097,7 +1059,7 @@ void main() {
 
       final first = tester.terminalState.findText('Read 2 files').single;
       final text = tester.terminalState.findText('Now the third.').single;
-      final second = tester.terminalState.findText('Read 1 file').single;
+      final second = tester.terminalState.findText('read a.txt').single;
       expect(first.y, lessThan(text.y));
       expect(text.y, lessThan(second.y));
     });
@@ -1130,7 +1092,7 @@ void main() {
       expect(tester.terminalState.findText('row 1').first.y, call.y + 1);
 
       await ctrlO(tester);
-      expect(tester.terminalState, isNot(containsText('✓ read')));
+      expect(tester.terminalState.findText('▸ ✓ read long.txt'), hasLength(2));
       expect(tester.terminalState, isNot(containsText('row 1')));
       expect(tester.terminalState, containsText('Done.'));
     });

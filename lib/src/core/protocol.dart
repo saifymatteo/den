@@ -117,6 +117,7 @@ final coreMessages = <String, Fields>{
     'icons': _bool,
     ..._defaults,
     'keys': _keys,
+    'tools': _tools,
     // Null: the user turned it off. See `loaded`.
     'loaded': _optional(_loaded),
     // The open forms, oldest first. See `form`.
@@ -349,10 +350,13 @@ final coreMessages = <String, Fields>{
   // `off`. icons: whether to show those of a nerd font.
   'theme': {'theme': _string, 'motion': _string, 'icons': _bool, ..._defaults},
   // The new extensions loaded and take the place of the old ones. What commands showed before is out of date. Errors of
-  // this reload follow, then `keys`, `theme`, `loaded` and `command_end`. A reload that fails does not send it.
+  // this reload follow, then `keys`, `tools`, `theme`, `loaded` and `command_end`. A reload that fails does not send it.
   'reload': {},
   // After `/reload`.
   'keys': {'keys': _keys},
+  // All loaded tools, after some came or went, such as those of an MCP server, and after `/reload`. It can follow the
+  // first call of a new tool.
+  'tools': {'tools': _tools},
   // What loaded, after `/reload`. Null: the user turned it off, so what a client shows of it goes.
   'loaded': {'loaded': _optional(_loaded)},
   // Text to put into the input at the cursor.
@@ -374,6 +378,16 @@ final _meter = <String, Check>{'used': _int, 'limit': _int};
 
 /// The keys that extensions take, such as `alt+v`. action: the name for `keybindings.json`.
 final _keys = _listOf(_closed({'key': _string, 'action': _string, 'description': _string}));
+
+/// How the calls of each loaded tool show, by the name of the tool (ADR 0044). words: for a count of calls, such as
+/// `searched the web`, `time`, `times`. subject: templates for what a call is about. `{name}` stands for the first line
+/// of that argument, and the first template whose arguments are all there wins. A tool without a field has no wish.
+final _tools = _mapOf(
+  _closed({
+    'words': _optional(_closed({'verb': _string, 'one': _string, 'many': _string})),
+    'subject': _optional(_listOf(_string)),
+  }),
+);
 
 /// What loaded, in order. kind: such as `skills`; `extensions` is always there. from: the directory, the file or the source.
 final _loaded = _listOf(

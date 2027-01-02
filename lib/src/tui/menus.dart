@@ -54,6 +54,7 @@ class Menus {
     required this.themes,
     required this.theme,
     required this.note,
+    required this.toolFacts,
   });
 
   final void Function(Map<String, Object?> message) send;
@@ -78,6 +79,9 @@ class Menus {
 
   /// Adds a line to the transcript.
   final void Function(String text, String color) note;
+
+  /// How the calls of the loaded tools show now.
+  final ToolFacts Function() toolFacts;
 
   /// The open [Picker], [LineInput] or [KeyInput]; null when none shows.
   Component? get current => _current;
@@ -581,10 +585,10 @@ class Menus {
 
   /// The first line of a node of the `tree` message, after what it is. [_entryLabel] says who wrote a prompt or a
   /// reply.
-  static String _entryText(Map<Object?, Object?> node) {
+  String _entryText(Map<Object?, Object?> node) {
     final text = '${node['text']}'.split('\n').first;
     return switch (node['kind']) {
-      'tool' => '${node['tool']} ${callArgument('${node['tool']}', _decoded(text))}',
+      'tool' => '${node['tool']} ${callArgument('${node['tool']}', _decoded(text), toolFacts())}',
       'compact' => 'compacted: $text',
       'branch' => 'summary of a branch: $text',
       'note' => '▸ $text',

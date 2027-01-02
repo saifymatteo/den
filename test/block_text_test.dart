@@ -261,13 +261,33 @@ void main() {
       );
     });
 
+    test('blank lines at the end do not show, and the count of hidden lines leaves them out', () async {
+      await show(
+        [
+          ...call('a.dart', 'final a = 1;\n\nfinal b = 2;\n'),
+          ...call('blank.txt', '\n\n'),
+          ...call('b.txt', 'one\ntwo\n \n\n', isError: true),
+        ],
+        (tester, _) async {
+          int row(String text) => tester.terminalState.findText(text).single.y;
+          final lines = tester.terminalState.getText().split('\n');
+          expect(row('final b') - row('final a'), 2, reason: 'a blank line inside stays');
+          expect(lines[row('final b') + 1], contains('───'), reason: 'the line before the next call');
+          expect(lines[row('two') + 1].trimRight(), '┃', reason: 'the blank row of the band');
+          expect(lines[row('two') + 2].trimRight(), isNot('┃'));
+          await tester.tap(5, row('two'));
+          expect(tester.terminalState, containsText('… 1 more lines'));
+        },
+      );
+    });
+
     test('copies the raw text', () async {
-      await show(call('a.md', '# T\n\n**b**'), (tester, _) async {
-        final title = tester.terminalState.findText('Read 1 file').single;
+      await show(call('a.md', '# T\n\n**b**\n'), (tester, _) async {
+        final title = tester.terminalState.findText('read a.md').single;
         await tester.hover(title.x, title.y);
         final button = tester.terminalState.findText('copy output').single;
         await tester.tap(button.x, button.y);
-        expect(ClipboardManager.paste(), '# T\n\n**b**');
+        expect(ClipboardManager.paste(), '# T\n\n**b**\n');
       });
     });
   });

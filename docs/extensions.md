@@ -348,6 +348,22 @@ When a tool result names the image, den writes it into the session file, where i
 
 When the user cancels the turn, den kills the processes and requests of the turn. A tool that waits with `den.sleep` must ask `den.cancelled()` itself.
 
+### How the calls show
+
+The user sees the calls of a tool in the transcript. Two optional fields of `den.tool` make them easy to read. The model gets neither.
+
+| Field | What it does | Example |
+|---|---|---|
+| `words` | Names the calls where den counts them. It needs `verb`, `one` and `many`. | `{verb = "searched the web", one = "time", many = "times"}` gives `Searched the web 2 times` |
+| `subject` | Says what a call shows after the name of the tool. It is a template, or a list of them. | `"{query}"` gives `web_search capital of Peru` |
+
+In a template, `{name}` stands for the first line of that argument. A tool with several uses needs several templates, such as `{"{query} on {site}", "{query}"}`. The first one whose arguments are all there wins. An empty text counts as missing.
+
+- Without `words`, the user reads `Called 2 tools`.
+- Without a `subject`, or when no template fits, den shows the `path` or the `pattern`, then the first text argument. It shows JSON only when there is none.
+- den does not store the fields in the session file. An old session shows the calls with the fields of today.
+- An older den ignores both fields, so you need no second version.
+
 ### Calls of other tools
 
 A tool can call other tools while it runs, also those of other extensions. This needs the capability `tools`.
@@ -369,6 +385,8 @@ And `compare/init.lua`:
 den.tool({
   name = "compare",
   description = "Tell whether two files have the same text",
+  words = { verb = "compared", one = "pair of files", many = "pairs of files" },
+  subject = "{a} and {b}",
   parameters = {
     type = "object",
     properties = { a = { type = "string" }, b = { type = "string" } },

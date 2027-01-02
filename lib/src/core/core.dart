@@ -177,7 +177,7 @@ class Core {
         throw StateError('unknown provider "$name"$from; known: $known$skipped');
       }
       core = Core._(options, log, loaded, provider);
-      loaded.core = _CoreFunctions(core);
+      core._connect(loaded);
       core._model = options.model;
       core._restoreModel(last, log.warnings, keepModel: true);
       final level = loaded.option('level') as String;
@@ -194,6 +194,28 @@ class Core {
     if (options.resume != null) core._queueLast(core._lookUpWindow);
     return core;
   }
+
+  /// Lets the extensions of [set] use the running core.
+  void _connect(ExtensionSet set) {
+    set.core = _CoreFunctions(this);
+    set.registry.onToolsChanged = _toolsChanged;
+  }
+
+  /// Whether a `tools` message is about to go out.
+  bool _toolsWait = false;
+
+  /// Sends the tools once the work at hand is done: an MCP server adds its tools one after another.
+  void _toolsChanged() {
+    if (_toolsWait) return;
+    _toolsWait = true;
+    Timer.run(() {
+      _toolsWait = false;
+      // An extension can still change its tools while den closes.
+      if (!_out.isClosed) _sendTools();
+    });
+  }
+
+  void _sendTools() => _out.add({'type': 'tools', 'tools': registry.toolInfo});
 
   /// Opens the session [id] of the user or of a subagent.
   static EventLog _openLog(CoreOptions options, String id) =>
@@ -363,7 +385,7 @@ class Core {
     _out.add({'type': 'reload'});
     await _fireShutdown('reload');
     final old = _loaded;
-    _loaded = next..core = _CoreFunctions(this);
+    _connect(_loaded = next);
     _provider = nextProvider;
     // Before the wait: a `models` message must not get a list that an old provider still loads.
     _lists.clear();
@@ -371,6 +393,7 @@ class Core {
     // What the old extensions showed goes; `session_start` shows the new.
     _ui.clear();
     _out.add({'type': 'keys', 'keys': registry.keyInfo});
+    _sendTools();
     _out.add({'type': 'theme', ..._preferences.look});
     await _fireSessionStart(resumed: true);
     _out.add({'type': 'loaded', 'loaded': _whatLoaded});
@@ -932,6 +955,7 @@ class Core {
     'widget_places': _preferences.places,
     ..._preferences.look,
     'keys': registry.keyInfo,
+    'tools': registry.toolInfo,
     'loaded': _whatLoaded,
     'forms': _forms.open,
     'meter': _meter,
