@@ -17,7 +17,7 @@ String formatTokens(int tokens) {
 /// The verb, the noun for one call and the noun for several.
 typedef ToolWords = (String verb, String one, String many);
 
-/// How the calls of each tool show, as the extensions say it: the `tools` of a `session` or `tools` message (ADR 0044).
+/// How the calls of each tool show, as the extensions say it: the `tools` of a `session` or `tools` message (ADR 0045).
 class ToolFacts {
   ToolFacts(Object? tools) : _tools = tools is Map<Object?, Object?> ? tools : const {};
 

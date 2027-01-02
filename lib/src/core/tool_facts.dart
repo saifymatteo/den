@@ -1,4 +1,4 @@
-/// How the calls of a tool show: what an extension gives with `den.tool` for the clients (ADR 0044). The model never
+/// How the calls of a tool show: what an extension gives with `den.tool` for the clients (ADR 0045). The model never
 /// gets it.
 library;
 

@@ -13,7 +13,7 @@ class Option {
   /// text in `auth.json`, which no client sees; see ADR 0012), `model`
   /// (`<provider>/<model>` or `last`), `theme` (a name; the client has the list), `list` (the names that are off, of
   /// [choices]), or `numbers` (a whole number for each name). See ADR 0035. Only den itself has one of the type
-  /// `tools`: a yes or no for each tool. [choices] has the loaded ones, and [byDefault] those with yes (ADR 0044).
+  /// `tools`: a yes or no for each tool. [choices] has the loaded ones, and [byDefault] those with yes (ADR 0045).
   final String type;
   final String label;
   final String? description;

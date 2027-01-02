@@ -1,4 +1,4 @@
-# 0044: An extension says how its tool calls show
+# 0045: An extension says how its tool calls show
 
 Status: accepted (2027-01-02). Extends [ADR 0018](0018-a-look-of-its-own.md) and [ADR 0035](0035-options-with-names.md).
 

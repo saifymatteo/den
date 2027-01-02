@@ -382,7 +382,7 @@ final _meter = <String, Check>{'used': _int, 'limit': _int};
 /// The keys that extensions take, such as `alt+v`. action: the name for `keybindings.json`.
 final _keys = _listOf(_closed({'key': _string, 'action': _string, 'description': _string}));
 
-/// How the calls of each loaded tool show, by the name of the tool (ADR 0044). words: for a count of calls, such as
+/// How the calls of each loaded tool show, by the name of the tool (ADR 0045). words: for a count of calls, such as
 /// `searched the web`, `time`, `times`. subject: templates for what a call is about. `{name}` stands for the first line
 /// of that argument, and the first template whose arguments are all there wins. top_level: its calls
 /// always show at the left edge of their group, and no count has them; this is the choice of the user, else that of the

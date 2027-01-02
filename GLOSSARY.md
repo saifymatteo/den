@@ -49,7 +49,7 @@
 - **Prompt history**: the prompts sent in one working directory, which the TUI browses with Up and Down. The TUI keeps it in `<data-dir>/history/`; it is not part of the event log.
 - **Inner call**: a tool call that a tool makes with `call.run` while it runs. Its **parent** is the call of that tool. The transcript shows it under its parent, and the model does not get it (ADR 0040).
 - **Deferred tool**: a tool that the request leaves out while the model has another tool that finds and calls it, such as `codemode`. Its **group** is what it belongs to, such as an MCP server (ADR 0040).
-- **Facts about a tool**: what an extension says with `den.tool` about how the calls of its tool show. Clients get them and the model does not (ADR 0044).
+- **Facts about a tool**: what an extension says with `den.tool` about how the calls of its tool show. Clients get them and the model does not (ADR 0045).
   - **Words**: the verb and the nouns for a count of calls, such as `Searched the web 2 times`.
   - **Subject**: the text after the name of the tool on a call line. It comes from a template with arguments, such as `{query}`.
   - **Top-level tool**: a tool whose calls always show at the left edge of their group. An extension or the user chooses it.
