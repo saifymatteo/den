@@ -52,3 +52,30 @@ Each tool of an MCP server took room in every request, also when the model never
 - With `codemode`, the model needs at least one more reply before the first call of an MCP tool, for the lookup. For a server that it uses all the time, `"direct": true` in `mcp.json` puts the tools into the request.
 - The log grows with each inner call, also when the model never sees its result.
 - An older den ignores the new entries when it opens the session, so its transcript does not show them.
+
+## Measured
+
+A fake MCP server with 50 tools, 2027-01-02, Claude Code 2.1.358. The prompts are those of the 4-call session of [ADR 0003](0003-claude-code-relay.md), on `claude-haiku-4-5`. Each column has `cache_read` / `cache_write`:
+
+| Call | Tools in the request | Tools deferred |
+|---|---|---|
+| 1 | 0 / 13,732 | 0 / 4,314 |
+| 2 | 13,732 / 94 | 4,314 / 86 |
+| 3 | 13,826 / 32 | 4,400 / 28 |
+| 4 | 13,858 / 85 | 4,428 / 77 |
+
+The first request is 9,418 tokens shorter, although it has the definition of `codemode`.
+
+Then a server that connects only after the first request, and that the second command kills. Call 5 is a new den that goes on with the session:
+
+| Call | Tools in the request | Tools deferred |
+|---|---|---|
+| 1 | 0 / 0 (too short for the cache) | 0 / 4,364 |
+| 2, after the connect | 13,391 / 480 | 4,364 / 89 |
+| 3, after the end of the server | 13,871 / 96 | 4,453 / 97 |
+| 4 | 13,967 / 92 | 4,550 / 93 |
+| 5, before the connect | 0 / 0 | 4,643 / 14 |
+
+In call 2 of the left column, the cache most likely still had the 13,391 tokens from the first session. A sixth call, with a server that no longer starts, read 4,657 tokens and wrote 12. So no state of a deferred server costs the cache.
+
+`claude-opus-5-6` solved four tasks with the same server, such as "What is the time zone and the team of the author of release 7?". It found the right tools with its first lookup each time. One such task wrote 17,795 tokens with the tools in the request and 1,959 with deferred tools, whose start was in the cache from an earlier task; that start is 5,352 tokens.

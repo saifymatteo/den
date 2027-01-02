@@ -8,6 +8,7 @@ import 'package:test/test.dart';
 
 import 'command_list_test.dart' show act;
 import 'commands_test.dart' show choices, commands;
+import 'reload_test.dart' show reload;
 import 'support/fake_mcp.dart';
 import 'support/harness.dart';
 
@@ -546,6 +547,23 @@ void main() {
       final on = await request(core);
       expect(on.start, before.start);
       expect(on.last, contains(r'these:\n- a\n- b"'));
+    });
+
+    test('when the finder goes, a reload puts the tools into the request', () async {
+      final h = _setup({'fake': _stdio(null, 'modern')});
+      final dir = finder(h);
+      final core = await h.core(extensions: [dir, mirror(h)], provider: 'mirror');
+      expect((await request(core)).system, contains('- fake'));
+      await _mcp(core, 'off fake');
+      expect((await request(core)).last, contains('no MCP servers'));
+      await _mcp(core, 'on fake');
+
+      File('$dir/init.lua').writeAsStringSync('');
+      await reload(core);
+      final sent = await request(core);
+      expect(sent.system, isNot(contains('MCP servers')));
+      expect(sent.tools, contains('mcp__fake__echo'));
+      expect(sent.last, isNot(contains('MCP')));
     });
 
     test('--tools decides which servers the model hears of', () async {
