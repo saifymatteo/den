@@ -29,7 +29,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - `/widgets` shows its rows under headings: `Info`, `Status`, `Above the input` and `Look`.
 - `/reload` clears the results and the errors of earlier commands, as in pi: only the conversation stays, and the result of the reload. The error of a reply that failed or was cancelled stays too.
 - A session that goes on shows an error only where a reply failed or was cancelled. Errors of earlier commands no longer come back, and sessions of an older den show none.
-- The result of a command has no `·` before it. Over a result of several lines stands the command, such as `/jobs`.
+- The result of a command has no `·` before it. Over a result of several lines stands the command, such as `/hindsight`.
 - `/tree` names who wrote each entry, `user:` or `assistant:`, in colors. Tools, notes and summaries are dimmer.
 - `/settings` says what each extension does, not how many options it has.
 - `/model` and `/thinking` mark the current value with `•` and the one of a new den with `default`, which you can type to find it. `/theme` and the lists in `/settings` mark the current value too.
