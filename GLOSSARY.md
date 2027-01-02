@@ -40,6 +40,8 @@
 - **Skill**: a directory with a `SKILL.md`: instructions for one kind of task, in the Agent Skills format. The model reads it when its description matches; `/skill:<name>` sends it.
 - **Image reference**: `{id, media_type, bytes}` of an image (`bytes` is its size) in the event log. Tool results, Lua and clients hold references, never image bytes.
 - **Image entry**: an entry of the event log with the bytes of an image that the model saw. Each image has one in a session. It is in no branch (ADR 0038).
+- **Shown image**: an image file that an extension shows to the user with `den.ui.image`. The session file has its path and not the image, and the model gets nothing of it (ADR 0043).
+- **Placeholder**: a sign in a cell of the screen that stands for a part of an image. The terminal draws the image there (ADR 0043).
 - **Prompt history**: the prompts sent in one working directory, which the TUI browses with Up and Down. The TUI keeps it in `<data-dir>/history/`; it is not part of the event log.
 - **Inner call**: a tool call that a tool makes with `call.run` while it runs. Its **parent** is the call of that tool. The transcript shows it under its parent, and the model does not get it (ADR 0040).
 - **Deferred tool**: a tool that the request leaves out while the model has another tool that finds and calls it, such as `codemode`. Its **group** is what it belongs to, such as an MCP server (ADR 0040).

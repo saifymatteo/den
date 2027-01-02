@@ -51,6 +51,7 @@ abstract interface class CoreFunctions {
   Future<List<ToolResultData>> runTools(HostCall call);
   Future<void> toolOutput(HostCall call);
   Future<Object?> form(HostCall call);
+  Future<String> showImage(HostCall call);
 
   /// The base64 data of the image [id] in the log of the session, or null.
   String? imageData(String id);
@@ -122,6 +123,8 @@ final hostFunctions = <String, HostFunction>{
   'ui.insert': HostFunction.ofCore((core, call) => core.ui.insert(call.args)),
   'ui.shows_forms': HostFunction((call) => call.set.showsForms),
   'ui.form': HostFunction.ofCore((core, call) => core.form(call)),
+  // Reads a file, so the gate confines its `path` too.
+  'ui.image': HostFunction.ofCore((core, call) => core.showImage(call), capability: 'fs'),
   'ui.style': HostFunction.ofCore((core, call) => core.ui.style(call.args)),
 
   'env': HostFunction((call) => call.set.env(call.args['name']), capability: 'env'),

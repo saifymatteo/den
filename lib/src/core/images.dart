@@ -8,14 +8,12 @@ import 'package:image/image.dart' as img;
 
 import '../lua/host.dart';
 import 'files.dart';
+import 'image_file.dart';
 
 /// The model APIs refuse a larger image, and a refused image in the history
 /// would fail every later turn. So den scales it down, as pi does.
 const _maxSide = 2000;
 const _maxBytes = 5 * 1024 * 1024 * 3 ~/ 4; // 5 MB as base64
-
-/// A file above this size is not decoded.
-const _maxSource = 50 * 1024 * 1024;
 
 final _id = RegExp(r'^[0-9a-f]{64}\.(png|jpg|gif|webp)$');
 
@@ -43,8 +41,13 @@ class ImageStore {
   Future<Map<String, Object?>?> add(String path) async {
     final file = File(path);
     if (await _kindOf(file) == null) return null;
-    if (await file.length() > _maxSource) throw HostError('den.fs.image: $path is larger than 50 MB');
+    if (await file.length() > maxImageSource) throw HostError('den.fs.image: $path is larger than 50 MB');
     final source = await file.readAsBytes();
+    try {
+      checkPixels(source);
+    } on ImageProblem catch (e) {
+      throw HostError('den.fs.image: $path: $e');
+    }
     final fitted = await Isolate.run(() => _fit(source));
     if (fitted == null) throw HostError('den.fs.image: cannot decode $path');
     final (bytes, kind, width, height) = fitted;
@@ -107,20 +110,10 @@ Future<String?> _kindOf(File file) async {
   try {
     final head = BytesBuilder();
     await file.openRead(0, 12).forEach(head.add);
-    return _kind(head.takeBytes());
+    return imageKind(head.takeBytes());
   } on FileSystemException {
     return null;
   }
-}
-
-/// The image format that the first bytes of a file name, or null.
-String? _kind(Uint8List head) {
-  final text = latin1.decode(head.take(12).toList());
-  if (text.startsWith('\x89PNG\r\n\x1a\n')) return 'png';
-  if (text.startsWith('\xff\xd8\xff')) return 'jpg';
-  if (text.startsWith('GIF87a') || text.startsWith('GIF89a')) return 'gif';
-  if (text.length == 12 && text.startsWith('RIFF') && text.endsWith('WEBP')) return 'webp';
-  return null;
 }
 
 /// [source] as it is when it is within the limits, else scaled down: its
@@ -133,7 +126,7 @@ String? _kind(Uint8List head) {
     return null; // The decoders throw many types on a broken file.
   }
   if (image == null) return null;
-  final kind = _kind(source)!;
+  final kind = imageKind(source)!;
   // The decoder fills in the missing part of a cut JPEG; an API may refuse it. So it is written anew.
   final cut = kind == 'jpg' && !(source[source.length - 2] == 0xff && source.last == 0xd9);
   if (image.width <= _maxSide && image.height <= _maxSide && source.length <= _maxBytes && !cut) {

@@ -8,7 +8,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 - `/settings` takes the API key of each provider in `providers.json`, under `http-providers`. The key stays in `~/.den/auth.json` and wins over `apiKey`. When a provider refuses a request without a key, the error says so.
 - For extension authors: `den.setting(key, declaration)` declares an option while the extension loads, for one that `extension.json` cannot know.
-- For extension authors: two types of options for several names. `list` is a checklist in `/settings`, and `numbers` has a number for each name. The names come from you or from den. Use them in place of a `text` with commas; den still reads the old text.
+- For extension authors: two types of options for several names. `list` is a checklist in `/settings`, and `numbers` has a number for each name. The names come from you or from den. Use them in place of a `text` with commas; den still reads the old text. For numbers of providers, the user picks models, or a group of models such as `router/cx/`, from a list.
 - For extension authors: a command declares its `argument` or its `subcommands`, with descriptions and choices. den then completes them, checks them and explains a mistake.
 - For extension authors: a command can return a list with rows and actions, which den shows as a menu. `den.ui.list_changed` tells den that the rows changed. In `den test`, `test.command` gives the list as data and `test.action` runs an action. An action that deletes uses `ctrl+d` and sets `confirm = true`: den then asks for a second press of the key.
 - When a tool calls other tools, the transcript shows these calls under it: those that run at once, and all of them after a click on the call.
@@ -17,6 +17,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - For extension authors: `call.parent` tells a tool which tool call made it, and `session_start` has the names of `--tools` in `tools`.
 - For extension authors: `den.ui.form` asks the user questions with options and waits for the answers. The user chooses one option or several, answers in their own words, adds notes, and reviews all answers before sending them. They can also ask for an explanation first, decline with Ctrl+N, or cancel with Esc, which also stops the turn. The top of the form names the keys. `den.ui.shows_forms()` is false in `den -p`, so you can leave out a tool that needs a form. In `den test`, the option `forms` and `test.answers` answer the forms.
 - While a question of an extension is open, den tells the terminal that it waits for you. An app such as the Herdr GUI then shows den as blocked.
+- For extension authors: `den.ui.image(path, text)` shows the user an image file in the conversation. Ghostty and kitty draw it, also inside tmux with `allow-passthrough on`. Another terminal shows a link that opens the file. The model gets nothing of it, and the session file keeps only the path.
 - For extension authors: `den.prompt` takes the id of a `session`. It sends nothing when another session is open by then.
 - For extension authors: `before_compact` replaces the summary of the model, chooses what stays and can wait for one more reply. `before_reply` gives the model a text in the middle of a turn, which the transcript shows.
 - For extension authors: `den.session.open` opens a new session from a command, with a model, a thinking level, a first prompt such as `/skill:tdd fix it`, and a record for the new session. `/resume` shows it under its `parent`. It needs the new capability `session.open`.
@@ -39,7 +40,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - With the extension `codemode`, the tools of MCP servers no longer fill the context. The model gets one line for each server, with the new field `description` of `mcp.json`, and looks the tools up in a script. To show the tools of a server to the model as before, set `"direct": true` for it. Without `codemode`, nothing changes.
 - A session file holds the images that the model saw. You can copy it alone to another machine, and it goes on with them. den no longer writes to `~/.den/images`. An older session takes its images from there when you open it, so keep that directory while you have older sessions. When an image is gone, the model gets a note and the session goes on.
 - Images that you paste with Alt+V go to the temp directory of the system, where only you can read them. den writes nothing to `~/.den/clipboard` any more.
-- In `/settings`, Ctrl+D removes an API key, a number or a name that is no longer there. Press it twice. An empty line no longer deletes an API key.
+- In `/settings`, Ctrl+D removes an API key, a number or a name that is no longer there. Press it twice. When there is nothing to remove, den says why. An empty line no longer deletes an API key.
 - `/settings` saves each change at once, not only when you leave it. The changes still take effect when you leave, with one reload.
 - `/settings` shows your skills as a checklist: `[x]` is on, and Enter turns one on or off. Before, you typed the names of those that are off. den keeps your old choice.
 - `/jobs` opens a list of the background jobs. Enter shows the output of one, and Ctrl+X stops it. The model gets a note about the stop with your next prompt. A job that ends changes its row while the list is open.
@@ -66,6 +67,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - A reply of Claude can take longer than 3 minutes. den stopped it, also while it still wrote. Now den stops a reply only after 3 minutes without any data, and one of another provider after 10.
 - Esc no longer waits for a slow text search in an extension: den stops a pattern that runs too long.
 - Several tools of one MCP server can run at the same time. Some of these calls failed with `StreamSink is bound to a stream`.
+- den refuses an image with more than 50 million pixels. Before, a small file could unpack to an image that takes about 1 GB of memory.
 - A resumed session keeps the size of the context that the model reported. Before, den could show a Claude model with 1M tokens as `260k of 200k` and compact far too early.
 - With several MCP servers, a resumed session or a `/reload` no longer pays for the whole context again when the servers start in another order. The tools now always have the same order.
 - With a provider that does not give the size of its context, den no longer compacts before each reply.

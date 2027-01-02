@@ -13,7 +13,7 @@ den runs every example on this page in its own tests. The page has these parts:
 - [Events](#events)
 - [Messages and content blocks](#messages-and-content-blocks)
 - [Providers](#providers)
-- [Status items, widgets and style](#status-items-widgets-and-style)
+- [Status items, widgets, images and style](#status-items-widgets-images-and-style)
 - [Forms](#forms)
 - [Files](#files)
 - [Processes](#processes)
@@ -206,7 +206,7 @@ The rows of both types come from one of these places:
 - `from`: names that den knows. `"extensions"` gives the other extensions, and `"providers"` gives the providers.
 - `den.setting("off", { choices = names })` in `init.lua`: names that you find while the extension loads. `extension.json` still declares the option. The call also returns the value.
 
-A saved name can be missing from the rows, such as that of a removed extension. Your code still gets it, so ignore a name that you do not know. In `numbers`, the user can also add a name. With `from = "providers"`, such a name is a provider, `/` and the start of the names of its models. A name never ends right after the provider with a `/`.
+A saved name can be missing from the rows, such as that of a removed extension. Your code still gets it, so ignore a name that you do not know. In `numbers`, the user can also add a name. With `from = "providers"`, such a name is one model, as in `router/cx/gpt-6`, or ends with a `/` for a group of models, as in `router/cx/`. Let the most exact name win: the model, then the group, then the provider. All models of a provider have only its name, without a `/`.
 
 Some options are known only when the extension runs, such as a key for each server in a file of the user. Declare such an option in `init.lua`, with the same fields: `den.setting("home", { type = "secret", label = "Key of home" })`. The call also returns the value. You can declare an option only while the extension loads, and once for each key.
 
@@ -284,6 +284,7 @@ In `extension.json`, name each capability that you use. The user sees the list b
 | `den.name(text, opts)` | | no | Names the session, unless it has a name. Returns whether it did. `opts.session`: only while this session id is open. |
 | `den.ui.status(id, text, opts)` | | no | Shows a [status item](#status-items) |
 | `den.ui.widget(id, widget)` | | no | Shows a [widget](#widgets) |
+| `den.ui.image(path, text)` | `fs` | no | Shows the user an [image](#images), and gives its full path |
 | `den.ui.style(style)` | | no | Changes [colors](#style) |
 | `den.ui.loaded(kind, names)` | | no | Tells the user [what you loaded](#what-you-loaded) |
 | `den.ui.list_changed(name)` | | no | Tells den that the [list](#lists) of a command changed |
@@ -347,7 +348,7 @@ An error in `run` becomes a result with `is_error`, so the model can try again.
 - `call.parent` is the id of the tool call that made this one. It is nil when the model made it.
 - `call.run(name, input)` and `call.run_all(calls)` call [other tools](#calls-of-other-tools).
 
-To give the model an image, put what `den.fs.image(path)` returned into `images`. The function takes PNG, JPEG, GIF and WebP. It returns nil when the file is missing or no image. It raises an error when the image is larger than 50 MB or den cannot decode it.
+To give the model an image, put what `den.fs.image(path)` returned into `images`. The function takes PNG, JPEG, GIF and WebP. It returns nil when the file is missing or no image. It raises an error when the image is larger than 50 MB, has more than 50 million pixels, or den cannot decode it.
 
 When a tool result names the image, den writes it into the session file, where it stays. Before that, den keeps it only until `/reload` or the exit, so do not save such a value for later.
 
@@ -562,7 +563,7 @@ end)
 | Field of the list | Meaning |
 |---|---|
 | `title` | Required. The start of the top line, which also names the keys. |
-| `rows` | Each has the fields of a [widget row](#status-items-widgets-and-style), a required `id` of its own, and an optional `group`. The name of the group is a heading over its rows. Rows without a group come first. |
+| `rows` | Each has the fields of a [widget row](#widgets), a required `id` of its own, and an optional `group`. The name of the group is a heading over its rows. Rows without a group come first. |
 | `actions` | Each has a `key`, a `label`, a function `run(id)` and an optional `confirm` |
 | `empty` | What shows when there are no rows |
 
@@ -991,9 +992,9 @@ den.provider({
 
 Try it with `den --extension ./parrot --provider parrot`.
 
-## Status items, widgets and style
+## Status items, widgets, images and style
 
-Your extension can show short texts and rows, and change colors. An extension cannot draw on the screen in another way.
+Your extension can show short texts, rows and images, and change colors. An extension cannot draw on the screen in another way.
 
 A color is a name or a fixed color such as `"#ff9f43"`. The names are `accent`, `good`, `warning`, `bad`, `info` and `dim`. A name follows the theme of the user, so prefer it.
 
@@ -1030,6 +1031,40 @@ A widget without rows does not show, but `/widgets` lists it. So register yours 
 | `color` | Of the mark and the bar |
 | `bar` | A bar, from 0 to 1 |
 | `since` | A time of `den.now()`. The row shows the time that passed. |
+
+### Images
+
+`den.ui.image(path, text)` shows the user a PNG, JPEG, GIF or WebP file. The image stands in the conversation at the place of the call and scrolls with it. Of a GIF, the user sees the first frame. The model gets nothing of it, so a tool must say in its result what it showed. To give an image to the model, see [Tools](#tools).
+
+This extension adds the command `/peek <file>`. It is `peek/extension.json`:
+
+```json
+{ "name": "peek", "description": "/peek shows an image", "capabilities": ["fs"] }
+```
+
+`peek/init.lua`:
+
+```lua
+den.command("peek", function(file)
+  den.ui.image(file)
+end, { description = "Show an image", argument = { name = "file", description = "The path", required = true } })
+```
+
+`peek/test/peek_test.lua`:
+
+```lua
+local test = require("den.test")
+
+test("says why a file cannot show", { files = { ["notes.txt"] = "hi" } }, function()
+  test.fails(function() test.command("peek", "notes.txt") end, "it is no PNG, JPEG, GIF or WebP image")
+  test.equal(#test.messages("shown_image"), 0)
+end)
+```
+
+- den draws the image in Ghostty and in kitty 0.28 or later, also inside tmux with `allow-passthrough on`. In another terminal, the user sees the path as a link that opens the file. `den -p` prints the path on stderr.
+- `text` is optional and has one line. It says what the image shows, and it stands beside the path.
+- den raises an error when the file is missing, is larger than 50 MB, or is no image that it can read.
+- ⚠ The session file keeps only the path. When the file changes, the user sees the new image. When it is gone, the user sees the path and the reason. So do not show a file of `den.fs.temp`: den deletes it.
 
 ### Style
 

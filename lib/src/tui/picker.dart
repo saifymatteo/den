@@ -71,6 +71,7 @@ class Picker extends StatefulComponent {
     this.onKey,
     this.onItemKey,
     this.confirm,
+    this.refuse,
     this.deeper = const [],
     this.onMove,
     this.onMark,
@@ -109,6 +110,10 @@ class Picker extends StatefulComponent {
   /// too. The second press of the same key does it, and any other key cancels.
   final String? Function(KeyboardEvent event, String id)? confirm;
 
+  /// Why a key can do nothing at the marked item, which shows until the next key; null when it can, or is no key of the
+  /// list.
+  final String? Function(KeyboardEvent event, String id)? refuse;
+
   /// Alt+Up and Alt+Down move the marked item by [step] in the whole list; false when it cannot go there. Null: the
   /// order is fixed.
   final bool Function(String id, int step)? onMove;
@@ -138,6 +143,9 @@ class _PickerState extends State<Picker> {
 
   /// The key that waits for its second press, the item that it is for, and what it does there.
   ({String? key, String id, String does})? _asked;
+
+  /// Why the last key did nothing; see [Picker.refuse].
+  String? _refusal;
 
   List<PickerItem> get _shown => _shownOf(component);
 
@@ -185,7 +193,15 @@ class _PickerState extends State<Picker> {
 
   bool _onKey(KeyboardEvent event) {
     final shown = _shown;
+    if (_refusal != null) setState(() => _refusal = null);
     if (_takenByConfirm(event, shown)) return true;
+    if (shown.isNotEmpty) {
+      final refusal = component.refuse?.call(event, shown[_marked.clamp(0, shown.length - 1)].id);
+      if (refusal != null) {
+        setState(() => _refusal = refusal);
+        return true;
+      }
+    }
     if (component.onMove case final move? when event.isAltPressed) {
       final step = switch (event.logicalKey) {
         LogicalKey.arrowUp => -1,
@@ -334,6 +350,7 @@ class _PickerState extends State<Picker> {
             style: TextStyle(color: Palette.of(context).warning),
             maxLines: 1,
           ),
+        if (_refusal case final refusal?) Text('  $refusal', style: TextStyle(color: Palette.of(context).warning)),
         if (component.problem case final problem?) Text('  $problem', style: TextStyle(color: Palette.of(context).bad)),
       ],
     );

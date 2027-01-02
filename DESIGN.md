@@ -67,6 +67,7 @@ Both transports use the same extension API.
 | `den.key(...)` | `registerShortcut` | 9 |
 | `den.ui.insert(...)` | `ctx.ui.pasteToEditor` | new |
 | `den.ui.form(...)` | `ctx.ui.custom` of pi-agent-ask | new |
+| `den.ui.image(...)` | the tool `present` of pi-present | new |
 | `den.setting(...)` | settings of packages | new |
 | `den.record(...)` | `pi.appendEntry` | new |
 | `den.name(...)` | `pi.setSessionName` | new |
@@ -179,6 +180,7 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md), [AD
   - `n` writes a note to the option and `N` one to the question. The last row of each question takes an answer in the user's own words. Esc leaves the text field and keeps the text.
   - The top lines name the keys that work now. Rows that do not fit scroll with the mark, between `↑ more` and `↓ more`.
   - When the input has text, no option is marked at first, and only the keys that move the mark or the page work. So the text that the user types just then answers nothing.
+- An image that an extension shows ([ADR 0043](docs/adr/0043-images-in-the-transcript.md)) scrolls with the text, in Ghostty and in kitty, also inside tmux with `allow-passthrough on`. Over it stands its path, a link that opens the file. Another terminal shows only the link. When the file is gone, the reason follows the path.
 - The result of a command is grey, with no sign before it. The command, such as `/hindsight`, stands over a result of several lines.
 - The last line of a turn is `14:32 · 3.1s`.
 - Replies render as markdown: headings without `#` (h1 underlined and bold, h2 bold, the others only in color), `- ` bullets, inline code and headings in color, one blank line between blocks, one column of left padding. A link is an OSC 8 link of the terminal and shows only its text; the URL follows it where the terminal is not known to open links, or cannot open that target. den renders it itself (`lib/src/tui/markdown.dart`), because Nocterm's `MarkdownText` cannot change bullets or spacing. Thinking text and tool output stay plain text, but a file that `read` shows has the colors of its language ([ADR 0025](docs/adr/0025-colors-in-blocks.md)).
@@ -277,6 +279,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 - `den.ui.widget(id, {title, count, summary, rows, …})`: a widget as structured rows; the TUI places and draws it (ADR 0017).
 - `den.ui.loaded(kind, names)`: what an extension loaded, for the block at the start of a session (ADR 0027).
 - `den.ui.form(form)`: questions to the user; it returns the answer (ADR 0039).
+- `den.ui.image(path, text)`: an image file in the transcript (ADR 0043).
 - Not built: `den.ui.message`, custom renderers.
 
 #### Terminal status
