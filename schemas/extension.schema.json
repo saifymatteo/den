@@ -58,6 +58,10 @@
           {
             "const": "secrets",
             "description": "read the keys and tokens of every extension"
+          },
+          {
+            "const": "tools",
+            "description": "call the tools of every extension, such as bash"
           }
         ]
       }

@@ -7,6 +7,7 @@ import 'extension_ui.dart';
 import 'extensions.dart';
 import 'files.dart';
 import 'http.dart';
+import 'tool_calls.dart';
 
 /// One call of a host function, after the gate checked it.
 class HostCall {
@@ -32,6 +33,9 @@ abstract interface class CoreFunctions {
   void listChanged(HostCall call);
   bool nameSession(HostCall call);
   bool get cancelled;
+
+  /// Makes the inner calls that a running tool asks for, and returns their results.
+  Future<List<ToolResultData>> runTools(HostCall call);
   Future<void> toolOutput(HostCall call);
 }
 
@@ -78,6 +82,7 @@ final hostFunctions = <String, HostFunction>{
   'sleep': HostFunction.ofCore((_, call) => _sleep(call.args['ms'])),
   'cancelled': HostFunction.ofCore((core, _) => core.cancelled),
   'tool.output': HostFunction.ofCore((core, call) => core.toolOutput(call)),
+  'tool.run': HostFunction.ofCore((core, call) => core.runTools(call), capability: 'tools'),
   'prompt': HostFunction.ofCore((core, call) => core.prompt(call), capability: 'prompt'),
 
   'ui.status': HostFunction.ofCore((core, call) => core.ui.status(call.args)),

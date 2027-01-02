@@ -23,6 +23,7 @@ import 'proc.dart';
 import 'protocol.dart';
 import 'session_views.dart';
 import 'settings.dart';
+import 'tool_calls.dart';
 
 const systemPrompt =
     '''You are an agent working in a project directory. Use the tools to inspect and change it. Decide the workflow yourself. Be brief.''';
@@ -100,6 +101,9 @@ class Core {
     send: _out.add,
     onError: _error,
   );
+
+  /// The tool calls that run now.
+  final calls = RunningCalls();
 
   /// The model and thinking level of the next provider call. A resumed session
   /// starts on its last `model` entry.
@@ -1167,8 +1171,11 @@ class Core {
 
   bool _offers(Object? tool) => options.tools?.contains(tool) ?? true;
 
-  Future<void> _runTool(Map<String, Object?> call) async {
-    log.append(EntryType.toolCall, call);
+  /// Runs a call of the model, or an inner call, which has a `parent`: the handlers and the limits are the same. Only
+  /// the entry types differ, so that nothing takes an inner call for a part of the conversation (ADR 0040).
+  Future<ToolResultData> _runTool(ToolCallData call) async {
+    final parent = call['parent'];
+    log.append(parent == null ? EntryType.toolCall : EntryType.innerCall, call);
     _out.add({'type': 'tool_call', ...call});
     final blocked = await _handle(Event.toolCall, null, (_) => call);
     final tool = _offers(call['name']) ? registry.tools[call['name']] : null;
@@ -1177,12 +1184,20 @@ class Core {
       result = {'content': 'blocked: $blocked', 'is_error': true};
     } else if (tool == null) {
       result = {'content': 'unknown tool "${call['name']}"', 'is_error': true};
+    } else if (_cancelled) {
+      // The cancel came while the handlers ran.
+      result = {'content': 'cancelled', 'is_error': true};
     } else {
-      result = await callTool(tool, call['input'], call['id']);
+      result = await calls.run(tool, call['input'], call['id']);
     }
-    result = await _handle(Event.toolResult, {'id': call['id'], ...result}, (_) => {'name': call['name']});
-    log.append(EntryType.toolResult, result);
-    _out.add({'type': 'tool_result', ...result});
+    result = await _handle(Event.toolResult, {
+      'id': call['id'],
+      ...result,
+    }, (_) => {'name': call['name'], 'parent': ?parent});
+    final data = {'id': call['id'], 'parent': ?parent, ...result};
+    log.append(parent == null ? EntryType.toolResult : EntryType.innerResult, data);
+    _out.add({'type': 'tool_result', ...data});
+    return result..remove('id');
   }
 
   /// [runHandlers] on the loaded extensions. A failed handler becomes an error message.
@@ -1309,6 +1324,15 @@ class _CoreFunctions implements CoreFunctions {
 
   @override
   bool get cancelled => _core._cancelled;
+
+  @override
+  Future<List<ToolResultData>> runTools(HostCall call) async {
+    if (_core._cancelled) throw HostError('cancelled');
+    final results = await _core.calls.runInner(call, _core._runTool);
+    // The tool that asked must stop too.
+    if (_core._cancelled) throw HostError('cancelled');
+    return results;
+  }
 
   @override
   Future<void> toolOutput(HostCall call) async {

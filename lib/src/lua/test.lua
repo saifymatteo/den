@@ -48,7 +48,8 @@ setmetatable(test, {
 })
 
 --- Calls a tool of the extension and returns {content, is_error, images}, as the model would get it. An error in
---- the tool is a result with is_error. No hook runs: for a whole turn, use test.replies and test.prompt.
+--- the tool is a result with is_error. No hook runs, except for the calls that the tool makes with call.run: for a
+--- whole turn, use test.replies and test.prompt.
 function test.tool(name, input) return ask("tool", { name = name, input = input or {} }) end
 
 --- Sends an event to the handlers of the extension. `data` is what they get; den adds nothing to it. Returns what

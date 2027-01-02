@@ -51,6 +51,7 @@ Both transports use the same extension API.
 | API | Pi equivalent | Uses in Matteo's Pi packages |
 |---|---|---|
 | `den.tool(...)` | `registerTool` | 13 |
+| `call.run(...)` in a tool | calls of codemode | new |
 | `den.command(...)` | `registerCommand` | 21 |
 | `den.on(event, fn)` | `pi.on` | 115 |
 | `den.emit` / `den.on("ext:<name>")` (planned) | `pi.events` | 26 |
@@ -71,6 +72,7 @@ Both transports use the same extension API.
   - The system prompt stays the same in a session, so the prompt cache holds. A `before_turn` handler returns a text for it, or several titled parts that `/context` shows apart, and text that can change as `{message = text}`: the model gets it after the prompt of that turn, and the user sees it in `/context` ([ADR 0024](docs/adr/0024-stable-system-prompt.md)).
   - A `tool_call` handler that returns `{block = "reason"}` blocks the call: the tool does not run and the model gets an error result with the reason. The first block wins.
   - A `tool_result` handler that returns a table `{content, is_error}` replaces the result, but keeps its images; later handlers see the replacement.
+- A tool can call other tools with `call.run`, which needs the capability `tools`. Handlers and `--tools` count as for a call of the model, and the model gets only what the calling tool returns ([ADR 0040](docs/adr/0040-an-extension-calls-a-tool.md)).
 - Host functions: the [capabilities table](ARCHITECTURE.md#capabilities) lists all, with the capability each needs. [ADR 0007](docs/adr/0007-host-functions-for-daily-extensions.md) gives the reasons for the newer ones.
 - Each extension declares the capabilities it needs. The core grants nothing else. For an extension from git, the user approves them first ([ADR 0008](docs/adr/0008-extension-settings-and-installs.md)). A directory that the user puts into `~/.den/extensions`, or names in `settings.json`, loads without a question ([ADR 0028](docs/adr/0028-extensions-without-an-install.md)).
 - An extension can have several Lua files and loads them with `require`. den ships a few modules for every extension: `den.paths`, `den.sse`, `den.frontmatter`, `den.text` and `den.mask`. A collection is a directory with several extensions and the modules they share ([ADR 0021](docs/adr/0021-extension-modules-and-collections.md)).

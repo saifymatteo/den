@@ -21,7 +21,8 @@
 ---@overload fun(name: string, options: den.test.Options, run: fun())
 local test = {}
 
----Calls a tool of the extension. An error in it is a result with is_error. No event handler runs.
+---Calls a tool of the extension. An error in it is a result with is_error. No event handler runs, except for the calls
+---that the tool makes with call.run.
 ---@param name string
 ---@param input? table
 ---@return den.ToolResult

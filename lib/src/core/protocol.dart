@@ -247,12 +247,15 @@ final coreMessages = <String, Fields>{
   'taken_back': {'text': _optional(_string)},
   'text_delta': {'text': _string},
   'thinking_delta': {'text': _string},
-  'tool_call': {'id': _string, 'name': _string, 'input': _any},
+  // parent: for an inner call, the id of the call whose tool made it. It starts after that call and ends before it, and
+  // several can run at the same time. In the `transcript` its entries are `inner_call` and `inner_result`.
+  'tool_call': {'id': _string, 'name': _string, 'input': _any, 'parent': _optional(_string)},
   // A part of the output of a tool that runs.
   'tool_output': {'id': _string, 'text': _string},
-  // images: references to the files in `<data dir>/images`.
+  // images: references to the files in `<data dir>/images`. parent: see `tool_call`.
   'tool_result': {
     'id': _string,
+    'parent': _optional(_string),
     'content': _string,
     'is_error': _bool,
     'images': _optional(_listOf(_closed({'id': _string, 'media_type': _string, 'bytes': _optional(_int)}))),
