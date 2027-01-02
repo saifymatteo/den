@@ -349,7 +349,6 @@ function den.command(name, fn, opts)
     options = with_ids(opts, command_handler) })
 end
 
-
 --- Runs `fn()` when the user presses `key` in the TUI, also during a turn: "alt+v", "ctrl+g" or "ctrl+alt+x"
 --- (a letter or a digit). A key that den uses itself never arrives. The user can give it another key in /keys:
 --- `opts.action` is its name in keybindings.json, `opts.description` one line for the list.
