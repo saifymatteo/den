@@ -195,6 +195,25 @@ void main() {
     );
   });
 
+  test('a test cancels the turn of a form, and the extension gets the reason', () async {
+    await passes(
+      '''
+      den.tool({ name = "ask", run = function()
+        local form = { questions = { { id = "one", prompt = "Sure?", options = { { value = "yes" } } } } }
+        den.ui.status("asks", den.ui.form(form).reason)
+      end })
+      ''',
+      '''
+      test("cancels", { forms = true }, function()
+        test.replies({ { tool_calls = { { id = "1", name = "ask", input = {} } } } })
+        test.answers({ { reason = "cancelled" } })
+        test.fails(function() test.prompt("go") end, "cancelled")
+        test.equal(test.messages("status")[1].text, "cancelled")
+      end)
+      ''',
+    );
+  });
+
   test('a test answers the forms of an extension in the order in which they open', () async {
     await passes(
       '''

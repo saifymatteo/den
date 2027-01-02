@@ -296,7 +296,7 @@ class Core {
     _systemParts = null;
     _dropUnrecorded();
     // Those that the old session or the old extensions opened since [_finishStops].
-    _forms.close();
+    _forms.close(reloaded ? .reload : .session);
     final payload = {..._sessionStart(resumed: resumed), if (reloaded) 'reloaded': true};
     await _handle(Event.sessionStart, null, (extension) => {...payload, 'records': _recordsOf(extension)});
     await _tell(Event.meter, _meter);
@@ -361,7 +361,7 @@ class Core {
       await next.close();
       throw StateError('provider "${_provider!.name}" is gone; the old extensions stay');
     }
-    await _finishStops();
+    await _finishStops(.reload);
     // Before the old extensions stop: an error of theirs is one of this reload.
     _out.add({'type': 'reload'});
     await _fireShutdown('reload');
@@ -382,8 +382,8 @@ class Core {
 
   /// Waits for the `stop` work of the session that ends, so it cannot reach the next one. Nobody answers its forms any
   /// more, and that work can wait for one.
-  Future<void> _finishStops() {
-    _forms.close();
+  Future<void> _finishStops([FormClose why = .session]) {
+    _forms.close(why);
     return Future.wait(List.of(_stops));
   }
 
@@ -550,7 +550,7 @@ class Core {
         // The model stays; the other branch may have ended on another one.
         if (model != null && '${_lastModel(log)}' != '$_modelData') log.append(EntryType.model, _modelData);
         // One can have opened while the `stop` work ended.
-        _forms.close();
+        _forms.close(.session);
         _dropUnrecorded();
         final payload = {'session_id': log.sessionId, 'history': _history};
         await _handle(Event.branch, null, (extension) => {...payload, 'records': _recordsOf(extension)});
@@ -664,18 +664,18 @@ class Core {
       case 'files':
         unawaited(_sendFiles(message['directory'] as String?));
       case 'cancel':
-        _cancel();
+        _cancel(_terminated ? .exit : .cancelled);
       default:
         _error('unknown client message ${message['type']}');
     }
   }
 
-  /// Stops the running turn, if any.
-  void _cancel() {
+  /// Stops the running turn, if any. Its forms close for the reason [why].
+  void _cancel([FormClose why = .cancelled]) {
     final turn = _procs.turn;
     if (turn == null) return;
     _cancelled = true;
-    _forms.close(turn: turn);
+    _forms.close(why, turn: turn);
     _procs.cancel();
     _http.cancel();
   }
@@ -972,8 +972,8 @@ class Core {
 
   Future<void> _close(String reason) async {
     // Nobody is there to answer.
-    if (_forms.waits(_procs.turn)) _cancel();
-    _forms.close();
+    if (_forms.waits(_procs.turn)) _cancel(.exit);
+    _forms.close(.exit);
     var finished = false;
     Future<void> finish() async {
       await _queue;
@@ -1602,16 +1602,18 @@ class _CoreFunctions implements CoreFunctions {
       fileOf: (path) => call.set.fileOf(call.manifest, 'the image of a preview', path),
     );
     final closing = _core._closing != null;
+    final FormClose? gone = closing ? .exit : (isReplaced(call) ? .reload : null);
     if (onEnd is int) {
-      final ended = closing || isReplaced(call)
-          ? Future.value(Forms.closed)
+      final ended = gone != null
+          ? Future.value(gone.result)
           : _core._forms.ask(call.ext.name, {...form, 'background': true});
       _core._whenFormEnds(ended, Handler(call.ext, onEnd), call.set.registry);
       return null;
     }
     final turn = call.set.procs.turnOfCaller;
-    if (closing && turn != null) _core._cancel();
-    if (closing || isReplaced(call) || turn != null && _core._cancelled) return Forms.closed;
+    if (closing && turn != null) _core._cancel(.exit);
+    if (gone != null) return gone.result;
+    if (turn != null && _core._cancelled) return FormClose.cancelled.result;
     return _core._forms.ask(call.ext.name, form, turn: turn);
   }
 

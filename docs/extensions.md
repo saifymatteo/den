@@ -1180,7 +1180,14 @@ The screen of den shows a page for each question, with the `label` as its name, 
 |---|---|
 | `"submit"` | The user sent the form. `answers` has an answer for each question that the user answered, by the `id` of the question. `clarify` is true when the user wants an explanation first. |
 | `"decline"` | The user does not answer. Go on without the answer. |
-| `"cancel"` | The user closed the form, which also stops the turn. `closed` is true when den closed it. |
+| `"cancel"` | The user closed the form, which also stops the turn. `closed` is true when den closed it, and `reason` says why. |
+
+| `reason` | Why den closed the form |
+|---|---|
+| `"cancelled"` | The turn of the form was cancelled. The user does not want to answer now, so do not ask again by yourself. |
+| `"reload"` | The user ran `/reload`, or changed a setting. |
+| `"session"` | The user went to another session or to another point of `/tree`. |
+| `"exit"` | den closes, also when that stops a turn. |
 
 | Field of an answer | Meaning |
 |---|---|
@@ -1279,7 +1286,7 @@ These rules hold for forms in the background:
 
 - No turn waits for the form. A cancelled turn leaves it open, and `"cancel"` ends only the form.
 - Not every client shows them. Ask `den.ui.shows_forms({ background = true })` while your extension loads. Without them, the call raises an error.
-- den closes the form at `/reload`, at the exit and when the user goes to another session. The function then gets `closed = true`. Open the form again in `session_start` and `branch`, as `restore` does here.
+- den closes the form at `/reload`, at the exit and when the user goes to another session. The function then gets `closed = true` and the `reason`. Open the form again in `session_start` and `branch`, as `restore` does here.
 - At the start of den, send the answer with `starts_turn = false`. The terminal can open an old session by itself, and no turn should start then.
 
 ## Files
@@ -1623,7 +1630,7 @@ In the root of a collection, `den new <name>` makes one more extension. It does 
 | `test.command(name, args)` | Runs a command and returns its text, or its [list](#lists) as data: `{title, empty, rows, actions}`. There the id of a row is a text, and each of its `values` is `{text, color}`. `args` is what the user types after the name, such as `"remove Ada"`. The commands of den work too, such as `"reload"`. Raises when it fails, also for an argument that it does not accept. |
 | `test.action(name, key, id)` | Runs an action of the list that `test.command(name)` gave last, on the row with this id. Returns its text or nil, and the list after it. Raises when it fails. |
 | `test.replies(list)` | Adds replies of the model, one for each call: `{text, thinking, tool_calls, usage}` |
-| `test.answers(list)` | Adds answers to [forms](#forms), one for each form in the order in which they open: `{action, answers, clarify}`, as `den.ui.form` returns them. The default of `action` is `"submit"`. It needs the option `forms`. |
+| `test.answers(list)` | Adds answers to [forms](#forms), one for each form in the order in which they open: `{action, answers, clarify}`, as `den.ui.form` returns them. The default of `action` is `"submit"`. `{reason = "cancelled"}` cancels the turn in place of an answer, for a form that opens in `test.prompt`. It needs the option `forms`. |
 | `test.prompt(text)` | Sends a prompt, waits for the end of the turn and returns the last text of the model. Raises when the turn fails, or a handler in it, such as `before_turn`. `stop` handlers run after the turn: use `test.event`. |
 | `test.messages(type)` | What den sent to its client, such as `"status"`, `"widget"`, `"prompt"` or `"error"`. [protocol.dart](https://github.com/saifymatteo/den/blob/main/lib/src/core/protocol.dart) lists all. |
 | `test.write(path, text)` | Writes a file |

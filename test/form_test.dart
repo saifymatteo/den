@@ -331,7 +331,7 @@ void main() {
       core.send({'type': 'cancel'});
       expect((await closed)['id'], form['id']);
       await end;
-      expect(jsonDecode('${resultOf(h)}'), {'action': 'cancel', 'closed': true});
+      expect(jsonDecode('${resultOf(h)}'), {'action': 'cancel', 'closed': true, 'reason': 'cancelled'});
 
       final before = h.entries.length;
       core.send({'type': 'form_answer', 'id': form['id'], 'action': 'submit'});
@@ -339,12 +339,54 @@ void main() {
       expect(h.entries, hasLength(before));
     });
 
-    test('at the exit, which stops the turn that waits for it', () async {
-      final (core, h) = await inTurn();
-      await ask(core);
-      await core.close().timeout(const Duration(seconds: 10));
-      expect(jsonDecode('${resultOf(h)}'), {'action': 'cancel', 'closed': true});
-      expect((h.entries.last['data'] as Map)['message'], 'cancelled');
+    for (final (name, end) in [
+      ('the exit', (Core core) => core.close()),
+      ('a signal', (Core core) => core.terminate()),
+    ]) {
+      test('at $name, which stops the turn that waits for it', () async {
+        final (core, h) = await inTurn();
+        await ask(core);
+        await end(core).timeout(const Duration(seconds: 10));
+        expect(jsonDecode('${resultOf(h)}'), {'action': 'cancel', 'closed': true, 'reason': 'exit'});
+        expect((h.entries.last['data'] as Map)['message'], 'cancelled');
+      });
+    }
+
+    test('and tells a form in the background why', () async {
+      final h = Harness.create(context: false)
+        ..script([
+          for (var i = 0; i < 2; i++) {'text': 'Hi.'},
+        ]);
+      final ext = h.extension('asker', '''
+        den.command("ask", function()
+          den.ui.form($_color, { background = function(result) den.record({ why = result.reason }) end })
+        end)
+      ''');
+      final core = await h.core(extensions: [ext], forms: true, backgroundForms: true);
+      for (final text in ['one', 'two']) {
+        final end = _next(core, 'turn_end');
+        core.send({'type': 'prompt', 'text': text});
+        await end;
+      }
+      final first = core.log.path.firstWhere((e) => e['type'] == 'assistant')['id'];
+      const reload = {'type': 'command', 'name': 'reload'};
+      const session = {'type': 'command', 'name': 'new'};
+      for (final (message, why) in [
+        (reload, 'reload'),
+        ({'type': 'tree', 'go': first}, 'session'),
+        (session, 'session'),
+      ]) {
+        final log = core.log.file;
+        await _open(core);
+        final end = core.messages.firstWhere((m) => m['type'] == 'command_end' && m['name'] != 'ask');
+        core.send(message);
+        await end.timeout(const Duration(seconds: 10));
+        final records = log
+            .readAsLinesSync()
+            .map((line) => jsonDecode(line) as Map)
+            .where((e) => e['type'] == 'record');
+        expect((records.last['data'] as Map)['data'], {'why': why}, reason: '$message');
+      }
     });
 
     test('when the user cancels it, which stops the turn; after a decline the agent goes on', () async {

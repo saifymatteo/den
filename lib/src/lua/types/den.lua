@@ -610,6 +610,7 @@ function den.ui.shows_forms(opts) end
 ---@field answers? table<string, den.Answer> Only for "submit", by the id of the question. A question without an answer is missing.
 ---@field clarify? boolean The user wants an explanation first
 ---@field closed? boolean den closed the form, not the user
+---@field reason? "cancelled"|"reload"|"session"|"exit" Only with `closed`. "cancelled": the turn was cancelled. "session": the user went to another session, or to another point of /tree.
 
 ---Asks the user and waits for the end of the form. Raises when the client cannot show forms. Never ask for a secret.
 ---In `session_start`, call it inside den.task.

@@ -77,8 +77,8 @@ end
 function test.replies(replies) return ask("replies", { replies = replies }) end
 
 --- Adds answers of the user to forms, one for each form in the order in which they open: {{action, answers, clarify},
---- ...}, as den.ui.form returns them. action: "submit" (the default), "decline" or "cancel". A form without an answer
---- stays open. test.messages("form") has the forms. Needs the option `forms`.
+--- ...}, as den.ui.form returns them. action: "submit" (the default), "decline" or "cancel". {reason = "cancelled"}
+--- cancels the turn in place of an answer, for a form that opens in test.prompt. A form without an answer stays open. test.messages("form") has the forms. Needs the option `forms`.
 function test.answers(answers) return ask("answers", { answers = answers }) end
 
 --- Sends a prompt as the user does, waits for the end of the turn and returns the last text of the model.

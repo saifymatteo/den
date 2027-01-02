@@ -9,6 +9,7 @@ import 'core/core.dart';
 import 'core/core_options.dart';
 import 'core/extension_set.dart';
 import 'core/extensions.dart';
+import 'core/forms.dart' show FormClose;
 import 'core/hooks.dart';
 import 'core/modules.dart';
 import 'core/session_views.dart' show noContext;
@@ -378,7 +379,12 @@ class _Calls {
     for (final form in _core.info['forms'] as List) {
       final id = (form as Map)['id'];
       if (_answers.isEmpty || !_answered.add(id)) continue;
-      _core.send({'type': 'form_answer', 'action': 'submit', ..._answers.removeAt(0).cast(), 'id': id});
+      final answer = _answers.removeAt(0).cast<String, Object?>();
+      _core.send(
+        answer['reason'] == FormClose.cancelled.name
+            ? {'type': 'cancel'}
+            : {'type': 'form_answer', 'action': 'submit', ...answer, 'id': id},
+      );
     }
   }
 

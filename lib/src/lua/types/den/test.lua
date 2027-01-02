@@ -21,6 +21,7 @@
 ---@field action? "submit"|"decline"|"cancel" Default: "submit"
 ---@field answers? table<string, {values?: string[], own?: den.Words, note?: den.Words, option_notes?: table<string, den.Words>}> By the id of the question
 ---@field clarify? boolean
+---@field reason? "cancelled" Cancels the turn in place of an answer, for a form that opens in test.prompt
 
 ---Defines a test. Its name is unique in the file.
 ---@class den.test
