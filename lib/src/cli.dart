@@ -6,6 +6,7 @@ import 'package:nocterm/nocterm.dart' show runApp, shutdownApp;
 
 import 'core/commands.dart' show splitCommand;
 import 'core/confine.dart' show homeOf;
+import 'core/control_characters.dart' show oneLine;
 import 'core/core.dart';
 import 'core/core_options.dart';
 import 'core/event_log.dart';
@@ -20,6 +21,7 @@ import 'signals.dart';
 import 'tui/backend.dart';
 import 'tui/keymap.dart';
 import 'tui/link.dart' show opensLinks;
+import 'tui/terminal_images.dart';
 import 'tui/theme.dart';
 import 'tui/program_status.dart';
 import 'tui/prompt_draft.dart';
@@ -317,7 +319,8 @@ Future<int> _tui(
   final session = await _ask(core, 'session');
   // A new session starts with an empty screen: its first entries are only those of the start.
   if (!resumed) session.remove('transcript');
-  final backend = DenBackend();
+  final images = TerminalImages();
+  final backend = DenBackend(null, null, images);
   final status = ProgramStatus(
     write: backend.writeRaw,
     info: session,
@@ -357,6 +360,7 @@ Future<int> _tui(
       home: home,
       version: installedVersion(installedRoot()),
       opensLinks: opensLinks(Platform.environment),
+      images: images,
     ),
     enableHotReload: false,
     backend: backend,
@@ -414,6 +418,9 @@ Future<int> _headless(
         }
       case 'meter':
         meter = m;
+      case 'shown_image':
+        final (text, path) = (m['text'], oneLine('${m['path']}'));
+        err.writeln('den: image: ${text == path ? path : '$text: $path'}');
       case 'error':
         err.writeln('den: ${m['message']}');
       case 'turn_end':

@@ -470,6 +470,12 @@ function den.ui.shows_forms() return host("ui.shows_forms") end
 --- Needs no capability.
 function den.ui.form(form) return host("ui.form", { form = form }) end
 
+--- Shows the user the PNG, JPEG, GIF or WebP file at `path`, at this place of the conversation. Returns the absolute
+--- path. The model gets nothing of it. `text` says in one line what the image shows; a client without images shows it
+--- with the path. The session file has the path only, so the image goes when the file goes. Raises when the file is
+--- missing, no image or larger than 50 MB. Needs `fs`.
+function den.ui.image(path, text) return host("ui.image", { path = path, text = text }) end
+
 --- Changes parts of the look of the TUI. Each section of `style` replaces the same section of earlier calls:
 --- prompt = {background, color} (the band of each sent prompt), code = {color} (the text of code blocks),
 --- reply = {time, color} (the line with time and duration after each turn; time = false hides it),

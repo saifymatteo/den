@@ -5,6 +5,7 @@ import 'package:nocterm/nocterm.dart';
 
 import '../lua/ffi.dart' show den_own_session;
 import 'link.dart' show closeLinks;
+import 'terminal_images.dart';
 
 /// The stdio backend, with input fixes, and frames that show at once ([writeRaw]).
 ///
@@ -37,16 +38,20 @@ import 'link.dart' show closeLinks;
 /// backend drops sideways scrolls and takes the modifiers off the others.
 ///
 /// Windows input already gives a carriage return for Enter.
+///
+/// Images: [TerminalImages] says what to send, and gets the answers of the terminal.
 class DenBackend implements TerminalBackend {
   /// [stty] runs `stty <args>` on the terminal and returns its output, or
   /// null on failure. It is null when there is no terminal to set (Windows,
   /// piped stdin); tests pass a fake.
-  DenBackend([TerminalBackend? inner, String? Function(String args)? stty])
+  DenBackend([TerminalBackend? inner, String? Function(String args)? stty, TerminalImages? images])
     : _inner = inner ?? StdioBackend(),
+      _images = images ?? TerminalImages(asks: false),
       _stty = stty ?? (Platform.isWindows || !stdin.hasTerminal ? null : _runStty);
 
   final TerminalBackend _inner;
   final String? Function(String args)? _stty;
+  final TerminalImages _images;
 
   /// Ctrl+J as a kitty keyboard sequence: key 106 (`j`), modifier 5 (Ctrl).
   static const _ctrlJ = [0x1b, 0x5b, 0x31, 0x30, 0x36, 0x3b, 0x35, 0x75];
@@ -73,7 +78,7 @@ class DenBackend implements TerminalBackend {
   /// A read of exactly one line feed is a key press. A paste comes as one
   /// longer read, so its line feeds stay as they are.
   @override
-  Stream<List<int>>? get inputStream => _inner.inputStream?.map(_plainWheel).expand((bytes) {
+  Stream<List<int>>? get inputStream => _inner.inputStream?.map(_images.takeAnswers).map(_plainWheel).expand((bytes) {
     if (bytes.isEmpty) return const [];
     if (bytes.length == 1 && bytes[0] == 0x0a) return [_ctrlJ];
     if (bytes.length == _ctrlHomeIn.length && _startsWith(bytes, 0, _ctrlHomeIn)) return [_ctrlHomeOut];
@@ -140,18 +145,28 @@ class DenBackend implements TerminalBackend {
   /// A frame moves the cursor to each cell that changed, and then back to the input. Synchronized output (mode 2026)
   /// lets the terminal show it only when it is complete, so no cursor and no cursor shader jumps around. A terminal
   /// without it ignores the mode. The links of a frame get their ends here ([closeLinks]).
+  ///
+  /// The data of an image goes out before the frame that shows it: it can take longer than a terminal waits for the end
+  /// of a frame.
   @override
   void writeRaw(String data) {
-    final closed = closeLinks(data);
-    _inner.writeRaw(_cursorMove.hasMatch(closed) ? '\x1b[?2026h$closed\x1b[?2026l' : closed);
+    final (:before, :within) = _images.takeCommands(leaving: data.contains(_leaveScreen));
+    final frame = '$within${closeLinks(data)}';
+    _inner.writeRaw(_cursorMove.hasMatch(frame) ? '$before\x1b[?2026h$frame\x1b[?2026l' : '$before$frame');
   }
+
+  /// Nocterm writes it last, also after a signal.
+  static const _leaveScreen = '\x1b[?1049l';
 
   @override
   Size getSize() => _inner.getSize();
   @override
   bool get supportsSize => _inner.supportsSize;
   @override
-  Stream<Size>? get resizeStream => _inner.resizeStream;
+  Stream<Size>? get resizeStream => _inner.resizeStream?.map((size) {
+    _images.resized();
+    return size;
+  });
 
   /// Only SIGINT: Nocterm turns it into Ctrl+C, which clears the input first.
   /// SIGTERM must exit at once, so the CLI handles it (see `_tui`).
@@ -164,6 +179,12 @@ class DenBackend implements TerminalBackend {
   @override
   void enableRawMode() {
     _inner.enableRawMode();
+    _saveSettings();
+    // Only now: before raw mode, the terminal driver would show the answer.
+    _images.start(_inner.writeRaw);
+  }
+
+  void _saveSettings() {
     final stty = _stty;
     if (stty == null || _saved != null) return;
     final saved = stty('-g');

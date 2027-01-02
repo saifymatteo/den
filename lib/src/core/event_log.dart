@@ -45,6 +45,10 @@ abstract final class EntryType {
   /// see [EventLog.addImage].
   static const image = 'image';
 
+  /// An image file that an extension showed to the user: `{from, path, text, width, height}`. Clients get it; the model
+  /// does not (ADR 0043).
+  static const shownImage = 'shown_image';
+
   /// A change of provider, model or thinking level: `{provider, model, level}`.
   static const model = 'model';
 }

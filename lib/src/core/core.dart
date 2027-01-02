@@ -25,6 +25,7 @@ import 'preferences.dart';
 import 'proc.dart';
 import 'protocol.dart';
 import 'session_request.dart';
+import 'shown_image.dart';
 import 'session_views.dart';
 import 'settings.dart';
 import 'tool_calls.dart';
@@ -1552,6 +1553,16 @@ class _CoreFunctions implements CoreFunctions {
     if (closing && turn != null) _core._cancel();
     if (closing || isReplaced(call) || turn != null && _core._cancelled) return Forms.closed;
     return _core._forms.ask(call.ext.name, form, turn: turn);
+  }
+
+  @override
+  Future<String> showImage(HostCall call) async {
+    final image = await ShownImage.of(call.args, call.set.cwd);
+    if (isReplaced(call)) return image.path;
+    final data = image.data(from: call.ext.name);
+    _core.log.append(EntryType.shownImage, data);
+    _core._out.add({'type': 'shown_image', ...data});
+    return image.path;
   }
 
   @override
