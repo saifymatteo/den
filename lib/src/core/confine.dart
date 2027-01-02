@@ -3,7 +3,7 @@ import 'dart:io';
 /// [path] as an absolute path; a relative one starts at [cwd].
 String resolvePath(String path, String cwd) => File(path).isAbsolute ? path : '$cwd${Platform.pathSeparator}$path';
 
-/// [path] as an absolute path without `.` and `..` parts, so its parents are the real ones.
+/// The directory [path] as an absolute path without `.` and `..` parts, so its parents are the real ones.
 /// `..` after a symlink goes where the system goes: then this is the real path.
 String absolutePath(String path) {
   final full = Directory(path).absolute.path;
@@ -12,6 +12,18 @@ String absolutePath(String path) {
   final real = Directory(full);
   if (real.existsSync() && !FileSystemEntity.identicalSync(full, clean)) return real.resolveSymbolicLinksSync();
   return File(clean).parent.path == clean ? clean : clean.replaceFirst(RegExp(r'[/\\]$'), '');
+}
+
+/// As [absolutePath], for a file that can be missing, also with its directory.
+String absoluteFilePath(String path) {
+  var existing = File(path).absolute.parent;
+  final missing = [File(path).uri.pathSegments.last];
+  while (!existing.existsSync() && existing.path != existing.parent.path) {
+    missing.insert(0, existing.path.substring(existing.parent.path.length).replaceFirst(RegExp(r'^[/\\]'), ''));
+    existing = existing.parent;
+  }
+  final parent = absolutePath(existing.path).replaceFirst(RegExp(r'[/\\]$'), '');
+  return absolutePath([parent, ...missing].join(Platform.pathSeparator));
 }
 
 /// The absolute [path] in the form that compares: no trailing separator, and

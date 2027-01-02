@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:image/image.dart' as img;
 import 'package:test/test.dart';
 
 import 'support/acp_client.dart';
@@ -84,40 +86,6 @@ void main() {
     expect(folder, h.workDir);
     expect(rule, 'rule');
     expect(prompt.join(), allOf(contains('look at\n\n'), contains('a b.txt')));
-  });
-
-  test('a tool call shows its name and its state', () async {
-    h
-      ..file('a.txt', 'one')
-      ..script([
-        {
-          'tool_calls': [
-            {
-              'id': 't1',
-              'name': 'read',
-              'input': {'path': 'a.txt'},
-            },
-            {
-              'id': 't2',
-              'name': 'read',
-              'input': {'path': 'none.txt'},
-            },
-          ],
-        },
-        {'text': 'Done.'},
-      ]);
-    final editor = await AcpClient.ready(h);
-    final chat = await editor.open(h.workDir);
-
-    await editor.prompt(chat, 'read');
-
-    final calls = editor.updatesOf(chat, 'tool_call');
-    expect(
-      [for (final call in calls) (call['toolCallId'], call['title'], call['status'])],
-      [('t1', 'read', 'in_progress'), ('t2', 'read', 'in_progress')],
-    );
-    final results = editor.updatesOf(chat, 'tool_call_update');
-    expect([for (final call in results) (call['toolCallId'], call['status'])], [('t1', 'completed'), ('t2', 'failed')]);
   });
 
   test('a stop ends the turn and its command, and the next prompt works', () async {
@@ -250,6 +218,54 @@ void main() {
     expect(await editor.prompt(chat, 'mine'), 'end_turn');
 
     expect(editor.chunks(chat, 'agent_message_chunk'), ['Saw early', 'Saw mine']);
+  });
+
+  test('an image that an extension shows is its text and its path, without control characters', () async {
+    final picture = img.encodePng(img.Image(width: 3, height: 2));
+    final odd = Platform.isWindows ? 'b.png' : 'b\x1b[31m\n.png';
+    for (final name in ['a.png', odd]) {
+      File('${h.workDir}/$name').writeAsBytesSync(picture);
+    }
+    final shows = h.extension(
+      'shows',
+      '''
+      den.provider({ name = "shows", context_window = 1000, stream = function(_, emit)
+        emit({ type = "text", text = "Look." })
+        den.ui.image("a.png", "The menu")
+        den.ui.image(${jsonEncode(odd).replaceAll(r'\u001b', r'\x1b')})
+        emit({ type = "text", text = "Good?" })
+      end })
+    ''',
+      capabilities: ['fs'],
+    );
+    final editor = await AcpClient.ready(h, args: ['-e', shows, '--provider', 'shows']);
+    final chat = await editor.open(h.workDir);
+
+    await editor.prompt(chat, 'hi');
+
+    final dir = '${h.workDir}${Platform.pathSeparator}';
+    final clean = odd.replaceAll(RegExp(r'[\x1b\n]'), ' ');
+    expect(editor.chunks(chat, 'agent_message_chunk'), [
+      'Look.',
+      '\n\nThe menu: ${dir}a.png\n\n',
+      '\n\n$dir$clean\n\n',
+      'Good?',
+    ]);
+  });
+
+  test('extensions know that an editor shows no forms', () async {
+    final asks = h.extension('asks', '''
+      den.provider({ name = "asks", context_window = 1000, stream = function(_, emit)
+        local waits, background = den.ui.shows_forms(), den.ui.shows_forms({ background = true })
+        emit({ type = "text", text = tostring(waits) .. " " .. tostring(background) })
+      end })
+    ''');
+    final editor = await AcpClient.ready(h, args: ['-e', asks, '--provider', 'asks']);
+    final chat = await editor.open(h.workDir);
+
+    await editor.prompt(chat, 'hi');
+
+    expect(editor.chunks(chat, 'agent_message_chunk').join(), 'false false');
   });
 
   test('a prompt of an extension that another one takes over does not answer the user', () async {

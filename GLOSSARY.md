@@ -49,6 +49,7 @@
 - **Prompt history**: the prompts sent in one working directory, which the TUI browses with Up and Down. The TUI keeps it in `<data-dir>/history/`; it is not part of the event log.
 - **Inner call**: a tool call that a tool makes with `call.run` while it runs. Its **parent** is the call of that tool. The transcript shows it under its parent, and the model does not get it (ADR 0040).
 - **Deferred tool**: a tool that the request leaves out while the model has another tool that finds and calls it, such as `codemode`. Its **group** is what it belongs to, such as an MCP server (ADR 0040).
+- **codemode**: the extension of den-extensions with a tool of the same name. The model gives it a Lua script that makes **inner calls** and finds **deferred tools**. The model gets only the output of the script.
 - **Facts about a tool**: what an extension says with `den.tool` about how the calls of its tool show. Clients get them and the model does not (ADR 0045).
   - **Words**: the verb and the nouns for a count of calls, such as `Searched the web 2 times`.
   - **Subject**: the text after the name of the tool on a call line. It comes from a template with arguments, such as `{query}`.
@@ -68,13 +69,15 @@
 - **Opened session**: a new session that a command of an extension starts with `den.session.open`. It can have a **parent** too. Not a fork: it copies nothing of the conversation.
 - **Session group**: an original with its forks, its subagents and the sessions opened under it: a tree of `/resume`. It moves to the trash and back only as a whole (ADR 0044).
 - **Trash**: `<data dir>/trash`, where session groups wait before den deletes them. `/resume` does not show them.
-- **Option**: a value that `/settings` changes, of den or of an extension.
+- **Option**: a value that `/settings` changes, of den or of an extension. In ACP, it is a value that the user sets for one **chat** in the editor: the model or the thinking level.
 - **herdr**: a terminal workspace manager for coding agents. The extension `herdr` of den-extensions reports den's state to the pane den runs in.
 - **Herdr GUI**: a desktop app for terminals and agents (`herdr-app` with `herdr-core`), separate from herdr. It reads the program status of den.
 - **Program status**: the title, state and resume command the TUI sends to the terminal as escape sequences (OSC 2, 7501 and 7577).
 - **den-extensions**: the collection of den's own extensions that den does not bundle, in a repository of its own (ADR 0022).
 - **Moved extension**: one of den-extensions that den bundled before.
 - **redact**: the extension of den-extensions that masks secrets in tool output with `[redacted:<variable or format>]`. It holds streamed output until a line ends, so a secret split across two reads never shows.
+- **guard**: the extension of den-extensions that refuses calls which would open files with secrets, and a few commands that cannot be undone. It stops mistakes and is no sandbox. Not **redact**, which changes the output of a call that ran.
+- **Phase**: a step of a workflow, such as plan, build or review, that `/flow <phase>` of den-extensions starts. It has a prompt, and mostly a session, a model and a thinking level of its own.
 - **Disabled extension**: an extension that does not load, because `/extensions` turned it off, or because `--disable <name>` keeps it out of one run.
 - **Installed extension**: an extension from an item of `extensions` in `settings.json`: a git repository or a directory. `den install` adds the item, or the user writes it. For one from git, the user approves its capabilities.
 - **Local extension**: an extension that the user put into `~/.den/extensions`. It loads without an install.

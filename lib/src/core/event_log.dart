@@ -65,6 +65,19 @@ typedef SessionSummary = ({
   String? openedFrom,
 });
 
+/// Where a session comes from.
+extension SessionOrigin on SessionSummary {
+  /// The session under which this one stands in a list.
+  String? get parent => forkedFrom ?? subagentOf ?? openedFrom;
+
+  /// `fork`, `subagent`, or null for one that the user or an extension started.
+  String? get kind => forkedFrom != null
+      ? 'fork'
+      : subagentOf != null
+      ? 'subagent'
+      : null;
+}
+
 /// Append-only JSONL log of one session. Each entry has `id`, `parent`,
 /// `type`, `ts` (UTC ISO 8601) and `data`. The leaf is the last entry.
 class EventLog {

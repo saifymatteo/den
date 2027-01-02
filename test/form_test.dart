@@ -183,7 +183,7 @@ void main() {
   });
 
   test(
-    'an image of an answer that is gone or no image gives an error that names it, and the form stays open',
+    'an image of an answer that is gone, too large or no image gives an error that names it, and the form stays open',
     () async {
       final h = Harness.create();
       final core = await start(_ask(_color), harness: h);
@@ -206,13 +206,24 @@ void main() {
       }
 
       for (final field in ['own', 'note', 'option_notes']) {
-        for (final problem in ['is gone', 'is no PNG, JPEG, GIF or WebP image']) {
-          if (problem != 'is gone') image.writeAsStringSync('text');
+        for (final (problem, write) in <(String, void Function()?)>[
+          ('the file does not exist', null),
+          ('it is no PNG, JPEG, GIF or WebP image', () => image.writeAsStringSync('text')),
+          (
+            'it is larger than 50 MB',
+            () =>
+                (image.openSync(mode: FileMode.write)
+                      ..writeFromSync(img.encodePng(img.Image(width: 8, height: 8)))
+                      ..truncateSync(51 * 1024 * 1024))
+                    .closeSync(),
+          ),
+        ]) {
+          write?.call();
           final error = _next(core, 'error');
           core.send({'type': 'form_answer', 'id': form['id'], ...withImage(field)});
           expect(
             (await error)['message'],
-            'client message form_answer: answers.color: the image ${image.path} $problem; remove it or add it again',
+            'client message form_answer: answers.color: cannot take the image ${image.path}: $problem; remove it or add it again',
           );
           if (image.existsSync()) image.deleteSync();
         }
@@ -331,7 +342,7 @@ void main() {
       core.send({'type': 'cancel'});
       expect((await closed)['id'], form['id']);
       await end;
-      expect(jsonDecode('${resultOf(h)}'), {'action': 'cancel', 'closed': true});
+      expect(jsonDecode('${resultOf(h)}'), {'action': 'cancel', 'closed': true, 'reason': 'cancelled'});
 
       final before = h.entries.length;
       core.send({'type': 'form_answer', 'id': form['id'], 'action': 'submit'});
@@ -339,12 +350,54 @@ void main() {
       expect(h.entries, hasLength(before));
     });
 
-    test('at the exit, which stops the turn that waits for it', () async {
-      final (core, h) = await inTurn();
-      await ask(core);
-      await core.close().timeout(const Duration(seconds: 10));
-      expect(jsonDecode('${resultOf(h)}'), {'action': 'cancel', 'closed': true});
-      expect((h.entries.last['data'] as Map)['message'], 'cancelled');
+    for (final (name, end) in [
+      ('the exit', (Core core) => core.close()),
+      ('a signal', (Core core) => core.terminate()),
+    ]) {
+      test('at $name, which stops the turn that waits for it', () async {
+        final (core, h) = await inTurn();
+        await ask(core);
+        await end(core).timeout(const Duration(seconds: 10));
+        expect(jsonDecode('${resultOf(h)}'), {'action': 'cancel', 'closed': true, 'reason': 'exit'});
+        expect((h.entries.last['data'] as Map)['message'], 'cancelled');
+      });
+    }
+
+    test('and tells a form in the background why', () async {
+      final h = Harness.create(context: false)
+        ..script([
+          for (var i = 0; i < 2; i++) {'text': 'Hi.'},
+        ]);
+      final ext = h.extension('asker', '''
+        den.command("ask", function()
+          den.ui.form($_color, { background = function(result) den.record({ why = result.reason }) end })
+        end)
+      ''');
+      final core = await h.core(extensions: [ext], forms: true, backgroundForms: true);
+      for (final text in ['one', 'two']) {
+        final end = _next(core, 'turn_end');
+        core.send({'type': 'prompt', 'text': text});
+        await end;
+      }
+      final first = core.log.path.firstWhere((e) => e['type'] == 'assistant')['id'];
+      const reload = {'type': 'command', 'name': 'reload'};
+      const session = {'type': 'command', 'name': 'new'};
+      for (final (message, why) in [
+        (reload, 'reload'),
+        ({'type': 'tree', 'go': first}, 'session'),
+        (session, 'session'),
+      ]) {
+        final log = core.log.file;
+        await _open(core);
+        final end = core.messages.firstWhere((m) => m['type'] == 'command_end' && m['name'] != 'ask');
+        core.send(message);
+        await end.timeout(const Duration(seconds: 10));
+        final records = log
+            .readAsLinesSync()
+            .map((line) => jsonDecode(line) as Map)
+            .where((e) => e['type'] == 'record');
+        expect((records.last['data'] as Map)['data'], {'why': why}, reason: '$message');
+      }
     });
 
     test('when the user cancels it, which stops the turn; after a decline the agent goes on', () async {

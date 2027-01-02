@@ -344,8 +344,11 @@ end
 --- wait, register tools, and return a text that tells why some are missing.
 --- `opts.preview = true` on a before_turn handler: it only returns text and changes nothing, so /context may
 --- run it before the first turn.
+--- `opts.block_on_error = true` on a tool_call handler: when it fails, den stops the call, as for {block = reason}. Use
+--- it for a check that must not be skipped: pcall cannot catch the error of a handler that runs too long.
 function den.on(event, fn, opts)
-  host("register", { kind = "event", event = event, handler = handler(fn), preview = opts and opts.preview })
+  host("register", { kind = "event", event = event, handler = handler(fn), preview = opts and opts.preview,
+    block_on_error = opts and opts.block_on_error })
 end
 
 -- `value` with `id_of(fn)` in the place of each function, because JSON has no functions.
@@ -504,8 +507,10 @@ function den.ui.shows_forms(opts) return host("ui.shows_forms", { background = o
 --- form = {title, questions = {{id, label, prompt, multiple, options = {{value, label, description, recommended,
 --- preview = {text, image}}, ...}}, ...}}. Required: id, prompt, options and value. preview: what the user sees beside
 --- the option. Its image is the path of a file and needs `fs`; its text is required, for where no image can show.
---- Returns {action, answers, clarify, closed}. action: "submit", "decline" (go on without an answer) or "cancel", which
---- also stops the turn. closed: den closed the form, not the user. answers, only for "submit", has for each question that
+--- Returns {action, answers, clarify, closed, reason}. action: "submit", "decline" (go on without an answer) or
+--- "cancel", which also stops the turn. closed: den closed the form, not the user. reason, only with closed:
+--- "cancelled" (the turn was cancelled), "reload", "session" (another session, or another point of /tree) or "exit".
+--- answers, only for "submit", has for each question that
 --- the user answered, by its id: {values, own, note, option_notes}. values: the chosen options, a list that can be
 --- empty. own: the user's own words; own, note and each option note are {text, images = {{path, mark}, ...}}. mark:
 --- the part of the text that stands for the image, if any. clarify: the user wants an explanation first. Never ask

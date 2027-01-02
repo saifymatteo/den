@@ -362,6 +362,7 @@ function den.provider(spec) end
 
 ---@class den.OnOptions
 ---@field preview? boolean Only for "before_turn": the handler changes nothing, so /context may run it before the first turn
+---@field block_on_error? boolean Only for "tool_call": when the handler fails, den stops the call
 
 ---Registers a handler of an event.
 ---@overload fun(event: "session_start", handler: fun(event: den.event.session_start))
@@ -369,7 +370,7 @@ function den.provider(spec) end
 ---@overload fun(event: "before_turn", handler: (fun(event: den.event.before_turn): string|den.SystemParts|den.TurnMessage|nil), opts?: den.OnOptions)
 ---@overload fun(event: "before_reply", handler: fun(event: den.event.before_reply): den.SteeringMessage?)
 ---@overload fun(event: "steer", handler: fun(event: den.event.steer))
----@overload fun(event: "tool_call", handler: fun(event: den.event.tool_call): den.Block?)
+---@overload fun(event: "tool_call", handler: (fun(event: den.event.tool_call): den.Block?), opts?: den.OnOptions)
 ---@overload fun(event: "tool_output", handler: fun(event: den.event.tool_output): string?)
 ---@overload fun(event: "tool_result", handler: fun(event: den.event.tool_result): den.ToolResult?)
 ---@overload fun(event: "deferred_tools", handler: fun(event: den.event.deferred_tools): string?)
@@ -620,6 +621,7 @@ function den.ui.shows_forms(opts) end
 ---@field answers? table<string, den.Answer> Only for "submit", by the id of the question. A question without an answer is missing.
 ---@field clarify? boolean The user wants an explanation first
 ---@field closed? boolean den closed the form, not the user
+---@field reason? "cancelled"|"reload"|"session"|"exit" Only with `closed`. "cancelled": the turn was cancelled. "session": the user went to another session, or to another point of /tree.
 
 ---Asks the user and waits for the end of the form. Raises when the client cannot show forms. Never ask for a secret.
 ---In `session_start`, call it inside den.task.

@@ -105,6 +105,52 @@ void main() {
     expect(core.info['forms'], hasLength(1));
   });
 
+  test('a /tree whose summary fails leaves the form open, and one that works closes it', () async {
+    final ext = h.extension(
+      'asker',
+      '''
+      $_asker
+      local broken = true
+      den.provider({ name = "flaky", context_window = 100000, stream = function(request, emit)
+        if request.purpose == "compact" and broken then
+          broken = false
+          error("no summary", 0)
+        end
+        emit({ type = "text", text = "Hi." })
+      end })
+      den.on("branch", function() den.ui.status("branch", "moved") end)
+    ''',
+      capabilities: ['prompt'],
+    );
+    final core = await h.core(extensions: [ext], provider: 'flaky', forms: true, backgroundForms: true);
+    for (final text in ['one', 'two']) {
+      final end = _next(core, 'turn_end');
+      core.send({'type': 'prompt', 'text': text});
+      await end;
+    }
+    final target = core.log.path.firstWhere((e) => e['type'] == 'assistant')['id'];
+    final opened = _next(core, 'form');
+    await _run(core, 'ask');
+    final id = (await opened)['id'];
+    final seen = <Map<String, Object?>>[];
+    core.messages.listen(seen.add);
+    Future<void> go() {
+      final end = _next(core, 'command_end');
+      core.send({'type': 'tree', 'go': target, 'summarize': true});
+      return end;
+    }
+
+    await go();
+    expect(seen.where((m) => m['type'] == 'error').single['message'], contains('no summary'));
+    expect(seen.map((m) => m['type']), isNot(anyOf(contains('form_closed'), contains('status'))));
+    expect((core.info['forms'] as List).single, containsPair('id', id));
+
+    await go();
+    expect(seen.where((m) => m['type'] == 'form_closed').single['id'], id);
+    expect(seen.map((m) => m['type']), contains('status'));
+    expect(core.info['forms'], isEmpty);
+  });
+
   test('a change of the session waits for an answer that was just given, so it stays in its session', () async {
     final ext = h.extension('asker', '''
       den.command("ask", function()
