@@ -52,7 +52,8 @@ List<Object?> _errors(List<Map<String, Object?>> seen) => [
 
 Object? _reply(List<Map<String, Object?>> seen) => seen.lastWhere((m) => m['type'] == 'turn_end')['text'];
 
-int _logs(Harness h) => Directory('${h.dataDir}/sessions').listSync().whereType<File>().length;
+int _logs(Harness h) =>
+    Directory('${h.dataDir}/sessions').listSync().whereType<File>().where((f) => f.path.endsWith('.jsonl')).length;
 
 void main() {
   test('opens a session with a model and a level, and sends the prompt there', () async {

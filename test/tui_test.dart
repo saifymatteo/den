@@ -2147,8 +2147,11 @@ void main() {
     test('enter replays the session: text, thinking and tool groups; the next prompt appends to it', () async {
       final h = Harness.create();
       final core = await twoOldSessions(h);
-      final logs = Directory('${h.dataDir}/sessions').listSync().whereType<File>().toList()
-        ..sort((a, b) => a.path.compareTo(b.path));
+      final logs =
+          Directory(
+              '${h.dataDir}/sessions',
+            ).listSync().whereType<File>().where((f) => f.path.endsWith('.jsonl')).toList()
+            ..sort((a, b) => a.path.compareTo(b.path));
       final oldLog = logs.first;
 
       await testNocterm('replay', (tester) async {

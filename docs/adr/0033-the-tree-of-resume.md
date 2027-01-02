@@ -1,6 +1,6 @@
 # 0033: `/resume` shows a tree, with the sessions of subagents
 
-Status: accepted (2027-01-02). Changes one point of [ADR 0011](0011-subagents.md): `/resume` now shows the sessions of subagents.
+Status: accepted (2027-01-02). Changes one point of [ADR 0011](0011-subagents.md): `/resume` now shows the sessions of subagents. [ADR 0042](0042-cleanup-of-sessions.md) replaces one: every open session has a lock, in one file for each directory.
 
 ## Context
 

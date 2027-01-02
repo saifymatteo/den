@@ -72,13 +72,13 @@ class EventLog {
   final _images = <String, LinePlace>{};
   final RandomAccessFile _sink;
 
-  /// Held until [close], for a subagent.
-  final SessionLock? _lock;
+  /// Held until [close], so that no den moves the file.
+  final SessionLock _lock;
 
   /// Problems found while loading an existing log, for clients to show.
   final List<String> warnings = [];
 
-  EventLog._(this.sessionId, this.file, this._sink, [this._lock]);
+  EventLog._(this.sessionId, this.file, this._sink, this._lock);
 
   /// Creates a new session file in [sessionDir]. With [locked], no den can [open] it until [close] or the end of this
   /// process.
@@ -89,7 +89,8 @@ class EventLog {
     final file = _sessionFile(sessionDir, sessionId);
     file.parent.createSync(recursive: true);
     // First the lock: another den lists the session as soon as its file is there.
-    final lock = locked ? SessionLock.hold(file) : null;
+    final lock =
+        SessionLock.open(file, exclusive: locked) ?? (throw StateError('another den has session "$sessionId"'));
     return EventLog._(sessionId, file, file.openSync(mode: FileMode.append), lock);
   }
 
@@ -99,12 +100,18 @@ class EventLog {
   /// [StateError] for a subagent that still runs.
   static EventLog open(List<String> sessionDirs, String session) {
     final places = [File(session), for (final dir in sessionDirs) _sessionFile(dir, session)];
-    final file = places.where((f) => f.existsSync()).firstOrNull;
-    if (file == null) throw StateError('no session "$session" in ${sessionDirs.first}');
-    if (!SessionLock.clearStale(file)) {
+    final missing = StateError('no session "$session" in ${sessionDirs.first}');
+    final file = places.where((f) => f.existsSync()).firstOrNull ?? (throw missing);
+    final lock = SessionLock.open(File(file.resolveSymbolicLinksSync()));
+    if (lock == null) {
       throw StateError('the subagent of session "${_idOf(file)}" still runs; wait for its end, or stop it');
     }
-    final log = EventLog._(_idOf(file), file, file.openSync(mode: FileMode.append));
+    // A cleanup can have moved it before this den had the lock. To open it then would make an empty file.
+    if (!file.existsSync()) {
+      lock.release();
+      throw missing;
+    }
+    final log = EventLog._(_idOf(file), file, file.openSync(mode: FileMode.append), lock);
     final size = log._sink.lengthSync();
     var end = 0;
     for (final (:number, :place, :entry) in readLogLines(log._sink)) {
@@ -160,32 +167,37 @@ class EventLog {
   /// Cut lines are skipped.
   static Iterable<SessionSummary> summaries(String sessionDir) sync* {
     for (final file in _files(sessionDir)) {
-      final entries = _entriesIn(file);
-      if (entries.isEmpty) continue;
-      String? data(Entry? e, String key) => e == null ? null : (e['data'] as Map?)?[key] as String?;
-      final name = data(entries.lastWhere((e) => e['type'] == EntryType.name, orElse: () => {}), 'name');
-      final first = entries.where((e) => e['type'] == EntryType.user).firstOrNull;
-      final prompt = data(first, 'label') ?? data(first, 'text');
-      final cwd = (entries.first['data'] as Map?)?['cwd'];
-      // A fork has the starts of its original too, so its own one is the last with a parent.
-      final started = entries.lastWhere(
-        (e) =>
-            e['type'] == EntryType.sessionStart &&
-            (data(e, 'forked_from') ?? data(e, 'subagent_of') ?? data(e, 'opened_from')) != null,
-        orElse: () => {},
-      );
-      final used = entries.where((e) => e['type'] == EntryType.user || e['type'] == EntryType.name).lastOrNull;
-      yield (
-        id: _idOf(file),
-        cwd: cwd,
-        label: name ?? prompt,
-        ts: entries.first['ts'] as String?,
-        used: used?['ts'] as String?,
-        forkedFrom: data(started, 'forked_from'),
-        subagentOf: data(started, 'subagent_of'),
-        openedFrom: data(started, 'opened_from'),
-      );
+      if (summaryOf(file) case final summary?) yield summary;
     }
+  }
+
+  /// What [summaries] gives of the session in [file]. Null when it has no valid entry.
+  static SessionSummary? summaryOf(File file) {
+    final entries = _entriesIn(file);
+    if (entries.isEmpty) return null;
+    String? data(Entry? e, String key) => e == null ? null : (e['data'] as Map?)?[key] as String?;
+    final name = data(entries.lastWhere((e) => e['type'] == EntryType.name, orElse: () => {}), 'name');
+    final first = entries.where((e) => e['type'] == EntryType.user).firstOrNull;
+    final prompt = data(first, 'label') ?? data(first, 'text');
+    final cwd = (entries.first['data'] as Map?)?['cwd'];
+    // A fork has the starts of its original too, so its own one is the last with a parent.
+    final started = entries.lastWhere(
+      (e) =>
+          e['type'] == EntryType.sessionStart &&
+          (data(e, 'forked_from') ?? data(e, 'subagent_of') ?? data(e, 'opened_from')) != null,
+      orElse: () => {},
+    );
+    final used = entries.where((e) => e['type'] == EntryType.user || e['type'] == EntryType.name).lastOrNull;
+    return (
+      id: _idOf(file),
+      cwd: cwd,
+      label: name ?? prompt,
+      ts: entries.first['ts'] as String?,
+      used: used?['ts'] as String?,
+      forkedFrom: data(started, 'forked_from'),
+      subagentOf: data(started, 'subagent_of'),
+      openedFrom: data(started, 'opened_from'),
+    );
   }
 
   /// The valid entries of [file].
@@ -289,7 +301,7 @@ class EventLog {
 
   void close() {
     _sink.closeSync();
-    _lock?.release();
+    _lock.release();
   }
 }
 

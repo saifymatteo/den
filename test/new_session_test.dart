@@ -43,7 +43,9 @@ void main() {
 
     final session = seen.singleWhere((m) => m['type'] == 'session');
     expect(session['id'], isNot(old.uri.pathSegments.last.replaceAll('.jsonl', '')));
-    final logs = Directory('${h.dataDir}/sessions').listSync().whereType<File>().toList();
+    final logs = Directory(
+      '${h.dataDir}/sessions',
+    ).listSync().whereType<File>().where((f) => f.path.endsWith('.jsonl')).toList();
     expect(logs, hasLength(2));
     final fresh = File(session['log'] as String);
     expect(types(fresh), ['session_start', 'user', 'assistant']);

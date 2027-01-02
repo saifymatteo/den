@@ -138,7 +138,8 @@ class Harness {
   }
 
   /// The single session log in the data dir.
-  File get logFile => Directory('$dataDir/sessions').listSync().whereType<File>().single;
+  File get logFile =>
+      Directory('$dataDir/sessions').listSync().whereType<File>().where((f) => f.path.endsWith('.jsonl')).single;
 
   List<Map<String, Object?>> get entries => [
     for (final line in logFile.readAsLinesSync()) jsonDecode(line) as Map<String, Object?>,
