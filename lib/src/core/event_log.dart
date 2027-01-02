@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'confine.dart';
+import 'log_lines.dart';
 import 'session_lock.dart';
 
 /// One line of the event log.
@@ -90,20 +91,20 @@ class EventLog {
     if (!SessionLock.clearStale(file)) {
       throw StateError('the subagent of session "${_idOf(file)}" still runs; wait for its end, or stop it');
     }
-    final text = file.readAsStringSync();
-    final sessionId = _idOf(file);
-    final log = EventLog._(sessionId, file, file.openSync(mode: FileMode.append));
-    // End a cut line, so the next entry starts on a line of its own.
-    if (text.isNotEmpty && !text.endsWith('\n')) log._sink.writeStringSync('\n');
-    for (final (i, line) in const LineSplitter().convert(text).indexed) {
-      if (line.trim().isEmpty) continue;
-      final entry = _decode(line);
+    final log = EventLog._(_idOf(file), file, file.openSync(mode: FileMode.append));
+    final size = log._sink.lengthSync();
+    var end = 0;
+    for (final (:number, :place, :entry) in readLogLines(log._sink)) {
+      end = place.start + place.length;
       if (entry == null) {
-        log.warnings.add('${file.path}: line ${i + 1} is not a valid entry; skipped');
+        log.warnings.add('${file.path}: line $number is not a valid entry; skipped');
       } else {
         log._entries.add(entry);
       }
     }
+    log._sink.setPositionSync(size);
+    // End a cut line, so the next entry starts on a line of its own.
+    if (end == size && size > 0) log._sink.writeStringSync('\n');
     return log;
   }
 
@@ -124,7 +125,7 @@ class EventLog {
   /// when no session names a provider.
   static Map<Object?, Object?>? lastModel(String sessionDir) {
     for (final file in _files(sessionDir)) {
-      final entries = file.readAsLinesSync().map(_decode).nonNulls;
+      final entries = _entriesIn(file);
       Map<Object?, Object?>? found;
       for (final e in entries) {
         final data = e['data'];
@@ -144,7 +145,7 @@ class EventLog {
   /// Cut lines are skipped.
   static Iterable<SessionSummary> summaries(String sessionDir) sync* {
     for (final file in _files(sessionDir)) {
-      final entries = file.readAsLinesSync().map(_decode).nonNulls.toList();
+      final entries = _entriesIn(file);
       if (entries.isEmpty) continue;
       String? data(Entry? e, String key) => e == null ? null : (e['data'] as Map?)?[key] as String?;
       final name = data(entries.lastWhere((e) => e['type'] == EntryType.name, orElse: () => {}), 'name');
@@ -169,6 +170,16 @@ class EventLog {
         subagentOf: data(started, 'subagent_of'),
         openedFrom: data(started, 'opened_from'),
       );
+    }
+  }
+
+  /// The valid entries of [file].
+  static List<Entry> _entriesIn(File file) {
+    final open = file.openSync();
+    try {
+      return [for (final line in readLogLines(open)) ?line.entry];
+    } finally {
+      open.closeSync();
     }
   }
 
@@ -240,15 +251,6 @@ List<Entry> pathTo(List<Entry> entries, Object? leaf) {
 }
 
 File _sessionFile(String sessionDir, String sessionId) => File('$sessionDir${Platform.pathSeparator}$sessionId.jsonl');
-
-Entry? _decode(String line) {
-  try {
-    final value = jsonDecode(line);
-    return value is Map<String, Object?> && value['id'] is String && value['type'] is String ? value : null;
-  } on FormatException {
-    return null;
-  }
-}
 
 final _random = Random.secure();
 
