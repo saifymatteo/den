@@ -214,11 +214,14 @@ class ToolCall implements Foldable {
   /// The shown lines of the output.
   final view = KeptView();
 
-  /// The lines of the result, or of the output so far, without the blank ones at the end.
+  /// The lines of the result, or of the output so far, without the blank ones at the end. Those of an error have none at
+  /// the start either, because its first line must say what went wrong; in other output they can be a part of a file.
   List<String> get lines => result == null ? _split('$output') : _resultLines;
 
   /// Kept, because each frame asks for them.
-  late final _resultLines = _split(result!);
+  late final _resultLines = isError
+      ? _split(result!).skipWhile((line) => line.trim().isEmpty).toList()
+      : _split(result!);
 
   static List<String> _split(String text) => text.trim().isEmpty ? const [] : text.trimRight().split('\n');
 
