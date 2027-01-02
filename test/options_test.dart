@@ -7,7 +7,7 @@ import 'package:test/test.dart';
 
 import 'core_test.dart' show prompt;
 import 'support/harness.dart';
-import 'tui_test.dart' show inputLine, pumpTui;
+import 'tui_test.dart' show ctrl, inputLine, pumpTui;
 
 /// An extension with one option of each type. `/show` returns the values.
 String _tuned(Harness h, {String init = ''}) {
@@ -66,7 +66,12 @@ String _named(Harness h, {String init = ''}) {
           'max': 9,
         },
         'others': {'type': 'list', 'label': 'Others', 'default': <String>[], 'from': 'extensions'},
-        'hosts': {'type': 'numbers', 'label': 'Hosts', 'default': <String, int>{}, 'from': 'providers'},
+        'hosts': {
+          'type': 'numbers',
+          'label': 'Hosts',
+          'default': {'away': 4},
+          'from': 'providers',
+        },
         'plain': {'type': 'text', 'label': 'Plain', 'default': ''},
       },
     }),
@@ -555,7 +560,9 @@ void main() {
       expect((await option(core, 'times'))['value'], {'one/': 1}, reason: 'these are no providers');
     });
 
-    test('a list is a checklist: enter turns a name on or off, and a name that is not found stays', () async {
+    Future<void> delete(NoctermTester tester) => tester.sendKeyEvent(ctrl(LogicalKey.keyD));
+
+    test('a list is a checklist: enter turns a name on or off, and only a name that is missing can go', () async {
       final left = await inGroup(
         {
           'colors': ['red', 'gone', 'old'],
@@ -565,13 +572,17 @@ void main() {
           expect(screen(), matches(RegExp(r'› Colors +1 on, 3 off')));
           await tester.sendEnter();
           expect(screen(), allOf(contains('› [x] blue'), contains('  [ ] red')));
-          expect(screen(), matches(RegExp(r'\[ \] gone +not found here')));
+          expect(screen(), matches(RegExp(r'\[ \] gone +not available now')));
 
+          await delete(tester);
+          expect(screen(), isNot(contains('again')), reason: 'blue is there');
           await tester.sendEnter();
           expect(screen(), contains('› [ ] blue'));
           await tester.enterText('old');
           await tester.sendEnter();
-          expect(screen(), matches(RegExp(r'› \[x\] old +not found here')), reason: 'it can be turned off again');
+          expect(screen(), contains('enter again removes old'));
+          await tester.sendEnter();
+          expect(screen(), isNot(contains('[ ] old')));
           for (var i = 0; i < 'old'.length; i++) {
             await tester.sendBackspace();
           }
@@ -585,47 +596,79 @@ void main() {
       });
     });
 
-    test('numbers have a row for each name: enter changes one, empty removes it, and a name can be added', () async {
+    test('numbers have a row for each provider: enter changes one, and ctrl+d removes it', () async {
       final left = await inGroup(
         {
-          'hosts': {'echo/big': 2, 'gone': 3},
+          'hosts': {'echo/big': 2, 'gone': 3, 'away': 4},
         },
         (tester) async {
           String screen() => tester.terminalState.getText();
           await tester.enterText('hosts');
-          expect(screen(), matches(RegExp(r'› Hosts +echo/big 2, gone 3')));
+          expect(screen(), matches(RegExp(r'› Hosts +echo/big 2, gone 3 *\n')), reason: 'nobody typed the default');
           await tester.sendEnter();
           expect(screen(), matches(RegExp(r'› claude-code +not set')));
           expect(screen(), matches(RegExp(r'echo/big +2 *\n')), reason: 'its provider is there');
-          expect(screen(), matches(RegExp(r'gone +3 · not found here')));
+          expect(screen(), matches(RegExp(r'gone +3 · provider not loaded')));
+          expect(screen(), isNot(contains('away')));
 
           await tester.sendEnter();
+          await tester.sendEnter();
+          expect(screen(), contains('a whole number, please'), reason: 'an empty line removes nothing');
           await tester.enterText('50');
           await tester.sendEnter();
           expect(screen(), matches(RegExp(r'› claude-code +50')));
+          await delete(tester);
+          expect(screen(), contains('ctrl+d again removes claude-code'));
+          await delete(tester);
+          expect(screen(), matches(RegExp(r'› claude-code +not set')));
 
           await tester.enterText('gone');
-          await tester.sendEnter();
-          await tester.sendBackspace();
-          await tester.enterText('x');
-          await tester.sendEnter();
-          expect(screen(), contains('a whole number, please'));
-          await tester.sendBackspace();
-          await tester.sendEnter();
-          expect(screen(), matches(RegExp(r'› gone +not set')));
-
-          await tester.enterText('add');
-          await tester.sendEnter();
-          await tester.enterText('router/gpt');
-          await tester.sendEnter();
-          await tester.enterText('25');
-          await tester.sendEnter();
-          expect(screen(), matches(RegExp(r'› router/gpt +25')));
+          await delete(tester);
+          await tester.sendEscape();
+          expect(screen(), contains('gone '), reason: 'it only cancels');
+          await delete(tester);
+          await delete(tester);
+          expect(screen(), contains('no match'));
           await tester.sendEscape();
         },
       );
       expect(left, {
-        'hosts': {'echo/big': 2, 'claude-code': 50, 'router/gpt': 25},
+        'hosts': {'echo/big': 2, 'away': 4},
+      });
+    });
+
+    test('numbers can have models of a provider, or any name when they are not for providers', () async {
+      final left = await inGroup({}, (tester) async {
+        String screen() => tester.terminalState.getText();
+        await tester.enterText('hosts');
+        await tester.sendEnter();
+        await tester.enterText('add models');
+        await tester.sendEnter();
+        await tester.enterText('echo');
+        await tester.sendEnter();
+        await tester.sendEnter();
+        expect(screen(), contains('a name, please'));
+        await tester.enterText('gpt ');
+        await tester.sendEnter();
+        await tester.enterText('25');
+        await tester.sendEnter();
+        expect(screen(), matches(RegExp(r'› echo/gpt +25')));
+        await tester.sendEscape();
+        await tester.sendArrowUp();
+        await tester.sendArrowUp();
+        await tester.sendEnter();
+        await tester.enterText('add a name');
+        await tester.sendEnter();
+        await tester.enterText('two');
+        await tester.sendEnter();
+        await tester.enterText('7');
+        await tester.sendEnter();
+        expect(screen(), matches(RegExp(r'› two +7')));
+        await tester.sendEscape();
+      });
+      expect(left, {
+        'hosts': {'away': 4, 'echo/gpt': 25},
+        'times': {'one': 5, 'two': 7},
       });
     });
 
@@ -759,12 +802,41 @@ void main() {
         await tester.sendEnter();
         expect(tester.terminalState.getText(), matches(RegExp(r'› API key +set')));
         expect(tester.terminalState, isNot(containsText('plain')));
+
+        await tester.sendEnter();
+        expect(tester.terminalState, containsText('empty keeps the old one'));
+        await tester.sendEnter();
+        expect(tester.terminalState.getText(), matches(RegExp(r'› API key +set')));
+        expect(auth(h).readAsStringSync(), contains(secret), reason: 'den saved it, and an empty line removes nothing');
         final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
         await tester.sendEscape();
         await tester.sendEscape();
         await done;
       });
       expect(auth(h).readAsStringSync(), contains(secret));
+    });
+
+    test('in /settings, ctrl+d twice removes a secret', () async {
+      final h = Harness.create();
+      final core = await h.core(extensions: [keyed(h)]);
+      final set = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      core.send(_set('keyed', 'key', secret));
+      await set;
+      await testNocterm('remove secret', (tester) async {
+        await pumpTui(tester, core);
+        final listed = core.messages.firstWhere((m) => m['type'] == 'settings');
+        await tester.enterText('/settings');
+        await tester.sendEnter();
+        await listed;
+        await tester.pump();
+        await tester.enterText('api keyed');
+        await tester.sendKeyEvent(ctrl(LogicalKey.keyD));
+        expect(tester.terminalState, containsText('ctrl+d again removes API key'));
+        expect(auth(h).readAsStringSync(), contains(secret));
+        await tester.sendKeyEvent(ctrl(LogicalKey.keyD));
+        expect(tester.terminalState.getText(), matches(RegExp(r'› API key +not set')));
+      });
+      expect(auth(h).readAsStringSync(), isNot(contains(secret)));
     });
   });
 }

@@ -205,7 +205,7 @@ The rows of both types come from one of these places:
 - `from`: names that den knows. `"extensions"` gives the other extensions, and `"providers"` gives the providers.
 - `den.setting("off", { choices = names })` in `init.lua`: names that you find while the extension loads. `extension.json` still declares the option. The call also returns the value.
 
-A saved name can be missing from the rows, such as that of a removed extension. Your code still gets it, so ignore a name that you do not know. In `numbers`, the user can also add a name.
+A saved name can be missing from the rows, such as that of a removed extension. Your code still gets it, so ignore a name that you do not know. In `numbers`, the user can also add a name. With `from = "providers"`, such a name is a provider, `/` and the start of the names of its models. A name never ends right after the provider with a `/`.
 
 Some options are known only when the extension runs, such as a key for each server in a file of the user. Declare such an option in `init.lua`, with the same fields: `den.setting("home", { type = "secret", label = "Key of home" })`. The call also returns the value. You can declare an option only while the extension loads, and once for each key.
 

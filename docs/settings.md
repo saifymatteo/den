@@ -12,7 +12,11 @@ Change the options, colors, keys and sidebar of den with a command, or edit thei
 
 Type `/settings` to change the options of den and of the extensions that are on. Each of them has a group, which says what it does. Enter opens a group, or type to find an option in any group. Enter changes an option, and den saves each change at once. Esc goes back, and Esc in the list of groups closes `/settings`. The changes take effect then, because most of them need a reload.
 
-Some options have a row for each name, such as the skills. In a checklist, `[x]` is on, and Enter turns a name on or off. In a list of numbers, Enter changes the number of a name, and an empty one removes it. `not found here` marks a name that you saved but den does not find, such as a removed skill.
+Some options have a row for each name, such as the skills. In a checklist, `[x]` is on, and Enter turns a name on or off. In a list of numbers, Enter changes the number of a name. For numbers of providers, the last row adds a part of the models of a provider: `router/gpt` is for the models of `router` that start with `gpt`, and it wins over `router`.
+
+den marks a name that you saved but that is not there now: `provider not loaded`, `extension not installed`, or `not available now` for others, such as a skill of another project.
+
+Ctrl+D removes a number, a stored key or token, or a name from a checklist that is not there now. Enter on such a name does the same. Press it again to confirm; any other key cancels.
 
 The options are in `~/.den/settings.json`, by extension. `den` has those of den itself:
 
