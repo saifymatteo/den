@@ -35,3 +35,15 @@ ADR 0007 had a good reason to keep the bytes apart: they must never pass through
 - A program that reads a session file gets long lines. An extension that loads the whole file with `den.fs.read` can reach the memory limit, and `pcall` does not catch that.
 - An older den ignores the image entries. It can go on with such a session only while `<data dir>/images/` has the images, so the first request after a downgrade can fail.
 - The note changes an earlier message, so the first request after an image is gone writes the prompt cache again from there.
+
+## Measured
+
+A resumed session with an image still reads from the prompt cache. Measured on 2027-01-03 with the provider `claude-code` and the model `haiku`. Each prompt ran in a den of its own, and the second and third went on with `-c`:
+
+| Call | `cache_read` | `cache_write` |
+|---|---|---|
+| 1: asks for the tool `read` | 0 | 8188 |
+| 2: gets the image, and answers | 8188 | 187 |
+| 3: after a resume, a question about the image | 8375 | 35 |
+| 4: after another resume, asks for a text file | 8410 | 25 |
+| 5: gets the text, and answers | 8435 | 77 |
