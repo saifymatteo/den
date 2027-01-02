@@ -517,7 +517,7 @@ The user can choose another key in `/keys`. `action` is the name of the action i
 
 | Event | When | Data |
 |---|---|---|
-| `session_start` | A session opens: at the start, and after `/new`, `/resume`, `/fork` and `/reload` | `session_id`, `cwd`, `data_dir`, `interactive`, `resumed`, `provider`, `model`, `level`, `history`, `records` |
+| `session_start` | A session opens: at the start, and after `/new`, `/resume`, `/fork` and `/reload` | `session_id`, `cwd`, `data_dir`, `interactive`, `terminal`, `resumed`, `provider`, `model`, `level`, `history`, `records` |
 | `prompt` | Before a prompt enters the conversation | `text` |
 | `before_turn` | At the start of a turn, after `prompt` | `prompt`, `name`, `first_prompt`, `sent` |
 | `before_reply` | Before each call of the model in a turn, the first one too | `used`, `limit`, `compact_at`, `sent` |
@@ -553,7 +553,9 @@ For `prompt`, `tool_output` and `tool_result`, the next handler gets the changed
 
 What the fields mean:
 
-- `interactive` is false in `den -p`. `resumed` is true when the session has a past. `history` is that past, and is empty for a new session.
+- `interactive` is true when someone drives the session, and den goes on after a turn. Background work needs it. It is false in `den -p`.
+- `terminal` is true when den owns the terminal, as with its screen. It is false in `den -p`, and can be false while `interactive` is true. Before you claim the terminal, such as its title or its pane, check this field. An older den does not send it, so `event.interactive and event.terminal ~= false` works with each den.
+- `resumed` is true when the session has a past. `history` is that past, and is empty for a new session.
 - `data_dir` is where den keeps its files. Put your own files there, not in the working directory.
 - `provider` and `model` can be nil: when the user chose none yet, or chose the default of the provider.
 - `first_prompt` is the first prompt that the user typed in the session. `name` is the session name. Both can be nil.

@@ -300,6 +300,7 @@ class Core {
     'session_id': log.sessionId,
     'cwd': options.cwd,
     'interactive': options.interactive,
+    'terminal': options.terminal,
     'data_dir': Directory(options.dataDir).absolute.path,
     'resumed': resumed,
     'provider': _provider?.name,

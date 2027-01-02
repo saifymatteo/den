@@ -101,7 +101,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/tui/program_status.dart](lib/src/tui/program_status.dart) | Window title, state (OSC 7501) and resume command (OSC 7577) for the terminal. See "Program status". |
 | [lib/src/core/core.dart](lib/src/core/core.dart) | Agent loop, sessions, choice of the model, and the host functions that need a running core. |
 | [lib/src/core/protocol.dart](lib/src/core/protocol.dart) | The client protocol: every message in both directions with its fields, and the checks. The core checks what a client sends: a wrong field gives an `error` that names it. The test harness checks what the core sends. Pure functions. |
-| [lib/src/core/core_options.dart](lib/src/core/core_options.dart) | How den was started: flags, directories, environment. |
+| [lib/src/core/core_options.dart](lib/src/core/core_options.dart) | How den was started: flags, directories, environment, and whether someone drives the session (`interactive`) and den owns the terminal (`terminal`). |
 | [lib/src/core/dotenv.dart](lib/src/core/dotenv.dart) | Reads `<data dir>/.env`. A variable of the real environment wins. |
 | [lib/src/core/extension_set.dart](lib/src/core/extension_set.dart) | One loaded set of extensions with its processes, streams and temp files; calls the gate and then the host function. `/reload` replaces it. |
 | [lib/src/core/host_functions.dart](lib/src/core/host_functions.dart) | The table of the host functions: capability, whether each works while an extension loads, and what serves it. |
@@ -244,6 +244,8 @@ The system prompt stays the same bytes in a session, or the prompt cache is lost
 Each extension declares capabilities in `extension.json`. The table `hostFunctions` in [host_functions.dart](lib/src/core/host_functions.dart) declares each host function once: its capability, whether it works while an extension loads, and what serves it. The gate in [capabilities.dart](lib/src/core/capabilities.dart) (`checkedCall`) reads it before each call. It refuses a function that the manifest does not grant, and one that the table does not declare. A new host function needs a line in the table and one in `test/host_functions_test.dart`. An extension whose manifest names a capability that den does not know does not load, wherever it comes from.
 
 A function made with `HostFunction.ofCore` needs the running core, so it fails while an extension loads. That is why an extension calls `den.ui.style` in `session_start`, whose payload has `provider`, `model` and `level`.
+
+The payload of `session_start` also says who uses den. `interactive`: someone drives the session, and den goes on after a turn, so background work makes sense. `terminal`: den owns the terminal, so an extension can claim it. Both are true in the TUI and false in `den -p`. `CoreOptions.terminal` follows `interactive` unless the client sets it; a client without a terminal sets it to false.
 
 | Capability | Host functions |
 |---|---|
