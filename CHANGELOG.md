@@ -93,6 +93,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - A URL that wraps opens as a whole, not only the part on one line.
 - Text that you select with the mouse is marked while you drag, not only after you release the button.
 - The output of a tool no longer ends with an empty line, and the count of hidden lines leaves it out.
+- A click on the line of an open tool group closes it, also when all its calls failed or still run. Before, the line had no sign and the click did nothing.
 - An error of a tool that starts with empty lines shows its first line with text in a closed tool group. Before, that line was empty.
 - A command takes its text also from the next line: `/name`, a new line, then the name. Before, den called it an unknown command.
 

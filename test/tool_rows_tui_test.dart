@@ -184,6 +184,28 @@ void main() {
     });
   });
 
+  test('an open group closes with a click, also when all its calls failed or run; closed, it has no sign', () async {
+    await withMessages((tester, send) async {
+      await send([starts('a.txt'), ends('a.txt', 'no', isError: true), starts('b.txt')]);
+      final closed = ['  … Read 2 files', '---', '  ✗ read a.txt', '    no', '---', '  … read b.txt', '    running…'];
+      expect(rows(tester), closed);
+      await click(tester, 'Read 2 files');
+      expect(rows(tester), closed, reason: 'it hides nothing');
+      await ctrlO(tester);
+      expect(rows(tester), [
+        '▾ … Read 2 files',
+        '---',
+        '    ✗ read a.txt',
+        '      no',
+        '---',
+        '    … read b.txt',
+        '      running…',
+      ]);
+      await click(tester, 'Read 2 files');
+      expect(rows(tester), closed);
+    });
+  });
+
   test('a closed group shows the calls that run below those that failed; open, they keep their place', () async {
     await withMessages((tester, send) async {
       await send([

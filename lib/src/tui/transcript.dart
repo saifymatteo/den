@@ -177,8 +177,9 @@ class ToolGroup extends Block implements Foldable {
     return [...calls.where((t) => t.result != null), ...calls.where((t) => t.result == null)];
   }
 
-  /// Whether the group hides a call while it is closed.
-  bool get folds => hasLine && normal.any((t) => !t.isUrgent);
+  /// Whether a click on the group line changes something: an open group closes, and a closed one opens when it hides a
+  /// call.
+  bool get folds => hasLine && (open || normal.any((t) => !t.isUrgent));
 
   @override
   bool open;
