@@ -7,11 +7,11 @@ import 'package:nocterm/nocterm.dart' show runApp, shutdownApp;
 import 'acp/server.dart';
 import 'core/commands.dart' show splitCommand;
 import 'core/confine.dart' show homeOf;
-import 'core/control_characters.dart' show oneLine;
 import 'core/core.dart';
 import 'core/core_options.dart';
 import 'core/event_log.dart';
 import 'core/proc.dart' show resumeTokenVariable;
+import 'core/shown_image.dart' show shownImageLine;
 import 'extension_commands.dart';
 import 'extension_tests.dart';
 import 'list_text.dart';
@@ -175,6 +175,7 @@ Future<int> runCli(
 
   final disabled = {...opts.multiOption('disable')};
   final extraDirs = opts.multiOption('extension');
+  final hasScreen = prompt == null && !isAcp;
   final vars = env ?? Platform.environment;
   final otherDataDir = dataDir == _defaultDataDir(vars) ? null : dataDir;
   Future<Core> startCore(String cwd, {void Function(Map<String, Object?>)? onMessage}) => Core.start(
@@ -191,9 +192,9 @@ Future<int> runCli(
       extensionDirs: extraDirs,
       disabled: disabled,
       interactive: prompt == null,
-      terminal: prompt == null && !isAcp,
-      forms: prompt == null && !isAcp,
-      backgroundForms: prompt == null && !isAcp,
+      terminal: hasScreen,
+      forms: hasScreen,
+      backgroundForms: hasScreen,
       env: env,
     ),
     onMessage: onMessage,
@@ -440,8 +441,7 @@ Future<int> _headless(
       case 'meter':
         meter = m;
       case 'shown_image':
-        final (text, path) = (m['text'], oneLine('${m['path']}'));
-        err.writeln('den: image: ${text == path ? path : '$text: $path'}');
+        err.writeln('den: image: ${shownImageLine(m)}');
       case 'error':
         err.writeln('den: ${m['message']}');
       case 'turn_end':

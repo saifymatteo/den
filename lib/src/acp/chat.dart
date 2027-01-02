@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../core/core.dart';
+import '../core/shown_image.dart';
 import 'rpc.dart';
 
 /// Why a prompt needs a provider, for a user who sees no terminal.
@@ -80,6 +81,9 @@ class Chat {
         _chunk('agent_message_chunk', text);
       case {'type': 'thinking_delta', 'text': final String text}:
         _chunk('agent_thought_chunk', text);
+      case {'type': 'shown_image'}:
+        // A paragraph of its own: the editor joins the chunks of a reply.
+        _chunk('agent_message_chunk', '\n\n${shownImageLine(message)}\n\n');
       case {'type': 'tool_call', 'id': final id, 'name': final name, 'input': final input}:
         _update({
           'sessionUpdate': 'tool_call',

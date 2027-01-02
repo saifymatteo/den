@@ -4,7 +4,7 @@ Status: accepted (2027-01-02).
 
 ## Context
 
-The agent can only ask in its reply, and the user types the whole answer. pi has `ask_user`: a form with choices, notes and images. It draws the form itself, so it works in the terminal of pi and nowhere else. A client for editors is planned, over the [Agent Client Protocol](https://agentclientprotocol.com/protocol/v1/elicitation) (ACP). It can show only flat forms.
+The agent can only ask in its reply, and the user types the whole answer. pi has `ask_user`: a form with choices, notes and images. It draws the form itself, so it works in the terminal of pi and nowhere else. Editors drive den over the Agent Client Protocol ([ADR 0042](0042-den-in-an-editor.md)). It has [flat forms](https://agentclientprotocol.com/protocol/v1/elicitation) only, and `den acp` shows none yet.
 
 ## Decision
 
@@ -13,7 +13,7 @@ The agent can only ask in its reply, and the user types the whole answer. pi has
 - **The answer is `submit`, `decline` or `cancel`.** A submitted form can have questions without an answer: they are missing in `answers`. A request for an explanation is a submitted form with `clarify`.
 - **Own words stand apart from the chosen options**, in `own`. Every question takes them, so the agent never mistakes a typed text for one of its options.
 - **The core cancels the turn.** When the user cancels a form, the core stops the turn that waits for it, as the message `cancel` does. So every client does the same. After a decline the agent goes on.
-- **The core closes a form that nobody can answer**: after a cancelled turn, a reload, a change of the session or of the branch, and at the exit. The extension gets `cancel` with `closed = true`, so it can tell this from the user. At the exit, a turn that waits for a form stops. Else den would wait for an answer that cannot come.
+- **The core closes a form that nobody can answer**: after a cancelled turn, a reload, a change of the session or of the branch, and at the exit. The extension gets `cancel` with `closed = true`, so it can tell this from the user, and the `reason`, so it can tell a cancelled turn from a close after which the form should come back. At the exit, a turn that waits for a form stops. Else den would wait for an answer that cannot come.
 - **`form_closed` follows each `form`**, whatever ended it. So a client needs one rule to take a form away. The core ignores an answer to a closed form. It refuses an answer that does not fit, and then the form stays open.
 - **The client says at the start whether it shows forms**: `CoreOptions.forms`, apart from `interactive`. An extension reads it with `den.ui.shows_forms()` while it registers its tools. It never changes while den runs, because another list of tools costs the prompt cache ([ADR 0024](0024-stable-system-prompt.md)).
 - **Without forms, `den.ui.form` raises an error.** An invented answer would look like one of the user.
@@ -34,6 +34,8 @@ The agent can only ask in its reply, and the user types the whole answer. pi has
 - **In the TUI, such a form never opens by itself.** A row above the input names it, and Alt+A opens it or sets it aside. See [DESIGN.md](../../DESIGN.md).
 
 ## How it maps to ACP
+
+`den acp` does not use this yet.
 
 | Form | Elicitation |
 |---|---|
@@ -60,5 +62,6 @@ No question is a required field, because a form can have open questions. Notes, 
 - An extension must handle own words and a missing answer, also when its own question looks closed.
 - A form that opens during a turn belongs to that turn, as a process does, except one in the background.
 - Two dens with the same session each show the form. Each is a branch of its own in the log, so each conversation gets the answer that the user gave there.
+- `/fork` copies the record of an open form in the background. So the original and the copy each show the form, and each can get an answer.
 - A `session_start` handler that waits for a form holds the start of den. It has to ask in a task.
 - An open form is lost at the exit. An extension that wants it back writes a record ([ADR 0014](0014-records-of-extensions.md)).

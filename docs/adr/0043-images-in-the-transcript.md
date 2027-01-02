@@ -15,7 +15,7 @@ A prototype ([#179](https://github.com/saifymatteo/den/issues/179)) tried five w
 - **The core decodes the file once.** So the model hears of a broken file, and the client knows the size. The TUI keeps the rows free before it has read the file, and the transcript does not jump.
 - **The capability is `fs`**, because the function reads a file and tells whether it is there. With `fs:cwd`, the file must be in the working directory.
 - **The TUI draws placeholders.** It sends a PNG once. Then each cell is a sign that names its row and column of the image, so Nocterm handles it as text. Large images are scaled down first, and a GIF shows its first frame.
-- **Elsewhere the path is a link (OSC 8)** that opens the file. It stands over each image too. When the file is gone, the reason follows the path.
+- **Elsewhere the path is a link (OSC 8)** that opens the file. It stands over each image too. When the file is gone, the reason follows the path. An editor ([ADR 0042](0042-den-in-an-editor.md)) gets the text and the path as a paragraph of the reply.
 - **den asks the terminal in two steps.** First it asks only for the name (`CSI > q`). It sends a graphics command only to a terminal that answers, because Terminal.app shows each such command as text and does not tell its name. Ghostty does not know the question for placeholders, so its name counts, as that of kitty from 0.28.
 - **tmux tells its own name.** Then den asks again through tmux, which needs `allow-passthrough on`.
 - **den deletes its images** at the exit and when another session opens. Nobody else does that for placeholders.

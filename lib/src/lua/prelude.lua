@@ -498,8 +498,10 @@ function den.ui.shows_forms(opts) return host("ui.shows_forms", { background = o
 --- form = {title, questions = {{id, label, prompt, multiple, options = {{value, label, description, recommended,
 --- preview = {text, image}}, ...}}, ...}}. Required: id, prompt, options and value. preview: what the user sees beside
 --- the option. Its image is the path of a file and needs `fs`; its text is required, for where no image can show.
---- Returns {action, answers, clarify, closed}. action: "submit", "decline" (go on without an answer) or "cancel", which
---- also stops the turn. closed: den closed the form, not the user. answers, only for "submit", has for each question that
+--- Returns {action, answers, clarify, closed, reason}. action: "submit", "decline" (go on without an answer) or
+--- "cancel", which also stops the turn. closed: den closed the form, not the user. reason, only with closed:
+--- "cancelled" (the turn was cancelled), "reload", "session" (another session, or another point of /tree) or "exit".
+--- answers, only for "submit", has for each question that
 --- the user answered, by its id: {values, own, note, option_notes}. values: the chosen options, a list that can be
 --- empty. own: the user's own words; own, note and each option note are {text, images = {{path, mark}, ...}}. mark:
 --- the part of the text that stands for the image, if any. clarify: the user wants an explanation first. Never ask

@@ -1,7 +1,6 @@
 import 'dart:collection';
 import 'dart:io';
 
-import '../lua/host.dart' show HostError;
 import 'proc.dart';
 
 /// The most files in one list, so a huge directory cannot hold up den.
@@ -53,29 +52,11 @@ Future<Iterable<String>?> _gitFiles(Processes procs, String cwd) async {
 }
 
 Future<List<String>?> _lsFiles(Processes procs, String cwd, List<String> which) async {
-  final owner = Object();
-  final out = StringBuffer();
-  try {
-    final started = await procs.spawn(owner, {
-      'cmd': 'git',
-      // The configuration of a repository can name a program as its file monitor: a list must not run it.
-      'args': ['-c', 'core.fsmonitor=false', 'ls-files', '-z', ...which],
-      'timeout': 10000,
-      // A cancel of the turn must not stop it.
-      'background': true,
-    }, cwd);
-    while (true) {
-      final event = await procs.read(owner, {'id': started['id']});
-      if (event['stream'] == 'stdout') out.write(event['data']);
-      if (event.containsKey('exit')) {
-        if (event['exit'] != 0) return null;
-        return out.toString().split('\x00').where((file) => file.isNotEmpty).toList();
-      }
-    }
-  } on HostError {
-    // No git on PATH.
-    return null;
-  }
+  // The configuration of a repository can name a program as its file monitor: a list must not run it.
+  final args = ['-c', 'core.fsmonitor=false', 'ls-files', '-z', ...which];
+  final answer = await procs.output('git', args, cwd: cwd, timeout: const Duration(seconds: 10));
+  if (answer == null || answer.exitCode != 0) return null;
+  return answer.stdout.split('\x00').where((file) => file.isNotEmpty).toList();
 }
 
 /// The files under [cwd], those of the upper directories first. It follows no links.

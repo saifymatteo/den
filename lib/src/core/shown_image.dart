@@ -5,6 +5,13 @@ import 'confine.dart';
 import 'control_characters.dart';
 import 'image_file.dart';
 
+/// The [message] `shown_image` in one line, for a client that cannot draw: its text and its path, or only the path when
+/// the text says the same.
+String shownImageLine(Map<String, Object?> message) {
+  final (text, path) = ('${message['text']}', oneLine('${message['path']}'));
+  return text == path ? path : '$text: $path';
+}
+
 /// An image file that an extension shows to the user with `den.ui.image` (ADR 0043). The clients and the session file
 /// get the path and never the image.
 class ShownImage {

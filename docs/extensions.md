@@ -218,7 +218,7 @@ These rules hold for every extension:
 - Each extension has its own Lua 5.4 state. Two extensions never share a variable.
 - You have the libraries `string`, `table`, `math`, `utf8` and `coroutine`. There is no `io`, `os`, `debug`, `package`, `dofile` or `loadfile`. For files, processes and time, use `den`.
 - Do not use `print`. It writes to stderr, over the screen of den.
-- An extension has 64 MB of memory. It may run 200 million Lua instructions between two calls of a `den` function. Above a limit, den raises an error.
+- An extension has 64 MB of memory. It may run 200 million Lua instructions between two calls of a `den` function. Above a limit, den raises an error. Nothing catches the error of too many instructions: `pcall` returns, and den then stops the call at the next instruction. `xpcall` does not call its message handler for it.
 - A failed call never stops den. The user sees an error, and all else goes on.
 
 ### Tasks
@@ -1077,7 +1077,7 @@ test("says why a file cannot show", { files = { ["notes.txt"] = "hi" } }, functi
 end)
 ```
 
-- den draws the image in Ghostty and in kitty 0.28 or later, also inside tmux with `allow-passthrough on`. In another terminal, the user sees the path as a link that opens the file. `den -p` prints the path on stderr.
+- den draws the image in Ghostty and in kitty 0.28 or later, also inside tmux with `allow-passthrough on`. In another terminal, the user sees the path as a link that opens the file. An editor (`den acp`) shows the text and the path as a part of the reply. `den -p` prints both on stderr.
 - `text` is optional and has one line. It says what the image shows, and it stands beside the path.
 - den raises an error when the file is missing, is larger than 50 MB, or is no image that it can read.
 - ⚠ The session file keeps only the path. When the file changes, the user sees the new image. When it is gone, the user sees the path and the reason. So do not show a file of `den.fs.temp`: den deletes it.
@@ -1103,9 +1103,9 @@ In place of a name you can give `{ name = "greeting", from = path }`. Then den a
 
 ## Forms
 
-`den.ui.form(form)` asks the user and returns when the form is over. den draws the form, and an editor that works with den can show a simpler one. ⚠ Never ask for a password, a key or a token: what the user types reaches your extension as plain text. Use a [setting](#settings) of the type `secret`.
+`den.ui.form(form)` asks the user and returns when the form is over. Only the screen of den shows forms today. ⚠ Never ask for a password, a key or a token: what the user types reaches your extension as plain text. Use a [setting](#settings) of the type `secret`.
 
-`den -p` and subagents have nobody to ask. There `den.ui.shows_forms()` is false and `den.ui.form` raises an error. Ask it while your extension loads, and register a tool only when it can work. The answer stays the same while den runs.
+`den -p` and subagents have nobody to ask, and an editor (`den acp`) shows no forms. There `den.ui.shows_forms()` is false and `den.ui.form` raises an error. Ask it while your extension loads, and register a tool only when it can work. The answer stays the same while den runs.
 
 This extension lets the model ask where to deploy. It is `deploy/extension.json`:
 
@@ -1180,7 +1180,14 @@ The screen of den shows a page for each question, with the `label` as its name, 
 |---|---|
 | `"submit"` | The user sent the form. `answers` has an answer for each question that the user answered, by the `id` of the question. `clarify` is true when the user wants an explanation first. |
 | `"decline"` | The user does not answer. Go on without the answer. |
-| `"cancel"` | The user closed the form, which also stops the turn. `closed` is true when den closed it. |
+| `"cancel"` | The user closed the form, which also stops the turn. `closed` is true when den closed it, and `reason` says why. |
+
+| `reason` | Why den closed the form |
+|---|---|
+| `"cancelled"` | The turn of the form was cancelled. The user does not want to answer now, so do not ask again by yourself. |
+| `"reload"` | The user ran `/reload`, or changed a setting. |
+| `"session"` | The user went to another session or to another point of `/tree`. |
+| `"exit"` | den closes, also when that stops a turn. |
 
 | Field of an answer | Meaning |
 |---|---|
@@ -1191,7 +1198,7 @@ The screen of den shows a page for each question, with the `label` as its name, 
 
 `own` and each note are a table `{text, images}`. One of the two can be missing. Each image is `{path, mark}`, in the order of the text. `mark` is the part of `text` that stands for the image, such as `[Image #1]`. It is missing when there is no such part.
 
-den refuses an answer with a path that is no image, and the form stays open. To show the images to the model, give each path to `den.fs.image` and put what it returns into the `images` of your [result](#tools). Use `pcall`: the file can be gone by then, or den cannot decode it. Say in the text which question each image belongs to, because the model gets the images after the text.
+den refuses an answer with an image that is gone, larger than 50 MB or no image, and the form stays open. To show the images to the model, give each path to `den.fs.image` and put what it returns into the `images` of your [result](#tools). Use `pcall`: the file can be gone by then, or den cannot decode it. Say in the text which question each image belongs to, because the model gets the images after the text.
 
 These rules hold for forms:
 
@@ -1279,7 +1286,7 @@ These rules hold for forms in the background:
 
 - No turn waits for the form. A cancelled turn leaves it open, and `"cancel"` ends only the form.
 - Not every client shows them. Ask `den.ui.shows_forms({ background = true })` while your extension loads. Without them, the call raises an error.
-- den closes the form at `/reload`, at the exit and when the user goes to another session. The function then gets `closed = true`. Open the form again in `session_start` and `branch`, as `restore` does here.
+- den closes the form at `/reload`, at the exit and when the user goes to another session. The function then gets `closed = true` and the `reason`. Open the form again in `session_start` and `branch`, as `restore` does here.
 - At the start of den, send the answer with `starts_turn = false`. The terminal can open an old session by itself, and no turn should start then.
 
 ## Files
@@ -1623,7 +1630,7 @@ In the root of a collection, `den new <name>` makes one more extension. It does 
 | `test.command(name, args)` | Runs a command and returns its text, or its [list](#lists) as data: `{title, empty, rows, actions}`. There the id of a row is a text, and each of its `values` is `{text, color}`. `args` is what the user types after the name, such as `"remove Ada"`. The commands of den work too, such as `"reload"`. Raises when it fails, also for an argument that it does not accept. |
 | `test.action(name, key, id)` | Runs an action of the list that `test.command(name)` gave last, on the row with this id. Returns its text or nil, and the list after it. Raises when it fails. |
 | `test.replies(list)` | Adds replies of the model, one for each call: `{text, thinking, tool_calls, usage}` |
-| `test.answers(list)` | Adds answers to [forms](#forms), one for each form in the order in which they open: `{action, answers, clarify}`, as `den.ui.form` returns them. The default of `action` is `"submit"`. It needs the option `forms`. |
+| `test.answers(list)` | Adds answers to [forms](#forms), one for each form in the order in which they open: `{action, answers, clarify}`, as `den.ui.form` returns them. The default of `action` is `"submit"`. `{reason = "cancelled"}` cancels the turn in place of an answer, for a form that opens in `test.prompt`. It needs the option `forms`. |
 | `test.prompt(text)` | Sends a prompt, waits for the end of the turn and returns the last text of the model. Raises when the turn fails, or a handler in it, such as `before_turn`. `stop` handlers run after the turn: use `test.event`. |
 | `test.messages(type)` | What den sent to its client, such as `"status"`, `"widget"`, `"prompt"` or `"error"`. [protocol.dart](https://github.com/saifymatteo/den/blob/main/lib/src/core/protocol.dart) lists all. |
 | `test.write(path, text)` | Writes a file |

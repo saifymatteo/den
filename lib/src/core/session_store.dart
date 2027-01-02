@@ -5,6 +5,7 @@ import 'dart:math';
 import '../lua/host.dart' show HostError;
 import 'event_log.dart';
 import 'given.dart';
+import 'proc.dart';
 import 'session_lock.dart';
 
 /// Why one group stays where it is.
@@ -34,7 +35,10 @@ typedef _Session = ({
 class SessionStore {
   final Directory _sessions;
   final Directory _trash;
-  SessionStore(String dataDir)
+
+  /// Runs the program that tells on macOS which files are open.
+  final Processes _procs;
+  SessionStore(String dataDir, this._procs)
     : _sessions = Directory('$dataDir${Platform.pathSeparator}sessions'),
       _trash = Directory('$dataDir${Platform.pathSeparator}trash');
 
@@ -277,16 +281,18 @@ class SessionStore {
     return files;
   }
 
-  static Future<Set<String>> _openFilesOfMac() async {
-    try {
-      final answer = await Process.run('/usr/sbin/lsof', ['-nPw', '-Fn']).timeout(const Duration(seconds: 30));
-      return {
-        for (final line in '${answer.stdout}'.split('\n'))
-          if (line.startsWith('n/')) line.substring(1),
-      };
-    } catch (_) {
-      return const {};
-    }
+  Future<Set<String>> _openFilesOfMac() async {
+    // It can end with an error and still tell all: it names the files that it could not look at.
+    final answer = await _procs.output(
+      '/usr/sbin/lsof',
+      const ['-nPw', '-Fn'],
+      cwd: '/',
+      timeout: const Duration(seconds: 30),
+    );
+    return {
+      for (final line in answer?.stdout.split('\n') ?? const <String>[])
+        if (line.startsWith('n/')) line.substring(1),
+    };
   }
 
   // ---------------------------------------------------------------- reading
@@ -337,7 +343,6 @@ class SessionStore {
     if (stat.type == .notFound) return null;
     final id = place.last.substring(0, place.last.length - '.jsonl'.length);
     final summary = EventLog.summaryOf(file);
-    final parent = summary?.forkedFrom ?? summary?.subagentOf ?? summary?.openedFrom;
     final modified = stat.modified.millisecondsSinceEpoch;
     return (
       place: place,
@@ -346,14 +351,14 @@ class SessionStore {
       modified: modified,
       size: stat.size,
       id: id,
-      parent: parent,
+      parent: summary?.parent,
       json: {
         'id': id,
         'label': ?_short(summary?.label),
         'cwd': ?summary?.cwd,
         'used': modified,
-        'parent': ?parent,
-        if (summary?.forkedFrom != null) 'kind': 'fork' else if (summary?.subagentOf != null) 'kind': 'subagent',
+        'parent': ?summary?.parent,
+        'kind': ?summary?.kind,
       },
     );
   }
@@ -393,8 +398,8 @@ class SessionStore {
 }
 
 /// Serves `den.sessions.<name>` with [args], for the sessions in [dataDir].
-Future<Object?> serveSessions(String name, String dataDir, Map<String, Object?> args) async {
-  final store = SessionStore(dataDir);
+Future<Object?> serveSessions(String name, String dataDir, Processes procs, Map<String, Object?> args) async {
+  final store = SessionStore(dataDir, procs);
   List<String> ids() => [
     for (final id in listOf('ids', args['ids']))
       if (id is String) id else throw HostError('an id must be a text'),

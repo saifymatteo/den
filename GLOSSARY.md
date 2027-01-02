@@ -49,6 +49,7 @@
 - **Prompt history**: the prompts sent in one working directory, which the TUI browses with Up and Down. The TUI keeps it in `<data-dir>/history/`; it is not part of the event log.
 - **Inner call**: a tool call that a tool makes with `call.run` while it runs. Its **parent** is the call of that tool. The transcript shows it under its parent, and the model does not get it (ADR 0040).
 - **Deferred tool**: a tool that the request leaves out while the model has another tool that finds and calls it, such as `codemode`. Its **group** is what it belongs to, such as an MCP server (ADR 0040).
+- **codemode**: the extension of den-extensions with a tool of the same name. The model gives it a Lua script that makes **inner calls** and finds **deferred tools**. The model gets only the output of the script.
 - **Tool group**: tool calls in a row, shown in the TUI as one line that opens into one line per call. A call that reads a skill has a group of its own.
 - **Look**: how the TUI draws the session. den has one look of its own (ADR 0018); extensions change parts of it with `den.ui.style`.
 - **Theme**: a named set of colors by role, chosen with `/theme`. It changes no layout.
@@ -71,6 +72,8 @@
 - **den-extensions**: the collection of den's own extensions that den does not bundle, in a repository of its own (ADR 0022).
 - **Moved extension**: one of den-extensions that den bundled before.
 - **redact**: the extension of den-extensions that masks secrets in tool output with `[redacted:<variable or format>]`. It holds streamed output until a line ends, so a secret split across two reads never shows.
+- **guard**: the extension of den-extensions that refuses calls which would open files with secrets, and a few commands that cannot be undone. It stops mistakes and is no sandbox. Not **redact**, which changes the output of a call that ran.
+- **Phase**: a step of a workflow, such as plan, build or review, that `/flow <phase>` of den-extensions starts. It has a prompt, and mostly a session, a model and a thinking level of its own.
 - **Disabled extension**: an extension that does not load, because `/extensions` turned it off, or because `--disable <name>` keeps it out of one run.
 - **Installed extension**: an extension from an item of `extensions` in `settings.json`: a git repository or a directory. `den install` adds the item, or the user writes it. For one from git, the user approves its capabilities.
 - **Local extension**: an extension that the user put into `~/.den/extensions`. It loads without an install.

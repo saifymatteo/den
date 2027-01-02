@@ -100,6 +100,36 @@ class Processes {
     return started;
   }
 
+  /// Runs [cmd] for den itself, not for an extension, and returns its exit code and its stdout. Null when it cannot start
+  /// or does not end within [timeout]: a part of the output must not pass for all of it. A cancel of the turn does not
+  /// stop it.
+  Future<({int exitCode, String stdout})?> output(
+    String cmd,
+    List<String> args, {
+    required String cwd,
+    required Duration timeout,
+  }) async {
+    final owner = Object();
+    final out = StringBuffer();
+    try {
+      final started = await spawn(owner, {
+        'cmd': cmd,
+        'args': args,
+        'timeout': timeout.inMilliseconds,
+        'background': true,
+      }, cwd);
+      while (true) {
+        final event = await read(owner, {'id': started['id']});
+        if (event['stream'] == 'stdout') out.write(event['data']);
+        if (event['exit'] case final int code) {
+          return event['killed'] == true ? null : (exitCode: code, stdout: '$out');
+        }
+      }
+    } on HostError {
+      return null;
+    }
+  }
+
   Future<Map<String, Object?>> _spawn(Object owner, Map<String, Object?> args, String cwd) async {
     final cmd = args['cmd'];
     if (cmd is! String || cmd.isEmpty) throw HostError('den.proc.spawn: cmd is required');
@@ -193,15 +223,17 @@ const _drainGrace = Duration(milliseconds: 500);
 
 class _Proc {
   final Object owner;
-  final Process process;
-  final _events = Queue<Map<String, Object?>>();
+
+  /// Null once the extension read the exit: nothing is left to do with the process then.
+  Process? _process;
+  var _events = Queue<Map<String, Object?>>();
   final done = Completer<Map<String, Object?>>();
   Completer<void>? _wake;
   Timer? _timer;
   var _killed = false;
   var _timedOut = false;
 
-  _Proc(this.owner, this.process, {required bool lines, Duration? timeout}) {
+  _Proc(this.owner, Process process, {required bool lines, Duration? timeout}) : _process = process {
     // A write to a process that exited fails asynchronously; write() reports it.
     process.stdin.done.catchError((_) {});
     if (timeout != null) {
@@ -242,7 +274,13 @@ class _Proc {
       if (done.isCompleted) return done.future;
       await (_wake ??= Completer<void>()).future;
     }
-    return _events.removeFirst();
+    final event = _events.removeFirst();
+    // An extension can start thousands of processes until the next reload. Of this one, only [done] stays.
+    if (event.containsKey('exit')) {
+      _process = null;
+      _events = Queue();
+    }
+    return event;
   }
 
   /// The last write. Each one waits for the one before: stdin refuses data during a flush.
@@ -255,19 +293,22 @@ class _Proc {
   }
 
   /// Closes stdin after the writes that still wait.
-  Future<void> closeStdin() => _written.then((_) => process.stdin.close()).catchError((_) {});
+  Future<void> closeStdin() => _written.then((_) => _process?.stdin.close()).catchError((_) {});
 
   Future<void> _write(String data) async {
+    final stdin = _process?.stdin;
+    if (stdin == null) throw HostError('den.proc: cannot write to stdin: the process ended');
     try {
-      process.stdin.add(utf8.encode(data));
-      await process.stdin.flush();
+      stdin.add(utf8.encode(data));
+      await stdin.flush();
     } catch (e) {
       throw HostError('den.proc: cannot write to stdin: $e');
     }
   }
 
   Future<void> kill() async {
-    if (done.isCompleted) return;
+    final process = _process;
+    if (process == null || done.isCompleted) return;
     _killed = true;
     await _killTree(process.pid);
     await done.future;
@@ -282,7 +323,7 @@ class _Proc {
 /// faster than `ps` reads it.
 Future<void> _killTree(int pid) async {
   if (Platform.isWindows) {
-    await Process.run('taskkill', ['/F', '/T', '/PID', '$pid']);
+    await _runOfSystem('taskkill', ['/F', '/T', '/PID', '$pid']);
     return;
   }
   final tree = {pid};
@@ -303,9 +344,17 @@ Future<void> _killTree(int pid) async {
   }
 }
 
+/// Runs a program of the system that ends by itself, in the environment of den without [resumeTokenVariable].
+Future<ProcessResult> _runOfSystem(String cmd, List<String> args) => Process.run(
+  cmd,
+  args,
+  environment: {...Platform.environment}..remove(resumeTokenVariable),
+  includeParentEnvironment: false,
+);
+
 Future<Map<int, List<int>>> _childrenByParent() async {
   final children = <int, List<int>>{};
-  final ps = await Process.run('ps', ['-A', '-o', 'pid=,ppid=']);
+  final ps = await _runOfSystem('ps', ['-A', '-o', 'pid=,ppid=']);
   for (final line in '${ps.stdout}'.split('\n')) {
     final fields = line.trim().split(RegExp(r'\s+')).map(int.tryParse).toList();
     if (fields.length == 2 && fields[0] != null && fields[1] != null) {

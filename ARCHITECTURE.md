@@ -139,11 +139,13 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/core/command_lists.dart](lib/src/core/command_lists.dart) | Runs the commands of extensions and keeps the last list of each: serves the messages `list` and `action`, and sends `list_changed`. |
 | [lib/src/core/forms.dart](lib/src/core/forms.dart) | The open forms of `den.ui.form`: checks each form and its answer, and closes them. See "Forms". |
 | [lib/src/core/event_log.dart](lib/src/core/event_log.dart) | Append-only JSONL event log. |
+| [lib/src/core/session_store.dart](lib/src/core/session_store.dart) | `den.sessions`: the groups of sessions and their trash. See "The trash of sessions". |
+| [lib/src/core/session_request.dart](lib/src/core/session_request.dart) | `den.session.open`: reads and checks what the extension asks for. |
 | [lib/src/core/log_lines.dart](lib/src/core/log_lines.dart) | Reads the lines of a session file, and jumps over the data of images. |
 | [lib/src/core/session_lock.dart](lib/src/core/session_lock.dart) | The lock of a den on the session that it has open. |
 | [lib/src/core/history.dart](lib/src/core/history.dart) | Derived history and compacted path. Pure functions. |
 | [lib/src/core/meter.dart](lib/src/core/meter.dart) | Token meter. Pure function. |
-| [lib/src/core/proc.dart](lib/src/core/proc.dart) | `den.proc`: processes, streamed output, tree kill. On Linux and macOS each process gets a session of its own (`den_own_session` in the shim), so an interactive shell cannot take the terminal from den; a program that asks for a password on the terminal, such as `sudo`, fails. |
+| [lib/src/core/proc.dart](lib/src/core/proc.dart) | `den.proc`: processes, streamed output, tree kill. On Linux and macOS each process gets a session of its own (`den_own_session` in the shim), so an interactive shell cannot take the terminal from den; a program that asks for a password on the terminal, such as `sudo`, fails. `Processes.output` runs a program for den itself, such as `git` or `lsof`, so that it also ends with den and never gets `OSC7577_TOKEN`. |
 | [lib/src/core/http.dart](lib/src/core/http.dart) | `den.http`, `den.http.open`, `den.http.serve`. |
 | [lib/src/core/images.dart](lib/src/core/images.dart) | `den.fs.image`: the image store, scaling, and the bytes in request bodies. |
 | [lib/src/core/image_file.dart](lib/src/core/image_file.dart) | Reads, checks and decodes an image file, for the core and the TUI. |
@@ -241,17 +243,18 @@ The system prompt stays the same bytes in a session, or the prompt cache is lost
 
 [ADR 0039](docs/adr/0039-forms.md) has the reasons, and `protocol.dart` the fields of `form`, `form_answer` and `form_closed`.
 
-- `CoreOptions.forms` says whether the client shows forms. The TUI does, `den -p` does not. It never changes while den runs.
+- `CoreOptions.forms` says whether the client shows forms. The TUI does, `den -p` and `den acp` do not. It never changes while den runs.
 - `den.ui.form` waits for the end of its form. A form that opens during a turn belongs to that turn (`Processes.turnOfCaller`), as a process does; that of a `stop` handler does not.
+- den gives the extension a `reason` for each form that it closes (`FormClose`). A cancel that comes from the exit is `exit`, not `cancelled`, so an extension can show the form again in the next den.
 - `Core._cancel` closes the forms of the turn. A `form_answer` with `cancel` calls it for the turn of the form.
-- `Core._finishStops` closes all forms before it waits for the `stop` handlers, because one of these can wait for a form. `/new`, `/resume`, `/fork`, `/tree`, `/reload` and `den.session.open` call it. What opens after that closes right before `session_start` or `branch`.
+- `Core._finishStops` closes all forms before it waits for the `stop` handlers, because one of these can wait for a form. `/new`, `/resume`, `/fork`, `/tree`, `/reload` and `den.session.open` call it. What opens after that closes right before `session_start` or `branch`. `/tree` calls it only after the model wrote the summary: when that fails, the user stays, and so do the forms.
 - At the exit, a turn that waits for a form is cancelled, and a new form closes at once.
 - A form in the background has no turn. `_whenFormEnds` gives its end to the function of the extension and puts that work into `_stops`, so a change of the session and the exit wait for it. Without that, the record of an answer could land in the next session.
 - `CoreOptions.backgroundForms` says whether the client shows forms in the background. In the TUI, `DenTui` holds the answers so far (`FormAnswer`), so a form that the user sets aside keeps them.
 - The `session` message has the open `forms`, so a client that joins can show them.
 - `checkForm` sends the image of each preview through the gate of the file functions (`ExtensionSet.fileOf`), and does not look at the file. `OptionPreview` of the TUI does.
 - `PreviewPlace` has one size for all options of a question, and `_keyRows` keeps the same number of rows, so the form does not move with the mark. An image counts as a square one, because its size comes only after an isolate read it.
-- `Forms.answer` looks at each image of an answer (`imageProblem`) and refuses one that is gone or no image. The TUI keeps the form until `form_closed`, so the user can correct the answer.
+- `Forms.answer` looks at each image of an answer (`checkImage`) and refuses one that is gone or no image. The TUI keeps the form until `form_closed`, so the user can correct the answer.
 - `insert` goes to the open text field of a form (`FormViewState.insert`), else to the input. The form keeps the path of each inserted image by its mark, and an answer has the images whose marks are still in its text.
 
 ## Images
@@ -287,7 +290,7 @@ The system prompt stays the same bytes in a session, or the prompt cache is lost
 - Each call into Lua is a task: a new coroutine that runs the function that [prelude.lua](lib/src/lua/prelude.lua) returns. The shim keeps it in the registry of the state.
 - A host function yields `{op, args}` as JSON. [host.dart](lib/src/lua/host.dart) serves it, then resumes the coroutine with `{value}` or `{error}`.
 - Lua never calls into Dart. Every shim call that can allocate runs inside `lua_pcall`, so a Lua error never unwinds through a Dart frame.
-- The shim gives each state a 64 MB allocator cap and an instruction budget of 200 million per resume. The budget hook re-arms itself, so `pcall` cannot swallow it. The main state has no hook, so no code of an extension runs there, and `setmetatable` refuses `__gc`, because Lua runs finalizers with the hooks off. The budget counts Lua instructions. A pattern can backtrack for minutes in one call of `string.find`, so the vendored `lstrlib.c` has the one change that den makes to Lua: each character that a pattern compares also counts (`den_charge`). Keep it when you update Lua.
+- The shim gives each state a 64 MB allocator cap and an instruction budget of 200 million per resume. The budget hook re-arms itself, so `pcall` cannot swallow it. Lua runs a hook with the hooks off, so `charge` turns them on again and takes away the message handler before it raises. Else the handler of `xpcall`, or a `__close` of a coroutine, would run without a budget. The main state has no hook, so no code of an extension runs there, and `setmetatable` refuses `__gc`, because Lua runs finalizers with the hooks off. The budget counts Lua instructions. A pattern can backtrack for minutes in one call of `string.find`, so the vendored `lstrlib.c` has the one change that den makes to Lua: each character that a pattern compares also counts (`den_charge`). Keep it when you update Lua.
 - Safe libraries only: base, coroutine, table, string, math, utf8. `dofile` and `loadfile` are removed. `load` accepts text chunks only.
 - **Modules** ([ADR 0021](docs/adr/0021-extension-modules-and-collections.md)): `require("text.cut")` runs `text/cut.lua` of the extension, once per Lua state.
   - [modules.dart](lib/src/core/modules.dart) reads all of its Lua files when den finds the extension, and their texts go into the state with the `load` message. So `require` never leaves Lua: it reads no file and needs no capability.
@@ -395,6 +398,7 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
 - `Chat` knows which prompts a turn took: a `prompt` message without `from` stands for the oldest one that waits. One with `from` can be a prompt of the user that an extension took over: then its `label` is the text. `turn_end` answers only the prompts that were taken, because an extension can have started the turn.
 - A turn that fails before its `prompt` message, as without a provider, answers the oldest prompt.
 - `session/cancel` sends `take_back` for each prompt that waits, then `cancel`. So it also stops a prompt whose turn has not started.
+- A `shown_image` becomes a paragraph of the reply with its text and its path (`shownImageLine`, as in `den -p`).
 - `turn_end` has the `stop_reason` of the provider. `max_tokens` and `refusal` reach the editor.
 - Only `Rpc` writes to stdout, and `print` in Lua goes to stderr. An error that does not end a turn goes to stderr.
 

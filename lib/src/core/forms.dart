@@ -4,10 +4,28 @@ import '../lua/host.dart' show HostError;
 import 'confine.dart' show resolvePath;
 import 'control_characters.dart';
 import 'given.dart';
-import 'images.dart' show imageProblem;
+import 'image_file.dart';
 
-/// How a form ended, for the extension: `{action, answers, clarify, closed}`.
+/// How a form ended, for the extension: `{action, answers, clarify, closed, reason}`.
 typedef FormResult = Map<String, Object?>;
+
+/// Why den closed a form. The extension gets the name as `reason`.
+enum FormClose {
+  /// The turn that waited for the form was cancelled.
+  cancelled,
+
+  /// `/reload`, also that of a change in `/settings` or `/extensions`.
+  reload,
+
+  /// The user went to another session, or to another point of this one.
+  session,
+
+  /// den closes.
+  exit;
+
+  /// What the form gives.
+  FormResult get result => {'action': 'cancel', 'closed': true, 'reason': name};
+}
 
 /// The forms that wait for an answer of the user (ADR 0039). Each `form` message is followed by one `form_closed`,
 /// whatever ended it.
@@ -22,9 +40,6 @@ class Forms {
 
   final _open = <String, _OpenForm>{};
   var _count = 0;
-
-  /// What a form gives that den closed, or that nobody can answer any more.
-  static FormResult get closed => {'action': 'cancel', 'closed': true};
 
   /// The open forms, oldest first, for a client that joins.
   List<Map<String, Object?>> get open => [for (final form in _open.values) form.data];
@@ -57,10 +72,10 @@ class Forms {
   /// Whether [turn] has an open form.
   bool waits(Object? turn) => turn != null && _open.values.any((form) => identical(form.turn, turn));
 
-  /// Closes the forms of [turn], or all of them.
-  void close({Object? turn}) {
+  /// Closes the forms of [turn], or all of them, for the reason [why].
+  void close(FormClose why, {Object? turn}) {
     for (final form in _open.values.toList()) {
-      if (turn == null || identical(form.turn, turn)) _end(form, closed);
+      if (turn == null || identical(form.turn, turn)) _end(form, why.result);
     }
   }
 
@@ -206,8 +221,10 @@ Map<String, Object?>? _words(Object? given, String cwd) {
       {'path': image['path'] as String, 'mark': ?image['mark']},
   ];
   for (final {'path': path as String} in images) {
-    if (imageProblem(resolvePath(path, cwd)) case final problem?) {
-      throw HostError('the image $path $problem; remove it or add it again');
+    try {
+      checkImage(resolvePath(path, cwd));
+    } on ImageProblem catch (e) {
+      throw HostError('cannot take the image $path: $e; remove it or add it again');
     }
   }
   if (text.trim().isEmpty && images.isEmpty) return null;
