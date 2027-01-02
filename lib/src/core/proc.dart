@@ -25,6 +25,9 @@ class Processes {
   /// Ids of the processes started while a turn runs; a cancel kills them.
   Set<int>? turn;
 
+  /// The running [turn], unless the caller works outside of it (see [outsideTurn]).
+  Set<int>? get turnOfCaller => Zone.current[#outsideTurn] == true ? null : turn;
+
   /// Runs [work] beside the turns: a process that it starts belongs to none, whichever turn runs then.
   static T outsideTurn<T>(T Function() work) => runZoned(work, zoneValues: {#outsideTurn: true});
 
@@ -84,7 +87,7 @@ class Processes {
     final env = _override(_env, args['env']);
     final timeout = args['timeout'];
     // The turn can end, and the next one start, while the process starts.
-    final owningTurn = args['background'] == true || Zone.current[#outsideTurn] == true ? null : turn;
+    final owningTurn = args['background'] == true ? null : turnOfCaller;
     final Process process;
     try {
       process = await Process.start(

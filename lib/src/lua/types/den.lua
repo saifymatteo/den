@@ -476,6 +476,54 @@ function den.ui.list_changed(name) end
 ---@param text string
 function den.ui.insert(text) end
 
+---Whether the client can show a form. It stays the same while den runs.
+---@return boolean
+function den.ui.shows_forms() end
+
+---@class den.Preview What the user sees beside an option
+---@field text string Shows also in place of an image that the client cannot show
+---@field image? string The path of an image
+
+---@class den.FormOption
+---@field value string What the answer has
+---@field label? string What the user sees. Default: the value.
+---@field description? string
+---@field recommended? boolean A mark. The user still has to choose.
+---@field preview? den.Preview
+
+---@class den.Question
+---@field id string
+---@field label? string A short name for the question
+---@field prompt string The question itself
+---@field multiple? boolean Whether the user can choose several options
+---@field options den.FormOption[]
+
+---@class den.Form
+---@field title? string
+---@field questions den.Question[]
+
+---@class den.Words What the user wrote. One of the two can be missing.
+---@field text? string
+---@field images? {path: string}[]
+
+---@class den.Answer
+---@field values string[] The chosen options. Empty when the user chose none.
+---@field own? den.Words The answer in the user's own words
+---@field note? den.Words
+---@field option_notes? table<string, den.Words> By the value of the option, also of one that is not chosen
+
+---@class den.FormResult
+---@field action "submit"|"decline"|"cancel" "decline": go on without an answer. "cancel": the turn stops.
+---@field answers? table<string, den.Answer> Only for "submit", by the id of the question. A question without an answer is missing.
+---@field clarify? boolean The user wants an explanation first
+---@field closed? boolean den closed the form, not the user
+
+---Asks the user and waits for the end of the form. Raises when the client cannot show forms. Never ask for a secret.
+---In `session_start`, call it inside den.task.
+---@param form den.Form
+---@return den.FormResult
+function den.ui.form(form) end
+
 ---@class den.BandStyle
 ---@field background? den.Color
 ---@field color? den.Color

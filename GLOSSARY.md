@@ -15,6 +15,7 @@
 - **Subcommand**: a part of a command with a name and a function of its own, such as `on` in `/mcp on <server>`.
 - **Command list**: a list that a command returns as data, such as that of `/jobs`: rows, and actions for them. The client draws it as a **picker** (ADR 0034).
 - **Action**: something that the user can do with the marked row of a command list, with a key, such as Ctrl+X to stop a job.
+- **Form**: questions of an extension to the user, as data. The client draws it, and the user submits, declines or cancels it. Declined: the agent goes on. Cancelled: the turn stops. The answer in the user's own words stands apart from the chosen options (ADR 0039).
 - **Hook**: a handler that an extension registers with `den.on` for a core event, such as `before_turn` or `stop`.
 - **Transport**: how an extension talks to the core. Today that is Lua, in-process. A process transport (JSON-RPC over stdio) is planned.
 - **Host function**: a core function that Lua extensions call, such as `den.proc`, `den.fs` or `den.http`.

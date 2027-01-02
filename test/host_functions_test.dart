@@ -50,6 +50,14 @@ final rows = <String, Row>{
   'ui.loaded': row(null, 'den.ui.loaded("skills", { "tdd" })', null, loading: false),
   'ui.list_changed': row(null, 'den.ui.list_changed("none")', null, loading: false),
   'ui.insert': row(null, 'den.ui.insert("typed")', null, loading: false),
+  'ui.shows_forms': row(null, 'den.ui.shows_forms()', false),
+  // This core has no client that shows forms. test/form_test.dart has one.
+  'ui.form': row(
+    null,
+    'select(2, pcall(raw, "ui.form", {}))',
+    'den.ui.form: this client cannot show forms; ask den.ui.shows_forms() first',
+    loading: false,
+  ),
   'ui.style': row(null, 'den.ui.style({ reply = { time = false } })', null, loading: false),
   'env': row('env', 'den.env("GREETING")', 'from env'),
   'secrets': row('secrets', 'type(den.secrets())', 'table'),

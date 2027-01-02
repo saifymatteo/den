@@ -41,6 +41,28 @@ final clientMessages = <String, Fields>{
   'list': {'command': _string},
   // Runs an action of that list on the row with this id. It works during a turn. Gives `list`.
   'action': {'command': _string, 'key': _string, 'row': _string},
+  // Ends the form with this id; see `form`. The core ignores it when that form is closed already. `submit`: with the
+  // answers by the id of the question; a question can be missing. `decline`: the agent goes on without an answer.
+  // `cancel`: the turn that waits for the form stops too. clarify: the user asks for an explanation in place of an
+  // answer; the notes say of what.
+  'form_answer': {
+    'id': _string,
+    'action': _oneOf(const ['submit', 'decline', 'cancel']),
+    'answers': _optional(
+      _mapOf(
+        _object({
+          // The chosen options, by value: at most one without `multiple`.
+          'values': _optional(_listOf(_string)),
+          // The answer in the user's own words. Every question takes one, beside the options or in place of them.
+          'own': _optional(_words),
+          'note': _optional(_words),
+          // By the value of the option, also of one that is not chosen.
+          'option_notes': _optional(_mapOf(_words)),
+        }),
+      ),
+    ),
+    'clarify': _optional(_bool),
+  },
   // Asks for `files`. With `directory`, absolute or relative to the working directory: for what is right in it.
   'files': {'directory': _optional(_string)},
   // Asks for `context`.
@@ -97,6 +119,8 @@ final coreMessages = <String, Fields>{
     'keys': _keys,
     // Null: the user turned it off. See `loaded`.
     'loaded': _optional(_loaded),
+    // The open forms, oldest first. See `form`.
+    'forms': _listOf(_closed(_form)),
     'meter': _closed(_meter),
     // The entries of the active branch, as in the event log, without records and the messages of `before_turn`.
     // The answer to `session` always has them. A message that the core sends by itself has them only when the session
@@ -298,6 +322,12 @@ final coreMessages = <String, Fields>{
   },
   // The list of this command changed. A client that shows it asks for `list`.
   'list_changed': {'command': _string},
+  // An extension asks the user. Only for a client that can show forms (`CoreOptions.forms`). It answers with
+  // `form_answer`. Several forms can be open: a client can show one after another.
+  'form': _form,
+  // The form with this id is over: it has an answer, or the core closed it, after a cancelled turn, a reload, a change
+  // of the session or the branch, or at the exit. It follows each `form`.
+  'form_closed': {'id': _string},
   // Also a problem that ends nothing, such as a handler that failed. ends_turn: a turn failed or was cancelled, and its
   // `turn_end` follows.
   'error': {'message': _string, 'ends_turn': _optional(_bool)},
@@ -349,6 +379,44 @@ final _loaded = _listOf(
 );
 
 final _places = _listOf(_closed({'id': _string, 'visible': _bool}));
+
+/// Questions of an extension to the user (ADR 0039). from: the extension. A client that cannot show an optional part
+/// leaves it out, and an answer without it is valid. There is no field for a secret.
+final _form = <String, Check>{
+  'id': _string,
+  'from': _string,
+  'title': _optional(_string),
+  'questions': _listOf(
+    _closed({
+      'id': _string,
+      // A short name for it, such as for a tab.
+      'label': _optional(_string),
+      // The question itself. It can have several lines.
+      'prompt': _string,
+      // Whether the user can choose several options.
+      'multiple': _optional(_bool),
+      'options': _listOf(
+        _closed({
+          // What the answer has.
+          'value': _string,
+          // What the user sees.
+          'label': _string,
+          'description': _optional(_string),
+          // A mark only: the client does not choose it for the user.
+          'recommended': _optional(_bool),
+          // image: the path of a file. text: always there, also in place of the image.
+          'preview': _optional(_closed({'text': _string, 'image': _optional(_string)})),
+        }),
+      ),
+    }),
+  ),
+};
+
+/// What the user wrote into a form. images: files on the computer of the core. The text can be missing beside them.
+final _words = _object({
+  'text': _optional(_string),
+  'images': _optional(_listOf(_object({'path': _string}))),
+});
 
 /// `{section: {field: value}}`.
 final _style = _mapOf(_mapOf(_any));

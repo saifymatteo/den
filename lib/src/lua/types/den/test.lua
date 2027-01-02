@@ -6,6 +6,7 @@
 ---@field env? table<string, string|den.Null> Variables. den.json.null removes one, such as HOME.
 ---@field settings? table<string, any> Values of the options in extension.json
 ---@field interactive? boolean As in the TUI. Default: as in `den -p`.
+---@field forms? boolean The client can show forms, as the TUI. Default: as in `den -p`.
 ---@field provider? string Who answers. Default: "echo", which plays test.replies.
 ---@field timeout? number Milliseconds. Default: 30000.
 
@@ -14,6 +15,11 @@
 ---@field thinking? string
 ---@field tool_calls? {id: string, name: string, input: table}[]
 ---@field usage? {input?: integer, output?: integer, cache_read?: integer, cache_write?: integer, model?: string}
+
+---@class den.test.FormAnswer
+---@field action? "submit"|"decline"|"cancel" Default: "submit"
+---@field answers? table<string, {values?: string[], own?: den.Words, note?: den.Words, option_notes?: table<string, den.Words>}> By the id of the question
+---@field clarify? boolean
 
 ---Defines a test. Its name is unique in the file.
 ---@class den.test
@@ -52,6 +58,10 @@ function test.action(name, key, id) end
 ---Adds replies of the model, one for each call of it.
 ---@param replies den.test.Reply[]
 function test.replies(replies) end
+
+---Adds answers of the user to forms, one for each form in the order in which they open. Needs the option `forms`.
+---@param answers den.test.FormAnswer[]
+function test.answers(answers) end
 
 ---Sends a prompt, waits for the end of the turn and returns the last text of the model. Raises when the turn or an
 ---event handler in it fails.

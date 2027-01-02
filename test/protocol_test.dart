@@ -48,8 +48,11 @@ void main() {
         return { title = "L", empty = "none", actions = { { key = "enter", label = "opens", run = function() return "x" end } },
           rows = { { id = 1, group = "G", mark = "M", label = "a", cut = "end", bar = 0.5, since = 1, values = { "x" } } } }
       end)
+      den.command("form", function()
+        den.ui.form({ questions = { { id = "q", prompt = "Q?", options = { { value = "x" } } } } })
+      end)
     ''');
-    final core = await h.core(extensions: [ext]);
+    final core = await h.core(extensions: [ext], forms: true);
     final seen = <Object?>{};
     core.messages.listen((m) => seen.add(m['type']));
 
@@ -76,6 +79,8 @@ void main() {
     await _ask(core, {'type': 'command', 'name': 'list'}, 'command_end');
     await _ask(core, {'type': 'list', 'command': 'list'}, 'list');
     await _ask(core, {'type': 'action', 'command': 'list', 'key': 'enter', 'row': '1'}, 'list');
+    final form = await _ask(core, {'type': 'command', 'name': 'form'}, 'form');
+    await _ask(core, {'type': 'form_answer', 'id': form['id'], 'action': 'decline'}, 'command_end');
     await _ask(core, {'type': 'level', 'level': 'low'}, 'model');
     await _ask(core, {'type': 'widgets', 'set': <Object?>[]}, 'widget_places');
     await _ask(core, {'type': 'choices', 'command': 'show'}, 'choices');

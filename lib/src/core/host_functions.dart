@@ -41,6 +41,7 @@ abstract interface class CoreFunctions {
   /// Makes the inner calls that a running tool asks for, and returns their results.
   Future<List<ToolResultData>> runTools(HostCall call);
   Future<void> toolOutput(HostCall call);
+  Future<Object?> form(HostCall call);
 }
 
 /// Declares one host function: the capability it needs, when it works, and what serves it.
@@ -100,6 +101,8 @@ final hostFunctions = <String, HostFunction>{
   ),
   'ui.list_changed': HostFunction.ofCore((core, call) => core.listChanged(call)),
   'ui.insert': HostFunction.ofCore((core, call) => core.ui.insert(call.args)),
+  'ui.shows_forms': HostFunction((call) => call.set.showsForms),
+  'ui.form': HostFunction.ofCore((core, call) => core.form(call)),
   'ui.style': HostFunction.ofCore((core, call) => core.ui.style(call.args)),
 
   'env': HostFunction((call) => call.set.env(call.args['name']), capability: 'env'),

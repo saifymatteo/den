@@ -103,6 +103,19 @@ void main() {
     expect(_states(sequences), ['idle', 'working', 'working', 'working', 'idle']);
   });
 
+  test('a turn that the core cancelled, such as after a cancelled form, reports idle', () async {
+    final core = await Harness.create().core();
+    final (status, sequences) = _watch(core);
+
+    status
+      ..sent({'type': 'prompt', 'text': 'one'})
+      ..sent({'type': 'form_answer', 'id': 'form-1', 'action': 'cancel'})
+      ..received({'type': 'error', 'message': 'cancelled', 'ends_turn': true})
+      ..received({'type': 'turn_end', 'text': ''});
+
+    expect(_states(sequences), ['idle', 'working', 'idle']);
+  });
+
   test('a prompt that the user took back does not keep den working', () async {
     final core = await Harness.create().core();
     final (status, sequences) = _watch(core);

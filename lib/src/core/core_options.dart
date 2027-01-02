@@ -32,6 +32,10 @@ class CoreOptions {
   /// `session_start`, so one that claims the terminal (herdr) can stay quiet in a headless run.
   final bool interactive;
 
+  /// Whether the client can show a form, apart from [interactive]: an editor may lack them. It stays the same while den
+  /// runs, because extensions offer their tools by it, and a change of the tools costs the prompt cache.
+  final bool forms;
+
   /// The thinking level to start on. Null: the one of the session or of `/settings`.
   final String? level;
 
@@ -53,6 +57,7 @@ class CoreOptions {
     this.extensionDirs = const [],
     this.disabled = const {},
     this.interactive = false,
+    this.forms = false,
     this.level,
     this.tools,
     this.parent,

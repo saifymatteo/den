@@ -7,6 +7,7 @@ import '../core/commands.dart';
 import '../release_notes.dart';
 import 'block_view.dart';
 import 'copy_area.dart';
+import 'form_view.dart';
 import 'items.dart';
 import 'glow_rule.dart';
 import 'keymap.dart';
@@ -42,7 +43,8 @@ import 'widgets.dart';
 /// then the draft. A click on a group line or a call line opens or
 /// closes it; a drag or a double click on any text copies it ([CopyArea]).
 /// A `/` opens a popup of the commands, inside a text one of the skills: Up and Down move the mark,
-/// Tab completes, Enter runs, Esc closes. After the name of a command it shows what that accepts. An `@` opens one of the files. `/keys` changes the keys ([Keymap]); the keys above are the defaults.
+/// Tab completes, Enter runs, Esc closes. After the name of a command it shows what that accepts. An `@` opens one of the files.
+/// A form of an extension takes the place of the input ([FormView]). `/keys` changes the keys ([Keymap]); the keys above are the defaults.
 class DenTui extends StatefulComponent {
   const DenTui({
     super.key,
@@ -156,6 +158,9 @@ class _DenTuiState extends State<DenTui> {
   /// The key that each action of an extension has in the core, such as `alt+v`.
   Map<String, String> _extensionKeys = const {};
 
+  /// The open forms, oldest first. The first one shows in place of the input, once no menu is open.
+  final _forms = <Map<Object?, Object?>>[];
+
   final _scroll = TranscriptScroll();
 
   /// Whether the transcript follows new output: true at its end, false after
@@ -220,6 +225,21 @@ class _DenTuiState extends State<DenTui> {
     _setOptions(info);
     _setKeys(info['keys']);
     _transcript.start(info);
+    _forms.clear();
+    ((info['forms'] as List?) ?? const []).cast<Map<Object?, Object?>>().forEach(_openForm);
+  }
+
+  void _openForm(Map<Object?, Object?> form) {
+    if (canShowForm(form)) return _forms.add(form);
+    _transcript.note('error: ${form['from']} asks with a form that den cannot show yet', 'bad');
+    _answerForm(form['id'], {'action': 'cancel'});
+  }
+
+  void _closeForm(Object? id) => _forms.removeWhere((form) => form['id'] == id);
+
+  void _answerForm(Object? id, Map<String, Object?> answer) {
+    _closeForm(id);
+    component.send({'type': 'form_answer', 'id': id, ...answer});
   }
 
   void _receive(Map<String, Object?> m) {
@@ -244,6 +264,10 @@ class _DenTuiState extends State<DenTui> {
         _themes.load();
         _setKeys(m['keys']);
         _showProblems();
+      case 'form':
+        _openForm(m);
+      case 'form_closed':
+        _closeForm(m['id']);
       case 'insert':
         _editor.insert('${m['text']}');
       case 'taken_back':
@@ -395,6 +419,17 @@ class _DenTuiState extends State<DenTui> {
     return _editor.onKey(event) ?? _keymap.isIdle(event);
   }
 
+  /// The keys that a form does not use: those that read the conversation, and a second Ctrl+C, which quits. The first
+  /// one does nothing, because the input with its text does not show.
+  void _onFormKey(KeyboardEvent event) {
+    final ctrlCBefore = _ctrlC;
+    _ctrlC = event.matches(LogicalKey.keyC, ctrl: true);
+    if (_ctrlC && ctrlCBefore) return _quit();
+    const reading = {'app.tools.expand', 'app.thinking.toggle', 'app.widgets.toggle'};
+    final action = _keymap.actionOf(event);
+    if (action != null && (reading.contains(action) || action.startsWith('tui.altScreen.'))) _act(action);
+  }
+
   /// Work of the turn before, such as a memory retain, can hold the exit for seconds.
   void _quit() {
     setState(() => _quitting = true);
@@ -506,9 +541,9 @@ class _DenTuiState extends State<DenTui> {
 
   /// All but the sidebar: the conversation, the input, and with no sidebar [beside] it the items in one line.
   Component _main(List<ScreenItem> items, int width, double height, {required bool beside}) {
-    final menu = _menus.current;
     final short = items.where((i) => i.short.isNotEmpty).toList();
     final inputWidth = beside ? width - sidebarWidth : width;
+    final menu = _menus.current ?? _form(inputWidth - 1, height);
     return Column(
       children: [
         Expanded(child: _conversation()),
@@ -542,6 +577,23 @@ class _DenTuiState extends State<DenTui> {
             ItemLine(items: short, width: width, open: !_wide && _panel, onTap: () => _act('app.widgets.toggle')),
           ),
       ],
+    );
+  }
+
+  /// The oldest open form, or null.
+  Component? _form(int width, double height) {
+    final form = _forms.firstOrNull;
+    if (form == null) return null;
+    return FormView(
+      key: ValueKey('form ${form['id']}'),
+      form: form,
+      width: width,
+      // The conversation above it has what the question is about.
+      maxRows: max(4, height * 2 ~/ 3),
+      // The user can press Enter for the text that they type when the form opens.
+      marksFirst: _editor.text.trim().isEmpty,
+      onAnswer: (answer) => setState(() => _answerForm(form['id'], answer)),
+      onKey: _onFormKey,
     );
   }
 
