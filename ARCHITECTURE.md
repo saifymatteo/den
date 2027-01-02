@@ -396,6 +396,7 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
 - `Chat` knows which prompts a turn took: a `prompt` message without `from` stands for the oldest one that waits. One with `from` can be a prompt of the user that an extension took over: then its `label` is the text. `turn_end` answers only the prompts that were taken, because an extension can have started the turn.
 - A turn that fails before its `prompt` message, as without a provider, answers the oldest prompt.
 - `session/cancel` sends `take_back` for each prompt that waits, then `cancel`. So it also stops a prompt whose turn has not started.
+- A `shown_image` becomes a paragraph of the reply with its text and its path (`shownImageLine`, as in `den -p`).
 - `turn_end` has the `stop_reason` of the provider. `max_tokens` and `refusal` reach the editor.
 - Only `Rpc` writes to stdout, and `print` in Lua goes to stderr. An error that does not end a turn goes to stderr.
 

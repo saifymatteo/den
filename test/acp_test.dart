@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:image/image.dart' as img;
 import 'package:test/test.dart';
 
 import 'support/acp_client.dart';
@@ -250,6 +252,39 @@ void main() {
     expect(await editor.prompt(chat, 'mine'), 'end_turn');
 
     expect(editor.chunks(chat, 'agent_message_chunk'), ['Saw early', 'Saw mine']);
+  });
+
+  test('an image that an extension shows is its text and its path, without control characters', () async {
+    final picture = img.encodePng(img.Image(width: 3, height: 2));
+    final odd = Platform.isWindows ? 'b.png' : 'b\x1b[31m\n.png';
+    for (final name in ['a.png', odd]) {
+      File('${h.workDir}/$name').writeAsBytesSync(picture);
+    }
+    final shows = h.extension(
+      'shows',
+      '''
+      den.provider({ name = "shows", context_window = 1000, stream = function(_, emit)
+        emit({ type = "text", text = "Look." })
+        den.ui.image("a.png", "The menu")
+        den.ui.image(${jsonEncode(odd).replaceAll(r'\u001b', r'\x1b')})
+        emit({ type = "text", text = "Good?" })
+      end })
+    ''',
+      capabilities: ['fs'],
+    );
+    final editor = await AcpClient.ready(h, args: ['-e', shows, '--provider', 'shows']);
+    final chat = await editor.open(h.workDir);
+
+    await editor.prompt(chat, 'hi');
+
+    final dir = '${h.workDir}${Platform.pathSeparator}';
+    final clean = odd.replaceAll(RegExp(r'[\x1b\n]'), ' ');
+    expect(editor.chunks(chat, 'agent_message_chunk'), [
+      'Look.',
+      '\n\nThe menu: ${dir}a.png\n\n',
+      '\n\n$dir$clean\n\n',
+      'Good?',
+    ]);
   });
 
   test('extensions know that an editor shows no forms', () async {

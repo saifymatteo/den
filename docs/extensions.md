@@ -1077,7 +1077,7 @@ test("says why a file cannot show", { files = { ["notes.txt"] = "hi" } }, functi
 end)
 ```
 
-- den draws the image in Ghostty and in kitty 0.28 or later, also inside tmux with `allow-passthrough on`. In another terminal, the user sees the path as a link that opens the file. `den -p` prints the path on stderr.
+- den draws the image in Ghostty and in kitty 0.28 or later, also inside tmux with `allow-passthrough on`. In another terminal, the user sees the path as a link that opens the file. An editor (`den acp`) shows the text and the path as a part of the reply. `den -p` prints both on stderr.
 - `text` is optional and has one line. It says what the image shows, and it stands beside the path.
 - den raises an error when the file is missing, is larger than 50 MB, or is no image that it can read.
 - ⚠ The session file keeps only the path. When the file changes, the user sees the new image. When it is gone, the user sees the path and the reason. So do not show a file of `den.fs.temp`: den deletes it.
