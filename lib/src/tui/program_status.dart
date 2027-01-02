@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 
+import '../core/control_characters.dart' show controlCharacters;
+
 /// Tells the terminal what den does, so a terminal app such as the Herdr GUI
 /// shows den like any other agent. All three are escape sequences that a
 /// terminal without support ignores:
@@ -147,7 +149,7 @@ class ProgramStatus {
   /// The first line of [text] without control characters, which could end
   /// the sequence early.
   static String _oneLine(String text) {
-    final line = text.trim().split(RegExp(r'[\r\n]')).first.replaceAll(RegExp(r'[\x00-\x1f\x7f-\x9f]'), '');
+    final line = text.trim().split(RegExp(r'[\r\n]')).first.replaceAll(controlCharacters, '');
     return String.fromCharCodes(line.runes.take(_maxText));
   }
 

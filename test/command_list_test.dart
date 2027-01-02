@@ -283,7 +283,7 @@ void main() {
     ('{ title = "t", rows = { a = 1 } }', 'rows must be a list'),
     ('{ title = "t", rows = { { label = "a" } } }', 'a row needs an id'),
     ('{ title = "t", rows = { $row, $row } }', 'two rows have the id "a"'),
-    ('{ title = "t", rows = { { id = "a", lable = "a" } } }', 'a row has an unknown field lable'),
+    ('{ title = "t", rows = { { id = "a", lable = "a" } } }', 'a row has an unknown field "lable"; known: '),
     ('{ title = "t", rows = { { id = "a", color = "pink" } } }', 'color must be'),
     ('{ title = "t", actions = { { label = "x", run = print } } }', 'an action needs a key'),
     ('{ title = "t", actions = { { key = "enter", run = print } } }', 'an action needs a label'),

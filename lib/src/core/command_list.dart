@@ -1,4 +1,5 @@
 import '../lua/host.dart' show HostError, LuaExtension;
+import 'control_characters.dart';
 import 'extensions.dart' show Handler;
 import 'given.dart';
 import 'widgets.dart' show checkRow;
@@ -101,8 +102,7 @@ class CommandList {
   }
 
   /// [text] without the colors and the other control characters of a program, which would reach the terminal.
-  static String _printable(String text) =>
-      text.replaceAll(RegExp('\x1b\\[[0-?]*[ -/]*[@-~]'), '').replaceAll(RegExp(r'[\x00-\x08\x0b-\x1f\x7f-\x9f]'), '');
+  static String _printable(String text) => plainLines(text.replaceAll(RegExp('\x1b\\[[0-?]*[ -/]*[@-~]'), ''));
 }
 
 /// The letters with Ctrl that no action can have. The filter line uses a, c, t and v; a terminal sends h, i, j and m for

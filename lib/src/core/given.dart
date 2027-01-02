@@ -2,6 +2,7 @@
 library;
 
 import '../lua/host.dart' show HostError, LuaExtension;
+import 'control_characters.dart';
 import 'extensions.dart' show Handler;
 
 /// The function behind [value]: the prelude sends `{function = <id>}` for one.
@@ -20,12 +21,14 @@ Map<Object?, Object?> fieldsOf(String what, Object? value, Set<String> known) {
   return value;
 }
 
-/// Lua has one empty table for a list and an object.
-List<Object?> listOf(String what, Object? value) => switch (value) {
+/// [value] as a list, or null when it is none. Lua has one empty table for a list and an object.
+List<Object?>? asList(Object? value) => switch (value) {
   final List<Object?> list => list,
   Map(isEmpty: true) => const [],
-  _ => throw HostError('$what must be a list'),
+  _ => null,
 };
+
+List<Object?> listOf(String what, Object? value) => asList(value) ?? (throw HostError('$what must be a list'));
 
 String lineOf(String what, String field, Map<Object?, Object?> fields) {
   final article = field == 'name' ? 'a name' : 'a $field';
@@ -42,4 +45,4 @@ bool flagOf(String field, Map<Object?, Object?> fields) => switch (fields[field]
 };
 
 /// Whether the user can type [text] as it is, and a terminal can show it.
-bool isPlain(String text) => text.isNotEmpty && text.trim() == text && !text.contains(RegExp(r'[\x00-\x1f\x7f-\x9f]'));
+bool isPlain(String text) => text.isNotEmpty && text.trim() == text && !text.contains(controlCharacters);

@@ -117,7 +117,7 @@ void main() {
     ];
     expect(errors[0], contains('title is required'));
     expect(errors[1], contains('bar must be 0 to 1'));
-    expect(errors[2], contains('unknown field lable'));
+    expect(errors[2], contains('unknown field "lable"; known: '));
     expect(seen.where((m) => m['type'] == 'widget'), isEmpty);
   });
 

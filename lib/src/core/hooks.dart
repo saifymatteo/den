@@ -1,6 +1,7 @@
 import '../lua/host.dart';
-import 'extension_ui.dart' show oneLine;
+import 'control_characters.dart';
 import 'extensions.dart';
+import 'given.dart' show asList;
 import 'images.dart';
 import 'session_views.dart';
 
@@ -65,11 +66,8 @@ TurnContext _collect(TurnContext soFar, Object? answer, String extension) {
 
 /// The titled [parts] of a system prompt, without those that have no text. Throws [LuaError] for a wrong one.
 List<Contribution> _partsOf(Object parts, String extension) {
-  // Lua has one empty table for a list and an object.
-  final list = parts is Map && parts.isEmpty ? const <Object?>[] : parts;
-  if (list is! List) throw _wrongParts;
   final all = [
-    for (final part in list)
+    for (final part in asList(parts) ?? (throw _wrongParts))
       switch (part) {
         {'title': final String title, 'text': final String text} => (
           extension: extension,

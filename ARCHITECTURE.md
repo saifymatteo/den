@@ -108,6 +108,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/core/commands.dart](lib/src/core/commands.dart) | A command of den or of an extension: what it accepts, how to read what the user typed, and the error for the rest. The core and the TUI share it. Pure functions. |
 | [lib/src/core/extension_command.dart](lib/src/core/extension_command.dart) | Checks what an extension declared with `den.command`, and calls its functions. |
 | [lib/src/core/given.dart](lib/src/core/given.dart) | Checks of the values that an extension gave: a table with known names, a list, a text of one line, a function. Pure functions. |
+| [lib/src/core/control_characters.dart](lib/src/core/control_characters.dart) | Takes the control characters out of text from outside, before a terminal shows it. Pure functions. |
 | [lib/src/core/modules.dart](lib/src/core/modules.dart) | Reads the Lua modules of a directory, for den and for `tool/bundle.dart`, and the test files for `den test`. |
 | [lib/src/core/collection.dart](lib/src/core/collection.dart) | Reads and checks `collection.json`, and finds the collection of an extension. |
 | [lib/src/core/sources.dart](lib/src/core/sources.dart) | The items of `extensions` in `settings.json`: `<path>`, or `<git source>@<ref>:<directory>`. Pure functions. |

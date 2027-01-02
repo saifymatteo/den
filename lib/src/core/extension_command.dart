@@ -1,6 +1,7 @@
 import '../lua/host.dart' show HostError, LuaExtension;
 import 'commands.dart';
 import 'command_list.dart';
+import 'control_characters.dart';
 import 'extensions.dart' show Handler;
 import 'given.dart';
 
@@ -125,6 +126,6 @@ String _value(Object? value) => switch (value) {
 /// It can come from a file or a service, so den repairs it where a declaration would be an error.
 String? _descriptionOf(Object? description) => switch (description) {
   null => null,
-  final String text => text.replaceAll(RegExp(r'[\x00-\x1f\x7f-\x9f]+'), ' ').trim(),
+  final String text => text.split(controlCharacters).where((part) => part.isNotEmpty).join(' ').trim(),
   _ => throw HostError('the description of a choice must be a text'),
 };
