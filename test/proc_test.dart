@@ -91,6 +91,27 @@ void main() {
     expect((await runTool(h, [ext], 'writers'))['content'], '800000');
   });
 
+  test('a process that still starts when den closes does not stay behind', () async {
+    final h = Harness.create();
+    final marker = '97${DateTime.now().microsecondsSinceEpoch % 10000000}';
+    addTearDown(() => Process.run('pkill', ['-9', '-f', 'sleep $marker']));
+    final ext = h.extension(
+      'late-start',
+      '''
+      den.on("session_start", function()
+        for i = 1, 20 do den.task(function() den.proc.spawn({ cmd = "sleep", args = { "$marker" } }) end) end
+      end)
+    ''',
+      capabilities: ['proc'],
+    );
+
+    final core = await h.core(extensions: [ext]);
+    await core.close();
+
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect('${(await Process.run('ps', ['-A', '-o', 'args='])).stdout}', isNot(contains('sleep $marker')));
+  }, testOn: '!windows');
+
   test('a process that ended keeps its output and its exit for the extension', () async {
     final h = Harness.create();
     h.file('short.dart', "void main() => print('last words');");

@@ -79,8 +79,28 @@ class Processes {
   Future<void> kill([Iterable<int>? ids]) =>
       Future.wait([for (final id in (ids ?? _procs.keys).toList()) ?_procs[id]?.kill()]);
 
+  /// The processes that the system starts now. They have no id yet, so [kill] does not know them.
+  final _starting = <Future<void>>{};
+  var _closed = false;
+
+  /// Kills all processes, also those that are still starting. No other one can start from now on.
+  Future<void> close() async {
+    _closed = true;
+    await Future.wait(_starting.toList());
+    await kill();
+  }
+
   /// Starts a process for [owner]. A relative directory starts at [cwd].
-  Future<Map<String, Object?>> spawn(Object owner, Map<String, Object?> args, String cwd) async {
+  Future<Map<String, Object?>> spawn(Object owner, Map<String, Object?> args, String cwd) {
+    if (_closed) throw HostError('den.proc.spawn: den closes');
+    final started = _spawn(owner, args, cwd);
+    final done = started.then<void>((_) {}, onError: (_) {});
+    _starting.add(done);
+    done.whenComplete(() => _starting.remove(done));
+    return started;
+  }
+
+  Future<Map<String, Object?>> _spawn(Object owner, Map<String, Object?> args, String cwd) async {
     final cmd = args['cmd'];
     if (cmd is! String || cmd.isEmpty) throw HostError('den.proc.spawn: cmd is required');
     final argv = [for (final a in args['args'] as List? ?? const []) '$a'];

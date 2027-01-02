@@ -195,7 +195,7 @@ class ExtensionSet {
 
   /// Kills the processes, deletes the temp files they used, closes the streams and closes the Lua states.
   Future<void> close() async {
-    await procs.kill();
+    await procs.close();
     await temps.delete();
     await http.closeAll();
     registry.close();
