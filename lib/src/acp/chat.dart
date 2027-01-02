@@ -14,26 +14,28 @@ const _stopReasons = {'max_tokens', 'refusal'};
 
 /// One chat of the editor: a client of its own [Core]. It turns the messages of the core into updates of ACP.
 class Chat {
-  /// [_messages] are all that [_core] sent from its start on. It keeps them until [start]. [tools] shows the calls.
+  /// A chat in the directory [cwd]. [dataDir] has the images of tools, and [warn] takes the errors that are not the end
+  /// of a turn: ACP has no place for them.
   Chat(
-    this._core,
-    this._messages, {
+    String cwd,
+    String dataDir, {
     required void Function(Map<String, Object?> update) update,
-    required ToolCalls tools,
-    required void Function(String) warn,
-  }) : _update = update,
-       _tools = tools,
-       _warn = warn;
+    required void Function(String message) warn,
+  }) : _send = update,
+       _warn = warn {
+    _tools = ToolCalls(cwd, dataDir, _update);
+  }
 
-  final Core _core;
-  final Stream<Map<String, Object?>> _messages;
-  StreamSubscription<void>? _listening;
-  final void Function(Map<String, Object?> update) _update;
+  /// The core of this chat. It sends its first messages to [received] before it has started.
+  late final Core core;
 
-  final ToolCalls _tools;
+  final void Function(Map<String, Object?> update) _send;
 
-  /// Takes the errors that are not the end of a turn. ACP has no place for them.
+  /// The updates from before [start]. Null after it: then each goes out at once, so no answer overtakes it.
+  List<Map<String, Object?>>? _held = [];
+  late final ToolCalls _tools;
   final void Function(String message) _warn;
+  var _closed = false;
 
   /// The prompts without an answer, oldest first.
   final _prompts = <_Prompt>[];
@@ -47,14 +49,23 @@ class Chat {
   /// Why the turn that ends now failed.
   String? _failure;
 
-  /// Starts to send updates.
-  void start() => _listening ??= _messages.listen(_received);
+  /// The editor knows the chat now: sends the updates so far. A later call does nothing.
+  void start() {
+    final held = _held;
+    _held = null;
+    if (!_closed) held?.forEach(_send);
+  }
+
+  void _update(Map<String, Object?> update) {
+    final held = _held;
+    held == null ? _send(update) : held.add(update);
+  }
 
   /// Sends [text] to the core and returns why its turn stopped, when it did. A prompt during a turn joins that turn.
   Future<String> prompt(String text) {
     final prompt = _Prompt(text);
     _prompts.add(prompt);
-    _core.send({'type': 'prompt', 'text': text});
+    core.send({'type': 'prompt', 'text': text});
     return prompt.stopReason.future;
   }
 
@@ -62,17 +73,17 @@ class Chat {
   void cancel() {
     for (final prompt in _prompts) {
       prompt.cancelled = true;
-      _core.send({'type': 'take_back'});
+      core.send({'type': 'take_back'});
     }
-    _core.send({'type': 'cancel'});
+    core.send({'type': 'cancel'});
   }
 
   /// Stops the turn and frees all that the chat holds.
   Future<void> close() async {
     cancel();
-    await _core.terminate();
+    await core.terminate();
     // Work that den gave up on can still send. The editor must get nothing after the answer.
-    await _listening?.cancel();
+    _closed = true;
     _tools.close();
     for (final prompt in _prompts) {
       prompt.stopReason.complete('cancelled');
@@ -80,7 +91,9 @@ class Chat {
     _prompts.clear();
   }
 
-  void _received(Map<String, Object?> message) {
+  /// Handles a [message] of the core at once: a tool call must see its file before the tool changes it.
+  void received(Map<String, Object?> message) {
+    if (_closed) return;
     switch (message) {
       case {'type': 'text_delta', 'text': final String text}:
         _chunk('agent_message_chunk', text);
@@ -123,7 +136,7 @@ class Chat {
 
   /// Answers the prompts that the turn took. The turn of an extension can end while a prompt still waits for its own.
   void _endTurn(Object? stopReason) {
-    _tools.endTurn();
+    _tools.endTurn(_failure);
     // A turn that fails at its start does not say which prompt it took.
     if (!_inTurn) _prompts.firstOrNull?.taken = true;
     final failure = _hasProvider ? _failure : _noProvider;

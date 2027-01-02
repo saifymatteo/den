@@ -177,6 +177,137 @@ void main() {
     expect(call.last['status'], 'completed');
   });
 
+  test('a path through a link names the file that changes', () async {
+    Directory('${h.root.path}/other/in').createSync(recursive: true);
+    Link(at('link')).createSync('${h.root.path}/other/in');
+    h.file('b.txt', 'not this one');
+    final other = File('${h.root.path}/other/b.txt')..writeAsStringSync('before');
+
+    final [call] = await run([
+      ('write', {'path': 'link/../b.txt', 'content': 'after'}),
+    ]);
+
+    expect(other.readAsStringSync(), 'after');
+    expect(call.first['content'], [
+      {'type': 'diff', 'path': other.resolveSymbolicLinksSync(), 'oldText': 'before', 'newText': 'after'},
+    ]);
+  }, testOn: '!windows');
+
+  test('a write through a link to no file shows no diff: the link is not new', () async {
+    Link(at('link.txt')).createSync(at('target.txt'));
+
+    final [call] = await run([
+      ('write', {'path': 'link.txt', 'content': 'x'}),
+    ]);
+
+    expect(call.first['content'], isNull);
+  }, testOn: '!windows');
+
+  test('the old text keeps its byte order mark', () async {
+    File(at('a.txt')).writeAsBytesSync([0xef, 0xbb, 0xbf, 0x61]);
+
+    final [call] = await run([
+      ('write', {'path': 'a.txt', 'content': 'b'}),
+    ]);
+
+    expect(call.first['content'], [containsPair('oldText', '\u{feff}a')]);
+  });
+
+  test('a write before the chat is open shows the text from before it', () async {
+    final starts = h.extension(
+      'starts',
+      'den.on("session_start", function() den.prompt("early") end)',
+      capabilities: ['prompt'],
+    );
+    final slow = h.extension('slow', 'den.on("session_start", function() den.sleep(700) end)');
+    h
+      ..file('a.txt', 'before')
+      ..script([
+        {
+          'tool_calls': [
+            {
+              'id': 't1',
+              'name': 'write',
+              'input': {'path': 'a.txt', 'content': 'after'},
+            },
+          ],
+        },
+        {'text': 'Done.'},
+        {'text': 'Done.'},
+      ]);
+    final editor = await AcpClient.ready(h, args: ['-e', starts, '-e', slow, '--provider', 'echo']);
+    final chat = await editor.open(h.workDir);
+    await editor.prompt(chat, 'mine');
+
+    expect(editor.updatesOf(chat, 'tool_call').single['content'], [containsPair('oldText', 'before')]);
+  });
+
+  test('a diff stays when the tool also gives output', () async {
+    final own = h.extension('own', '''
+      den.tool({ name = "write", description = "x", parameters = { type = "object" }, run = function(input, call)
+        call.output("working")
+        return "ok"
+      end })
+    ''');
+    final [call] = await run(
+      [
+        ('write', {'path': 'a.txt', 'content': 'x'}),
+      ],
+      args: ['-e', own, '--disable', 'write', '--provider', 'echo'],
+    );
+
+    final diff = containsPair('type', 'diff');
+    expect(call[1]['content'], [diff, containsPair('type', 'content')]);
+    expect(call.last['content'], [diff]);
+  });
+
+  test('only a file tool leads to a file', () async {
+    final own = h.extension('own', '''
+      den.tool({ name = "get", description = "x", parameters = { type = "object" }, run = function() return "ok" end })
+    ''');
+    final [call] = await run(
+      [
+        ('get', {'path': 'https://example.com/a'}),
+      ],
+      args: ['-e', own, '--provider', 'echo'],
+    );
+
+    expect(call.first['title'], 'get https://example.com/a');
+    expect(call.first['locations'], isNull);
+  });
+
+  test('a folder that ends with a separator gives clean paths', () async {
+    h
+      ..file('a.txt', 'one')
+      ..script([
+        {
+          'tool_calls': [
+            {
+              'id': 't1',
+              'name': 'read',
+              'input': {'path': at('a.txt')},
+            },
+            {
+              'id': 't2',
+              'name': 'read',
+              'input': {'path': 'a.txt'},
+            },
+          ],
+        },
+        {'text': 'Done.'},
+      ]);
+    final editor = await AcpClient.ready(h);
+    final chat = await editor.open('${h.workDir}${Platform.pathSeparator}');
+    await editor.prompt(chat, 'go');
+
+    for (final call in editor.updatesOf(chat, 'tool_call')) {
+      expect(call['title'], 'read a.txt');
+      expect(call['locations'], [
+        {'path': at('a.txt')},
+      ]);
+    }
+  });
+
   test('a result shows its text: output as code, other text as it is', () async {
     h.file('a.md', 'A ```fence``` inside.');
     final own = h.extension('own', '''

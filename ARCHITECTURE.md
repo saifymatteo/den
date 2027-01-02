@@ -315,7 +315,7 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
 `den acp` ([ADR 0042](docs/adr/0042-den-in-an-editor.md)) serves an editor over stdin and stdout.
 
 - Each `session/new` starts a core with `interactive: true` and `terminal: false`. `session/close` calls `Core.terminate`. So do the end of stdin, a signal and a closed stdout, for all chats.
-- `Chat` gets the messages of its core from the start on, but sends updates only after the answer to `session/new`: the editor does not know the chat before.
+- `Chat` handles the messages of its core from the start on, but sends updates only after the answer to `session/new`: the editor does not know the chat before.
 - The end of den waits for chats that close, and at most 5 s for those that start.
 - `Chat` knows which prompts a turn took: a `prompt` message without `from` stands for the oldest one that waits. One with `from` can be a prompt of the user that an extension took over: then its `label` is the text. `turn_end` answers only the prompts that were taken, because an extension can have started the turn.
 - A turn that fails before its `prompt` message, as without a provider, answers the oldest prompt.

@@ -20,11 +20,15 @@ const _maxDiffSource = 1024 * 1024;
 /// The tools whose result is code or the output of a program. Other results can be Markdown.
 const _codeTools = {'bash', 'read'};
 
+/// The tools that work on the file in `path`.
+const _fileTools = {'read', 'edit', 'write'};
+
 /// What the editor shows of the tool calls in one chat.
 class ToolCalls {
   /// [cwd] is the absolute working directory of the chat. [dataDir] has the images of tools.
-  ToolCalls(String cwd, this._dataDir, this._update) : _cwd = _native(cwd);
+  ToolCalls(String cwd, this._dataDir, this._update) : _cwd = _withoutEnd(_native(cwd));
 
+  /// Without a separator at its end.
   final String _cwd;
   final String _dataDir;
   final void Function(Map<String, Object?> update) _update;
@@ -39,10 +43,10 @@ class ToolCalls {
   void start(String id, String name, Object? input) {
     final args = input is Map ? input : const {};
     final path = args['path'];
-    final file = path is String ? _native(absolutePath(resolvePath(path, _cwd))) : null;
+    final file = path is String && _fileTools.contains(name) ? _pathOf(path) : null;
     final change = file == null ? null : _changeOf(name, args, file);
     final line = name == 'read' && args['offset'] is int ? args['offset'] as int : change?.line;
-    final call = _running[id] = _Call(_newId(id), name, showsDiff: change != null);
+    final call = _running[id] = _Call(_newId(id), name, change?.diffs ?? const []);
     _update({
       'sessionUpdate': 'tool_call',
       'toolCallId': call.id,
@@ -77,7 +81,7 @@ class ToolCalls {
 
   void _showOutput(_Call call) {
     call.hasMore = false;
-    _report(call, content: [_text(_fenced(call.output))]);
+    _report(call, content: [...call.diffs, _text(_fenced(call.output))]);
     call.pause = Timer(_outputPause, () {
       call.pause = null;
       if (call.hasMore) _showOutput(call);
@@ -92,8 +96,9 @@ class ToolCalls {
     _report(
       call,
       status: isError ? 'failed' : 'completed',
-      content: call.showsDiff && !isError
-          ? null
+      content: call.diffs.isNotEmpty && !isError
+          // The editor has them, unless output took their place.
+          ? (call.output.isEmpty ? null : call.diffs)
           : [
               if (content.trim().isNotEmpty) _text(_codeTools.contains(call.name) ? _fenced(content) : content),
               if (images is List)
@@ -102,11 +107,12 @@ class ToolCalls {
     );
   }
 
-  /// The turn is over. A call without a result, such as after an error of den, does not run any more.
-  void endTurn() {
+  /// The turn is over, for [reason] when it failed. A call without a result, such as after an error of den, does not
+  /// run any more.
+  void endTurn(String? reason) {
     for (final call in _running.values) {
       call.pause?.cancel();
-      _report(call, status: 'failed');
+      _report(call, status: 'failed', content: [if (reason != null) _text(reason)]);
     }
     _running.clear();
   }
@@ -143,6 +149,18 @@ class ToolCalls {
     return title.isEmpty ? name : oneLine(title);
   }
 
+  /// The absolute path of the file [path], as the system finds it. A path that den cannot resolve stays as it is.
+  String _pathOf(String path) {
+    final full = resolvePath(path, _cwd);
+    try {
+      return _native(absoluteFilePath(full));
+    } on Exception {
+      return _native(full);
+    } on ArgumentError {
+      return _native(full);
+    }
+  }
+
   /// [path] without the working directory.
   String _shortPath(String path) {
     final root = '$_cwd${Platform.pathSeparator}';
@@ -166,13 +184,20 @@ class ToolCalls {
 /// [path] with the separator of the system. A model on Windows often writes `/`, and an editor compares paths.
 String _native(String path) => path.replaceAll('/', Platform.pathSeparator);
 
+String _withoutEnd(String path) {
+  final end = Platform.pathSeparator;
+  return path.endsWith(end) ? _withoutEnd(path.substring(0, path.length - end.length)) : path;
+}
+
 class _Call {
-  _Call(this.id, this.name, {required this.showsDiff});
+  _Call(this.id, this.name, this.diffs);
 
   /// The id that the editor knows.
   final String id;
   final String name;
-  final bool showsDiff;
+
+  /// What the call changes, when den can tell.
+  final List<Object?> diffs;
 
   /// The end of the output so far.
   var output = '';
@@ -194,7 +219,8 @@ class _Call {
 
   switch ((name, args)) {
     case ('write', {'content': final String content}):
-      final isNew = FileSystemEntity.typeSync(file) == FileSystemEntityType.notFound;
+      // A link to no file is not new: undoing the call must not delete the link.
+      final isNew = FileSystemEntity.typeSync(file, followLinks: false) == FileSystemEntityType.notFound;
       final before = isNew ? null : _textOf(file);
       // Without the old text, an editor takes the file for a new one, and deletes it to undo the call.
       return isNew || before != null ? (diffs: [diff(before, content)], line: null) : null;
@@ -221,8 +247,14 @@ String? _textOf(String file) {
   try {
     final stat = FileStat.statSync(file);
     if (stat.type != FileSystemEntityType.file || stat.size > _maxDiffSource) return null;
-    return File(file).readAsStringSync();
+    final bytes = File(file).readAsBytesSync();
+    final text = utf8.decode(bytes);
+    // `decode` drops the byte order mark, and an undo would lose it.
+    final hasMark = bytes.length >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf;
+    return hasMark ? '\u{feff}$text' : text;
   } on FileSystemException {
+    return null;
+  } on FormatException {
     return null;
   }
 }
