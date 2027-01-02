@@ -159,6 +159,14 @@ void main() {
       expect(all(r'^\| `([\w:.]+)` \| [A-Z]', _section('Functions and capabilities')), capabilityMeaning.keys.toSet());
     });
 
+    test('every field of den.tool', () {
+      final code = RegExp(r'^function den\.tool\(spec\)\n.*?^end$', multiLine: true, dotAll: true);
+      final fields = all(r'\bspec\.(\w+)', code.firstMatch(prelude)![0]!);
+      expect(fields, containsAll(['name', 'run', 'words', 'subject', 'top_level', 'open']));
+      expect(typedFields('den.ToolSpec'), fields);
+      expect(all(r'`(\w+)(?: = [^`]*)?`', _section('Tools')), containsAll(fields));
+    });
+
     test('every method of a process, a response and a request', () {
       for (final (object, name) in [('Proc', 'p'), ('Response', 'response'), ('Request', 'request')]) {
         final methods = all('^function $object:(\\w+)\\(', prelude);

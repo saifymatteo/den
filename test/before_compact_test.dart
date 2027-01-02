@@ -91,8 +91,32 @@ void main() {
       for (final m in run.seen)
         if (m['type'] == 'work') '${m['kind'] ?? 'no'} work' else if (m['type'] == 'compact') 'compacted',
     ];
-    // The handler waits the first time.
-    expect(shown, ['compact work', 'no work', 'compact work', 'compacted', 'no work']);
+    expect(shown, ['compact work', 'compacted', 'no work'], reason: 'the handler postpones the first time');
+  });
+
+  test('clients learn of a compaction that no handler can postpone before the handlers run', () async {
+    final run = await _start(
+      [100, 100, 960, 300],
+      '''
+      den.on("before_compact", function(e)
+        den.ui.status("asked", "yes")
+        return false
+      end)
+    ''',
+    );
+    List<String> shown() => [
+      for (final m in run.seen)
+        if (m['type'] == 'work') '${m['kind'] ?? 'no'} work' else if (m['id'] == 'asked') 'asked',
+    ];
+    await prompt(run.core, 'go');
+    // The context is nearly full after the third reply.
+    expect(shown(), ['compact work', 'asked', 'no work']);
+
+    run.seen.clear();
+    final end = run.core.messages.firstWhere((m) => m['type'] == 'command_end');
+    run.core.send({'type': 'command', 'name': 'compact', 'args': ''});
+    await end;
+    expect(shown(), ['compact work', 'asked', 'no work']);
   });
 
   test('keep can leave nothing but the summary, and the next compaction by the model takes all', () async {

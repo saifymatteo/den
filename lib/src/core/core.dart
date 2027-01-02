@@ -177,7 +177,7 @@ class Core {
         throw StateError('unknown provider "$name"$from; known: $known$skipped');
       }
       core = Core._(options, log, loaded, provider);
-      loaded.core = _CoreFunctions(core);
+      core._connect(loaded);
       core._model = options.model;
       core._restoreModel(last, log.warnings, keepModel: true);
       final level = loaded.option('level') as String;
@@ -195,6 +195,28 @@ class Core {
     if (options.resume != null) core._queueLast(core._lookUpWindow);
     return core;
   }
+
+  /// Lets the extensions of [set] use the running core.
+  void _connect(ExtensionSet set) {
+    set.core = _CoreFunctions(this);
+    set.registry.onToolsChanged = _toolsChanged;
+  }
+
+  /// Whether a `tools` message is about to go out.
+  bool _toolsWait = false;
+
+  /// Sends the tools once the work at hand is done: an MCP server adds its tools one after another.
+  void _toolsChanged() {
+    if (_toolsWait) return;
+    _toolsWait = true;
+    Timer.run(() {
+      _toolsWait = false;
+      // An extension can still change its tools while den closes.
+      if (!_out.isClosed) _sendTools();
+    });
+  }
+
+  void _sendTools() => _out.add({'type': 'tools', 'tools': _preferences.toolFacts});
 
   /// Opens the session [id] of the user or of a subagent.
   static EventLog _openLog(CoreOptions options, String id) =>
@@ -369,7 +391,7 @@ class Core {
     _out.add({'type': 'reload'});
     await _fireShutdown('reload');
     final old = _loaded;
-    _loaded = next..core = _CoreFunctions(this);
+    _connect(_loaded = next);
     _provider = nextProvider;
     // Before the wait: a `models` message must not get a list that an old provider still loads.
     _lists.clear();
@@ -377,6 +399,7 @@ class Core {
     // What the old extensions showed goes; `session_start` shows the new.
     _ui.clear();
     _out.add({'type': 'keys', 'keys': registry.keyInfo});
+    _sendTools();
     _out.add({'type': 'theme', ..._preferences.look});
     await _fireSessionStart(resumed: true, reloaded: true);
     _out.add({'type': 'loaded', 'loaded': _whatLoaded});
@@ -914,8 +937,16 @@ class Core {
   }
 
   /// The entries of the active branch that clients can show.
-  List<Map<String, Object?>> get _transcript =>
-      log.path.where((e) => e['type'] != EntryType.record && !_isHidden(e)).map(withoutRecord).toList();
+  List<Map<String, Object?>> get _transcript {
+    final path = log.path;
+    return [
+      for (final (i, entry) in path.indexed)
+        if (entry['type'] == EntryType.compact)
+          {...entry, 'data': compactionOf(path.sublist(0, i + 1))}
+        else if (entry['type'] != EntryType.record && !_isHidden(entry))
+          withoutRecord(entry),
+    ];
+  }
 
   /// Whether clients do not get the message [entry]: one of `before_turn`, which has no label.
   static bool _isHidden(Entry entry) => entry['type'] == EntryType.message && (entry['data'] as Map)['label'] == null;
@@ -937,6 +968,7 @@ class Core {
     'widget_places': _preferences.places,
     ..._preferences.look,
     'keys': registry.keyInfo,
+    'tools': _preferences.toolFacts,
     'loaded': _whatLoaded,
     'forms': _forms.open,
     'meter': _meter,
@@ -1256,17 +1288,23 @@ class Core {
   /// message that stays, or postpone: not when the user asked ([manual]) or the context is nearly full.
   /// The `compact` hook can change the summary. Appends one `compact` entry.
   /// Returns false when there was nothing new to compact, or a handler postponed.
-  Future<bool> _compact({bool manual = false}) => _showWork('compact', () => _replaceStart(manual: manual));
-
-  Future<bool> _replaceStart({required bool manual}) async {
+  Future<bool> _compact({bool manual = false}) async {
     final path = compactedPath(log.path);
     final starts = <Entry?>[];
     final before = _meter;
     final event = {...before, 'manual': manual, 'messages': _messagesOf(path, starts: starts)};
-    final answer = await _handle(Event.beforeCompact, null, (_) => event);
+    Future<CompactAnswer?> ask() => _handle(Event.beforeCompact, null, (_) => event);
     final full = before['used']! >= before['limit']! * _nearlyFull;
-    if (answer != null && answer.postpone && !manual && !full) return false;
+    // A handler can be slow, so clients learn of the compaction before it runs.
+    if (manual || full) return _showWork('compact', () async => _replaceStart(path, starts, await ask()));
+    // Here it can postpone, and then clients must not show a compaction.
+    final answer = await ask();
+    if (answer != null && answer.postpone) return false;
+    return _showWork('compact', () => _replaceStart(path, starts, answer));
+  }
 
+  /// The part of [_compact] after the [answer] of the handlers. [starts]: the entry of [path] that began each message.
+  Future<bool> _replaceStart(List<Entry> path, List<Entry?> starts, CompactAnswer? answer) async {
     final range = path.sublist(0, _firstKept(path, starts, answer?.keep));
     // Else the range holds at most an earlier summary.
     if (!range.any((e) => e['type'] == EntryType.user || e['type'] == EntryType.assistant)) return false;
@@ -1276,18 +1314,8 @@ class Core {
     final (from, to) = (range.first['id'], range.last['id']);
     final replaced = {'summary': written, 'messages': messages, 'from': from, 'to': to};
     final summary = await _handle(Event.compact, written, (_) => replaced);
-    final data = {'from': from, 'to': to, 'summary': summary};
-    log.append(EntryType.compact, data);
-    final after = meter(log.path, _contextWindow);
-    int count(String type) => range.where((e) => e['type'] == type).length;
-    _out.add({
-      'type': 'compact',
-      ...data,
-      'before': before['used'],
-      'after': after['used'],
-      'prompts': count(EntryType.user),
-      'tool_calls': count(EntryType.toolCall),
-    });
+    log.append(EntryType.compact, {'from': from, 'to': to, 'summary': summary});
+    _out.add({'type': 'compact', ...compactionOf(log.path)});
     await _sendMeter();
     return true;
   }
@@ -1442,7 +1470,7 @@ class Core {
     }
   }
 
-  /// Runs [work] and tells the clients meanwhile what den does: no other message shows it.
+  /// Runs [work] and tells the clients meanwhile what den does.
   Future<T> _showWork<T>(String kind, Future<T> Function() work) async {
     _out.add({'type': 'work', 'kind': kind});
     try {

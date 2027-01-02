@@ -17,6 +17,8 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - For extension authors: a tool can wait outside of the request until the model needs it. Set `deferred` to the name of its group. The request leaves it out while the model has a tool with `finds_deferred`, such as `codemode`, which finds it with `den.deferred_tools`. The event `deferred_tools` lets you complete the list first.
 - For extension authors: `call.parent` tells a tool which tool call made it, and `session_start` has the names of `--tools` in `tools`.
 - For extension authors: `den.ui.form` asks the user questions with options and waits for the answers. The user chooses one option or several, answers in their own words, adds notes, and reviews all answers before sending them. They can also ask for an explanation first, decline with Ctrl+N, or cancel with Esc, which also stops the turn. The top of the form names the keys. `den.ui.shows_forms()` is false in `den -p` and in an editor, so you can leave out a tool that needs a form. In `den test`, the option `forms` and `test.answers` answer the forms.
+- For extension authors: `den.tool` takes `words` and `subject`, which say how the calls show: `Searched the web 2 times` in place of `Called 2 tools`, and a text such as `{query}` in place of JSON. The model gets neither, and an older den ignores them.
+- For extension authors: `top_level = true` in `den.tool` makes a top-level tool. Its calls always show at the left edge of a tool group, and the group line does not count them. With `open = true`, the result of such a call starts open.
 - A question of an extension can wait in the background while the agent goes on. A row above the input tells you, and your input stays as it is. Press Alt+A to answer, and again to set the question aside. `/keys` changes the key.
 - For extension authors: `den.ui.form(form, { background = function(result) … end })` returns at once, and calls the function when the form is over. `den.ui.shows_forms({ background = true })` says whether the client can show such a form.
 - Alt+V also works while you type an answer or a note in a form. The image shows as `[Image #1]`, as in the input: delete that text to remove the image. An image without a text is an answer too.
@@ -43,12 +45,17 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - `@` in the input opens a popup of the files and directories under the working directory, without those that git ignores. Typing filters, Enter or Tab puts the path into the prompt, and Tab on a directory shows what is in it. `@~/`, `@../` and `@/` complete paths outside the working directory.
 - `/context` has a part for each instruction file, with its path and its tokens, and one for the environment. Enter opens one file alone. The model gets the same text as before.
 - For extension authors: a `before_turn` handler can return `{parts = {{title, text}, …}}`, several texts for the system prompt that `/context` shows apart.
-- When the model reads a skill, the transcript shows it as a block of its own, `▸ ✓ skill tdd`, not inside `Read 3 files`.
+- When the model reads a skill, the transcript always shows it, as `▸ ✓ skill tdd` in the color of a skill. `Read 3 files` does not count it.
 - `/resume` shows a tree: a fork stands under its original, and a subagent under the session that started it. The group used last comes first, `•` marks the current session, and typing gives a flat list of matches. Subagents that ran before this version do not show.
+- `/settings` has the checklist `Top-level tools` with all tools, those of MCP servers too. The calls of a tool that you turn on always show at the left edge of a tool group. An extension can turn on its own tools, and your choice wins. den itself turns on none.
 - `--resume` with the id of a subagent opens its session as a normal one, with all tools, so you can ask it more. For this, an extension starts the subagent with the new flag `--parent <session id>`. `/resume` and `--resume` refuse a subagent that still runs.
 
 ### Changed
 
+- While den compacts, a band at the end of the transcript says so, also inside a turn. When it is done, the same band has a `✓`, the sizes and what the summary replaced. A click opens the summary. `/resume` shows the same.
+- The text of a message of an extension, such as a report, no longer repeats its title. `copy text` still gives the whole text.
+- The title of a background job that ended also says how long it ran: `Background job 1 ended after 12 s: [exit code 0]`.
+- A tool call shows its first text argument, such as the query of a search, in place of JSON. Calls of tools without a text argument still show the JSON.
 - A session opens in one den at a time. `--resume`, `--continue` and `/resume` refuse one that is open in another den, and say so. Before, both wrote to it and mixed up its history. After a crash, the session is free again.
 - With the extension `codemode`, the tools of MCP servers no longer fill the context. The model gets one line for each server, with the new field `description` of `mcp.json`, and looks the tools up in a script. To show the tools of a server to the model as before, set `"direct": true` for it. Without `codemode`, nothing changes.
 - A session file holds the images that the model saw. You can copy it alone to another machine, and it goes on with them. den no longer writes to `~/.den/images`. An older session takes its images from there when you open it, so keep that directory while you have older sessions. When an image is gone, the model gets a note and the session goes on.
@@ -59,6 +66,9 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - `/jobs` opens a list of the background jobs. Enter shows the output of one, and Ctrl+X stops it. The model gets a note about the stop with your next prompt. A job that ends changes its row while the list is open.
 - `/mcp` opens a list of your servers with their state. Enter turns one on or off, and Ctrl+R restarts it. The list stays open and shows what changes. The typed forms, such as `/mcp restart <server>`, still work.
 - The line above the input shows a changing word and the time while the agent works, such as `Cooking · 12s`. It no longer repeats the command that the transcript shows. A compaction or a reload shows its own text there, also when it starts inside a turn or after a wait.
+- A tool call that stands alone shows as one row, without `Ran 1 command` before it. One click opens its output, also the text of a skill. The signs of all rows line up.
+- A thin line separates the calls of a tool group, and the copy buttons of a call show in it.
+- Failed and running calls stand at the left edge of a closed tool group, those that run last. In an open group, the calls that its line counts stand in their order, one step to the right. Skills and the calls of top-level tools stand below them, at the left edge.
 - `/widgets` shows its rows under headings: `Info`, `Status`, `Above the input` and `Look`.
 - `/reload` clears the results and the errors of earlier commands, as in pi: only the conversation stays, and the result of the reload. The error of a reply that failed or was cancelled stays too.
 - A session that goes on shows an error only where a reply failed or was cancelled. Errors of earlier commands no longer come back, and sessions of an older den show none.
@@ -92,6 +102,9 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - A heading inside a list has the style of a heading.
 - A URL that wraps opens as a whole, not only the part on one line.
 - Text that you select with the mouse is marked while you drag, not only after you release the button.
+- The output of a tool no longer ends with an empty line, and the count of hidden lines leaves it out.
+- A click on the line of an open tool group closes it, also when all its calls failed or still run. Before, the line had no sign and the click did nothing.
+- An error of a tool that starts with empty lines shows its first line with text in a closed tool group. Before, that line was empty.
 - A command takes its text also from the next line: `/name`, a new line, then the name. Before, den called it an unknown command.
 
 ## [0.5.0] - 2026-12-31

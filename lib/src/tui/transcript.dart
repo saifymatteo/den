@@ -62,6 +62,20 @@ class Extra extends Block implements Foldable {
   final String text;
   final view = KeptView();
 
+  /// What shows under the [title] while it is open: the [text] without the title at its start. Empty when there is no
+  /// more.
+  late final String body = _withoutTitle();
+
+  /// What goes with the title: punctuation or a dash, then blank space. The indent of a later line stays.
+  static final _titleEnd = RegExp(r'(?:[.,:;!?…]+|[ \t]+[-–—](?=\s))?(?:(?:[ \t]*\r?\n)+|[ \t]+|$)');
+
+  String _withoutTitle() {
+    if (!text.startsWith(title)) return text;
+    // Without one, the title is only a part of a word, such as `job 1` of `job 10`.
+    final end = _titleEnd.matchAsPrefix(text, title.length);
+    return end == null ? text : text.substring(end.end);
+  }
+
   @override
   bool open;
 }
@@ -126,39 +140,69 @@ class ShownImage extends Block {
 class Compaction extends Block implements Foldable {
   Compaction(this.data, {required this.open});
 
-  /// The `compact` message, or the data of the log entry, which has only the summary.
+  /// The `compact` message, or the data of the entry.
   final Map<String, Object?> data;
 
   @override
   bool open;
 }
 
+/// A compaction that runs. Its [Compaction] takes its place.
+class Compacting extends Block {}
+
 /// Lines of the output of a running tool that show while it is closed.
 const shortResultLines = 4;
 
-/// Tool calls in a row, with no text between them: one line that opens into
-/// one line per call. A call that reads a skill has a group of its own.
+/// Tool calls in a row, with no other block between them. Two or more normal calls have a group line, which opens
+/// into one row per call. Calls at [ToolCall.isTopLevel] always show.
 class ToolGroup extends Block implements Foldable {
-  ToolGroup({required this.open, this.skill});
+  ToolGroup({required this.open});
 
-  /// The name of the skill that the only call reads; null for other calls.
-  final String? skill;
   final tools = <ToolCall>[];
 
-  /// The calls that show while the group is closed.
-  Iterable<ToolCall> get urgent => tools.where((t) => t.isUrgent);
+  /// The calls that the group line counts.
+  Iterable<ToolCall> get normal => tools.where((t) => !t.isTopLevel);
 
-  /// Whether the group hides a call while it is closed.
-  bool get folds => urgent.length < tools.length;
+  /// Whether the group has a line that counts its calls. For a lone call it would say the same thing twice.
+  bool get hasLine => normal.length > 1;
+
+  /// The calls that stand under the line of the open group, in call order.
+  Iterable<ToolCall> get indented => hasLine && open ? normal : const [];
+
+  /// The calls that stand at the left edge, in the order of their rows. Under the line of an open group that is call
+  /// order; else those that run come last.
+  List<ToolCall> get atEdge {
+    if (hasLine && open) return tools.where((t) => t.isTopLevel).toList();
+    final calls = tools.where((t) => t.isTopLevel || t.isUrgent || !hasLine);
+    return [...calls.where((t) => t.result != null), ...calls.where((t) => t.result == null)];
+  }
+
+  /// Whether a click on the group line changes something: an open group closes, and a closed one opens when it hides a
+  /// call.
+  bool get folds => hasLine && (open || normal.any((t) => !t.isUrgent));
 
   @override
   bool open;
 }
 
 class ToolCall implements Foldable {
-  ToolCall(this.name, this.input, {required this.open});
+  ToolCall(this.name, this.input, {required this.facts, required this.isInner, bool expanded = false})
+    : _open = expanded ? true : null;
   final String name;
   final Object? input;
+
+  /// How the calls of the loaded tools show now: that can change after this call came.
+  final ToolFacts Function() facts;
+
+  /// Whether another tool made the call.
+  final bool isInner;
+
+  /// The name of the skill that the call reads; null for any other call.
+  late final skill = skillOf(name, input);
+
+  /// Whether the call always shows at the left edge of its group, and the group line does not count it: the read of a
+  /// skill, or a call of a top-level tool. An inner call belongs to its caller.
+  bool get isTopLevel => !isInner && (skill != null || facts().isTopLevel(name));
 
   /// The calls that the tool made itself, in order.
   final inner = <ToolCall>[];
@@ -171,13 +215,16 @@ class ToolCall implements Foldable {
   /// The shown lines of the output.
   final view = KeptView();
 
-  /// The lines of the result, or of the output so far.
-  List<String> get lines => result == null ? _split('$output'.trimRight()) : _resultLines;
+  /// The lines of the result, or of the output so far, without the blank ones at the end. Those of an error have none at
+  /// the start either, because its first line must say what went wrong; in other output they can be a part of a file.
+  List<String> get lines => result == null ? _split('$output') : _resultLines;
 
   /// Kept, because each frame asks for them.
-  late final _resultLines = _split(result!);
+  late final _resultLines = isError
+      ? _split(result!).skipWhile((line) => line.trim().isEmpty).toList()
+      : _split(result!);
 
-  static List<String> _split(String text) => text.isEmpty ? const [] : text.split('\n');
+  static List<String> _split(String text) => text.trim().isEmpty ? const [] : text.trimRight().split('\n');
 
   /// How many of [lines] show while the call is closed: the first ones while it runs, the first one of an error.
   int get closedLines => result == null ? shortResultLines : (isError ? 1 : 0);
@@ -199,8 +246,14 @@ class ToolCall implements Foldable {
     }
   }
 
+  /// What the user chose with a click or Ctrl+O; null before that.
+  bool? _open;
+
   @override
-  bool open;
+  bool get open => _open ?? (result != null && isTopLevel && facts().startsOpen(name));
+
+  @override
+  set open(bool open) => _open = open;
 }
 
 /// A prompt or a command that the user sent and the core did not take yet.
@@ -237,6 +290,10 @@ class Transcript {
 
   final blocks = <Block>[];
 
+  /// How the calls of the loaded tools show. It can change after a call came, so a call is drawn with those of now.
+  ToolFacts get toolFacts => _toolFacts;
+  ToolFacts _toolFacts = const ToolFacts.none();
+
   /// The calls without a result, by id.
   final _tools = <Object?, ToolCall>{};
 
@@ -267,9 +324,14 @@ class Transcript {
   TurnEnd? get lastTurn => _lastTurn;
   TurnEnd? _lastTurn;
 
-  /// The text for what the core does now and [blocks] do not show, such as a compaction; null for nothing.
-  String? get work => _work;
-  String? _work;
+  /// The text for what the core does now, such as a compaction; null for nothing.
+  String? get work => workTexts[_work];
+
+  /// The `kind` of the last `work` message.
+  Object? _work;
+
+  /// The [blocks], and at their end the compaction that runs.
+  List<Block> get shown => [...blocks, if (_work == 'compact') Compacting()];
 
   /// Whether each turn ends with a [Stamp].
   bool stamps = true;
@@ -284,6 +346,7 @@ class Transcript {
   /// clears the old one, then shows what loaded for a new session, the warnings, and the entries of a resumed log.
   void start(Map<String, Object?> info) {
     blocks.clear();
+    _toolFacts = ToolFacts(info['tools']);
     for (final sent in _sent) {
       sent.block = null;
     }
@@ -404,17 +467,23 @@ class Transcript {
         if (blocks.lastOrNull is! Thinking) blocks.add(Thinking(open: _thinkingOpen));
         (blocks.last as Thinking).text.write(m['text']);
       case 'tool_call':
-        final tool = ToolCall('${m['name']}', m['input'], open: _expanded);
+        final parent = _tools[m['parent']];
+        final tool = ToolCall(
+          '${m['name']}',
+          m['input'],
+          facts: () => _toolFacts,
+          isInner: parent != null,
+          expanded: _expanded,
+        );
         _tools[m['id']] = tool;
-        if (_tools[m['parent']] case final parent?) {
+        if (parent != null) {
           parent.inner.add(tool);
           return;
         }
-        final skill = skillOf(tool.name, tool.input);
-        final last = blocks.lastOrNull;
-        final joins = skill == null && last is ToolGroup && last.skill == null;
-        final group = joins ? last : ToolGroup(open: _expanded, skill: skill);
-        if (!joins) blocks.add(group);
+        if (blocks.lastOrNull is! ToolGroup) blocks.add(ToolGroup(open: _expanded));
+        final group = blocks.last as ToolGroup;
+        // The user can read the output of a lone call: the line of the group that comes now must not hide it.
+        if (group.normal.singleOrNull case final lone?) group.open = lone.open;
         group.tools.add(tool);
       case 'tool_output':
         _tools[m['id']]?.output.write(m['text']);
@@ -431,15 +500,19 @@ class Transcript {
         // The core sends it right before the `turn_end`, which can have a part of the reply.
         if (_busy && m['message'] == 'cancelled') _cancelled = true;
         blocks.add(Note('error: ${m['message']}', 'bad', endedTurn: m['ends_turn'] == true));
+      case 'tools':
+        _toolFacts = ToolFacts(m['tools']);
       case 'reload':
         _dropResults();
       case 'loaded':
         _showLoaded(m['loaded']);
       case 'compact':
+        // Its `work` message without a kind comes later, and the two must not show together.
+        _work = null;
         blocks.add(Compaction(m, open: _expanded));
       case 'work':
         final kind = m['kind'];
-        _work = workTexts[kind];
+        _work = kind;
         // Inside a turn, den does it by itself.
         if (kind == null || _busy) return;
         if (_sent.firstOrNull case final next? when next.command == kind) next.runs = true;

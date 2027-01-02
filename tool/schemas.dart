@@ -73,6 +73,10 @@ Json _option(Option option) => {
       'type': 'object',
       'additionalProperties': {'type': 'integer', 'minimum': ?option.min, 'maximum': ?option.max},
     },
+    'tools' => {
+      'type': 'object',
+      'additionalProperties': {'type': 'boolean'},
+    },
     'model' => {
       'type': 'string',
       'pattern': '^($lastUsed|[^/]+/.+)\$',
@@ -81,7 +85,12 @@ Json _option(Option option) => {
     'theme' => {'type': 'string', 'examples': builtInThemes.keys.toList()},
     _ => {'type': 'string'},
   },
-  'description': [option.label, if (option.type == 'list') 'The names that are off', ?option.description].join('. '),
+  'description': [
+    option.label,
+    if (option.type == 'list') 'The names that are off',
+    if (option.type == 'tools') 'Only what differs from the default: true or false for each name',
+    ?option.description,
+  ].join('. '),
   if (option.type != 'secret') 'default': option.byDefault,
 };
 

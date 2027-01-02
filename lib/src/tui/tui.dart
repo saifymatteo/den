@@ -145,6 +145,7 @@ class _DenTuiState extends State<DenTui> {
     themes: _themes,
     theme: () => _theme,
     note: _transcript.note,
+    toolFacts: () => _transcript.toolFacts,
   );
 
   /// The last `session` message, with each change of the model, the level, the defaults and the name since then.
@@ -692,7 +693,7 @@ class _DenTuiState extends State<DenTui> {
   }
 
   Component _renderTranscript() {
-    final blocks = _transcript.blocks;
+    final blocks = _transcript.shown;
     final expandKey = _keyHint('app.tools.expand');
     return ListView.builder(
       controller: _scroll,
@@ -709,6 +710,7 @@ class _DenTuiState extends State<DenTui> {
           block: blocks[i],
           look: _look,
           palette: _palette,
+          toolFacts: _transcript.toolFacts,
           expandKey: expandKey,
           // The button itself says that it copied.
           onCopy: ClipboardManager.copy,

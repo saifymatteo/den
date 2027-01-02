@@ -89,7 +89,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/tui/placeholder_marks.dart](lib/src/tui/placeholder_marks.dart) | The marks for the rows and columns of a placeholder. |
 | [lib/src/tui/picture.dart](lib/src/tui/picture.dart) | Reads an image file as the PNG for the terminal, in an isolate, and keeps the last ones. |
 | [lib/src/tui/theme.dart](lib/src/tui/theme.dart) | The themes: the built-in ones, the files of the user in `themes/`, and `Palette.of`, which gives a component its colors. |
-| [lib/src/tui/format.dart](lib/src/tui/format.dart) | Short texts for token counts, tool groups and call arguments. |
+| [lib/src/tui/format.dart](lib/src/tui/format.dart) | Short texts for token counts, tool groups and call arguments, with the facts about the tools. |
 | [lib/src/tui/picker.dart](lib/src/tui/picker.dart) | Picker: a filtered list of items to choose one from. Every menu uses it. A `PickerItem` has a label, which can have parts in their own colors, a detail, and a group, whose heading stands over its items until a filter is typed. |
 | [lib/src/tui/widgets.dart](lib/src/tui/widgets.dart) | Holds the widgets of extensions and the places of all items, and draws the items: the sidebar, the panel, and the line under the input. |
 | [lib/src/tui/line.dart](lib/src/tui/line.dart) | One line of a fixed width from colored parts, cut and aligned by the width on the screen. |
@@ -100,7 +100,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/tui/long_column.dart](lib/src/tui/long_column.dart) | A column that draws only the rows on the screen, so long output stays fast. |
 | [lib/src/tui/transcript_scroll.dart](lib/src/tui/transcript_scroll.dart) | Scrolls the transcript, also from prompt to prompt. |
 | [lib/src/tui/table.dart](lib/src/tui/table.dart) | A table in a grid, whose cells wrap on a narrow screen. |
-| [lib/src/tui/band.dart](lib/src/tui/band.dart) | The tinted band with a bar, for prompts, messages of extensions and tool groups. |
+| [lib/src/tui/band.dart](lib/src/tui/band.dart) | The tinted band with a bar, for prompts, messages of extensions, tool groups and compactions. |
 | [lib/src/tui/keymap.dart](lib/src/tui/keymap.dart) | The actions with their default keys, and `keybindings.json`, which `/keys` writes and `/reload` reads again. TUI state, not core state. |
 | [lib/src/tui/copy_button.dart](lib/src/tui/copy_button.dart) | The copy buttons in their line, and the line above a code block. |
 | [lib/src/tui/copy_cell.dart](lib/src/tui/copy_cell.dart) | A part of the transcript that shows its copy buttons under the mouse. |
@@ -120,11 +120,12 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/core/capabilities.dart](lib/src/core/capabilities.dart) | The capability gate before each host function. |
 | [lib/src/core/hooks.dart](lib/src/core/hooks.dart) | The events of `den.on`, each with the rule that combines the answers of its handlers, and the one loop that calls handlers. |
 | [lib/src/core/tool_calls.dart](lib/src/core/tool_calls.dart) | The tool calls that run now, and the inner calls that they make. See "Inner calls". |
+| [lib/src/core/tool_facts.dart](lib/src/core/tool_facts.dart) | Checks the facts in `den.tool`, such as the words and the subject. See "Facts about tools". Pure functions. |
 | [lib/src/core/files.dart](lib/src/core/files.dart) | `den.fs.read`, `write`, `list` and `temp`, and `den.session.read`. |
 | [lib/src/core/extension_ui.dart](lib/src/core/extension_ui.dart) | `den.ui`: checks and keeps the status items, the look, the widgets and what the extensions loaded, and sends each change but the last. |
 | [lib/src/core/colors.dart](lib/src/core/colors.dart) | The color names that an extension can use, and the check of a color. |
 | [lib/src/core/preferences.dart](lib/src/core/preferences.dart) | Answers `/extensions`, `/settings` and `/widgets`: reads and saves the choices of the user. |
-| [lib/src/core/session_views.dart](lib/src/core/session_views.dart) | What `/tree` and `/context` show. Pure functions. |
+| [lib/src/core/session_views.dart](lib/src/core/session_views.dart) | What `/tree` and `/context` show, and the sizes of a compaction. Pure functions. |
 | [lib/src/core/git.dart](lib/src/core/git.dart) | The branch of the working directory, without a git binary. |
 | [lib/src/core/file_list.dart](lib/src/core/file_list.dart) | The paths under the working directory, for the popup of `@`. |
 | [lib/src/core/extensions.dart](lib/src/core/extensions.dart) | Manifests, extension sources, registry. |
@@ -180,7 +181,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
    4. appends a `tool_result` entry and sends it to the client.
 9. If the reply had tool calls, the core adds the prompts that arrived meanwhile and goes back to step 4.
 10. The core sends `turn_end`. Then it fires `stop` in the background, so slow work (memory retain) does not hold the next prompt. A failed turn fires `stop` too, with `error`.
-11. Compaction ([`_compact`](lib/src/core/core.dart)) fires `before_compact` with the derived history. Without an answer, the provider summarizes everything before the last user prompt (`purpose: compact`, no tools). An answer can give the summary, name the first message to keep (also inside a turn, but never a result without its call), or postpone: not for `/compact`, nor at 95 % of the context window. Then the `compact` hook can replace the summary. The core appends one `compact` entry `{from, to, summary}`. The client message adds the used tokens `before` and `after`, and the `prompts` and `tool_calls` that the summary replaces; the TUI shows them, and the summary on a click or Ctrl+O. With no new prompt to summarize, nothing happens. `/compact` runs the same code.
+11. Compaction ([`_compact`](lib/src/core/core.dart)) fires `before_compact` with the derived history. Without an answer, the provider summarizes everything before the last user prompt (`purpose: compact`, no tools). An answer can give the summary, name the first message to keep (also inside a turn, but never a result without its call), or postpone: not for `/compact`, nor at 95 % of the context window. Then the `compact` hook can replace the summary. The core appends one `compact` entry `{from, to, summary}`. The client message adds the used tokens `before` and `after`, and the `prompts` and `tool_calls` that the summary replaces. `compactionOf` derives these from the log, so the `transcript` of a resumed session has them too. The TUI shows them, and the summary on a click or Ctrl+O. With no new prompt to summarize, nothing happens. `/compact` runs the same code.
 
 A `cancel` message kills the processes and closes the HTTP streams that the running turn started. A cancelled turn asks the provider no more and runs no further tool. The text that a reply had so far becomes an `assistant` entry (stop reason `cancelled`) without its thinking and tool calls, and a compaction that was running leaves no entry. The client gets the error `cancelled` and `turn_end`.
 
@@ -198,6 +199,17 @@ A tool calls other tools with `call.run` and `call.run_all` while it runs ([ADR 
 - `Core._requestTools` leaves the deferred tools out of the request while an offered tool has `finds_deferred`. `/context` shows the same list. `Core._offeredTools` has all that can be called.
 - `den.deferred_tools` runs the handlers of the event `deferred_tools` before it reads the list, so they can wait for a server.
 - `den test` runs `test.tool` through `RunningCalls` too, so a tool can make inner calls there.
+
+## Facts about tools
+
+An extension says with `den.tool` how the calls of its tool show ([ADR 0045](docs/adr/0045-facts-about-a-tool.md)).
+
+- `Tool.facts` holds them. `Tool.schema` (the request) and `Tool.info` (`den.tools()`) leave them out, so the model never gets them.
+- The `session` message has the `tools`: all loaded ones by name, also those that `--tools` leaves out, because an old session can have their calls.
+- `Preferences.toolFacts` puts the choice of the user, the option `top_level_tools`, over the `top_level` of the extension. Clients get only the result.
+- `Registry.onToolsChanged` tells the core when a tool comes or goes, or when the user changes that option. The core waits for the end of the work at hand (`Timer.run`), then sends one `tools` message with all of them. `/reload` sends one too.
+- `Transcript.toolFacts` has them in the TUI, and [format.dart](lib/src/tui/format.dart) reads them each time it draws a call. `ToolCall.isTopLevel` is the one place that says whether a call is at top level, and it asks them too. So a tool that comes later changes the calls that show already.
+- The event log has no facts, so a resumed session shows those of the tools that are loaded now.
 
 ## The system prompt and messages
 
@@ -414,8 +426,8 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
 - **Start:** a client starts with the client message `{type: session}`; the TUI and `den -p` do so too. The core answers with the `session` message (`Core.info`), which it also sends when another session or branch opens. The answer always has the `transcript`, so a client can join a session at any time; the message that the core sends by itself after `/new` has none. The TUI ignores the `transcript` when it starts with a new session.
 - **Git branch:** the core reads it from `.git/HEAD`, also through the `gitdir:` file of a worktree, so it needs no git binary.
 - **Extensions:** `/extensions` saves its changes and then reloads once; when that fails, it restores the saved choice. A bundled extension with `"hidden": true` (`echo`, for tests) is in no list.
-- **Settings** ([ADR 0010](docs/adr/0010-settings-screen.md)): the `settings` client message asks for the options of the core (extension `den`), and for those of each loaded extension: first the `settings` of its `extension.json`, then those that it declared with `den.setting` while it loaded (`ExtensionSet.optionsOf`, [ADR 0029](docs/adr/0029-options-declared-at-load.md)). An option with several names is a `list` or `numbers` ([ADR 0035](docs/adr/0035-options-with-names.md)): `Preferences` fills its choices for `from`, and `Option.read` still takes the text with commas of an older den.
-  - With `set` the core writes them to the file at once, also during a turn. Then it applies all saved changes, in the queue: a change of an extension's option reloads once, and a reload that fails restores the values of before. With `apply: false`, which the menu sends for each change, it only writes.
+- **Settings** ([ADR 0010](docs/adr/0010-settings-screen.md)): the `settings` client message asks for the options of the core (extension `den`), and for those of each loaded extension: first the `settings` of its `extension.json`, then those that it declared with `den.setting` while it loaded (`ExtensionSet.optionsOf`, [ADR 0029](docs/adr/0029-options-declared-at-load.md)). An option with several names is a `list` or `numbers` ([ADR 0035](docs/adr/0035-options-with-names.md)): `Preferences` fills its choices for `from`, and `Option.read` still takes the text with commas of an older den. The option of den with the type `tools` ([ADR 0045](docs/adr/0045-facts-about-a-tool.md)) gets its names and defaults from the registry, and `Option.toSave` keeps only what differs from them.
+  - With `set` the core writes them to the file at once, also during a turn. Then it applies all saved changes, in the queue: a change of an extension's option reloads once, and a reload that fails restores the values of before. With `apply: false`, which the menu sends for each change, it only writes, and sends the `tools` when the top-level tools changed.
   - The options `model` and `level` count for a new den that got no `--provider`, `--model` or session to resume; `level` also with those flags. The `session` and `theme` messages have them as `default_model` and `default_level`, null for `last`, so that `/model` and `/thinking` can mark them.
 - **Context:** the `context` client message asks for what the model gets: the system prompt by extension, or by the titled parts that an extension gives, the tools by extension, and the derived conversation by kind. A `message` entry is a part `message · <extension>` of its own at its place, and the kinds start again after it.
   - The system parts are those of the running or last turn. Before the first turn (`sent: false`) the core runs only `before_turn` handlers registered with `{preview = true}`, because the others may change something, such as a memory recall.
@@ -433,7 +445,7 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
 ### State of the TUI
 
 - The transcript shows no `/command`, only its result, as in pi: a hint, which replaces the hint right before it. One of several lines stays when another command follows.
-- `/compact` and `/reload` show in the rule above the input while they run: the core sends `work` `{kind}` when a compaction, a reload or the summary of a branch starts, also one that starts by itself, and `work` without a kind when it is over (`Core._showWork`). At the message `reload`, the transcript drops hints, notes, release notes and each error without `ends_turn`. It comes before `shutdown` of the old set, so the errors of this reload stay.
+- `/compact` and `/reload` show in the rule above the input while they run: the core sends `work` `{kind}` when a compaction, a reload or the summary of a branch starts, also one that starts by itself, and `work` without a kind when it is over (`Core._showWork`). While a `before_compact` handler can still postpone, the core sends no `work`: it waits for the answer. A compaction that runs also has a band, which is not one of `Transcript.blocks`: `Transcript.shown` puts it at their end, so nothing comes after it, and the `compact` message takes it away. At the message `reload`, the transcript drops hints, notes, release notes and each error without `ends_turn`. It comes before `shutdown` of the old set, so the errors of this reload stay.
 - The unsent prompt is TUI state, because no extension can read the input: [prompt_draft.dart](lib/src/tui/prompt_draft.dart) saves it 300 ms after the typing pauses, and on a quit or a signal, to `<data-dir>/drafts/<key>.txt`, with the key of the prompt history. An empty input removes the file at once, unless it has the text of another den. The time of the file is that of the edit, so a save that waits does not replace a later text of another den. The next den in the directory puts it back.
 
 ## The claude-code provider

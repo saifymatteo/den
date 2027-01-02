@@ -73,8 +73,8 @@ final clientMessages = <String, Fields>{
   // Asks for `extensions`. With `set`, such as `{"web": true}`: turns them on or off and reloads. Ends with `command_end`.
   'extensions': {'set': _optional(_mapOf(_bool))},
   // Asks for `settings`. With `set`: saves these options, and reloads for one of an extension. Ends with `command_end`.
-  // With `apply: false`, for a menu that is still open: only saves, and gives nothing. Send all of them again without it
-  // when the menu closes.
+  // With `apply: false`, for a menu that is still open: only saves, and gives nothing, except `tools` after a change of
+  // the top-level tools. Send all of them again without it when the menu closes.
   'settings': {
     'set': _optional(_listOf(_object({'extension': _string, 'key': _string, 'value': _present}))),
     'apply': _optional(_bool),
@@ -117,12 +117,15 @@ final coreMessages = <String, Fields>{
     'icons': _bool,
     ..._defaults,
     'keys': _keys,
+    'tools': _tools,
     // Null: the user turned it off. See `loaded`.
     'loaded': _optional(_loaded),
     // The open forms, oldest first. See `form`.
     'forms': _listOf(_closed(_form)),
     'meter': _closed(_meter),
-    // The entries of the active branch, as in the event log, without records and the messages of `before_turn`.
+    // The entries of the active branch, as in the event log, without records and the messages of `before_turn`. The
+    // data of a `compact` entry has all fields of the `compact` message. Only one whose range is not on the branch has
+    // just its own: `from`, `to` and `summary`.
     // The answer to `session` always has them. A message that the core sends by itself has them only when the session
     // goes on from an older log or branch.
     'transcript': _optional(_listOf(_object({'id': _string, 'type': _string, 'ts': _optional(_string)}))),
@@ -313,8 +316,8 @@ final coreMessages = <String, Fields>{
     'prompted': _optional(_bool),
     'failed': _optional(_bool),
   },
-  // What den does now that no other message shows, also inside a turn: it compacts, loads the extensions again, or sums
-  // up the branch that `tree` leaves. Without a kind: that is over.
+  // What den does now, also inside a turn: it compacts, loads the extensions again, or sums up the branch that `tree`
+  // leaves. Without a kind: that is over. A compaction that succeeds sends `compact` before that.
   'work': {
     'kind': _optional(_oneOf(const ['compact', 'reload', 'summary'])),
   },
@@ -350,10 +353,13 @@ final coreMessages = <String, Fields>{
   // `off`. icons: whether to show those of a nerd font.
   'theme': {'theme': _string, 'motion': _string, 'icons': _bool, ..._defaults},
   // The new extensions loaded and take the place of the old ones. What commands showed before is out of date. Errors of
-  // this reload follow, then `keys`, `theme`, `loaded` and `command_end`. A reload that fails does not send it.
+  // this reload follow, then `keys`, `tools`, `theme`, `loaded` and `command_end`. A reload that fails does not send it.
   'reload': {},
   // After `/reload`.
   'keys': {'keys': _keys},
+  // All loaded tools, after some came or went, such as those of an MCP server, after the user chose other top-level
+  // tools, and after `/reload`. It can follow the first call of a new tool.
+  'tools': {'tools': _tools},
   // What loaded, after `/reload`. Null: the user turned it off, so what a client shows of it goes.
   'loaded': {'loaded': _optional(_loaded)},
   // Text to put at the cursor of the text field that has the focus: the input, or that of a form. image: the path of the
@@ -376,6 +382,20 @@ final _meter = <String, Check>{'used': _int, 'limit': _int};
 
 /// The keys that extensions take, such as `alt+v`. action: the name for `keybindings.json`.
 final _keys = _listOf(_closed({'key': _string, 'action': _string, 'description': _string}));
+
+/// How the calls of each loaded tool show, by the name of the tool (ADR 0045). words: for a count of calls, such as
+/// `searched the web`, `time`, `times`. subject: templates for what a call is about. `{name}` stands for the first line
+/// of that argument, and the first template whose arguments are all there wins. top_level: its calls
+/// always show at the left edge of their group, and no count has them; this is the choice of the user, else that of the
+/// extension. open: the result of such a call starts open. A tool without a field has no wish.
+final _tools = _mapOf(
+  _closed({
+    'words': _optional(_closed({'verb': _string, 'one': _string, 'many': _string})),
+    'subject': _optional(_listOf(_string)),
+    'top_level': _optional(_bool),
+    'open': _optional(_bool),
+  }),
+);
 
 /// What loaded, in order. kind: such as `skills`; `extensions` is always there. from: the directory, the file or the source.
 final _loaded = _listOf(

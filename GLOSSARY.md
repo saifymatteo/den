@@ -50,7 +50,11 @@
 - **Inner call**: a tool call that a tool makes with `call.run` while it runs. Its **parent** is the call of that tool. The transcript shows it under its parent, and the model does not get it (ADR 0040).
 - **Deferred tool**: a tool that the request leaves out while the model has another tool that finds and calls it, such as `codemode`. Its **group** is what it belongs to, such as an MCP server (ADR 0040).
 - **codemode**: the extension of den-extensions with a tool of the same name. The model gives it a Lua script that makes **inner calls** and finds **deferred tools**. The model gets only the output of the script.
-- **Tool group**: tool calls in a row, shown in the TUI as one line that opens into one line per call. A call that reads a skill has a group of its own.
+- **Facts about a tool**: what an extension says with `den.tool` about how the calls of its tool show. Clients get them and the model does not (ADR 0045).
+  - **Words**: the verb and the nouns for a count of calls, such as `Searched the web 2 times`.
+  - **Subject**: the text after the name of the tool on a call line. It comes from a template with arguments, such as `{query}`.
+  - **Top-level tool**: a tool whose calls always show at the left edge of their group. An extension or the user chooses it.
+- **Tool group**: tool calls in a row, shown in the TUI as one line that opens into one line per call. That line counts only the **normal calls**, and a lone one has no such line. A call at **top level**, which is the read of a skill or a call of a **top-level tool**, always shows at the left edge of the group.
 - **Look**: how the TUI draws the session. den has one look of its own (ADR 0018); extensions change parts of it with `den.ui.style`.
 - **Theme**: a named set of colors by role, chosen with `/theme`. It changes no layout.
 - **Style**: the look sections an extension sets with `den.ui.style`: `prompt` bands, `code` color, `tool` bands and the `reply` line. The core forwards them to the client.

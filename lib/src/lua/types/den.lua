@@ -84,12 +84,22 @@ den = {}
 ---@field images? den.Image[]
 ---@field record? table Only of a tool: comes back in `records`, as from den.record. The model does not get it.
 
+---The words for a count of calls: `verb = "searched the web", one = "time", many = "times"` gives "Searched the web 2 times".
+---@class den.ToolWords
+---@field verb string
+---@field one string The noun for one call
+---@field many string The noun for several calls
+
 ---@class den.ToolSpec
 ---@field name string
 ---@field description? string Tells the model what the tool does and when to use it
 ---@field parameters? table The JSON Schema of the input
 ---@field deferred? string The group of a deferred tool, such as the name of a server. The request leaves it out while the model has a tool with `finds_deferred`.
 ---@field finds_deferred? boolean Whether the tool finds and calls deferred tools for the model
+---@field words? den.ToolWords How the user sees a count of calls. The model does not get it.
+---@field subject? string|string[] What a call shows after the name of the tool, such as "{query}": a template, or several. `{name}` is the first line of that argument. The first template whose arguments are all there wins.
+---@field top_level? boolean Whether the calls always show at the left edge of their group, and no count has them. The user can change it in /settings.
+---@field open? boolean Whether the result of a top-level call starts open
 ---@field run fun(input: table, call: den.ToolCall): string|den.ToolResult|nil
 
 ---Registers a tool for the model. An error in `run` becomes a result with is_error.

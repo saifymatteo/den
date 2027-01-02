@@ -315,7 +315,7 @@ In `extension.json`, name each capability that you use. The user sees the list b
 
 **`den.prompt`** starts a turn, or joins the running one. It returns at once. The options say what the user sees in place of a long text:
 
-- `label`: a short text for it.
+- `label`: a short text for it. When your text starts with exactly this label, the open block does not show it twice.
 - `note`: a title for an addition, such as `"skill grilling"`. `request` is then the part that the user typed.
 
 With `starts_turn = false`, the prompt starts no turn. It joins the running one, or waits for the next prompt of the user. Use it for news that the model needs later. The option `record` is for [records](#records).
@@ -360,6 +360,26 @@ When a tool result names the image, den writes it into the session file, where i
 
 When the user cancels the turn, den kills the processes and requests of the turn. A tool that waits with `den.sleep` must ask `den.cancelled()` itself.
 
+### How the calls show
+
+The user sees the calls of a tool in the transcript. Four optional fields of `den.tool` say how they look. The model gets none of them.
+
+| Field | What it does | Example |
+|---|---|---|
+| `words` | Names the calls where den counts them. It needs `verb`, `one` and `many`. | `{verb = "searched the web", one = "time", many = "times"}` gives `Searched the web 2 times` |
+| `subject` | Says what a call shows after the name of the tool. It is a template, or a list of them. | `"{query}"` gives `web_search capital of Peru` |
+| `top_level` | Makes the tool a top-level tool: its calls always show, and no count has them. | `true` |
+| `open` | Lets the result of a top-level call start open | `true` |
+
+In a template, `{name}` stands for the first line of that argument. A tool with several uses needs several templates, such as `{"{query} on {site}", "{query}"}`. The first one whose arguments are all there wins. An empty text counts as missing.
+
+Use `top_level` only when each call matters to the user, such as a question to them. Most tools do not need it: a closed group of calls hides them until a click. The user has the last word, with `Top-level tools` in `/settings`.
+
+- Without `words`, the user reads `Called 2 tools`.
+- Without a `subject`, or when no template fits, den shows the `path` or the `pattern`, then the first text argument. It shows JSON only when there is none.
+- den does not store the fields in the session file. An old session shows the calls with the fields of today.
+- An older den ignores these fields, so you need no second version.
+
 ### Calls of other tools
 
 A tool can call other tools while it runs, also those of other extensions. This needs the capability `tools`.
@@ -381,6 +401,8 @@ And `compare/init.lua`:
 den.tool({
   name = "compare",
   description = "Tell whether two files have the same text",
+  words = { verb = "compared", one = "pair of files", many = "pairs of files" },
+  subject = "{a} and {b}",
   parameters = {
     type = "object",
     properties = { a = { type = "string" }, b = { type = "string" } },

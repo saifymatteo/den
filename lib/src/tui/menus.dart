@@ -54,6 +54,7 @@ class Menus {
     required this.themes,
     required this.theme,
     required this.note,
+    required this.toolFacts,
   });
 
   final void Function(Map<String, Object?> message) send;
@@ -78,6 +79,9 @@ class Menus {
 
   /// Adds a line to the transcript.
   final void Function(String text, String color) note;
+
+  /// How the calls of the loaded tools show now.
+  final ToolFacts Function() toolFacts;
 
   /// The open [Picker], [LineInput] or [KeyInput]; null when none shows.
   Component? get current => _current;
@@ -167,7 +171,11 @@ class Menus {
         _descriptions = m['descriptions'] as Map? ?? const {};
         _pickSetting([
           for (final s in (m['settings'] as List? ?? const []).cast<Map>())
-            (owner: '${s['extension']}', option: Option.fromJson('${s['key']}', s), value: s['value']),
+            (
+              owner: '${s['extension']}',
+              option: Option.fromJson('${s['key']}', s, ofDen: s['extension'] == 'den'),
+              value: s['value'],
+            ),
         ]);
       case 'command_end' when m['list'] is Map:
         final command = '${m['name']}';
@@ -581,10 +589,10 @@ class Menus {
 
   /// The first line of a node of the `tree` message, after what it is. [_entryLabel] says who wrote a prompt or a
   /// reply.
-  static String _entryText(Map<Object?, Object?> node) {
+  String _entryText(Map<Object?, Object?> node) {
     final text = '${node['text']}'.split('\n').first;
     return switch (node['kind']) {
-      'tool' => '${node['tool']} ${callArgument('${node['tool']}', _decoded(text))}',
+      'tool' => '${node['tool']} ${callArgument('${node['tool']}', _decoded(text), toolFacts())}',
       'compact' => 'compacted: $text',
       'branch' => 'summary of a branch: $text',
       'note' => '▸ $text',
@@ -673,6 +681,12 @@ class Menus {
         '${settings[i].option.choices.where((name) => !off.contains(name)).length} on',
         if (off.isNotEmpty) '${off.length} off',
       ].join(', '),
+      final Map<Object?, Object?> tools when settings[i].option.type == 'tools' => switch (tools.keys.where(
+        (name) => tools[name] == true,
+      )) {
+        final on when on.isEmpty => 'none',
+        final on => on.join(', '),
+      },
       final Map<Object?, Object?> numbers => switch (_numbersToShow(settings[i].option, numbers)) {
         final shown when shown.isEmpty => '(not set)',
         final shown => [for (final e in shown.entries) '${e.key} ${e.value}'].join(', '),
@@ -771,7 +785,7 @@ class Menus {
             change(i, now(i) != true);
           case 'choice':
             choose(i, [for (final c in option.choices) PickerItem(id: c, label: c)]);
-          case 'list':
+          case 'list' || 'tools':
             update(() => _pickNames(settings, changes, i));
           case 'numbers':
             update(() => _pickNumbers(settings, changes, i));
@@ -851,6 +865,7 @@ class Menus {
     'providers' =>
       option.type == 'numbers' && option.choices.contains(name.split('/').first) ? null : 'provider not loaded',
     'extensions' => 'extension not installed',
+    _ when option.type == 'tools' => 'tool not loaded',
     // Without choices, den does not know which names are right.
     _ => option.type == 'numbers' && option.choices.isEmpty ? null : 'not available now',
   };
@@ -868,33 +883,34 @@ class Menus {
     return [...option.choices.toList()..sort(), ...others.toList()..sort()];
   }
 
-  /// Opens the checklist of the `list` at [i] of [settings]: Enter turns the marked name on or off, and Esc goes back.
-  /// A saved name that is not among the choices shows in the color of a warning. Nothing but a delete is left to do with
-  /// it, so Enter does that too.
+  /// Opens the checklist of the `list` or the `tools` at [i] of [settings]: Enter turns the marked name on or off, and
+  /// Esc goes back. A saved name that is not among the choices shows in the color of a warning. Nothing but a delete is
+  /// left to do with it, so Enter does that too.
   void _pickNames(List<_Setting> settings, Map<int, Object?> changes, int i) {
     final (owner: _, :option, value: saved) = settings[i];
-    final off = ((changes[i] ?? saved) as List).cast<String>();
-    final names = _rowNames(option, off);
+    final value = changes[i] ?? saved;
+    final names = _rowNames(option, value is Map ? value.keys : value as List);
+    bool isOn(String name) => value is Map ? value[name] == true : !(value as List).contains(name);
     PickerItem row(String name) {
       final missing = _missing(option, name);
       final color = missing != null
           ? 'warning'
-          : off.contains(name)
-          ? 'dim'
-          : null;
-      return PickerItem.parts(
-        id: name,
-        parts: [('${off.contains(name) ? '[ ]' : '[x]'} $name', color)],
-        detail: missing,
-      );
-    }
-
-    void toggle(String name) {
-      final next = off.contains(name) ? [...off.where((other) => other != name)] : [...off, name];
-      update(() => _pickNames(settings, _change(settings, changes, i, next), i));
+          : isOn(name)
+          ? null
+          : 'dim';
+      return PickerItem.parts(id: name, parts: [('${isOn(name) ? '[x]' : '[ ]'} $name', color)], detail: missing);
     }
 
     bool isMissing(String name) => _missing(option, name) != null;
+    void toggle(String name) {
+      final next = switch (value) {
+        final Map<Object?, Object?> tools when isMissing(name) => {...tools}..remove(name),
+        final Map<Object?, Object?> tools => {...tools, name: !isOn(name)},
+        final off as List<Object?> => isOn(name) ? [...off, name] : [...off.where((other) => other != name)],
+      };
+      update(() => _pickNames(settings, _change(settings, changes, i, next), i));
+    }
+
     _current = Picker(
       key: const ValueKey('names'),
       title: option.label,
