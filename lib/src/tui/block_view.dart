@@ -23,6 +23,7 @@ class BlockView extends StatelessComponent {
     required this.block,
     required this.look,
     required this.palette,
+    required this.toolFacts,
     required this.expandKey,
     required this.onCopy,
     required this.update,
@@ -31,6 +32,7 @@ class BlockView extends StatelessComponent {
   final Block block;
   final Look look;
   final Palette palette;
+  final ToolFacts toolFacts;
 
   /// The key that opens all blocks, for the hints.
   final String expandKey;
@@ -295,7 +297,7 @@ class BlockView extends StatelessComponent {
                   style: TextStyle(color: state),
                 ),
                 TextSpan(
-                  text: skill != null ? 'skill $skill' : groupSummary([for (final t in group.tools) t.name]),
+                  text: skill != null ? 'skill $skill' : groupSummary([for (final t in group.tools) t.name], toolFacts),
                   style: TextStyle(
                     color: skill != null
                         ? palette.extension
@@ -305,7 +307,7 @@ class BlockView extends StatelessComponent {
                 ),
                 // A call that shows its own line needs no second one here.
                 if (shown.isEmpty && skill == null)
-                  TextSpan(text: '  ${callArgument(last.name, last.input)}', style: _grey),
+                  TextSpan(text: '  ${callArgument(last.name, last.input, toolFacts)}', style: _grey),
               ],
             ),
           ),
@@ -399,7 +401,7 @@ class BlockView extends StatelessComponent {
                   style: TextStyle(color: palette.bandText, fontWeight: FontWeight.bold),
                 ),
                 TextSpan(
-                  text: ' ${callArgument(tool.name, tool.input)}',
+                  text: ' ${callArgument(tool.name, tool.input, toolFacts)}',
                   style: TextStyle(color: palette.code),
                 ),
               ],
