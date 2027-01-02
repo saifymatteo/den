@@ -1259,6 +1259,8 @@ class _CoreFunctions implements CoreFunctions {
     if (label is! String?) throw HostError('den.prompt: label must be a string');
     final (note, request) = (args['note'], args['request']);
     if (note is! String? || request is! String?) throw HostError('den.prompt: note and request must be strings');
+    // The text can be for a session that `/new` replaced meanwhile.
+    if (args['session'] case final id? when id != _core.log.sessionId) return;
     if (isReplaced(call)) return;
     _core._prompted = true;
     _core._prompt(

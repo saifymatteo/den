@@ -198,4 +198,37 @@ void main() {
     ];
     expect(prompts, ['A', 'B1', 'B2', 'C']);
   });
+
+  test('den.prompt sends nothing when another session than the one it is for is open', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Hi.'},
+      ]);
+    final dir = h.extension(
+      'reporter',
+      """
+      den.command("report", function(session)
+        den.prompt("late report", { session = session })
+      end, { argument = { name = "session", description = "The id of a session" } })
+    """,
+      capabilities: ['prompt'],
+    );
+    final core = await h.core(extensions: [dir]);
+    final old = core.log.sessionId;
+    final renewed = core.messages.firstWhere((m) => m['type'] == 'session');
+    core.send({'type': 'command', 'name': 'new', 'args': ''});
+    await renewed;
+
+    Future<Map<String, Object?>> report(String session) async {
+      final end = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      core.send({'type': 'command', 'name': 'report', 'args': session});
+      return end;
+    }
+
+    expect((await report(old))['prompted'], isNot(true));
+    final turn = core.messages.firstWhere((m) => m['type'] == 'turn_end');
+    expect((await report(core.log.sessionId))['prompted'], isTrue);
+    await turn;
+    expect(core.log.entries.where((e) => e['type'] == 'user'), hasLength(1));
+  });
 }

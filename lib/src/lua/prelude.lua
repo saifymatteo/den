@@ -360,10 +360,12 @@ end
 --- Sends a prompt, as a client does: it starts a turn, or joins the running one after its tool calls.
 --- Returns at once. `opts.label`: what clients show in place of a long text. `opts.note`: the title to show
 --- instead when the text is an addition, such as "skill grilling"; `opts.request` is then the part that the user
---- typed. Needs the `prompt` capability.
+--- typed. `opts.session`: the id of the session that the prompt is for; nothing happens when another one runs by now.
+--- Needs the `prompt` capability.
 function den.prompt(text, opts)
   opts = opts or {}
-  host("prompt", { text = text, label = opts.label, note = opts.note, request = opts.request })
+  host("prompt", { text = text, label = opts.label, note = opts.note, request = opts.request,
+    session = opts.session })
 end
 
 den.ui = {}

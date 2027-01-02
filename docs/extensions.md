@@ -249,6 +249,8 @@ Name each capability that you use in `extension.json`. The user sees the list be
 - `label`: a short text for it.
 - `note`: a title for an addition, such as `"skill grilling"`. `request` is then the part that the user typed.
 
+With `session`, den sends the prompt only while the session with this id is open. Give it for work that takes time, such as a process in the background: the user can start another session meanwhile.
+
 **`den.task`** goes on after a tool or a turn ended, until `/reload` or the exit of den.
 
 ### Records

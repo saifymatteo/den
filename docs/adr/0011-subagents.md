@@ -1,6 +1,6 @@
 # 0011: Subagents are den processes
 
-Status: accepted (2026-12-28). [ADR 0023](0023-no-files-of-other-harnesses.md) replaces two points: agent files stand only in `~/.den/agents`, and the names of pi's tools are not translated. [ADR 0033](0033-the-tree-of-resume.md) replaces one: `/resume` shows the sessions of subagents.
+Status: accepted (2026-12-28). [ADR 0023](0023-no-files-of-other-harnesses.md) replaces two points: agent files stand only in `~/.den/agents`, and the names of pi's tools are not translated. [ADR 0033](0033-the-tree-of-resume.md) replaces one: `/resume` shows the sessions of subagents. `agents` 3.0.0 in den-extensions changes how a subagent is kept from delegating, see below.
 
 ## Context
 
@@ -14,7 +14,7 @@ A long lookup or a self-contained change fills the context of the main session. 
 - An agent file of a project does not count: a cloned repository could then instruct a process that runs any command.
 - An agent without a model takes the model and the level of the session.
 - den gets three flags, useful alone too: `--tools <names>` (the only tools the model gets), `--level` and `--session-dir`. The sessions of agents go to `<data dir>/sessions/agents` (changed on 2026-12-30: first they were in `<data dir>/agents`, beside the agent files of the user), so `--continue`, `/resume` and the last model never pick one.
-- An agent cannot delegate: it runs with `--disable agents`.
+- An agent cannot delegate. It loads `agents` with the variable `DEN_SUBAGENT`, and then the extension registers no tool: it only reports the turns and the context, and keeps the turn budget (changed on 2027-01-02: first the agent ran with `--disable agents`).
 - pi's `grep`, `find` and `ls` become `bash`, because den has no such tools.
 
 ## Why
