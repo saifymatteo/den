@@ -68,6 +68,8 @@ local function failed(exit) return exit.exit ~= 0 or exit.killed end
 -- Jobs by number. A finished job stays until max_finished later ones have ended.
 local jobs, last_job, finished, max_finished = {}, 0, {}, 20
 local session, interactive
+-- The jobs that the user stopped in /jobs since the last turn began: the model knows nothing of it yet.
+local stopped_by_user = {}
 
 -- The first line of `text`, at most `max` characters.
 local function first_line(text, max)
@@ -101,7 +103,18 @@ end
 -- A job of an earlier session still runs after /new, but its end is no news for the new one.
 den.on("session_start", function(event)
   session, interactive = event.session_id, event.interactive
+  stopped_by_user = {}
   show_widget(running_jobs())
+end)
+
+den.on("before_turn", function()
+  if #stopped_by_user == 0 then return end
+  local lines = {}
+  for i, job in ipairs(stopped_by_user) do
+    lines[i] = string.format("The user stopped background job %d. Command: %s", job.id, first_line(job.command, 100))
+  end
+  stopped_by_user = {}
+  return { message = table.concat(lines, "\n") }
 end)
 
 -- Shows what runs in the background, in the widget and in the footer: one job with its command, more as a count.
@@ -121,10 +134,10 @@ end
 local function start_job(command, proc, timeout)
   last_job = last_job + 1
   local id = last_job
-  local job = { command = command, proc = proc, collected = collector(), started = den.now(), timeout = timeout }
+  local job = { command = command, proc = proc, collected = collector(), started = den.now(), timeout = timeout,
+    owner = session }
   jobs[id] = job
   show_running()
-  local owner = session
   den.task(function()
     while not job.exit do
       local event = proc:read()
@@ -133,7 +146,7 @@ local function start_job(command, proc, timeout)
     finished[#finished + 1] = id
     if #finished > max_finished then jobs[table.remove(finished, 1)] = nil end
     show_running()
-    if job.stopped or owner ~= session then return end
+    if job.stopped or job.owner ~= session then return end
     local note = exit_note(job.exit, timeout, "[killed]")
     den.prompt(string.format("Background job %d ended after %d s: %s\nCommand: %s\nThis is an automatic message. "
       .. "Call bash with {\"job\": %d} to read the output.", id, (den.now() - job.started) // 1000, note,
@@ -203,8 +216,10 @@ den.command("jobs", function()
     { key = "enter", label = "output", run = function(id) return page_of(math.tointeger(tonumber(id))) end },
     { key = "ctrl+x", label = "stop", run = function(id)
       id = math.tointeger(tonumber(id))
-      if not jobs[id] or jobs[id].exit then error("job " .. id .. " is over", 0) end
+      local job = jobs[id]
+      if not job or job.exit then error("job " .. id .. " is over", 0) end
       job_result(id, true)
+      if job.owner == session then stopped_by_user[#stopped_by_user + 1] = { id = id, command = job.command } end
     end },
   } }
 end, { description = "The background jobs of bash, with their output" })

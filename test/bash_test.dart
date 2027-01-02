@@ -224,6 +224,58 @@ void main() {
       await told;
     });
 
+    test('a job that the user stops in /jobs is news for the model with the next prompt, once', () async {
+      final h = Harness.create()
+        ..script([
+          call('b1', {'command': 'sleep 60', 'background': true}),
+          call('b2', {'command': 'sleep 61', 'background': true}),
+          {'text': 'Started.'},
+          {'text': 'I see.'},
+          {'text': 'Yes.'},
+        ]);
+      final core = await h.core(interactive: true);
+      await run(core);
+      List<Object?> notes() => [
+        for (final m in data(h, 'message'))
+          if (m['extension'] == 'bash') m['text'],
+      ];
+
+      await command(core, 'jobs');
+      for (final id in ['1', '2']) {
+        expect((await act(core, 'jobs', 'ctrl+x', id))['problem'], isNull);
+      }
+      expect(data(h, 'user'), hasLength(1), reason: 'a stop starts no turn');
+      expect(notes(), isEmpty);
+
+      await run(core);
+      await run(core);
+      expect(notes(), [
+        'The user stopped background job 1. Command: sleep 60\nThe user stopped background job 2. Command: sleep 61',
+      ]);
+    });
+
+    test('after /new, a job of the session before is no news for the model', () async {
+      final h = Harness.create()
+        ..script([
+          call('b1', {'command': 'sleep 60', 'background': true}),
+          call('b2', {'command': 'sleep 61', 'background': true}),
+          {'text': 'Started.'},
+          {'text': 'Hello.'},
+        ]);
+      final core = await h.core(interactive: true);
+      await run(core);
+      await command(core, 'jobs');
+      expect((await act(core, 'jobs', 'ctrl+x', '1'))['problem'], isNull);
+      await command(core, 'new');
+      await command(core, 'jobs');
+      expect((await act(core, 'jobs', 'ctrl+x', '2'))['problem'], isNull);
+
+      final context = core.messages.firstWhere((m) => m['type'] == 'context');
+      await run(core);
+      core.send({'type': 'context'});
+      expect('${await context}', isNot(contains('The user stopped')));
+    });
+
     test('a cancel leaves the job running; stop ends it without a message', () async {
       final h = Harness.create()
         ..script([
