@@ -24,12 +24,18 @@ class CommandLists {
   /// that never ends holds only its own list.
   final _sending = <String, Future<void>>{};
 
-  /// Runs [extension] with [args], what the user typed after its name. Gives its text, its list or null.
-  /// Throws [CommandProblem] when it does not accept [args].
-  Future<Object?> run(ExtensionCommand extension, String args) async {
+  /// Reads [args], what the user typed after the name of [extension]. Throws [CommandProblem] when it does not accept
+  /// them.
+  Future<CommandCall> check(ExtensionCommand extension, String args) async {
     final call = extension.command.read(args);
     final choices = call.needsChoices ? await extension.choicesOf(call.subcommand?.name) : const <Choice>[];
     if (call.problem(choices) case final problem?) throw CommandProblem(problem);
+    return call;
+  }
+
+  /// Runs [extension] with [args]. Gives its text, its list or null. Throws as [check].
+  Future<Object?> run(ExtensionCommand extension, String args) async {
+    final call = await check(extension, args);
     final answer = await extension.execute(call);
     if (answer is CommandList) {
       final name = extension.command.name;

@@ -350,8 +350,13 @@ class Core {
   Future<void> _newSession() async {
     // `stop` work of the old session finishes first, so it cannot reach the new log.
     await Future.wait(List.of(_stops));
+    await _begin(EventLog.create(options.sessionDir));
+  }
+
+  /// Goes to the new session [next]. Sends a new `session` message.
+  Future<void> _begin(EventLog next) async {
     _log.close();
-    _log = EventLog.create(options.sessionDir);
+    _log = next;
     await _startSession(resumed: false);
     _out.add(info);
   }
@@ -1003,11 +1008,14 @@ class Core {
       (extension) => {..._meter, 'compact_at': _compactAt, 'sent': _sentBy(extension)},
       when: (_) => !_cancelled,
     );
-    for (final message in messages) {
-      final (:extension, :text, :label) = message;
-      log.append(EntryType.message, {'extension': extension, 'text': text, 'label': label});
-      _out.add({'type': 'prompt', 'text': text, 'label': label, 'from': extension, 'steered': true});
-    }
+    messages.forEach(_addMessage);
+  }
+
+  /// Gives [message] to the model at this point of the turn, and shows it.
+  void _addMessage(Steering message) {
+    final (:extension, :text, :label) = message;
+    log.append(EntryType.message, {'extension': extension, 'text': text, 'label': label});
+    _out.add({'type': 'prompt', 'text': text, 'label': label, 'from': extension, 'steered': true});
   }
 
   /// The tokens at which den compacts: the option `compact_at` is a percentage of the context window.
