@@ -162,12 +162,15 @@ class Option {
   }
 
   /// What the file keeps of [value]: null when it is the default, and of `tools` only those that differ from it. den
-  /// does not know the default of a tool that is not loaded, so that one stays.
-  Object? toSave(Object? value) {
+  /// does not know the default of a tool that is not loaded, so that one stays only when [saved], the value in the file,
+  /// has it: else it can be the default of a tool that went away while the menu was open.
+  Object? toSave(Object? value, {required Object? saved}) {
     if (type == 'tools') {
+      bool isChosen(Object? name, Object? on) =>
+          choices.contains(name) ? on != ((byDefault as Map)[name] ?? false) : saved is Map && saved.containsKey(name);
       final changed = {
         for (final MapEntry(key: name, value: on) in (value as Map).entries)
-          if (!choices.contains(name) || on != ((byDefault as Map)[name] ?? false)) name: on,
+          if (isChosen(name, on)) name: on,
       };
       return changed.isEmpty ? null : changed;
     }
@@ -386,7 +389,7 @@ class Settings {
     final all = option.type == 'secret' ? _secrets : _options;
     if (option.type == 'secret') _secretsChanged = true;
     final values = all.putIfAbsent(owner, () => {});
-    final kept = option.toSave(value);
+    final kept = option.toSave(value, saved: values[option.key]);
     kept == null ? values.remove(option.key) : values[option.key] = kept;
     if (values.isEmpty) all.remove(owner);
   }

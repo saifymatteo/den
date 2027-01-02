@@ -380,6 +380,25 @@ void main() {
       expect(saved(h), isNull);
     });
 
+    test('a default of a tool that goes away while the menu is open is not saved as a choice', () async {
+      final h = Harness.create();
+      save(h, {'gone': true});
+      final ext = h.extension('mine', '$tools den.key("alt+r", function() den.remove_tool("ask") end)');
+      final core = await h.core(extensions: [ext]);
+      // The menu sends all that it shows, and all again when it closes.
+      const shown = {'ask': true, 'gone': true, 'plain': true};
+      core.send(set(shown, apply: false));
+      expect(saved(h), {'gone': true, 'plain': true});
+
+      final went = core.messages.firstWhere((m) => m['type'] == 'tools' && !(m['tools'] as Map).containsKey('ask'));
+      core.send({'type': 'key', 'key': 'alt+r'});
+      await went.timeout(const Duration(seconds: 10));
+      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
+      core.send(set(shown));
+      await done;
+      expect(saved(h), {'gone': true, 'plain': true});
+    });
+
     test('refuses a value that does not fit, and leaves out wrong entries of the file', () async {
       final h = Harness.create();
       file(h).writeAsStringSync('{"options": {"den": {"$key": {"ask": "no", "plain": true, "": true}}}}');
