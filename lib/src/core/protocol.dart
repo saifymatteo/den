@@ -411,7 +411,7 @@ final _form = <String, Check>{
           'description': _optional(_string),
           // A mark only: the client does not choose it for the user.
           'recommended': _optional(_bool),
-          // image: the path of a file. text: always there, also in place of the image.
+          // image: the absolute path of a file, which can be gone. text: always there, also in place of the image.
           'preview': _optional(_closed({'text': _string, 'image': _optional(_string)})),
         }),
       ),
