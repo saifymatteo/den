@@ -290,6 +290,12 @@ class Core {
     await _tell(Event.meter, _meter);
   }
 
+  /// The derived history: what the model gets of the active branch.
+  List<Message> get _history => deriveHistory(log.path, images: log.images);
+
+  List<Message> _messagesOf(List<Entry> path, {List<Entry?>? starts}) =>
+      messagesOf(path, images: log.images, starts: starts);
+
   Map<String, int> get _meter => meter(log.path, _contextWindow);
 
   /// Tells the clients and the extensions how full the context is.
@@ -322,7 +328,7 @@ class Core {
     'model': _model,
     'level': _level,
     // The derived history of a resumed session; empty for a new one.
-    'history': resumed ? deriveHistory(log.path) : <Object?>[],
+    'history': resumed ? _history : <Object?>[],
   };
 
   /// `/reload`: loads every extension and the `.env` file again; the session
@@ -514,14 +520,14 @@ class Core {
         final kept = {for (final e in pathTo(log.entries, target)) e['id']};
         final left = compactedPath(log.path).where((e) => !kept.contains(e['id'])).toList();
         String? summary;
-        if (summarize && messagesOf(left).isNotEmpty) {
-          summary = await _showWork('summary', () => _summarize(messagesOf(left)));
+        if (summarize && _messagesOf(left).isNotEmpty) {
+          summary = await _showWork('summary', () => _summarize(_messagesOf(left)));
         }
         final model = _lastModel(log);
         log.append(EntryType.branch, {'from': log.leaf, 'summary': ?summary}, parent: target);
         // The model stays; the other branch may have ended on another one.
         if (model != null && '${_lastModel(log)}' != '$_modelData') log.append(EntryType.model, _modelData);
-        final payload = {'session_id': log.sessionId, 'history': deriveHistory(log.path)};
+        final payload = {'session_id': log.sessionId, 'history': _history};
         await _handle(Event.branch, null, (extension) => {...payload, 'records': _recordsOf(extension)});
         await _tell(Event.meter, _meter);
         _resumed = true;
@@ -953,7 +959,7 @@ class Core {
         if (!_cancelled) await _beforeReply();
         if (!_cancelled) await _autoCompact();
         if (_cancelled) break;
-        final reply = await _ask(system, deriveHistory(log.path));
+        final reply = await _ask(system, _history);
         text = reply.text;
         if (_cancelled) {
           // The user saw this text, so the model gets it too. A provider refuses a message without text.
@@ -1188,7 +1194,7 @@ class Core {
     final path = compactedPath(log.path);
     final starts = <Entry?>[];
     final before = _meter;
-    final event = {...before, 'manual': manual, 'messages': messagesOf(path, starts: starts)};
+    final event = {...before, 'manual': manual, 'messages': _messagesOf(path, starts: starts)};
     final answer = await _handle(Event.beforeCompact, null, (_) => event);
     final full = before['used']! >= before['limit']! * _nearlyFull;
     if (answer != null && answer.postpone && !manual && !full) return false;
@@ -1196,7 +1202,7 @@ class Core {
     final range = path.sublist(0, _firstKept(path, starts, answer?.keep));
     // Else the range holds at most an earlier summary.
     if (!range.any((e) => e['type'] == EntryType.user || e['type'] == EntryType.assistant)) return false;
-    final messages = messagesOf(range);
+    final messages = _messagesOf(range);
     final written = answer?.summary ?? await _summarize(messages);
     if (_cancelled) throw StateError('cancelled');
     final (from, to) = (range.first['id'], range.last['id']);

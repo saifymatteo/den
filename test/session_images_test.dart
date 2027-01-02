@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:den/den.dart';
 import 'package:image/image.dart' as img;
 import 'package:test/test.dart';
@@ -191,5 +192,29 @@ void main() {
     await prompt(await h.core(provider: 'local', resume: session), 'and on');
     expect(_sentImages(up), [base64.encode(blue)]);
     expect(_images(log), hasLength(2));
+  });
+
+  test('an image that is gone becomes a note for the model, and the other ones stay', () async {
+    final up = await _model(h, [_reads('red.png'), _reads('blue.png'), _says, _says, _says]);
+    final core = await h.core(provider: 'local');
+    await prompt(core, 'look');
+    await core.close();
+    final log = h.logFile;
+    final session = log.uri.pathSegments.last.split('.').first;
+    _makeOld(log, h.dataDir);
+    final id = '${sha256.convert(red)}.png';
+    File('${h.dataDir}/images/$id').deleteSync();
+
+    final resumed = await h.core(provider: 'local', resume: session);
+    final seen = await prompt(resumed, 'on');
+
+    expect(seen.last['text'], 'Seen.');
+    expect(_sentImages(up), [base64.encode(blue)]);
+    final results = _sent(up).where((m) => m['role'] == 'tool').map((m) => m['content']).toList();
+    expect(results.first, '[image image/png, 30x20]\n[this image is gone; read it again if needed]');
+    expect(results.last, '[image image/png, 30x20]');
+    final before = _sent(up);
+    await prompt(resumed, 'and on');
+    expect(_sent(up).take(before.length), before, reason: 'the prompt cache holds');
   });
 }

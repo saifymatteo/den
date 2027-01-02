@@ -1,4 +1,5 @@
 import 'event_log.dart';
+import 'images.dart' show imageIds;
 
 /// A provider-neutral message: `{role, content: [block, ...]}`.
 ///
@@ -20,12 +21,14 @@ const interruptedResult = 'interrupted: den stopped before this call finished; i
 
 /// Builds the model history from the event log: the path from the last entry
 /// to the root, in order, with each `compact` entry in place of its range.
-/// Pure: same entries in, same messages out.
-List<Message> deriveHistory(List<Entry> entries) => messagesOf(compactedPath(entries));
+/// Pure: same entries in, same messages out. For [images], see [messagesOf].
+List<Message> deriveHistory(List<Entry> entries, {Set<String>? images}) =>
+    messagesOf(compactedPath(entries), images: images);
 
 /// The messages of [path], a list of entries in order (see [compactedPath]).
+/// [images] are the ids of those that the log has: a note takes the place of any other. Null: all are there.
 /// Fills [starts], if given, with the entry that began each message: null for one that stands for no entry.
-List<Message> messagesOf(List<Entry> path, {List<Entry?>? starts}) {
+List<Message> messagesOf(List<Entry> path, {Set<String>? images, List<Entry?>? starts}) {
   final messages = <Message>[];
   // Tool calls of one reply join that reply; their results form one `tool`
   // message after it, even though the log interleaves calls and results.
@@ -97,8 +100,26 @@ List<Message> messagesOf(List<Entry> path, {List<Entry?>? starts}) {
     if (starts != null && starts.length < messages.length) starts.add(entry);
   }
   _closeInterruptedCalls(messages, starts);
+  if (images != null) _noteGoneImages(messages, images);
   _dropOldImages(messages);
   return messages;
+}
+
+/// The tool results in [messages] that have images.
+Iterable<Map<Object?, Object?>> _resultsWithImages(List<Message> messages) => messages
+    .where((m) => m['role'] == 'tool')
+    .expand((m) => (m['content'] as List).cast<Map<Object?, Object?>>())
+    .where((result) => result['images'] is List);
+
+/// Leaves out the images that [there] does not have, with a note for the model: a request cannot hold them.
+void _noteGoneImages(List<Message> messages, Set<String> there) {
+  for (final result in _resultsWithImages(messages)) {
+    final images = result['images'] as List;
+    final kept = images.where((image) => imageIds([image]).any(there.contains)).toList();
+    if (kept.length == images.length) continue;
+    result['content'] = '${result['content']}\n[this image is gone; read it again if needed]';
+    kept.isEmpty ? result.remove('images') : result['images'] = kept;
+  }
 }
 
 /// A request holds at most 32 MB and 100 images at the strictest API; base64 adds a third.
@@ -107,28 +128,25 @@ const _maxImages = 80;
 
 /// Leaves out old images that would make the request too large. All images
 /// so far go at once, so the history before a new image rarely changes and the
-/// prompt cache holds. The event log and the files keep them.
+/// prompt cache holds. The event log keeps them.
 void _dropOldImages(List<Message> messages) {
   final kept = <Map<Object?, Object?>>[];
   var (bytes, count) = (0, 0);
-  for (final message in messages.where((m) => m['role'] == 'tool')) {
-    for (final result in (message['content'] as List).cast<Map<Object?, Object?>>()) {
-      final images = result['images'];
-      if (images is! List) continue;
-      final size = images.fold(0, (sum, image) => sum + ((image as Map)['bytes'] as int? ?? 0));
-      if (bytes + size > _maxImageBytes || count + images.length > _maxImages) {
-        for (final old in kept) {
-          old
-            ..remove('images')
-            ..['content'] = '${old['content']}\n[this image is no longer in the context; read it again if needed]';
-        }
-        kept.clear();
-        (bytes, count) = (0, 0);
+  for (final result in _resultsWithImages(messages)) {
+    final images = result['images'] as List;
+    final size = images.fold(0, (sum, image) => sum + ((image as Map)['bytes'] as int? ?? 0));
+    if (bytes + size > _maxImageBytes || count + images.length > _maxImages) {
+      for (final old in kept) {
+        old
+          ..remove('images')
+          ..['content'] = '${old['content']}\n[this image is no longer in the context; read it again if needed]';
       }
-      kept.add(result);
-      bytes += size;
-      count += images.length;
+      kept.clear();
+      (bytes, count) = (0, 0);
     }
+    kept.add(result);
+    bytes += size;
+    count += images.length;
   }
 }
 
