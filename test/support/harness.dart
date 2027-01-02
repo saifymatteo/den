@@ -115,6 +115,7 @@ class Harness {
     String? resume,
     Set<String> disabled = const {},
     bool interactive = false,
+    bool forms = false,
     String? dataDir,
   }) async {
     final core = await Core.start(
@@ -127,6 +128,7 @@ class Harness {
         extensionDirs: extensions,
         disabled: disabled,
         interactive: interactive,
+        forms: forms,
         env: {...this.env, ...env},
       ),
     );

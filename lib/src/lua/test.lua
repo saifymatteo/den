@@ -29,6 +29,7 @@ local defined = false -- whether the test file ran to its end
 --- env = {NAME = text}: variables for den.env and for processes. den.json.null removes one, such as HOME.
 --- settings = {key = value}: the options that extension.json declares, also those of type "secret".
 --- interactive = true: as in the TUI. Default: as in `den -p`.
+--- forms = true: the client can show forms, as the TUI. Default: as in `den -p`. test.answers answers them.
 --- provider = name: the provider that answers. Default: "echo", which plays test.replies.
 --- timeout = ms: the limit of the test. Default: 30000.
 setmetatable(test, {
@@ -72,6 +73,11 @@ end
 
 --- Adds replies of the model, one for each call: {{text, thinking, tool_calls = {{id, name, input}}, usage}, ...}.
 function test.replies(replies) return ask("replies", { replies = replies }) end
+
+--- Adds answers of the user to forms, one for each form in the order in which they open: {{action, answers, clarify},
+--- ...}, as den.ui.form returns them. action: "submit" (the default), "decline" or "cancel". A form without an answer
+--- stays open. test.messages("form") has the forms. Needs the option `forms`.
+function test.answers(answers) return ask("answers", { answers = answers }) end
 
 --- Sends a prompt as the user does, waits for the end of the turn and returns the last text of the model.
 --- Raises when the turn fails, also when no reply is left, and for each other error of den during the turn, such as

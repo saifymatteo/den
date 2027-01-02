@@ -405,6 +405,21 @@ function den.ui.list_changed(name) host("ui.list_changed", { command = name }) e
 --- Puts text into the input of the client, at the cursor. Needs no capability.
 function den.ui.insert(text) host("ui.insert", { text = text }) end
 
+--- Whether the client can show a form. Ask it before you register a tool that needs one. Works while the extension
+--- loads, and stays the same while den runs. Needs no capability.
+function den.ui.shows_forms() return host("ui.shows_forms") end
+
+--- Asks the user and waits for the end of the form. Raises when the client cannot show forms.
+--- form = {title, questions = {{id, label, prompt, multiple, options = {{value, label, description, recommended,
+--- preview = {text, image}}, ...}}, ...}}. Required: id, prompt, options and value.
+--- Returns {action, answers, clarify, closed}. action: "submit", "decline" (go on without an answer) or "cancel", which
+--- also stops the turn. closed: den closed the form, not the user. answers, only for "submit", has for each question that
+--- the user answered, by its id: {values, own, note, option_notes}. values: the chosen options, a list that can be
+--- empty. own: the user's own words; own, note and each option note are {text, images = {{path}, ...}}. clarify: the
+--- user wants an explanation first. Never ask for a secret. In session_start, call it inside den.task.
+--- Needs no capability.
+function den.ui.form(form) return host("ui.form", { form = form }) end
+
 --- Changes parts of the look of the TUI. Each section of `style` replaces the same section of earlier calls:
 --- prompt = {background, color} (the band of each sent prompt), code = {color} (the text of code blocks),
 --- reply = {time, color} (the line with time and duration after each turn; time = false hides it),
