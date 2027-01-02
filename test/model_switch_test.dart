@@ -191,6 +191,7 @@ void main() {
     await _ask(old, 'one');
     old.send({'type': 'model', 'provider': 'bare'});
     await _ask(old, 'two');
+    await old.close();
 
     final core = await h.core(provider: 'big', extensions: [h.extension('listed', _listed)], resume: old.log.sessionId);
 
@@ -219,6 +220,7 @@ void main() {
     await _ask(old, 'one');
     await _ask(old, 'two');
     expect(windows(h), [null, 1000000], reason: 'logged once, not after each reply');
+    await old.close();
 
     final core = await h.core(extensions: exts, resume: old.log.sessionId);
     final meter = core.messages.firstWhere((m) => m['type'] == 'meter');
@@ -234,6 +236,7 @@ void main() {
     final old = await h.core(provider: 'wide', model: 'w', extensions: exts);
     await _ask(old, 'one');
     expect(windows(h), [null]);
+    await old.close();
 
     final core = await h.core(extensions: exts, resume: old.log.sessionId);
     final meter = core.messages.firstWhere((m) => m['type'] == 'meter');
@@ -250,6 +253,7 @@ void main() {
     final old = await h.core(provider: 'wide', model: 'w', extensions: exts);
     await _ask(old, 'one');
     final log = h.logFile;
+    await old.close();
     final core = await h.core(extensions: exts);
 
     core.send({'type': 'command', 'name': 'resume', 'args': old.log.sessionId});
@@ -264,6 +268,7 @@ void main() {
     final old = await h.core(provider: 'big', extensions: [h.extension('listed', _listed)]);
     old.send({'type': 'model', 'provider': 'bare'});
     await _ask(old, 'one');
+    await old.close();
 
     final core = await h.core(resume: old.log.sessionId);
 
