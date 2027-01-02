@@ -329,7 +329,7 @@ An error in `run` becomes a result with `is_error`, so the model can try again.
 - `call.output(text)` shows output while the tool runs. The model does not get it. [Processes](#processes) has an example.
 - `call.id` is the id of the tool call.
 
-To give the model an image, put what `den.fs.image(path)` returned into `images`. The function takes PNG, JPEG, GIF and WebP. It returns nil when the file is missing or no image. It raises an error when the image is larger than 50 MB or den cannot decode it.
+To give the model an image, put what `den.fs.image(path)` returned into `images`. The function takes PNG, JPEG, GIF and WebP. It returns nil when the file is missing or no image. It raises an error when the image is larger than 50 MB, has more than 50 million pixels, or den cannot decode it.
 
 When the user cancels the turn, den kills the processes and requests of the turn. A tool that waits with `den.sleep` must ask `den.cancelled()` itself.
 
