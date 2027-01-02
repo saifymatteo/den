@@ -658,7 +658,7 @@ class _DenTuiState extends State<DenTui> {
   }
 
   Component _renderTranscript() {
-    final blocks = _transcript.blocks;
+    final blocks = _transcript.shown;
     final expandKey = _keyHint('app.tools.expand');
     return ListView.builder(
       controller: _scroll,

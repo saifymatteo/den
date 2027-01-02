@@ -15,7 +15,7 @@ const workWords = [
   'Stirring', 'Assembling', 'Musing', 'Sanding', 'Knitting', 'Hammering', 'Sifting', 'Folding',
 ];
 
-/// The text for the kinds of the `work` message, which the conversation does not show.
+/// The text for the kinds of the `work` message.
 const workTexts = {
   'compact': 'Compacting the context',
   'reload': 'Reloading the extensions',
@@ -29,7 +29,7 @@ const _wordTime = Duration(seconds: 4);
 class Work {
   const Work({this.shown, this.since, this.firstWord = 0, this.last, this.now = DateTime.now});
 
-  /// The text for work that the transcript does not show, such as `Compacting the context`. It can be a part of a turn.
+  /// The text for other work than that of the model, such as `Compacting the context`. It can be a part of a turn.
   final String? shown;
 
   /// When the running turn started; null when no turn runs.

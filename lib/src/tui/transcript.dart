@@ -62,6 +62,20 @@ class Extra extends Block implements Foldable {
   final String text;
   final view = KeptView();
 
+  /// What shows under the [title] while it is open: the [text] without the title at its start. Empty when there is no
+  /// more.
+  late final String body = _withoutTitle();
+
+  /// What goes with the title: punctuation or a dash, then blank space. The indent of a later line stays.
+  static final _titleEnd = RegExp(r'(?:[.,:;!?…]+|[ \t]+[-–—](?=\s))?(?:(?:[ \t]*\r?\n)+|[ \t]+|$)');
+
+  String _withoutTitle() {
+    if (!text.startsWith(title)) return text;
+    // Without one, the title is only a part of a word, such as `job 1` of `job 10`.
+    final end = _titleEnd.matchAsPrefix(text, title.length);
+    return end == null ? text : text.substring(end.end);
+  }
+
   @override
   bool open;
 }
@@ -126,12 +140,15 @@ class ShownImage extends Block {
 class Compaction extends Block implements Foldable {
   Compaction(this.data, {required this.open});
 
-  /// The `compact` message, or the data of the log entry, which has only the summary.
+  /// The `compact` message, or the data of the entry.
   final Map<String, Object?> data;
 
   @override
   bool open;
 }
+
+/// A compaction that runs. Its [Compaction] takes its place.
+class Compacting extends Block {}
 
 /// Lines of the output of a running tool that show while it is closed.
 const shortResultLines = 4;
@@ -289,9 +306,14 @@ class Transcript {
   TurnEnd? get lastTurn => _lastTurn;
   TurnEnd? _lastTurn;
 
-  /// The text for what the core does now and [blocks] do not show, such as a compaction; null for nothing.
-  String? get work => _work;
-  String? _work;
+  /// The text for what the core does now, such as a compaction; null for nothing.
+  String? get work => workTexts[_work];
+
+  /// The `kind` of the last `work` message.
+  Object? _work;
+
+  /// The [blocks], and at their end the compaction that runs.
+  List<Block> get shown => [...blocks, if (_work == 'compact') Compacting()];
 
   /// Whether each turn ends with a [Stamp].
   bool stamps = true;
@@ -460,10 +482,12 @@ class Transcript {
       case 'loaded':
         _showLoaded(m['loaded']);
       case 'compact':
+        // Its `work` message without a kind comes later, and the two must not show together.
+        _work = null;
         blocks.add(Compaction(m, open: _expanded));
       case 'work':
         final kind = m['kind'];
-        _work = workTexts[kind];
+        _work = kind;
         // Inside a turn, den does it by itself.
         if (kind == null || _busy) return;
         if (_sent.firstOrNull case final next? when next.command == kind) next.runs = true;

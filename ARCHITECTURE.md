@@ -94,7 +94,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/tui/long_column.dart](lib/src/tui/long_column.dart) | A column that draws only the rows on the screen, so long output stays fast. |
 | [lib/src/tui/transcript_scroll.dart](lib/src/tui/transcript_scroll.dart) | Scrolls the transcript, also from prompt to prompt. |
 | [lib/src/tui/table.dart](lib/src/tui/table.dart) | A table in a grid, whose cells wrap on a narrow screen. |
-| [lib/src/tui/band.dart](lib/src/tui/band.dart) | The tinted band with a bar, for prompts, messages of extensions and tool groups. |
+| [lib/src/tui/band.dart](lib/src/tui/band.dart) | The tinted band with a bar, for prompts, messages of extensions, tool groups and compactions. |
 | [lib/src/tui/keymap.dart](lib/src/tui/keymap.dart) | The actions with their default keys, and `keybindings.json`, which `/keys` writes and `/reload` reads again. TUI state, not core state. |
 | [lib/src/tui/copy_button.dart](lib/src/tui/copy_button.dart) | The copy buttons in their line, and the line above a code block. |
 | [lib/src/tui/copy_cell.dart](lib/src/tui/copy_cell.dart) | A part of the transcript that shows its copy buttons under the mouse. |
@@ -119,7 +119,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/core/extension_ui.dart](lib/src/core/extension_ui.dart) | `den.ui`: checks and keeps the status items, the look, the widgets and what the extensions loaded, and sends each change but the last. |
 | [lib/src/core/colors.dart](lib/src/core/colors.dart) | The color names that an extension can use, and the check of a color. |
 | [lib/src/core/preferences.dart](lib/src/core/preferences.dart) | Answers `/extensions`, `/settings` and `/widgets`: reads and saves the choices of the user. |
-| [lib/src/core/session_views.dart](lib/src/core/session_views.dart) | What `/tree` and `/context` show. Pure functions. |
+| [lib/src/core/session_views.dart](lib/src/core/session_views.dart) | What `/tree` and `/context` show, and the sizes of a compaction. Pure functions. |
 | [lib/src/core/git.dart](lib/src/core/git.dart) | The branch of the working directory, without a git binary. |
 | [lib/src/core/file_list.dart](lib/src/core/file_list.dart) | The paths under the working directory, for the popup of `@`. |
 | [lib/src/core/extensions.dart](lib/src/core/extensions.dart) | Manifests, extension sources, registry. |
@@ -173,7 +173,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
    4. appends a `tool_result` entry and sends it to the client.
 9. If the reply had tool calls, the core adds the prompts that arrived meanwhile and goes back to step 4.
 10. The core sends `turn_end`. Then it fires `stop` in the background, so slow work (memory retain) does not hold the next prompt. A failed turn fires `stop` too, with `error`.
-11. Compaction ([`_compact`](lib/src/core/core.dart)) fires `before_compact` with the derived history. Without an answer, the provider summarizes everything before the last user prompt (`purpose: compact`, no tools). An answer can give the summary, name the first message to keep (also inside a turn, but never a result without its call), or postpone: not for `/compact`, nor at 95 % of the context window. Then the `compact` hook can replace the summary. The core appends one `compact` entry `{from, to, summary}`. The client message adds the used tokens `before` and `after`, and the `prompts` and `tool_calls` that the summary replaces; the TUI shows them, and the summary on a click or Ctrl+O. With no new prompt to summarize, nothing happens. `/compact` runs the same code.
+11. Compaction ([`_compact`](lib/src/core/core.dart)) fires `before_compact` with the derived history. Without an answer, the provider summarizes everything before the last user prompt (`purpose: compact`, no tools). An answer can give the summary, name the first message to keep (also inside a turn, but never a result without its call), or postpone: not for `/compact`, nor at 95 % of the context window. Then the `compact` hook can replace the summary. The core appends one `compact` entry `{from, to, summary}`. The client message adds the used tokens `before` and `after`, and the `prompts` and `tool_calls` that the summary replaces. `compactionOf` derives these from the log, so the `transcript` of a resumed session has them too. The TUI shows them, and the summary on a click or Ctrl+O. With no new prompt to summarize, nothing happens. `/compact` runs the same code.
 
 A `cancel` message kills the processes and closes the HTTP streams that the running turn started. A cancelled turn asks the provider no more and runs no further tool. The text that a reply had so far becomes an `assistant` entry (stop reason `cancelled`) without its thinking and tool calls, and a compaction that was running leaves no entry. The client gets the error `cancelled` and `turn_end`.
 
@@ -394,7 +394,7 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
 ### State of the TUI
 
 - The transcript shows no `/command`, only its result, as in pi: a hint, which replaces the hint right before it. One of several lines stays when another command follows.
-- `/compact` and `/reload` show in the rule above the input while they run: the core sends `work` `{kind}` when a compaction, a reload or the summary of a branch starts, also one that starts by itself, and `work` without a kind when it is over (`Core._showWork`). At the message `reload`, the transcript drops hints, notes, release notes and each error without `ends_turn`. It comes before `shutdown` of the old set, so the errors of this reload stay.
+- `/compact` and `/reload` show in the rule above the input while they run: the core sends `work` `{kind}` when a compaction, a reload or the summary of a branch starts, also one that starts by itself, and `work` without a kind when it is over (`Core._showWork`). A compaction that runs also has a band, which is not one of `Transcript.blocks`: `Transcript.shown` puts it at their end, so nothing comes after it, and the `compact` message takes it away. At the message `reload`, the transcript drops hints, notes, release notes and each error without `ends_turn`. It comes before `shutdown` of the old set, so the errors of this reload stay.
 - The unsent prompt is TUI state, because no extension can read the input: [prompt_draft.dart](lib/src/tui/prompt_draft.dart) saves it 300 ms after the typing pauses, and on a quit or a signal, to `<data-dir>/drafts/<key>.txt`, with the key of the prompt history. An empty input removes the file at once, unless it has the text of another den. The time of the file is that of the edit, so a save that waits does not replace a later text of another den. The next den in the directory puts it back.
 
 ## The claude-code provider

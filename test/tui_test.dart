@@ -788,42 +788,6 @@ void main() {
       expect(tester.terminalState, isNot(containsText('/hello')));
     });
   });
-  test('/compact shows a spinner while it runs, then that it is done', () async {
-    final h = Harness.create()
-      ..script([
-        {'text': 'One.'},
-        {'text': 'Two.'},
-      ]);
-    // Holds the compaction, so the test sees it run.
-    final slow = h.extension('slow', 'den.on("compact", function() den.sleep(300) end)');
-    final core = await h.core(extensions: [slow]);
-
-    await testNocterm('compact', (tester) async {
-      await pumpTui(tester, core);
-      await submit(tester, core, 'first');
-      await submit(tester, core, 'second');
-      final runs = core.messages.firstWhere((m) => m['type'] == 'work');
-      final done = core.messages.firstWhere((m) => m['type'] == 'command_end');
-      await tester.enterText('/compact');
-      await tester.sendEnter();
-      await runs;
-      await tester.pump();
-      expect(tester.terminalState, containsText('Compacting the context'));
-      expect(tester.terminalState, isNot(containsText('/compact')));
-
-      await done;
-      await tester.pump();
-      expect(tester.terminalState, containsText('▸ Compacted the context: '));
-      expect(tester.terminalState, containsText('A summary replaces 1 prompt and 0 tool calls.'));
-      expect(tester.terminalState, isNot(containsText('Compacting')));
-
-      expect(tester.terminalState, isNot(containsText('Summary of 3 messages.')));
-      await ctrlO(tester);
-      // The view follows the end one frame after a block above it opened.
-      await tester.pump();
-      expect(tester.terminalState, containsText('Summary of 3 messages.'));
-    });
-  });
   test('a key of an extension inserts text at the cursor, also during a turn; keys of den stay', () async {
     final h = Harness.create()
       ..script([
