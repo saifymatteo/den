@@ -91,6 +91,9 @@ class _Test {
   final Map<Option, Object?> settings;
   final bool interactive;
   final bool forms;
+
+  /// Null: the same as [interactive].
+  final bool? terminal;
   final String provider;
   final Duration timeout;
 
@@ -102,6 +105,7 @@ class _Test {
     required this.settings,
     required this.interactive,
     required this.forms,
+    required this.terminal,
     required this.provider,
     required this.timeout,
   });
@@ -109,7 +113,7 @@ class _Test {
   /// Throws [HostError] for an option that is unknown or has a wrong value.
   factory _Test.from(Map<String, Object?> args, Manifest manifest) {
     final options = (args['options'] as Map).cast<String, Object?>();
-    const known = ['files', 'env', 'settings', 'interactive', 'forms', 'provider', 'timeout'];
+    const known = ['files', 'env', 'settings', 'interactive', 'terminal', 'forms', 'provider', 'timeout'];
     for (final key in options.keys) {
       if (!known.contains(key)) throw HostError('unknown option "$key" of a test; known: ${known.join(', ')}');
     }
@@ -140,6 +144,7 @@ class _Test {
       settings: settings,
       interactive: value('interactive', 'true or false', false),
       forms: value('forms', 'true or false', false),
+      terminal: value<bool?>('terminal', 'true or false', null),
       provider: value('provider', 'a name', 'echo'),
       timeout: Duration(milliseconds: value<num>('timeout', 'a number', _defaultTimeout).toInt()),
     );
@@ -442,6 +447,7 @@ class _Place {
       interactive: test?.interactive ?? false,
       forms: test?.forms ?? false,
       backgroundForms: test?.forms ?? false,
+      terminal: test?.terminal,
       env: {for (final MapEntry(:key, :value) in env.entries) key: ?value},
     );
   }

@@ -334,6 +334,7 @@ class Core {
     'cwd': options.cwd,
     'interactive': options.interactive,
     'tools': options.tools?.toList(),
+    'terminal': options.terminal,
     'data_dir': Directory(options.dataDir).absolute.path,
     'resumed': resumed,
     'provider': _provider?.name,

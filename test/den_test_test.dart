@@ -138,6 +138,23 @@ void main() {
     );
   });
 
+  test('a test says whether den owns the terminal; without a value it does when someone drives it', () async {
+    await passes(
+      '''
+      local who
+      den.on("session_start", function(event) who = { event.interactive, event.terminal } end)
+      den.command("who", function() return den.json.encode(who) end)
+      ''',
+      '''
+      test("headless", function() test.equal(test.command("who"), "[false,false]") end)
+      test("the TUI", { interactive = true }, function() test.equal(test.command("who"), "[true,true]") end)
+      test("no terminal", { interactive = true, terminal = false }, function()
+        test.equal(test.command("who"), "[true,false]")
+      end)
+      ''',
+    );
+  });
+
   test('a test gets the list of a command as data and runs its actions', () async {
     await passes(
       '''
@@ -366,6 +383,7 @@ void main() {
       ('{ settings = { nope = 1 } }', 'extension.json has no setting "nope"'),
       ('{ env = { A = 1 } }', 'env must have texts'),
       ('{ timeout = "1" }', 'timeout must be a number'),
+      ('{ terminal = "no" }', 'terminal must be true or false'),
     ]) {
       final (code, out) = await run('', 'test("x", $options, function() end)');
       expect(code, 1);
