@@ -65,7 +65,7 @@
 - **Opened session**: a new session that a command of an extension starts with `den.session.open`. It can have a **parent** too. Not a fork: it copies nothing of the conversation.
 - **Session group**: an original with its forks, its subagents and the sessions opened under it: a tree of `/resume`. It moves to the trash and back only as a whole (ADR 0044).
 - **Trash**: `<data dir>/trash`, where session groups wait before den deletes them. `/resume` does not show them.
-- **Option**: a value that `/settings` changes, of den or of an extension.
+- **Option**: a value that `/settings` changes, of den or of an extension. In ACP, it is a value that the user sets for one **chat** in the editor: the model or the thinking level.
 - **herdr**: a terminal workspace manager for coding agents. The extension `herdr` of den-extensions reports den's state to the pane den runs in.
 - **Herdr GUI**: a desktop app for terminals and agents (`herdr-app` with `herdr-core`), separate from herdr. It reads the program status of den.
 - **Program status**: the title, state and resume command the TUI sends to the terminal as escape sequences (OSC 2, 7501 and 7577).

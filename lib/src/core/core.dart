@@ -48,6 +48,9 @@ const _noProvider =
 /// Thinking levels, from least to most reasoning. Each provider maps them to its API.
 const thinkingLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
 
+/// How long a switch of the model waits for the list that has its context window.
+const _windowTimeout = Duration(seconds: 5);
+
 /// How long [Core.terminate] waits for the running turn and the `stop` handlers.
 const terminateTimeout = Duration(seconds: 5);
 
@@ -827,13 +830,16 @@ class Core {
       if (_out.isClosed) return;
       if (failure != null) _error('provider ${p.name}: cannot list its models: $failure');
       models.addAll(
-        list ??
-            [
-              {'provider': p.name, 'model': null},
-            ],
+        list == null || list.isEmpty
+            ? [
+                {'provider': p.name, 'model': null},
+              ]
+            : list,
       );
       loading.remove(p.name);
       tell();
+      // The list can have the window of the current model, which a new session does not look up at its start.
+      if (p == _provider) _queueLast(_lookUpWindow);
     }
 
     tell();
@@ -884,14 +890,16 @@ class Core {
   }
 
   /// The window of the current model in the list of its provider. Null without one: the
-  /// provider's registered window then stands until its first reply.
+  /// provider's registered window then stands until its first reply. A provider that hangs must not hold the next prompt.
   Future<int?> _listedWindow() async {
     final provider = _provider;
     if (provider == null) return null;
     try {
-      final listed = (await _listOf(provider))?.where((m) => m['model'] == _model).firstOrNull;
+      final listed = (await _listOf(provider).timeout(_windowTimeout))?.where((m) => m['model'] == _model).firstOrNull;
       return listed?['context_window'] as int?;
     } on LuaError {
+      return null;
+    } on TimeoutException {
       return null;
     }
   }

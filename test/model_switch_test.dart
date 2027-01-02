@@ -141,6 +141,18 @@ void main() {
     ]);
   });
 
+  test('a provider whose list hangs does not hold the next prompt', () async {
+    final h = Harness.create();
+    final ext = h.extension('hangs', '''
+      den.provider({ name = "hangs", context_window = 1000, models = function() den.sleep(60000) end,
+        stream = function(_, emit) emit({ type = "text", text = "Hi." }) end })
+    ''');
+    final core = await h.core(extensions: [ext]);
+    core.send({'type': 'model', 'provider': 'hangs', 'model': 'm'});
+
+    expect(await _ask(core, 'x').timeout(const Duration(seconds: 15)), 'Hi.');
+  });
+
   test('the second provider gets the full neutral history the first one wrote', () async {
     final h = Harness.create()
       ..file('a.txt', 'alpha')

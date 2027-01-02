@@ -144,7 +144,8 @@ final coreMessages = <String, Fields>{
       }),
     ),
   },
-  // The models of every provider. A provider without a list has one item without a model: its default.
+  // The models of every provider. A provider without a list, or with an empty one, has one item
+  // without a model: its default.
   // loading: the providers that did not answer yet. Another message follows for each; the last one has no `loading`.
   'models': {
     'loading': _optional(_listOf(_string)),
