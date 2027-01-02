@@ -72,6 +72,7 @@ void main() {
     final own = core.log.sessionId;
 
     await command(core, 'resume', own);
+    await command(core, 'resume', core.log.file.path);
     await command(core, 'name', 'still here');
 
     expect(core.log.sessionId, own);
@@ -79,6 +80,36 @@ void main() {
     final (code, _, err) = await h.cli(['--provider', 'echo', '--resume', own, '-p', 'x']);
     expect(code, 1);
     expect(err, contains('already open'));
+  });
+
+  test('a start that fails frees the session', () async {
+    final h = Harness.create();
+    final core = await h.core();
+    final file = core.log.file;
+    await core.close();
+    final good = file.readAsStringSync();
+    file.writeAsStringSync('$good{"id":"bad","type":"model","parent":"${core.log.leaf}","data":"no object"}\n');
+
+    await expectLater(h.core(resume: file.path), throwsA(anything));
+
+    file.writeAsStringSync(good);
+    final again = await h.core(resume: file.path);
+    expect(again.log.sessionId, core.log.sessionId);
+  });
+
+  test('the error for a subagent that runs a follow-up says so', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Found it.'},
+      ]);
+    await h.cli(['--provider', 'echo', '--parent', 'p1', '-p', 'look']);
+    final log = Directory('${h.dataDir}/sessions/agents').listSync().whereType<File>().single;
+    await h.core(resume: log.path);
+
+    final (code, _, err) = await h.cli(['--provider', 'echo', '--resume', log.path, '-p', 'x']);
+
+    expect(code, 1);
+    expect(err, allOf(contains('subagent'), contains('still runs')));
   });
 
   test('a session is free after /new, /fork, /resume and the exit, and stays locked over /reload', () async {

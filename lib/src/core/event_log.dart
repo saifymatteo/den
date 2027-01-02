@@ -79,7 +79,7 @@ class EventLog {
   /// Held until [close], so no other den can open this session.
   final SessionLock _lock;
 
-  /// Problems found while loading an existing log, for clients to show.
+  /// Problems with the log or its lock, for clients to show.
   final List<String> warnings = [];
 
   EventLog._(this.sessionId, this.file, this._sink, this._lock) {
@@ -97,7 +97,12 @@ class EventLog {
     file.parent.createSync(recursive: true);
     // First the lock: another den lists the session as soon as its file is there.
     final lock = SessionLock.take(file)!; // Nobody knows the new id.
-    return EventLog._(sessionId, file, file.openSync(mode: FileMode.append), lock);
+    try {
+      return EventLog._(sessionId, file, file.openSync(mode: FileMode.append), lock);
+    } catch (_) {
+      lock.release();
+      rethrow;
+    }
   }
 
   /// Opens an existing session to append to it. [session] is the id of one in
@@ -133,10 +138,15 @@ class EventLog {
 
   /// Why nobody can open the session [file] now, and what to do.
   static String _whyOpen(File file) {
-    final started = _entriesIn(file).lastWhere((e) => e['type'] == EntryType.sessionStart, orElse: () => {})['data'];
-    // One that the user continued starts again, without a parent.
-    return started is Map && started['subagent_of'] != null
-        ? 'the subagent of session "${_idOf(file)}" still runs; wait for its end, or stop it'
+    // A subagent that gets a follow-up starts again, without a parent. So does one that the user opened. A fork of it
+    // has its starts too, and then one of its own.
+    final origins = [
+      for (final e in _entriesIn(file))
+        if (e case {'type': EntryType.sessionStart, 'data': final Map<String, Object?> data})
+          if (data['subagent_of'] != null || data['forked_from'] != null) data,
+    ];
+    return origins.lastOrNull?['subagent_of'] != null
+        ? 'the subagent of session "${_idOf(file)}" still runs, or is open in another den; wait for its end, or stop it'
         : 'session "${_idOf(file)}" is already open; close it there first, with /new or the exit of that den';
   }
 
@@ -270,12 +280,17 @@ class EventLog {
   EventLog fork(String sessionDir) {
     final log = create(sessionDir);
     final path = this.path;
-    log._sink
-      ..writeStringSync([for (final entry in path) '${jsonEncode(entry)}\n'].join())
-      ..flushSync();
-    log._entries.addAll(path);
-    for (final image in imagesNamedIn(path)) {
-      if (imageData(image) case final data?) log.addImage(image, data);
+    try {
+      log._sink
+        ..writeStringSync([for (final entry in path) '${jsonEncode(entry)}\n'].join())
+        ..flushSync();
+      log._entries.addAll(path);
+      for (final image in imagesNamedIn(path)) {
+        if (imageData(image) case final data?) log.addImage(image, data);
+      }
+    } catch (_) {
+      log.close();
+      rethrow;
     }
     return log;
   }
