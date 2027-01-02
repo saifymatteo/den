@@ -385,6 +385,59 @@ function den.session.open(spec) end
 ---@return den.Message[]
 function den.session.history() end
 
+---The sessions of all projects, and their trash. Needs `sessions`. Raises an error while another den does the same.
+---@class den.sessions
+den.sessions = {}
+
+---@class den.GroupedSession
+---@field id string
+---@field label? string The name, or the first line of the first prompt
+---@field cwd? string
+---@field used integer When its file changed last, as from `den.now()`
+---@field parent? string The id of its original, or of the session that started it
+---@field kind? "fork"|"subagent"
+
+---An original with its forks, its subagents and the sessions opened under it
+---@class den.SessionGroup
+---@field id string
+---@field used integer When one of its sessions changed last
+---@field open boolean Whether a den has one of its sessions open
+---@field sessions den.GroupedSession[] The original first
+
+---@class den.TrashedGroup
+---@field id string Not the one that it had before
+---@field trashed integer When it came to the trash
+---@field used integer
+---@field sessions den.GroupedSession[]
+
+---@class den.CleanupResult
+---@field done string[] The ids of the groups that moved, or that are gone
+---@field kept table<string, string> The reason for each other one, by id
+
+---The groups, the one used last first.
+---@return den.SessionGroup[]
+function den.sessions.groups() end
+
+---Moves whole groups to the trash. One that is open, or was used since `unused_since`, stays.
+---@param ids string[]
+---@param unused_since integer
+---@return den.CleanupResult
+function den.sessions.trash(ids, unused_since) end
+
+---The groups in the trash, the newest first.
+---@return den.TrashedGroup[]
+function den.sessions.trashed() end
+
+---Puts a group of the trash back. It counts as used now. Never overwrites: after an error, nothing moved.
+---@param id string
+function den.sessions.restore(id) end
+
+---⚠ Deletes groups of the trash for good. One that came or changed since `unused_since`, or that is open, stays.
+---@param ids string[]
+---@param unused_since integer
+---@return den.CleanupResult
+function den.sessions.delete(ids, unused_since) end
+
 ---Writes a table with names into the session file, for this extension only. It comes back in `records` of
 ---"session_start" and "branch". Never write a secret.
 ---@param data table

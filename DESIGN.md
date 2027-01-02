@@ -58,6 +58,7 @@ Both transports use the same extension API.
 | `den.provider(...)` | `registerProvider` | 3 |
 | `den.prompt(...)` | `sendUserMessage` | new |
 | `den.session.open(...)` | `ctx.newSession` | new |
+| `den.sessions.*` | files of pi-session-retention | new |
 | `den.ui.status(...)` | status items | new |
 | `den.ui.style(...)` | themes, look extensions | new |
 | `den.ui.widget(...)` | panels of pi-atelier | new |
@@ -86,6 +87,7 @@ Both transports use the same extension API.
 - A command can return a list with actions as data. den draws it as its own menus: typing filters, and a key runs an action on the marked row ([ADR 0034](docs/adr/0034-declared-arguments.md)).
 - An extension asks the user with a form, which is data too ([ADR 0039](docs/adr/0039-forms.md)). `den -p` has no forms, and an extension knows that when it registers its tools.
 - A command can open a new session with a model, a thinking level, a parent and a first prompt ([ADR 0037](docs/adr/0037-open-a-session.md)).
+- The core moves groups of old sessions to a trash, restores and deletes them, and knows which ones are open in any den. An extension with the capability `sessions` decides which and when: `session-cleanup` of den-extensions ([ADR 0042](docs/adr/0042-cleanup-of-sessions.md)).
 - Custom TUI overlays are out of version 1: an extension gives data, and the client draws it.
 
 ### Bundled extensions

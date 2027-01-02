@@ -286,6 +286,7 @@ A function made with `HostFunction.ofCore` needs the running core, so it fails w
 | `prompt` | `den.prompt` |
 | `secrets` | `den.secrets` (the secrets of every extension; its own ones an extension gets from `den.setting`) |
 | `session.open` | `den.session.open` (only in a command that the user runs) |
+| `sessions` | `den.sessions.groups`, `trash`, `trashed`, `restore`, `delete` |
 | `tools` | `call.run` and `call.run_all` of a running tool |
 | none | `den.tool`, `den.remove_tool`, `den.tools`, `den.cancelled`, `den.provider`, `den.on`, `den.command`, `den.key`, `den.ui.status`, `den.ui.style`, `den.ui.widget`, `den.ui.loaded`, `den.ui.list_changed`, `den.ui.insert`, `den.ui.form`, `den.ui.shows_forms`, `den.setting`, `den.platform`, `den.executable`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, `den.record`, `den.name`, `den.session.history`, `den.task`, tool output, provider `emit` |
 
@@ -307,6 +308,16 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
 - The core appends and flushes each entry. It never rewrites the file. A cut line is skipped with a warning.
 - Everything that the model gets, the meter and the transcript come from `EventLog.path`, the active branch. The name and the prompt list of `/resume` come from the whole file.
 - [history.dart](lib/src/core/history.dart) derives the model history: the path from the root to the last entry, with each `compact` entry in place of its range. Compactions nest. It ignores `name`, `model`, `record`, `inner_call` and `inner_result` entries.
+
+### The trash of sessions
+
+[session_store.dart](lib/src/core/session_store.dart) serves `den.sessions` ([ADR 0042](docs/adr/0042-cleanup-of-sessions.md)). A change must keep these rules:
+
+- A call holds the lock of the cleanup, and first ends what a crash stopped (`_recover`).
+- A group moves through `trash/<time>-<id>.moving`, and the final name comes last. Only a directory with a final name is a group of the trash.
+- Between the locks of a group and the last rename there is no `await`, so the exit of den cannot come in between.
+- Nothing overwrites, copies, or deletes in `sessions`.
+- `_openFiles` finds the dens without a lock. Its answer must name `open.lock`, which this den has open. Else it is not complete, and nothing moves.
 
 ### Models and the context window
 

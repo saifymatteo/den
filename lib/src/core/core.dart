@@ -1441,6 +1441,9 @@ class _CoreFunctions implements CoreFunctions {
   ExtensionUi get ui => _core._ui;
 
   @override
+  String get dataDir => _core.options.dataDir;
+
+  @override
   bool isReplaced(HostCall call) => call.set != _core._loaded;
 
   @override

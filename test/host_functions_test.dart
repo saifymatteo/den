@@ -71,6 +71,26 @@ final rows = <String, Row>{
   ),
   // This session has no prompt yet.
   'session.history': row(null, '#den.session.history()', 0, loading: false),
+  'sessions.groups': row('sessions', 'den.sessions.groups()[1].open', true, loading: false),
+  'sessions.trash': row(
+    'sessions',
+    'den.sessions.trash({ "none" }, 0).kept.none',
+    'there is no such group',
+    loading: false,
+  ),
+  'sessions.trashed': row('sessions', '#den.sessions.trashed()', 0, loading: false),
+  'sessions.restore': row(
+    'sessions',
+    'select(2, pcall(raw, "sessions.restore", { id = "none" }))',
+    'den.sessions.restore: the trash has no group "none"',
+    loading: false,
+  ),
+  'sessions.delete': row(
+    'sessions',
+    'den.sessions.delete({ "none" }, 0).kept.none',
+    'there is no such group',
+    loading: false,
+  ),
   'fs.read': row('fs', 'den.fs.read("a.txt")', 'alpha'),
   'fs.write': row('fs', 'den.fs.write("new.txt", "x")', null),
   'fs.list': row('fs', 'den.fs.list("dir")[1].name', 'b.txt'),
@@ -95,7 +115,18 @@ final rows = <String, Row>{
 };
 
 /// All but `fs:cwd`, which grants a part of `fs`.
-const capabilities = ['env', 'fs', 'http', 'http.serve', 'proc', 'prompt', 'secrets', 'session.open', 'tools'];
+const capabilities = [
+  'env',
+  'fs',
+  'http',
+  'http.serve',
+  'proc',
+  'prompt',
+  'secrets',
+  'session.open',
+  'sessions',
+  'tools',
+];
 
 /// Calls a host function as the prelude does, but by its name in the core.
 const raw = '''

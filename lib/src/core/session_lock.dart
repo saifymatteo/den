@@ -39,6 +39,9 @@ class SessionLock {
   /// The lock of the one den that cleans up [sessions], or null when another one does.
   static SessionLock? cleanup(Directory sessions) => _take(sessions, _cleanupByte, exclusive: true);
 
+  /// The file with the locks of the sessions in [dir].
+  static String fileIn(Directory dir) => '${dir.resolveSymbolicLinksSync()}${Platform.pathSeparator}open.lock';
+
   void release() {
     if (!_held) return;
     _held = false;
@@ -76,7 +79,7 @@ class _LockFile {
   static final _all = <String, _LockFile>{};
 
   static _LockFile of(Directory dir) {
-    final path = '${dir.resolveSymbolicLinksSync()}${Platform.pathSeparator}open.lock';
+    final path = SessionLock.fileIn(dir);
     return _all[path] ??= _LockFile._(path);
   }
 

@@ -253,6 +253,7 @@ In `extension.json`, name each capability that you use. The user sees the list b
 | `http.serve` | Run a web server that only this computer can reach |
 | `prompt` | Send prompts to the model |
 | `secrets` | Read the keys and tokens of every extension. For your own, use `den.setting`. |
+| `sessions` | List the sessions of all projects, and move them to a trash, restore and delete them |
 | `session.open` | Open a new session with any model, and send prompts and commands there |
 | `tools` | Call the tools of every extension, such as `bash`. See [Calls of other tools](#calls-of-other-tools). |
 
@@ -291,6 +292,11 @@ In `extension.json`, name each capability that you use. The user sees the list b
 | `den.prompt(text, opts)` | `prompt` | no | Sends a prompt. See below. |
 | `den.session.open(spec)` | `session.open` | no | Opens a [new session](#open-a-session) and gives its id |
 | `den.session.history()` | | no | The [conversation](#messages-and-content-blocks) of the open session, as the model has it now |
+| `den.sessions.groups()` | `sessions` | no | The [groups of sessions](#old-sessions) of all projects |
+| `den.sessions.trash(ids, unused_since)` | `sessions` | no | Moves groups to the trash |
+| `den.sessions.trashed()` | `sessions` | no | The groups in the trash |
+| `den.sessions.restore(id)` | `sessions` | no | Puts a group of the trash back |
+| `den.sessions.delete(ids, unused_since)` | `sessions` | no | ⚠ Deletes groups of the trash for good |
 | `den.env(name)` | `env` | yes | A variable or nil. Without a name: a table of all. |
 | `den.secrets()` | `secrets` | yes | The secrets of every extension, by `"<extension>.<key>"` |
 | `den.fs.read(path)` | `fs` | yes | The text of a [file](#files) |
@@ -630,6 +636,29 @@ test("reviews in a new session, which knows the task", function()
   test.equal(test.messages("session")[1].level, "high")
 end)
 ```
+
+### Old sessions
+
+`den.sessions` lists the sessions of all projects and moves old ones to a trash. ⚠ It works on the conversations of the user, so ask before you move or delete.
+
+A group is an original with its forks, its subagents and the sessions that were opened under it. It always moves as a whole:
+
+| Field of a group | What it is |
+|---|---|
+| `id` | The id of the group. In the trash, it has another one. |
+| `used` | When one of its sessions changed last, in milliseconds as from `den.now()` |
+| `open` | Whether a den has one of its sessions open. Not in the trash. |
+| `trashed` | When it came to the trash. Only there. |
+| `sessions` | A list of `{id, label, cwd, used, parent, kind}`, the original first. `label` is the name or the first prompt, and can be nil. `kind` is `"fork"`, `"subagent"` or nil. |
+
+These rules hold:
+
+- `trash` and `delete` take a list of ids and the time `unused_since`. A group that is open, or that someone used since that time, stays. Both return `{done, kept}`: the ids that moved, and a table with the reason for each other id.
+- `delete` takes only groups of the trash. One that came there since `unused_since` stays.
+- `restore` never overwrites a file. When a place is taken, it raises an error and moves nothing. A restored group counts as used now.
+- Only one den at a time can call these functions. In another one they raise an error.
+- After a crash in the middle, the next call puts the sessions back.
+- The trash is `~/.den/trash`, so `/resume` and `--continue` do not find what is in it. Sessions from `--session-dir` never move.
 
 ### Command names inside a prompt
 

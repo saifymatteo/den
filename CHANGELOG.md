@@ -19,6 +19,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - For extension authors: `before_compact` replaces the summary of the model, chooses what stays and can wait for one more reply. `before_reply` gives the model a text in the middle of a turn, which the transcript shows.
 - For extension authors: `den.session.open` opens a new session from a command, with a model, a thinking level, a first prompt such as `/skill:tdd fix it`, and a record for the new session. `/resume` shows it under its `parent`. It needs the new capability `session.open`.
 - For extension authors: `den.http.open` takes `idle_timeout`, which ends a request only when no data comes.
+- For extension authors: `den.sessions` lists the groups of sessions of all projects, moves old ones to the trash in `~/.den/trash`, puts them back and deletes them. A session that is open in any den stays. It needs the new capability `sessions`. The extension `session-cleanup` of den-extensions uses it.
 - For extension authors: `den.session.history()` gives the conversation of the open session, as the model has it now.
 - den can change itself for you. It ships its guides and tells the agent where they are, so you can ask for a theme, a setting, a skill or an extension.
 - Guides for [each way to change den](https://github.com/saifymatteo/den/blob/main/docs/README.md): settings, themes and keys, instructions and skills, models, MCP servers and extensions.
