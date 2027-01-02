@@ -8,6 +8,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 - `/settings` takes the API key of each provider in `providers.json`, under `http-providers`. The key stays in `~/.den/auth.json` and wins over `apiKey`. When a provider refuses a request without a key, the error says so.
 - For extension authors: `den.setting(key, declaration)` declares an option while the extension loads, for one that `extension.json` cannot know.
+- For extension authors: two types of options for several names. `list` is a checklist in `/settings`, and `numbers` has a number for each name. The names come from you or from den. Use them in place of a `text` with commas; den still reads the old text.
 - For extension authors: a command declares its `argument` or its `subcommands`, with descriptions and choices. den then completes them, checks them and explains a mistake.
 - For extension authors: a command can return a list with rows and actions, which den shows as a menu. `den.ui.list_changed` tells den that the rows changed. In `den test`, `test.command` gives the list as data and `test.action` runs an action.
 - For extension authors: `den.prompt` takes the id of a `session`. It sends nothing when another session is open by then.
@@ -24,6 +25,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ### Changed
 
+- `/settings` shows your skills as a checklist: `[x]` is on, and Enter turns one on or off. Before, you typed the names of those that are off. den keeps your old choice.
 - `/jobs` opens a list of the background jobs. Enter shows the output of one, and Ctrl+X stops it. The model gets a note about the stop with your next prompt. A job that ends changes its row while the list is open.
 - `/mcp` opens a list of your servers with their state. Enter turns one on or off, and Ctrl+R restarts it. The list stays open and shows what changes. The typed forms, such as `/mcp restart <server>`, still work.
 - The line above the input shows a changing word and the time while the agent works, such as `Cooking · 12s`. It no longer repeats the command that the transcript shows. A compaction or a reload shows its own text there, also when it starts inside a turn or after a wait.

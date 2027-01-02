@@ -53,4 +53,4 @@ A skill can have more files beside `SKILL.md`, such as scripts. Name them in the
 
 With `disable-model-invocation: true` between the `---` lines, the model does not see the skill, and only the command runs it. Use this for a prompt that you repeat.
 
-To turn off a skill, put its name under `skills` in `/settings`. A skill of the project always stays on.
+To turn off a skill, type `/settings`, open `skills` and then `Skills`. Enter turns the marked skill on or off. A skill of the project always stays on.

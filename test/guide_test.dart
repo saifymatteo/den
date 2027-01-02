@@ -198,6 +198,8 @@ void main() {
               'default': switch (type) {
                 'bool' => true,
                 'number' => 1,
+                'list' => ['a/b'],
+                'numbers' => {'a/b': 1},
                 _ => 'a/b',
               },
             },
@@ -205,7 +207,9 @@ void main() {
         };
         expect(() => Manifest.fromJson(json), returnsNormally, reason: type);
       }
-      expect(all(r'^\| `(\w+)` \|', _section('Settings')), {'bool', 'text', 'number', 'choice', 'model', 'secret'});
+      expect(all(r'^\| `(\w+)` \|', _section('Settings')), {
+        ...['bool', 'text', 'number', 'choice', 'model', 'list', 'numbers', 'secret'],
+      });
     });
 
     test('every event with the data that a handler gets', () async {

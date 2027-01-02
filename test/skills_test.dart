@@ -74,7 +74,7 @@ void main() {
       _skill(h, 'home/.agents/skills', name, '---\nname: $name\ndescription: Global $name.\n---\n');
     }
     _skill(h, 'work/.agents/skills', 'tdd', '---\nname: tdd\ndescription: Project tdd.\n---\n');
-    File('${h.dataDir}/settings.json').writeAsStringSync('{"options": {"skills": {"off": "tdd, grill"}}}');
+    File('${h.dataDir}/settings.json').writeAsStringSync('{"options": {"skills": {"off": ["tdd", "grill"]}}}');
 
     final system = await _system(h);
     expect(system, allOf(contains('Project tdd.'), contains('Global pdf.')));
@@ -83,6 +83,23 @@ void main() {
 
     Directory('${h.workDir}/.agents').deleteSync(recursive: true);
     expect(await _system(h), isNot(contains('Global tdd.')));
+  });
+
+  test('/settings has a row for each global skill, also one that is off, and none for the project alone', () async {
+    final h = _harness();
+    for (final name in ['tdd', 'grill']) {
+      _skill(h, 'home/.agents/skills', name, '---\nname: $name\ndescription: Global $name.\n---\n');
+    }
+    for (final name in ['tdd', 'local']) {
+      _skill(h, 'work/.agents/skills', name, '---\nname: $name\ndescription: Project $name.\n---\n');
+    }
+    File('${h.dataDir}/settings.json').writeAsStringSync('{"options": {"skills": {"off": ["grill"]}}}');
+    final core = await h.core();
+    final listed = core.messages.firstWhere((m) => m['type'] == 'settings');
+    core.send({'type': 'settings'});
+    final option = ((await listed)['settings'] as List).cast<Map>().singleWhere((s) => s['extension'] == 'skills');
+    expect(option['choices'], unorderedEquals(['tdd', 'grill']), reason: 'tdd can be off for other projects');
+    expect(option['value'], ['grill']);
   });
 
   test('the skills and the settings of pi do not count', () async {

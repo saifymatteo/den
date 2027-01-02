@@ -358,16 +358,18 @@ function den.record(data) end
 function den.name(text, opts) end
 
 ---@class den.SettingDeclaration
----@field type "bool"|"text"|"number"|"choice"|"model"|"secret"
+---@field type? "bool"|"text"|"number"|"choice"|"model"|"list"|"numbers"|"secret" Leave it out only to give `choices` alone
 ---@field label? string
 ---@field description? string
 ---@field default? any Every type except "secret" needs it
----@field choices? string[] For "choice"
----@field min? integer For "number"
----@field max? integer For "number"
+---@field choices? string[] For "choice", and the names of "list" and "numbers"
+---@field from? "extensions"|"providers" For "list" and "numbers": den gives the names
+---@field min? integer For "number" and "numbers"
+---@field max? integer For "number" and "numbers"
 
 ---The value of an option that `settings` in extension.json declares. With `declaration`, it declares the option
----first, which works only while the extension loads.
+---first, which works only while the extension loads. With only `choices`, it gives the names for a "list" or "numbers"
+---of extension.json. The value of a "list" has the names that are off.
 ---@param key string
 ---@param declaration? den.SettingDeclaration
 ---@return any

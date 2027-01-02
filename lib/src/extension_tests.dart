@@ -126,8 +126,9 @@ class _Test {
     for (final MapEntry(:key, :value) in value<Map<Object?, Object?>>('settings', 'a table', const {}).entries) {
       final option = manifest.options.where((o) => o.key == key).firstOrNull;
       if (option == null) throw HostError('extension.json has no setting "$key"');
-      if (!option.accepts(value)) throw HostError('the setting "$key" does not take ${jsonEncode(value)}');
-      settings[option] = value;
+      final table = Option.emptyTableAs(option.type, value);
+      if (!option.accepts(table)) throw HostError('the setting "$key" does not take ${jsonEncode(value)}');
+      settings[option] = table;
     }
     return _Test._(
       args['name'] as String,

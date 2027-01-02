@@ -4,10 +4,10 @@
   "capabilities": ["env", "fs", "prompt"],
   "settings": {
     "off": {
-      "type": "text",
-      "label": "Skills that are off",
-      "default": "",
-      "description": "Names with commas between them; a skill of the project stays on"
+      "type": "list",
+      "label": "Skills",
+      "default": [],
+      "description": "A skill of the project stays on"
     }
   }
 }

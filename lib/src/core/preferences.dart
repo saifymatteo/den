@@ -86,11 +86,22 @@ class Preferences {
       yield ('den', option);
     }
     for (final e in _extensions.where((e) => e.loads)) {
-      for (final option in [...e.source!.manifest.options, ...?loaded().declaredOptions[e.name]]) {
+      for (final option in loaded().optionsOf(e.source!.manifest)) {
         yield (e.name, option);
       }
     }
   }
+
+  /// The names that den fills the choices of an option of [owner] with; see [Option.from].
+  List<String> _namesFrom(String from, String owner) => switch (from) {
+    // The extension itself is out: it cannot do without itself.
+    'extensions' => [
+      for (final e in _extensions)
+        if (!e.hidden && e.name != owner) e.name,
+    ],
+    'providers' => [...loaded().registry.providers.keys],
+    _ => throw StateError('no names from "$from"'),
+  };
 
   /// Sends the `settings` message.
   void sendOptions() {
@@ -107,7 +118,10 @@ class Preferences {
           for (final (owner, option) in _all)
             {
               'extension': owner,
-              ...option.toJson(),
+              ...switch (option.from) {
+                null => option,
+                final from => option.withChoices(_namesFrom(from, owner)),
+              }.toJson(),
               'value': switch (settings.valueOf(owner, option)) {
                 // Clients learn only whether there is one.
                 final String secret when option.type == 'secret' => secret.isNotEmpty,

@@ -11,14 +11,18 @@ class Option {
 
   /// `bool`, `text`, `number` (whole), `choice` (one of [choices]), `secret` (a
   /// text in `auth.json`, which no client sees; see ADR 0012), `model`
-  /// (`<provider>/<model>` or `last`), or `theme` (a name; the client has the list).
+  /// (`<provider>/<model>` or `last`), `theme` (a name; the client has the list), `list` (the names that are off, of
+  /// [choices]), or `numbers` (a whole number for each name). See ADR 0035.
   final String type;
   final String label;
   final String? description;
   final Object? byDefault;
   final List<String> choices;
 
-  /// Limits of a `number`.
+  /// What den fills [choices] with: one of [_sources], or null.
+  final String? from;
+
+  /// Limits of a `number`, and of each one of `numbers`.
   final int? min, max;
 
   const Option(
@@ -28,23 +32,32 @@ class Option {
     required this.byDefault,
     this.description,
     this.choices = const [],
+    this.from,
     this.min,
     this.max,
   });
 
+  static const types = ['bool', 'text', 'number', 'choice', 'secret', 'model', 'theme', ..._withNames];
+  static const _withNames = ['list', 'numbers'];
+  static const _sources = ['extensions', 'providers'];
+
   /// Throws [FormatException] when the declaration is wrong.
   factory Option.fromJson(String key, Map<Object?, Object?> json) {
     final type = json['type'];
-    if (!const ['bool', 'text', 'number', 'choice', 'secret', 'model', 'theme'].contains(type)) {
-      throw FormatException('setting "$key" has an unknown type: $type');
+    if (!types.contains(type)) throw FormatException('setting "$key" has an unknown type: $type');
+    final from = json['from'];
+    if (from != null && !_sources.contains(from)) throw FormatException('setting "$key" has an unknown from: $from');
+    if (from != null && !_withNames.contains(type)) {
+      throw FormatException('setting "$key" cannot have from: its type is $type');
     }
     final option = Option(
       key,
       type as String,
       json['label'] as String? ?? key,
       description: json['description'] as String?,
-      byDefault: type == 'secret' ? '' : json['default'],
-      choices: [...(json['choices'] as List? ?? const []).cast<String>()],
+      byDefault: type == 'secret' ? '' : emptyTableAs(type, json['default']),
+      choices: _names(json['choices']),
+      from: from as String?,
       min: json['min'] as int?,
       max: json['max'] as int?,
     );
@@ -52,12 +65,79 @@ class Option {
     return option;
   }
 
+  /// The names in [json], each once. Throws [TypeError] when it is no list of texts.
+  static List<String> _names(Object? json) => [
+    ...{...(emptyTableAs('list', json) as List? ?? const []).cast<String>()},
+  ];
+
+  /// [value] for an option of [type]. Lua has one empty table for a list and an object, so an empty one of the wrong
+  /// kind becomes the right one.
+  static Object? emptyTableAs(String type, Object? value) => switch (type) {
+    'list' when value is Map && value.isEmpty => const <String>[],
+    'numbers' when value is List && value.isEmpty => const <String, int>{},
+    _ => value,
+  };
+
+  /// This option with [names] as its [choices]. Throws [TypeError] when they are no list of texts.
+  Option withChoices(Object? names) => Option(
+    key,
+    type,
+    label,
+    description: description,
+    byDefault: byDefault,
+    choices: _names(names),
+    from: from,
+    min: min,
+    max: max,
+  );
+
+  /// Whether the option has a row for each name.
+  bool get hasNames => _withNames.contains(type);
+
+  bool _inLimits(Object? value) => value is int && value >= (min ?? value) && value <= (max ?? value);
+
   bool accepts(Object? value) => switch (type) {
     'bool' => value is bool,
-    'number' => value is int && value >= (min ?? value) && value <= (max ?? value),
+    'number' => _inLimits(value),
+    'list' => value is List && value.every((name) => name is String && name.isNotEmpty),
+    'numbers' => value is Map && value.entries.every((e) => e.key is String && e.key != '' && _inLimits(e.value)),
     'choice' => choices.contains(value),
     'model' => value == lastUsed || value is String && RegExp(r'^[^/]+/.+').hasMatch(value),
     _ => value is String,
+  };
+
+  /// The value that [saved] in the file means. An older den kept several names as a text, such as `a, b` or `a=1, b=2`.
+  /// A wrong entry of several names is left out. The default stands in for any other value that the option does not
+  /// accept.
+  Object? read(Object? saved) {
+    final value = switch (type) {
+      'list' when saved is String => [
+        for (final name in saved.split(RegExp(r'[^\w.-]+')))
+          if (name.isNotEmpty) name,
+      ],
+      'numbers' when saved is String => {
+        for (final entry in RegExp(r'([^\s=,]+)\s*=\s*(\d+)\s*(?=,|$)').allMatches(saved))
+          if (int.tryParse(entry[2]!) case final number? when _inLimits(number)) entry[1]!: number,
+      },
+      'list' when saved is List => [
+        for (final name in saved)
+          if (accepts([name])) name,
+      ],
+      'numbers' when saved is Map => {
+        for (final MapEntry(:key, value: number) in saved.entries)
+          if (accepts({key: number})) key: number,
+      },
+      _ => saved,
+    };
+    return accepts(value) ? value : byDefault;
+  }
+
+  /// Whether [a] and [b] are the same value: the order of names does not count.
+  static bool same(Object? a, Object? b) => switch ((a, b)) {
+    (final List<Object?> a, final List<Object?> b) => a.toSet().length == b.toSet().length && a.every(b.contains),
+    (final Map<Object?, Object?> a, final Map<Object?, Object?> b) =>
+      a.length == b.length && a.entries.every((e) => b[e.key] == e.value),
+    _ => a == b,
   };
 
   Map<String, Object?> toJson() => {
@@ -67,6 +147,7 @@ class Option {
     'description': ?description,
     'default': byDefault,
     if (choices.isNotEmpty) 'choices': choices,
+    'from': ?from,
     'min': ?min,
     'max': ?max,
   };
@@ -243,12 +324,9 @@ class Settings {
   /// Turns the extension [name] on or off. Only an extension that is off is kept.
   void turn(String name, {required bool on}) => on ? disabled.remove(name) : disabled.add(name);
 
-  /// The value of [option] of the extension [owner] (`den`: the core). The
-  /// default stands in for a value that the option does not accept.
-  Object? valueOf(String owner, Option option) {
-    final value = (option.type == 'secret' ? _secrets : _options)[owner]?[option.key];
-    return option.accepts(value) ? value : option.byDefault;
-  }
+  /// The value of [option] of the extension [owner] (`den`: the core). See [Option.read].
+  Object? valueOf(String owner, Option option) =>
+      option.read((option.type == 'secret' ? _secrets : _options)[owner]?[option.key]);
 
   /// Sets [option] of [owner]. A value that is the default is not kept, so it
   /// follows a later den that changes the default.
@@ -256,7 +334,7 @@ class Settings {
     final all = option.type == 'secret' ? _secrets : _options;
     if (option.type == 'secret') _secretsChanged = true;
     final values = all.putIfAbsent(owner, () => {});
-    value == option.byDefault ? values.remove(option.key) : values[option.key] = value;
+    Option.same(value, option.byDefault) ? values.remove(option.key) : values[option.key] = value;
     if (values.isEmpty) all.remove(owner);
   }
 

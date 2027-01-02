@@ -97,9 +97,13 @@
           "type": "object",
           "properties": {
             "off": {
-              "type": "string",
-              "description": "Skills that are off. Names with commas between them; a skill of the project stays on",
-              "default": ""
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Skills. The names that are off. A skill of the project stays on",
+              "default": []
             }
           },
           "additionalProperties": false
