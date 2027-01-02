@@ -107,10 +107,14 @@ class _Server {
           'authMethods': <Object?>[],
         };
       case 'session/new':
-        return {'sessionId': await _during(_opening, _open(_directory(params)))};
+        final chat = await _during(_opening, _open(_directory(params)));
+        return {'sessionId': chat.id, 'configOptions': chat.options};
       case 'session/prompt':
         final chat = _chat(params);
         return {'stopReason': await chat.prompt(_text(params['prompt']))};
+      case 'session/set_config_option':
+        final chat = _chat(params)..setOption(_string(params, 'configId'), params['value']);
+        return {'configOptions': chat.options};
       case 'session/cancel':
         _chat(params).cancel();
         return const {};
@@ -122,13 +126,13 @@ class _Server {
     }
   }
 
-  /// Opens a chat and returns the id of its session.
-  Future<String> _open(String cwd) async {
-    late final String id;
-    final chat = Chat(
+  /// Opens a chat.
+  Future<Chat> _open(String cwd) async {
+    late final Chat chat;
+    chat = Chat(
       cwd,
       _dataDir,
-      update: (update) => _rpc.notify('session/update', {'sessionId': id, 'update': update}),
+      update: (update) => _rpc.notify('session/update', {'sessionId': chat.id, 'update': update}),
       warn: _warn,
     );
     final Core core;
@@ -140,14 +144,16 @@ class _Server {
     final asked = core.messages.firstWhere((m) => m['type'] == 'session');
     core.send({'type': 'session'});
     final session = await asked;
-    id = session['id']! as String;
+    chat.id = session['id']! as String;
     for (final warning in session['warnings']! as List<Object?>) {
       _warn('warning: $warning');
     }
-    _chats[id] = chat;
+    _chats[chat.id] = chat;
+    // The list joins the options when the providers answer.
+    core.send({'type': 'models'});
     // The editor knows the chat only after the answer, so the updates come after it.
     Timer.run(chat.start);
-    return id;
+    return chat;
   }
 
   void _warn(String message) => _err.writeln('den: $message');

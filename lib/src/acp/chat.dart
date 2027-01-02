@@ -1,13 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 
 import '../core/core.dart';
+import 'chat_options.dart';
 import 'rpc.dart';
 import 'tool_calls.dart';
 
 /// Why a prompt needs a provider, for a user who sees no terminal.
 const _noProvider =
-    'den has no model yet. In a terminal, run `claude auth login`, or add a provider to ~/.den/providers.json. '
-    'Then run `den` there and choose a model with /model. After that, open a new chat here.';
+    'den has no model yet. Choose one in the list of models of this chat. If the list has none that works: '
+    'In a terminal, run `claude auth login`, or add a provider to ~/.den/providers.json. Then open a new chat here.';
 
 /// Why a reply can stop before its end, by the same name in den and ACP.
 const _stopReasons = {'max_tokens', 'refusal'};
@@ -26,6 +28,9 @@ class Chat {
     _tools = ToolCalls(cwd, dataDir, _update);
   }
 
+  /// The id of its session.
+  late final String id;
+
   /// The core of this chat. It sends its first messages to [received] before it has started.
   late final Core core;
 
@@ -43,8 +48,10 @@ class Chat {
   /// Whether a turn runs. An extension can start one too.
   var _inTurn = false;
 
-  /// Whether the core has a provider for the next turn.
-  var _hasProvider = false;
+  late final _options = ChatOptions((message) => core.send(message));
+
+  /// The options that the editor has, as JSON.
+  String? _shownOptions;
 
   /// Why the turn that ends now failed.
   String? _failure;
@@ -53,7 +60,25 @@ class Chat {
   void start() {
     final held = _held;
     _held = null;
-    if (!_closed) held?.forEach(_send);
+    if (_closed || held == null) return;
+    held.forEach(_send);
+    _sendOptions();
+  }
+
+  /// The options of the chat, for an answer to the editor.
+  List<Object?> get options {
+    final options = _options.toJson();
+    _shownOptions = jsonEncode(options);
+    return options;
+  }
+
+  /// Sets the option [id] to [value] from the next turn. Throws [RpcError].
+  void setOption(String id, Object? value) => _options.set(id, value);
+
+  /// Tells the editor about the options when they changed. Before [start], the answer to `session/new` has them.
+  void _sendOptions() {
+    if (_held != null || jsonEncode(_options.toJson()) == _shownOptions) return;
+    _update({'sessionUpdate': 'config_option_update', 'configOptions': options});
   }
 
   void _update(Map<String, Object?> update) {
@@ -116,8 +141,21 @@ class Chat {
         // An extension can send a prompt of its own. It can also take over one, and then the label is the text before.
         final taken = message['from'] == null ? waiting : waiting.where((p) => p.text == message['label']);
         taken.firstOrNull?.taken = true;
-      case {'type': 'session' || 'model'}:
-        _hasProvider = message['provider'] != null;
+      case {'type': 'session', 'meter': final Map<String, Object?> meter}:
+        _options.received(message);
+        _sendOptions();
+        _showMeter(meter);
+        if (message['name'] case final String name) _showTitle(name);
+      case {'type': 'model' || 'models'}:
+        _options.received(message);
+        _sendOptions();
+      case {'type': 'loaded'}:
+        // A reload can bring other providers.
+        core.send({'type': 'models'});
+      case {'type': 'meter'}:
+        _showMeter(message);
+      case {'type': 'name', 'name': final String name}:
+        _showTitle(name);
       case {'type': 'taken_back', 'text': String _}:
         final prompt = _prompts.lastWhere((p) => p.cancelled && !p.taken);
         _prompts.remove(prompt);
@@ -129,6 +167,15 @@ class Chat {
     }
   }
 
+  /// Shows how full the context is. ACP needs its size, which den does not know for each model.
+  void _showMeter(Map<String, Object?> meter) {
+    if (meter case {'used': final int used, 'limit': final int limit} when limit > 0) {
+      _update({'sessionUpdate': 'usage_update', 'used': used, 'size': limit});
+    }
+  }
+
+  void _showTitle(String name) => _update({'sessionUpdate': 'session_info_update', 'title': name});
+
   void _chunk(String kind, String text) => _update({
     'sessionUpdate': kind,
     'content': {'type': 'text', 'text': text},
@@ -139,7 +186,7 @@ class Chat {
     _tools.endTurn(_failure);
     // A turn that fails at its start does not say which prompt it took.
     if (!_inTurn) _prompts.firstOrNull?.taken = true;
-    final failure = _hasProvider ? _failure : _noProvider;
+    final failure = _options.hasProvider ? _failure : _noProvider;
     for (final prompt in _prompts.where((p) => p.taken)) {
       if (prompt.cancelled) {
         prompt.stopReason.complete('cancelled');
