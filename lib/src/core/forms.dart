@@ -81,11 +81,11 @@ class _OpenForm {
 }
 
 /// Checks the form that an extension gave to `den.ui.form` and returns it for the clients: `{title, questions}`, as
-/// `protocol.dart` defines them. Throws [HostError].
-Map<String, Object?> checkForm(Object? given) {
+/// `protocol.dart` defines them. [fileOf] gives the absolute path of a file that the client may read. Throws [HostError].
+Map<String, Object?> checkForm(Object? given, {required String Function(String path) fileOf}) {
   try {
     final form = fieldsOf('the form', given, const {'questions', 'title'});
-    final questions = [for (final question in listOf('questions', form['questions'])) _question(question)];
+    final questions = [for (final question in listOf('questions', form['questions'])) _question(question, fileOf)];
     if (questions.isEmpty) throw HostError('the form needs a question');
     _checkUnique('questions have the id', questions.map((q) => q['id']));
     return {'title': ?_line('title', form['title']), 'questions': questions};
@@ -94,9 +94,9 @@ Map<String, Object?> checkForm(Object? given) {
   }
 }
 
-Map<String, Object?> _question(Object? given) {
+Map<String, Object?> _question(Object? given, String Function(String path) fileOf) {
   final question = fieldsOf('a question', given, const {'id', 'label', 'multiple', 'options', 'prompt'});
-  final options = [for (final option in listOf('options', question['options'])) _option(option)];
+  final options = [for (final option in listOf('options', question['options'])) _option(option, fileOf)];
   if (options.isEmpty) throw HostError('a question needs an option');
   _checkUnique('options have the value', options.map((o) => o['value']));
   return {
@@ -108,7 +108,7 @@ Map<String, Object?> _question(Object? given) {
   };
 }
 
-Map<String, Object?> _option(Object? given) {
+Map<String, Object?> _option(Object? given, String Function(String path) fileOf) {
   final option = fieldsOf('an option', given, const {'description', 'label', 'preview', 'recommended', 'value'});
   final value = _key('an option needs a value', option['value']);
   return {
@@ -116,16 +116,22 @@ Map<String, Object?> _option(Object? given) {
     'label': _line('label', option['label']) ?? oneLine(value),
     'description': ?_text('description', option['description']),
     if (flagOf('recommended', option)) 'recommended': true,
-    if (option['preview'] != null) 'preview': _preview(option['preview']),
+    if (option['preview'] != null) 'preview': _preview(option['preview'], fileOf),
   };
 }
 
-/// The text is required: it stands in the place of an image that a client cannot show.
-Map<String, Object?> _preview(Object? given) {
+/// The text is required: it stands in the place of an image that a client cannot show. An image that is gone is no
+/// error, because a form can open again long after its first time: the client says so in place of the image.
+Map<String, Object?> _preview(Object? given, String Function(String path) fileOf) {
   final preview = fieldsOf('a preview', given, const {'image', 'text'});
+  final text = preview['text'];
+  if (text is! String?) throw HostError('text of a preview must be a text');
+  // The spaces before the first line belong to a drawing.
+  final drawing = plainLines(text ?? '').replaceFirst(RegExp(r'^([ \t]*\n)+'), '').trimRight();
+  if (drawing.isEmpty) throw HostError('a preview needs a text');
   return {
-    'text': _text('text of a preview', preview['text']) ?? (throw HostError('a preview needs a text')),
-    if (preview['image'] != null) 'image': _key('image must be a path', preview['image']),
+    'text': drawing,
+    if (preview['image'] != null) 'image': fileOf(_key('image must be a path', preview['image'])),
   };
 }
 

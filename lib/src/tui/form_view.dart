@@ -3,8 +3,10 @@ import 'dart:math' show max, min;
 import 'package:nocterm/nocterm.dart';
 
 import 'form_answer.dart';
+import 'image_view.dart';
 import 'keymap.dart';
 import 'line.dart';
+import 'preview_view.dart';
 import 'prompt_draft.dart';
 import 'prompt_editor.dart';
 import 'prompt_history.dart';
@@ -22,7 +24,8 @@ typedef _Field = ({String title, int block, void Function(String text) save, voi
 
 /// A form of an extension in place of the input: a page for each question, then one to review the answers. It gives
 /// [onAnswer] the fields of `form_answer` without the id. Its top lines name the keys. Enter in a form with one question
-/// sends the answer without the review. What loses answers asks for a second press.
+/// sends the answer without the review. What loses answers asks for a second press. The preview of the marked option
+/// stands beside the options, on a narrow screen below them.
 class FormView extends StatefulComponent {
   const FormView({
     super.key,
@@ -83,6 +86,12 @@ class FormViewState extends State<FormView> {
   int _first = 0;
   int _scroll = 0;
 
+  /// The preview of each option that the page needed, by the option.
+  final _previews = <Map<Object?, Object?>, OptionPreview>{};
+
+  /// How far the user scrolled the preview of the marked option.
+  final _previewScroll = ScrollController();
+
   _Field? _field;
   late final _editor = PromptEditor(
     history: PromptHistory.memory(),
@@ -104,6 +113,7 @@ class FormViewState extends State<FormView> {
   void dispose() {
     _field?.save(_editor.text);
     _editor.dispose();
+    _previewScroll.dispose();
     super.dispose();
   }
 
@@ -124,6 +134,13 @@ class FormViewState extends State<FormView> {
   /// The marked option, or null.
   Map<Object?, Object?>? get _option => _inReview || _marked < 0 || _ownMarked ? null : _answer.options[_marked];
 
+  OptionPreview? _previewOf(Map<Object?, Object?>? option) => option?['preview'] == null
+      ? null
+      : _previews[option!] ??= OptionPreview(option['preview'] as Map<Object?, Object?>);
+
+  /// Whether an option of the page has a preview.
+  bool get _hasPreviews => !_inReview && _answer.options.any((option) => option['preview'] != null);
+
   int get _send => _answers.length;
   int get _explain => _answers.length + 1;
 
@@ -132,10 +149,17 @@ class FormViewState extends State<FormView> {
   void _mark(int at) {
     _marked = at.clamp(0, _inReview ? _explain : _answer.options.length);
     _scroll = 0;
+    _previewScroll.jumpTo(0);
   }
+
+  /// Half of what shows, so the user does not lose the place. It does nothing when the whole preview shows.
+  void _scrollPreview(int direction) =>
+      _previewScroll.scrollBy(direction * max(1, _previewScroll.viewportDimension ~/ 2).toDouble());
 
   void _goTo(int page) {
     _page = page % (_answers.length + 1);
+    // The files can have changed.
+    _previews.clear();
     if (_inReview) return _mark(_send);
     final answer = _answer;
     final chosen = answer.options.indexWhere((option) => answer.isChosen('${option['value']}'));
@@ -279,6 +303,10 @@ class FormViewState extends State<FormView> {
         if (event.isShiftPressed || event.character == 'N') return _writeNote;
         final option = _option;
         return option == null ? () {} : () => _writeOptionNote(option);
+      case LogicalKey.keyD:
+        return () => _scrollPreview(1);
+      case LogicalKey.keyU:
+        return () => _scrollPreview(-1);
     }
     final digit = event.logicalKey.keyId - LogicalKey.digit0.keyId;
     return digit >= 1 && digit <= 9 ? () => _number(digit) : null;
@@ -303,8 +331,9 @@ class FormViewState extends State<FormView> {
 
   // What shows.
 
-  /// The title and what each key does now, the keys that matter most first.
-  List<String> get _keys {
+  /// The title and what each key does with the mark at [marked], the keys that matter most first. [scrolls]: the preview
+  /// is longer than its place.
+  List<String> _keysAt(int marked, {bool scrolls = false}) {
     final title = formTitle(component.form);
     final ends = [if (component.asideKey case final key?) '$key sets it aside', 'esc cancels', 'ctrl+n declines'];
     if (_field case final field?) {
@@ -316,20 +345,21 @@ class FormViewState extends State<FormView> {
     }
     final pages = _several ? 'tab ←→ questions' : 'tab reviews';
     if (_inReview) {
-      final enter = _marked < _send
+      final enter = marked < _send
           ? 'enter changes it'
-          : _marked == _send
+          : marked == _send
           ? 'enter sends'
           : 'enter asks';
       return [title, enter, '↑↓ move', _several ? pages : 'tab back', ...ends];
     }
-    if (_marked < 0) return [title, '↑↓ mark an option', pages, ...ends];
+    if (marked < 0) return [title, '↑↓ mark an option', pages, ...ends];
     final answer = _answer;
     final next = !_several && answer.answered ? 'enter sends' : 'enter goes on';
     final numbers = min(9, answer.options.length + 1);
+    final ownMarked = marked == answer.options.length;
     return [
       title,
-      if (_ownMarked) ...[
+      if (ownMarked) ...[
         answer.ownChosen ? next : 'enter writes',
         if (answer.ownChosen) 'space changes the text',
       ] else if (answer.multiple) ...[
@@ -339,10 +369,11 @@ class FormViewState extends State<FormView> {
         _several ? 'enter chooses and goes on' : 'enter sends',
         'space chooses',
       ],
+      if (scrolls) 'd/u scroll the preview',
       '1-$numbers choose',
       pages,
       ...ends,
-      if (!_ownMarked) 'n adds a note',
+      if (!ownMarked) 'n adds a note',
       'N one to the question',
     ];
   }
@@ -369,23 +400,23 @@ class FormViewState extends State<FormView> {
     return [(place, TextStyle(color: palette.dim)), tab(_page)];
   }
 
-  /// [text] behind [start], which stands before its first line only.
-  _Block _wrapped(String start, String text, TextStyle? style) => [
-    for (final (i, line) in wrapText(text, component.width - textWidth(start)).indexed)
+  /// [text] on [width] columns behind [start], which stands before its first line only.
+  static _Block _wrapped(int width, String start, String text, TextStyle? style) => [
+    for (final (i, line) in wrapText(text, width - textWidth(start)).indexed)
       [(i == 0 ? start : ' ' * textWidth(start), style), (line, style)],
   ];
 
   /// A row that can have the mark, with [about] under it.
-  _Block _row(int index, String start, String text, Palette palette, [_Block about = const []]) {
+  _Block _row(int width, int index, String start, String text, Palette palette, [_Block about = const []]) {
     final marked = index == _marked;
     final style = marked ? TextStyle(color: palette.accent) : null;
-    return [..._wrapped('${marked ? '› ' : '  '}$start', text, style), ...about];
+    return [..._wrapped(width, '${marked ? '› ' : '  '}$start', text, style), ...about];
   }
 
-  _Block _noteRows(String indent, String name, String? note, TextStyle style) =>
-      note == null || note.trim().isEmpty ? const [] : _wrapped('$indent$name: ', note.trim(), style);
+  static _Block _noteRows(int width, String indent, String name, String? note, TextStyle style) =>
+      note == null || note.trim().isEmpty ? const [] : _wrapped(width, '$indent$name: ', note.trim(), style);
 
-  List<_Block> _questionBlocks(Palette palette) {
+  List<_Block> _questionBlocks(Palette palette, int width) {
     final answer = _answer;
     final dim = TextStyle(color: palette.dim);
     final indent = ' ' * 8;
@@ -397,33 +428,36 @@ class FormViewState extends State<FormView> {
 
     return [
       [
-        ..._wrapped('', '${answer.question['prompt']}', const TextStyle(fontWeight: FontWeight.bold)),
-        ..._noteRows('', 'note', answer.note, dim),
+        ..._wrapped(width, '', '${answer.question['prompt']}', const TextStyle(fontWeight: FontWeight.bold)),
+        ..._noteRows(width, '', 'note', answer.note, dim),
       ],
       for (final (i, option) in answer.options.indexed)
-        _row(i, start(i, chosen: answer.isChosen('${option['value']}')), '${option['label']}', palette, [
-          ..._about(option, indent, palette),
-          ..._noteRows(indent, 'note', answer.optionNotes['${option['value']}'], dim),
+        _row(width, i, start(i, chosen: answer.isChosen('${option['value']}')), '${option['label']}', palette, [
+          ..._about(option, width, indent, palette),
+          ..._noteRows(width, indent, 'note', answer.optionNotes['${option['value']}'], dim),
         ]),
       _row(
+        width,
         answer.options.length,
         start(answer.options.length, chosen: answer.ownChosen),
         'Your own answer',
         palette,
-        answer.own.trim().isEmpty ? const [] : _wrapped(indent, answer.own.trim(), answer.ownChosen ? null : dim),
+        answer.own.trim().isEmpty
+            ? const []
+            : _wrapped(width, indent, answer.own.trim(), answer.ownChosen ? null : dim),
       ),
     ];
   }
 
   /// Whether [option] is recommended and what it means.
-  _Block _about(Map<Object?, Object?> option, String indent, Palette palette) {
+  _Block _about(Map<Object?, Object?> option, int width, String indent, Palette palette) {
     const mark = 'recommended';
     final recommended = option['recommended'] == true;
     final about = [if (recommended) mark, ?option['description']].join(' · ');
     if (about.isEmpty) return const [];
     final dim = TextStyle(color: palette.dim);
     return [
-      for (final (i, row) in _wrapped(indent, about, dim).indexed)
+      for (final (i, row) in _wrapped(width, indent, about, dim).indexed)
         if (recommended && i == 0 && row.last.$1.startsWith(mark))
           [row.first, (mark, TextStyle(color: palette.warning)), (row.last.$1.substring(mark.length), dim)]
         else
@@ -431,7 +465,7 @@ class FormViewState extends State<FormView> {
     ];
   }
 
-  List<_Block> _reviewBlocks(Palette palette) {
+  List<_Block> _reviewBlocks(Palette palette, int width) {
     final dim = TextStyle(color: palette.dim);
     final warning = TextStyle(color: palette.warning);
     final open = _answers.where((answer) => !answer.answered).length;
@@ -440,17 +474,22 @@ class FormViewState extends State<FormView> {
         [('Review your answers', const TextStyle(fontWeight: FontWeight.bold))],
       ],
       for (final (i, answer) in _answers.indexed)
-        _row(i, answer.answered ? '✓ ' : '○ ', '${_name(answer)}: ${_given(answer)}', palette, [
-          ..._noteRows(' ' * 4, 'note', answer.note, dim),
+        _row(width, i, answer.answered ? '✓ ' : '○ ', '${_name(answer)}: ${_given(answer)}', palette, [
+          ..._noteRows(width, ' ' * 4, 'note', answer.note, dim),
           for (final option in answer.options)
-            ..._noteRows(' ' * 4, 'note to ${option['label']}', answer.optionNotes['${option['value']}'], dim),
+            ..._noteRows(width, ' ' * 4, 'note to ${option['label']}', answer.optionNotes['${option['value']}'], dim),
         ]),
-      _row(_send, '1 ', 'Send', palette, [
+      _row(width, _send, '1 ', 'Send', palette, [
         if (open > 0)
-          ..._wrapped(' ' * 4, open == 1 ? '1 question has no answer' : '$open questions have no answer', warning),
+          ..._wrapped(
+            width,
+            ' ' * 4,
+            open == 1 ? '1 question has no answer' : '$open questions have no answer',
+            warning,
+          ),
       ]),
-      _row(_explain, '2 ', 'Ask for an explanation first', palette, [
-        ..._wrapped(' ' * 4, 'of what your notes ask, or of the open questions', dim),
+      _row(width, _explain, '2 ', 'Ask for an explanation first', palette, [
+        ..._wrapped(width, ' ' * 4, 'of what your notes ask, or of the open questions', dim),
       ]),
     ];
   }
@@ -489,39 +528,97 @@ class FormViewState extends State<FormView> {
     ];
   }
 
-  @override
-  Component build(BuildContext context) {
-    final palette = Palette.of(context);
-    final dim = TextStyle(color: palette.dim);
-    final width = component.width;
+  /// The title and the keys in lines. With previews they always take the same rows, so the options do not move with the
+  /// mark.
+  _Block _keyRows(Palette palette, {required bool scrolls}) {
+    List<String> lines(List<String> parts) =>
+        _joined(parts, component.width).take(max(1, component.maxRows ~/ 3)).toList();
     final asked = switch (_asked) {
       'cancel' => 'esc again drops your answers and cancels',
       'decline' => 'ctrl+n again drops your answers and declines',
       _ => null,
     };
-    final keys = asked == null ? _keys : [asked, 'any other key goes back'];
-    final top = <List<LinePart>>[
-      for (final line in _joined(keys, width).take(max(1, component.maxRows ~/ 3)))
-        [(line, asked == null ? dim : TextStyle(color: palette.warning))],
-      if (_several) _tabs(palette),
+    final shown = lines(asked == null ? _keysAt(_marked, scrolls: scrolls) : [asked, 'any other key goes back']);
+    final style = TextStyle(color: asked == null ? palette.dim : palette.warning);
+    final most = _hasPreviews && _field == null
+        ? [
+            for (final marked in [-1, 0, _answer.options.length]) lines(_keysAt(marked, scrolls: true)).length,
+          ].reduce(max)
+        : 0;
+    return [
+      for (final line in shown) [(line, style)],
+      for (var row = shown.length; row < most; row++) [('', style)],
     ];
+  }
+
+  @override
+  Component build(BuildContext context) {
+    // The terminal can tell only later that it draws images.
+    final images = ImageScope.of(context)!;
+    return ListenableBuilder(
+      listenable: images,
+      builder: (context, _) => _form(Palette.of(context), terminalDraws: images.draws),
+    );
+  }
+
+  Component _form(Palette palette, {required bool terminalDraws}) {
+    final width = component.width;
     final field = _field;
     final fieldWidth = width - 2;
     final fieldRows = field == null ? 0 : 1 + wrapText(_editor.text, fieldWidth - 1).length;
-    final room = max(0, component.maxRows - top.length - fieldRows);
-    final page = _window(
-      _inReview ? _reviewBlocks(palette) : _questionBlocks(palette),
-      field?.block ?? _marked + 1,
-      room,
-      dim,
+    final tabs = [if (_several) _tabs(palette)];
+    final room = max(0, component.maxRows - _keyRows(palette, scrolls: false).length - tabs.length - fieldRows);
+
+    List<_Block> blocks(int width) => _inReview ? _reviewBlocks(palette, width) : _questionBlocks(palette, width);
+    final place = !_hasPreviews
+        ? null
+        : PreviewPlace.of(
+            width: width,
+            room: room,
+            pageRowsAt: (width) => blocks(width).fold(0, (sum, block) => sum + block.length),
+            rowsAt: (width) => [
+              for (final option in _answer.options) ?_previewOf(option)?.rows(width, terminalDraws: terminalDraws),
+            ].reduce(max),
+          );
+    final pageWidth = place?.pageWidth ?? width;
+    final page = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final row in _window(
+          blocks(pageWidth),
+          field?.block ?? _marked + 1,
+          place?.pageRows ?? room,
+          TextStyle(color: palette.dim),
+        ))
+          partLine(pageWidth, row, const []),
+      ],
     );
+    final preview = place == null ? null : _previewOf(_option);
+    final scrolls = preview?.scrolls(place!, terminalDraws: terminalDraws) ?? false;
     return Focusable(
       focused: field == null,
       onKeyEvent: _onKey,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          for (final row in [...top, ...page]) partLine(width, row, const []),
+          // A column of its own: Nocterm puts a row that is new between others at the end.
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final row in [..._keyRows(palette, scrolls: scrolls), ...tabs]) partLine(width, row, const []),
+            ],
+          ),
+          if (place == null)
+            page
+          else
+            PageWithPreview(
+              place: place,
+              page: page,
+              preview: preview,
+              hasOption: _option != null,
+              terminalDraws: terminalDraws,
+              controller: _previewScroll,
+            ),
           if (field != null) ...[
             partLine(width, [(field.title, TextStyle(color: palette.accent))], const []),
             Row(

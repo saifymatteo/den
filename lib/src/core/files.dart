@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import '../lua/host.dart';
@@ -5,8 +6,46 @@ import 'confine.dart';
 import 'log_lines.dart';
 
 /// Serves `den.fs.read`. A relative path starts at [cwd], here and below.
-Future<String> readFile(String cwd, Map<String, Object?> args) =>
-    _atPath('den.fs.read', cwd, args, (path) => File(path).readAsString());
+Future<String> readFile(String cwd, Map<String, Object?> args) {
+  final most = args['max_bytes'];
+  if (most is! int? || most != null && most < 1) {
+    throw HostError('den.fs.read: max_bytes must be a whole number above 0');
+  }
+  return _atPath('den.fs.read', cwd, args, (path) => most == null ? File(path).readAsString() : _start(path, most));
+}
+
+/// The text in the first [most] bytes of the file at [path], without a character that they cut.
+Future<String> _start(String path, int most) async {
+  // A read of a pipe can wait without an end.
+  if (FileSystemEntity.typeSync(path) == FileSystemEntityType.pipe) throw FileSystemException('It is a pipe', path);
+  final file = await File(path).open();
+  try {
+    final bytes = await file.read(most);
+    final end = bytes.length < most ? bytes.length : _wholeCharacters(bytes);
+    return utf8.decode(bytes.sublist(0, end));
+  } on FormatException {
+    throw FileSystemException('It is no UTF-8 text', path);
+  } finally {
+    await file.close();
+  }
+}
+
+/// The length of [bytes] without the start of a UTF-8 character whose end is missing.
+int _wholeCharacters(List<int> bytes) {
+  for (var back = 1; back <= 3 && back <= bytes.length; back++) {
+    final byte = bytes[bytes.length - back];
+    if (byte & 0xc0 == 0x80) continue;
+    final length = byte >= 0xf0
+        ? 4
+        : byte >= 0xe0
+        ? 3
+        : byte >= 0xc0
+        ? 2
+        : 1;
+    return length > back ? bytes.length - back : bytes.length;
+  }
+  return bytes.length;
+}
 
 /// Serves `den.session.read`.
 Future<String> readSession(String cwd, Map<String, Object?> args) =>

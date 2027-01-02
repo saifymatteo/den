@@ -356,6 +356,7 @@ class Core {
     'cwd': options.cwd,
     'interactive': options.interactive,
     'tools': options.tools?.toList(),
+    'terminal': options.terminal,
     'data_dir': Directory(options.dataDir).absolute.path,
     'resumed': resumed,
     'provider': _provider?.name,
@@ -1612,7 +1613,10 @@ class _CoreFunctions implements CoreFunctions {
     if (onEnd != null && !call.set.showsBackgroundForms) {
       throw HostError('den.ui.form: this client cannot show forms in the background');
     }
-    final form = checkForm(call.args['form']);
+    final form = checkForm(
+      call.args['form'],
+      fileOf: (path) => call.set.fileOf(call.manifest, 'the image of a preview', path),
+    );
     final closing = _core._closing != null;
     if (onEnd is int) {
       final ended = closing || isReplaced(call)

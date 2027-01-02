@@ -191,15 +191,34 @@ void main() {
     ]);
   });
 
-  test('session_start says whether a person drives the session', () async {
-    for (final interactive in [false, true]) {
-      final h = Harness.create();
-      final ext = h.extension('who', '''
-        den.on("session_start", function(event) den.ui.status("who", tostring(event.interactive)) end)
-      ''');
-      final core = await h.core(extensions: [ext], interactive: interactive);
-      expect(core.info['status'], containsPair('who', '$interactive'));
+  group('session_start says whether someone drives the session, and whether den owns the terminal', () {
+    String who(Harness h) => h.extension('who', '''
+      local who
+      den.on("session_start", function(event)
+        who = "driven " .. tostring(event.interactive) .. ", terminal " .. tostring(event.terminal)
+        den.ui.status("who", who)
+      end)
+      den.command("who", function() return who end)
+    ''');
+
+    for (final (interactive, terminal, expected) in [
+      (false, null, 'driven false, terminal false'),
+      (true, null, 'driven true, terminal true'),
+      (true, false, 'driven true, terminal false'),
+    ]) {
+      test('interactive: $interactive, terminal: $terminal', () async {
+        final h = Harness.create();
+        final core = await h.core(extensions: [who(h)], interactive: interactive, terminal: terminal);
+        expect(core.info['status'], containsPair('who', expected));
+      });
     }
+
+    test('den -p', () async {
+      final h = Harness.create();
+      final (code, out, err) = await h.cli(['--provider', 'echo', '-e', who(h), '-p', '/who']);
+      expect(code, 0, reason: err);
+      expect(out, contains('driven false, terminal false'));
+    });
   });
 }
 

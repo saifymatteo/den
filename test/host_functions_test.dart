@@ -260,6 +260,26 @@ void main() {
     expect(h.entries.map((e) => e['type']), contains('record'));
   });
 
+  test('den.fs.read with max_bytes gives the start of a file, and never a part of a character', () async {
+    final h = Harness.create()..file('a.txt', 'aé€𝄞b');
+    File('${h.workDir}/binary').writeAsBytesSync([0x61, 0xff, 0xfe, 0x61]);
+    final reads = {
+      for (var most = 1; most <= 12; most++) '$most': 'den.fs.read("a.txt", { max_bytes = $most })',
+      'binary': 'den.fs.read("binary", { max_bytes = 99 })',
+      'zero': 'den.fs.read("a.txt", { max_bytes = 0 })',
+    };
+    final ext = h.extension(
+      'reads',
+      'den.command("reads", function() ${resultsOf(reads)} return den.json.encode(results) end)',
+      capabilities: ['fs'],
+    );
+    final results = await run(await h.core(extensions: [ext]), 'reads');
+    expect(results.remove('binary'), {'error': endsWith('den.fs.read: It is no UTF-8 text: binary')});
+    expect(results.remove('zero'), {'error': endsWith('den.fs.read: max_bytes must be a whole number above 0')});
+    final texts = [for (var most = 1; most <= 12; most++) (results['$most'] as Map)['value']];
+    expect(texts.join(' '), 'a a aé aé aé aé€ aé€ aé€ aé€ aé€𝄞 aé€𝄞b aé€𝄞b');
+  });
+
   test('each host function refuses an extension without its capability', () async {
     final h = Harness.create();
     final extensions = [

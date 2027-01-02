@@ -302,7 +302,7 @@ In `extension.json`, name each capability that you use. The user sees the list b
 | `den.sessions.delete(ids, unused_since)` | `sessions` | no | ⚠ Deletes groups of the trash for good |
 | `den.env(name)` | `env` | yes | A variable or nil. Without a name: a table of all. |
 | `den.secrets()` | `secrets` | yes | The secrets of every extension, by `"<extension>.<key>"` |
-| `den.fs.read(path)` | `fs` | yes | The text of a [file](#files) |
+| `den.fs.read(path, opts)` | `fs` | yes | The text of a [file](#files), or of its start |
 | `den.fs.write(path, content)` | `fs` | yes | Creates or replaces a file, with its directories |
 | `den.fs.list(path)` | `fs` | yes | The entries of a directory: `{name, type}`, `type` is `"dir"` or `"file"` |
 | `den.fs.image(path)` | `fs` | yes | Stores an image for the model, or gives nil. See [Tools](#tools). |
@@ -744,7 +744,7 @@ The user can choose another key in `/keys`. `action` is the name of the action i
 
 | Event | When | Data |
 |---|---|---|
-| `session_start` | A session opens: at the start, and after `/new`, `/resume`, `/fork` and `/reload` | `session_id`, `cwd`, `data_dir`, `interactive`, `tools`, `resumed`, `provider`, `model`, `level`, `history`, `records`, and `reloaded` after `/reload` |
+| `session_start` | A session opens: at the start, and after `/new`, `/resume`, `/fork` and `/reload` | `session_id`, `cwd`, `data_dir`, `interactive`, `terminal`, `tools`, `resumed`, `provider`, `model`, `level`, `history`, `records`, and `reloaded` after `/reload` |
 | `prompt` | Before a prompt enters the conversation | `text` |
 | `before_turn` | At the start of a turn, after `prompt` | `prompt`, `name`, `first_prompt`, `sent` |
 | `before_reply` | Before each call of the model in a turn, the first one too | `used`, `limit`, `compact_at`, `sent` |
@@ -782,7 +782,10 @@ For `prompt`, `tool_output` and `tool_result`, the next handler gets the changed
 
 What the fields mean:
 
-- `interactive` is false in `den -p`. `tools` lists the names of the flag `--tools`, and is nil without it. `resumed` is true when the session has a past. `history` is that past, and is empty for a new session.
+- `interactive` is true when someone drives the session, and den goes on after a turn. Background work needs it. It is false in `den -p`.
+- `terminal` is true when den owns the terminal, as with its screen. It is false in `den -p`, and can be false while `interactive` is true. Before you claim the terminal, such as its title or its pane, check this field. An older den does not send it, so `event.interactive and event.terminal ~= false` works with each den.
+- `tools` lists the names of the flag `--tools`, and is nil without it.
+- `resumed` is true when the session has a past. `history` is that past, and is empty for a new session.
 - `data_dir` is where den keeps its files. Put your own files there, not in the working directory.
 - `provider` and `model` can be nil: when the user chose none yet, or chose the default of the provider.
 - `first_prompt` is the first prompt that the user typed in the session. `name` is the session name. Both can be nil.
@@ -1189,9 +1192,9 @@ A form has an optional `title` and a list of `questions`.
 | `label` | What the user sees. Default: the value. |
 | `description` | What the choice means |
 | `recommended` | `true` marks the option. The user still has to choose. |
-| `preview` | `{text, image}`: what the user sees beside the option. `image` is the path of a file. `text` is required, because a client without images shows it in place of the image. |
+| `preview` | `{text, image}`: what the user sees beside the option, such as a drawing. See [Previews](#previews). |
 
-The screen of den shows a page for each question, with the `label` as its name, and then a review of all answers. It offers an answer in the user's own words and notes for every question, so you need no option such as "Other". ⚠ It does not show a `preview` yet.
+The screen of den shows a page for each question, with the `label` as its name, and then a review of all answers. It offers an answer in the user's own words and notes for every question, so you need no option such as "Other".
 
 `den.ui.form` returns a table with an `action`:
 
@@ -1217,6 +1220,16 @@ These rules hold for forms:
 - A form that opens during a turn belongs to that turn. When the turn is cancelled, den closes the form.
 - den closes every open form at `/reload`, at the exit, and when the user goes to another session or another point of `/tree`.
 - ⚠ den waits for a `session_start` handler. So ask inside `den.task` there, or den cannot start.
+
+### Previews
+
+The `preview` of an option shows while the option has the mark, such as `preview = { text = "The menu at the left", image = "shots/menu.png" }`. Give one to each option that the user should compare.
+
+- `text` is required. It shows as it is, in a fixed grid, so a drawing keeps its shape. Only a line that is too long wraps. The user scrolls a long text with `d` and `u`, or with the mouse wheel.
+- `image` is the path of a PNG, JPEG, GIF or WebP file. den draws it in Ghostty and kitty. Another terminal shows a link to the file and the `text` under it. A client without images shows only the `text`.
+- An `image` needs the capability `fs`, or `fs:cwd` for a file in the working directory, because den reads the file for you. A `text` needs none.
+- den raises no error for an image that is gone: the user sees the reason and the `text`. To tell the model of a wrong path, call `den.fs.image` before you open the form.
+- For a text file, read its start with `den.fs.read` and `max_bytes`, and give that as the `text`. The user then sees what was in the file when you asked.
 
 ### Forms in the background
 
@@ -1294,6 +1307,8 @@ These rules hold for forms in the background:
 ## Files
 
 A relative path starts at the working directory. A failed read or write raises an error, so use `pcall` for a file that can be missing.
+
+`den.fs.read` gives the whole file. Use `den.fs.read(path, { max_bytes = 65536 })` for a file that can be very large: you get only its start, and den never cuts a character. A file that is no UTF-8 text raises an error.
 
 ### Session files
 
@@ -1617,6 +1632,7 @@ In the root of a collection, `den new <name>` makes one more extension. It does 
 | `settings` | Values of your settings, also of secrets |
 | `interactive` | `true`: as in den with its screen. Default: as in `den -p`. |
 | `forms` | `true`: the client can show [forms](#forms), as den with its screen. Default: as in `den -p`. |
+| `terminal` | Whether den owns the terminal. Default: the value of `interactive`. Set `false` beside `interactive = true` to test a den that someone drives without a terminal. |
 | `provider` | Who answers. Default: `"echo"`. |
 | `timeout` | Milliseconds. Default: 30000. |
 

@@ -31,12 +31,21 @@ bool _isConfined(Manifest manifest, {required bool confineFiles}) =>
   final function = hostFunctions[op];
   if (function == null) throw HostError('${manifest.name}: unknown host function "$op"');
   final capability = function.capability;
-  if (!_granted(manifest, capability)) throw HostError('${manifest.name}: $op needs the "$capability" capability');
+  checkGranted(manifest, op, capability);
   if (loading && !function.worksWhileLoading) throw HostError('$op does not work while an extension loads');
   final path = args['path'];
   if (capability != 'fs' || path is! String) return (function, args);
-  if (!_isConfined(manifest, confineFiles: confineFiles)) return (function, args);
-  final real = confine(path, cwd);
-  if (real == null) throw HostError('den.$op: $path is outside the working directory');
-  return (function, {...args, 'path': real});
+  final allowed = allowedPath(manifest, path, cwd: cwd, confineFiles: confineFiles);
+  if (allowed == null) throw HostError('den.$op: $path is outside the working directory');
+  return (function, {...args, 'path': allowed});
+}
+
+/// [path] as the extension of [manifest] may use it: the real path for one that must stay inside [cwd], and null when it
+/// is outside.
+String? allowedPath(Manifest manifest, String path, {required String cwd, required bool confineFiles}) =>
+    _isConfined(manifest, confineFiles: confineFiles) ? confine(path, cwd) : path;
+
+/// Throws [HostError] when the manifest does not grant the [capability] that [what] needs.
+void checkGranted(Manifest manifest, String what, String? capability) {
+  if (!_granted(manifest, capability)) throw HostError('${manifest.name}: $what needs the "$capability" capability');
 }

@@ -250,7 +250,8 @@ function den.provider(spec) end
 ---@field session_id string
 ---@field cwd string
 ---@field data_dir string Where den keeps its files
----@field interactive boolean False in `den -p`
+---@field interactive boolean Whether someone drives the session, and den goes on after a turn. False in `den -p`.
+---@field terminal boolean Whether den owns the terminal, as in the TUI. False in `den -p`; an older den does not send it.
 ---@field tools? string[] The names of `--tools`, the only tools of this den. Nil: all.
 ---@field resumed boolean Whether the session goes on: /resume, /fork, /reload, --continue
 ---@field provider? string
@@ -580,7 +581,7 @@ function den.ui.shows_forms(opts) end
 
 ---@class den.Preview What the user sees beside an option
 ---@field text string Shows also in place of an image that the client cannot show
----@field image? string The path of an image
+---@field image? string The path of an image. Needs `fs` or `fs:cwd`.
 
 ---@class den.FormOption
 ---@field value string What the answer has
@@ -661,10 +662,11 @@ function den.ui.style(style) end
 ---@class den.fs
 den.fs = {}
 
----Reads a whole file as text. Raises when it cannot. Needs `fs` or `fs:cwd`.
+---Reads a file as text. Raises when it cannot. Needs `fs` or `fs:cwd`.
 ---@param path string
+---@param opts? {max_bytes?: integer} max_bytes: read only the start of the file, and never cut a character
 ---@return string
-function den.fs.read(path) end
+function den.fs.read(path, opts) end
 
 ---Creates or replaces a file, with its directories. Needs `fs` or `fs:cwd`.
 ---@param path string

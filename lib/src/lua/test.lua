@@ -30,6 +30,7 @@ local defined = false -- whether the test file ran to its end
 --- settings = {key = value}: the options that extension.json declares, also those of type "secret".
 --- interactive = true: as in the TUI. Default: as in `den -p`.
 --- forms = true: the client can show forms, as the TUI. Default: as in `den -p`. test.answers answers them.
+--- terminal = false, with interactive = true: someone drives den, but den owns no terminal. Default: as interactive.
 --- provider = name: the provider that answers. Default: "echo", which plays test.replies.
 --- timeout = ms: the limit of the test. Default: 30000.
 setmetatable(test, {

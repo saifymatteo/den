@@ -117,6 +117,7 @@ class Harness {
     bool interactive = false,
     bool forms = false,
     bool backgroundForms = false,
+    bool? terminal,
     String? dataDir,
   }) async {
     final core = await Core.start(
@@ -131,6 +132,7 @@ class Harness {
         interactive: interactive,
         forms: forms,
         backgroundForms: backgroundForms,
+        terminal: terminal,
         env: {...this.env, ...env},
       ),
     );
