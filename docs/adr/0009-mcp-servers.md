@@ -1,6 +1,6 @@
 # 0009: MCP servers through a bundled extension
 
-Status: accepted (2026-12-28). [ADR 0023](0023-no-files-of-other-harnesses.md) replaces the point that pi's `mcp.json` counts too: only den's file counts.
+Status: accepted (2026-12-28). [ADR 0023](0023-no-files-of-other-harnesses.md) replaces the point that pi's `mcp.json` counts too: only den's file counts. [ADR 0040](0040-an-extension-calls-a-tool.md) defers the tools while the model has `codemode`.
 
 ## Context
 

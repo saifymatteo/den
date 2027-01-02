@@ -262,7 +262,8 @@ In `extension.json`, name each capability that you use. The user sees the list b
 |---|---|---|---|
 | `den.tool(spec)` | | yes | Registers a [tool](#tools) |
 | `den.remove_tool(name)` | | yes | Takes away a tool of this extension |
-| `den.tools()` | | no | The tools that you can [call](#calls-of-other-tools), sorted by name: `{name, description, parameters}` |
+| `den.tools()` | | no | The tools that you can [call](#calls-of-other-tools), sorted by name: `{name, description, parameters, deferred, finds_deferred}` |
+| `den.deferred_tools(group)` | | no | The [deferred tools](#deferred-tools) of a group, or of all without one. Returns a second list with notes. |
 | `den.command(name, run, opts)` | | yes | Registers a [command](#commands-and-keys) |
 | `den.key(key, run, opts)` | | yes | Registers a [key](#commands-and-keys) |
 | `den.on(event, handler, opts)` | | yes | Registers a handler of an [event](#events) |
@@ -337,6 +338,7 @@ An error in `run` becomes a result with `is_error`, so the model can try again.
 
 - `call.output(text)` shows output while the tool runs. The model does not get it. [Processes](#processes) has an example.
 - `call.id` is the id of the tool call.
+- `call.parent` is the id of the tool call that made this one. It is nil when the model made it.
 - `call.run(name, input)` and `call.run_all(calls)` call [other tools](#calls-of-other-tools).
 
 To give the model an image, put what `den.fs.image(path)` returned into `images`. The function takes PNG, JPEG, GIF and WebP. It returns nil when the file is missing or no image. It raises an error when the image is larger than 50 MB or den cannot decode it.
@@ -409,6 +411,16 @@ These rules hold for such calls:
 - They work only while your tool runs. den waits for the calls that a `den.task` of yours still makes when your tool returns.
 - `den.tools()` lists the tools that you can call now. The list can grow: a server of `mcp` adds its tools when it answers.
 - den does not limit how many calls run at the same time. Do it yourself when the model chooses them.
+
+### Deferred tools
+
+Each tool takes room in every request. An extension with many tools can defer them: `den.tool({name = "docs_search", deferred = "docs", …})`. `deferred` names the group of the tool, such as the server it comes from.
+
+The request leaves out a deferred tool while the model has a tool with `finds_deferred = true`. That one looks for deferred tools and calls them with `call.run`. The extension `codemode` of den-extensions has such a tool. Without one, the model gets a deferred tool as any other, also when `--tools` leaves out the one that finds it.
+
+- Tell the model in the system prompt which groups there are, because it does not see the tools. Use a text that stays the same while tools come and go, or the prompt cache is lost.
+- `den.deferred_tools(group)` gives the deferred tools to a tool that looks for them. Before that, den runs the handlers of the event `deferred_tools`.
+- Such a handler can wait, register more tools, and return a text that says why some are missing. Ask `den.cancelled()` while you wait.
 
 ## Commands and keys
 
@@ -667,7 +679,7 @@ The user can choose another key in `/keys`. `action` is the name of the action i
 
 | Event | When | Data |
 |---|---|---|
-| `session_start` | A session opens: at the start, and after `/new`, `/resume`, `/fork` and `/reload` | `session_id`, `cwd`, `data_dir`, `interactive`, `resumed`, `provider`, `model`, `level`, `history`, `records` |
+| `session_start` | A session opens: at the start, and after `/new`, `/resume`, `/fork` and `/reload` | `session_id`, `cwd`, `data_dir`, `interactive`, `tools`, `resumed`, `provider`, `model`, `level`, `history`, `records` |
 | `prompt` | Before a prompt enters the conversation | `text` |
 | `before_turn` | At the start of a turn, after `prompt` | `prompt`, `name`, `first_prompt`, `sent` |
 | `before_reply` | Before each call of the model in a turn, the first one too | `used`, `limit`, `compact_at`, `sent` |
@@ -675,6 +687,7 @@ The user can choose another key in `/keys`. `action` is the name of the action i
 | `tool_call` | Before a tool runs | `id`, `name`, `input`, `parent` |
 | `tool_output` | A tool of another extension called `call.output` | `id`, `text` |
 | `tool_result` | After a tool ran, or was blocked | `id`, `name`, `parent`, `content`, `is_error`, `images` |
+| `deferred_tools` | A tool asks for the [deferred tools](#deferred-tools) | `group` |
 | `before_compact` | Before a compaction | `used`, `limit`, `manual`, `messages` |
 | `compact` | A summary is ready, which will replace old messages | `summary`, `messages`, `from`, `to` |
 | `branch` | The user went to another point with `/tree` | `session_id`, `history`, `records` |
@@ -695,6 +708,7 @@ Some handlers can return an answer:
 | `tool_call` | `{block = "reason"}` | Stops the call. The model gets the reason. The first block counts. |
 | `tool_output` | A text | Replaces the output on the screen. `""` shows nothing. |
 | `tool_result` | `{content, is_error, images}` | Replaces the result. Without `images`, those of the tool stay. |
+| `deferred_tools` | A text | A note for the tool that asks, such as why tools are missing |
 | `before_compact` | `{summary, keep}` | Compacts your way; each field is optional. See [Compaction](#compaction). The first answer counts. |
 | `before_compact` | `false` | Waits until the next reply |
 | `compact` | A text | Replaces the summary |
@@ -703,7 +717,7 @@ For `prompt`, `tool_output` and `tool_result`, the next handler gets the changed
 
 What the fields mean:
 
-- `interactive` is false in `den -p`. `resumed` is true when the session has a past. `history` is that past, and is empty for a new session.
+- `interactive` is false in `den -p`. `tools` lists the names of the flag `--tools`, and is nil without it. `resumed` is true when the session has a past. `history` is that past, and is empty for a new session.
 - `data_dir` is where den keeps its files. Put your own files there, not in the working directory.
 - `provider` and `model` can be nil: when the user chose none yet, or chose the default of the provider.
 - `first_prompt` is the first prompt that the user typed in the session. `name` is the session name. Both can be nil.
@@ -1456,6 +1470,7 @@ In the root of a collection, `den new <name>` makes one more extension. It does 
 - for `prompt`: `{text, notes, received}`
 - for `before_turn`: `{system, messages}`. `system` is the text for the system prompt, or nil. `messages` is the list of the messages.
 - for `before_reply`: the list of the messages
+- for `deferred_tools`: the list of the notes
 - for `before_compact`: `{summary, keep}`, `false`, or nil
 - for `tool_call`: the reason of the block, or nil
 - for `tool_output` and `compact`: the text

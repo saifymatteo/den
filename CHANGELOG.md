@@ -13,6 +13,8 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - For extension authors: a command can return a list with rows and actions, which den shows as a menu. `den.ui.list_changed` tells den that the rows changed. In `den test`, `test.command` gives the list as data and `test.action` runs an action. An action that deletes uses `ctrl+d` and sets `confirm = true`: den then asks for a second press of the key.
 - When a tool calls other tools, the transcript shows these calls under it: those that run at once, and all of them after a click on the call.
 - For extension authors: a tool can call other tools with `call.run` and `call.run_all`, several at the same time. This needs the new capability `tools`. Handlers of `tool_call` and `tool_result` run for these calls too, and get the id of the calling tool call as `parent`. The model gets only what your tool returns. `den.tools()` lists the tools with their descriptions and parameters.
+- For extension authors: a tool can wait outside of the request until the model needs it. Set `deferred` to the name of its group. The request leaves it out while the model has a tool with `finds_deferred`, such as `codemode`, which finds it with `den.deferred_tools`. The event `deferred_tools` lets you complete the list first.
+- For extension authors: `call.parent` tells a tool which tool call made it, and `session_start` has the names of `--tools` in `tools`.
 - For extension authors: `den.ui.form` asks the user questions with options and waits for the answers. The user chooses one option or several, answers in their own words, adds notes, and reviews all answers before sending them. They can also ask for an explanation first, decline with Ctrl+N, or cancel with Esc, which also stops the turn. The top of the form names the keys. `den.ui.shows_forms()` is false in `den -p`, so you can leave out a tool that needs a form. In `den test`, the option `forms` and `test.answers` answer the forms.
 - While a question of an extension is open, den tells the terminal that it waits for you. An app such as the Herdr GUI then shows den as blocked.
 - For extension authors: `den.prompt` takes the id of a `session`. It sends nothing when another session is open by then.
@@ -33,6 +35,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ### Changed
 
+- With the extension `codemode`, the tools of MCP servers no longer fill the context. The model gets one line for each server, with the new field `description` of `mcp.json`, and looks the tools up in a script. To show the tools of a server to the model as before, set `"direct": true` for it. Without `codemode`, nothing changes.
 - A session file holds the images that the model saw. You can copy it alone to another machine, and it goes on with them. den no longer writes to `~/.den/images`. An older session takes its images from there when you open it, so keep that directory while you have older sessions. When an image is gone, the model gets a note and the session goes on.
 - Images that you paste with Alt+V go to the temp directory of the system, where only you can read them. den writes nothing to `~/.den/clipboard` any more.
 - In `/settings`, Ctrl+D removes an API key, a number or a name that is no longer there. Press it twice. An empty line no longer deletes an API key.

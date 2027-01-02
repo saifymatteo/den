@@ -73,6 +73,7 @@ den = {}
 
 ---@class den.ToolCall
 ---@field id string
+---@field parent? string The id of the tool call that made this one. Nil: the model made it.
 ---@field output fun(text: string) Shows a part of the output while the tool runs. The model does not get it.
 ---@field run fun(name: string, input?: table): den.InnerResult Calls another tool. Raises after a cancel. Needs `tools`.
 ---@field run_all fun(calls: den.InnerCall[]): den.InnerResult[] Makes several calls at the same time. The results have the same order. Raises after a cancel. Needs `tools`.
@@ -86,6 +87,8 @@ den = {}
 ---@field name string
 ---@field description? string Tells the model what the tool does and when to use it
 ---@field parameters? table The JSON Schema of the input
+---@field deferred? string The group of a deferred tool, such as the name of a server. The request leaves it out while the model has a tool with `finds_deferred`.
+---@field finds_deferred? boolean Whether the tool finds and calls deferred tools for the model
 ---@field run fun(input: table, call: den.ToolCall): string|den.ToolResult|nil
 
 ---Registers a tool for the model. An error in `run` becomes a result with is_error.
@@ -97,8 +100,15 @@ function den.tool(spec) end
 function den.remove_tool(name) end
 
 ---The tools of every extension that `call.run` can call now, sorted by name. Does not work while the extension loads.
----@return den.ToolSchema[]
+---@return den.ToolInfo[]
 function den.tools() end
+
+---The deferred tools of `group`, or of all groups, after the handlers of `deferred_tools` ran. The second list has their
+---notes, such as why tools are missing. Does not work while the extension loads.
+---@param group? string
+---@return den.ToolInfo[] tools
+---@return string[] notes
+function den.deferred_tools(group) end
 
 ---Whether the user cancelled the running turn. Does not work while the extension loads.
 ---@return boolean
@@ -170,6 +180,10 @@ function den.key(key, run, opts) end
 ---@field description string
 ---@field parameters? table
 
+---@class den.ToolInfo: den.ToolSchema
+---@field deferred? string The group of a deferred tool
+---@field finds_deferred? boolean
+
 ---@class den.Request
 ---@field system string The system prompt
 ---@field messages den.Message[]
@@ -226,6 +240,7 @@ function den.provider(spec) end
 ---@field cwd string
 ---@field data_dir string Where den keeps its files
 ---@field interactive boolean False in `den -p`
+---@field tools? string[] The names of `--tools`, the only tools of this den. Nil: all.
 ---@field resumed boolean Whether the session goes on: /resume, /fork, /reload, --continue
 ---@field provider? string
 ---@field model? string
@@ -291,6 +306,9 @@ function den.provider(spec) end
 ---@field is_error boolean
 ---@field images? den.Image[]
 
+---@class den.event.deferred_tools
+---@field group? string The group that a tool asks for. Nil: all.
+
 ---@class den.event.before_compact
 ---@field used integer Tokens in the context
 ---@field limit integer The size of the context
@@ -341,6 +359,7 @@ function den.provider(spec) end
 ---@overload fun(event: "tool_call", handler: fun(event: den.event.tool_call): den.Block?)
 ---@overload fun(event: "tool_output", handler: fun(event: den.event.tool_output): string?)
 ---@overload fun(event: "tool_result", handler: fun(event: den.event.tool_result): den.ToolResult?)
+---@overload fun(event: "deferred_tools", handler: fun(event: den.event.deferred_tools): string?)
 ---@overload fun(event: "before_compact", handler: fun(event: den.event.before_compact): den.Compaction|false|nil)
 ---@overload fun(event: "compact", handler: fun(event: den.event.compact): string?)
 ---@overload fun(event: "branch", handler: fun(event: den.event.branch))

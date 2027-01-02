@@ -23,6 +23,22 @@ To add a server:
 
 In the list, Enter turns the marked server on or off, and Ctrl+R starts it again. When a server does not start, you see why. `/mcp off time`, `/mcp on time` and `/mcp restart time` do the same without the list.
 
-The model gets every tool of each server that is on, and each tool takes room in the context. So turn off what you do not use.
+## Keep the tools out of the context
+
+The model gets every tool of each server that is on, and each tool takes room in the context. Turn off what you do not use, or install `codemode`:
+
+1. Run `den install git:github.com/saifymatteo/den-extensions codemode`.
+2. Give each server in `mcp.json` a `description` of one line, such as `"Search and read the product documentation"`.
+3. Type `/reload`.
+
+With `codemode`, the model gets only one line for each server: its name and the description. It looks up the tools in a script when it needs them, and calls them there. `/context` shows what the model gets.
+
+- The first prompt does not wait for these servers. A script that needs one waits for it, a minute at most.
+- To show all tools of one server to the model, as without `codemode`, set `"direct": true` for it. Do this for a small server that you use all the time.
+- den puts your changes with `/mcp` into the conversation, and a change of `mcp.json` into the system prompt at the next `/reload`. ⚠ After that reload, the next prompt costs more, because the provider reads the whole conversation again.
+- A subagent with a list of `tools` gets a server only when the list names a tool of it, such as `mcp__docs__search`. Add `codemode` to the list to keep these tools out of its context.
+- A script gets a result of up to 4 MB. A call of the model itself gets the first 50 KB.
+
+## All fields
 
 The [schema](../schemas/mcp.schema.json) lists all fields, such as `cwd` and `timeout`. den reads no other file for servers. It has no OAuth sign-in yet.
