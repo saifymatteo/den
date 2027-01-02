@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Manual check of TUI input that only a real terminal sends (Shift+Enter,
-# Ctrl+J, mouse clicks), of the keys of lists, and of the tty restore on exit. It drives den in tmux
+# Ctrl+J, mouse clicks, the wheel), of the keys of lists, and of the tty restore on exit. It drives den in tmux
 # with the echo provider and checks the screen and the event log.
 #
 # Usage: bash tool/tui-check.sh [path/to/den]
@@ -203,6 +203,45 @@ tmux -L "$sock" send-keys C-End
 wait_for 'the end'
 absent 'Jump to latest message'
 echo "PASS: ctrl+end goes back to the newest text"
+
+# wheel <up|down> <text>: turns the wheel over the first match of the text.
+wheel() {
+  local row col button=64
+  [[ $1 == down ]] && button=65
+  row=$(screen | grep -nF -- "$2" | head -1 | cut -d: -f1)
+  col=$(screen | sed -n "${row}p" | awk -v t="$2" '{print index($0, t)}')
+  tmux -L "$sock" send-keys -l $'\e[<'"$button;$col;$row"'M'
+  sleep 0.2
+}
+
+# The wheel scrolls the preview of an option, and not the conversation.
+start off '[{"text":"ok"}]'
+mkdir -p "$tmp/data/extensions/asker"
+echo '{"name": "asker"}' >"$tmp/data/extensions/asker/extension.json"
+cat >"$tmp/data/extensions/asker/init.lua" <<'LUA'
+local lines = {}
+for i = 1, 40 do lines[i] = "row " .. i .. "." end
+den.command("ask", function()
+  den.ui.form({ questions = { { id = "q", prompt = "Which?", options = {
+    { value = "a", preview = { text = table.concat(lines, "\n") } },
+  } } } })
+end)
+LUA
+tmux -L "$sock" send-keys -l '/reload'
+sleep 0.3
+tmux -L "$sock" send-keys Enter
+sleep 1
+tmux -L "$sock" send-keys -l '/ask'
+sleep 0.3
+tmux -L "$sock" send-keys Enter
+wait_for 'd/u scroll the preview'
+wheel down 'row 1.'
+absent 'row 1.'
+wait_for 'row 4.'
+absent 'Jump to latest message'
+wheel up 'row 4.'
+wait_for 'row 1.'
+echo "PASS: the wheel scrolls the preview of an option"
 
 # den turns off icrnl while it runs. Each way out must turn it back on.
 tmux -L "$sock" kill-server 2>/dev/null || true

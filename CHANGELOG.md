@@ -20,6 +20,9 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - For extension authors: `den.ui.form(form, { background = function(result) … end })` returns at once, and calls the function when the form is over. `den.ui.shows_forms({ background = true })` says whether the client can show such a form.
 - Alt+V also works while you type an answer or a note in a form. The image shows as `[Image #1]`, as in the input: delete that text to remove the image. An image without a text is an answer too.
 - For extension authors: `den.ui.insert` takes the path of an `image`, and puts text and images into the text field of an open form too. A key of your extension now works there. The images of an answer have a `mark`, the part of the text that stands for them, and den refuses an image that is gone.
+- An option of a form can have a preview: a text, such as a drawing, or an image. It stands beside the options, and on a narrow screen below them. `d`, `u` and the mouse wheel scroll a long one. A terminal without images shows a link and the text.
+- For extension authors: give an option a `preview` with a `text`, and an `image` if you have one. An image needs the capability `fs` or `fs:cwd`.
+- For extension authors: `den.fs.read(path, { max_bytes = n })` reads only the start of a file.
 - While a question of an extension is open, den tells the terminal that it waits for you. An app such as the Herdr GUI then shows den as blocked.
 - For extension authors: `den.ui.image(path, text)` shows the user an image file in the conversation. Ghostty and kitty draw it, also inside tmux with `allow-passthrough on`. Another terminal shows a link that opens the file. The model gets nothing of it, and the session file keeps only the path.
 - For extension authors: `den.prompt` takes the id of a `session`. It sends nothing when another session is open by then.

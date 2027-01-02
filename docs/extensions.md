@@ -1138,9 +1138,9 @@ A form has an optional `title` and a list of `questions`.
 | `label` | What the user sees. Default: the value. |
 | `description` | What the choice means |
 | `recommended` | `true` marks the option. The user still has to choose. |
-| `preview` | `{text, image}`: what the user sees beside the option. `image` is the path of a file. `text` is required, because a client without images shows it in place of the image. |
+| `preview` | `{text, image}`: what the user sees beside the option, such as a drawing. See [Previews](#previews). |
 
-The screen of den shows a page for each question, with the `label` as its name, and then a review of all answers. It offers an answer in the user's own words and notes for every question, so you need no option such as "Other". ⚠ It does not show a `preview` yet.
+The screen of den shows a page for each question, with the `label` as its name, and then a review of all answers. It offers an answer in the user's own words and notes for every question, so you need no option such as "Other".
 
 `den.ui.form` returns a table with an `action`:
 
@@ -1166,6 +1166,16 @@ These rules hold for forms:
 - A form that opens during a turn belongs to that turn. When the turn is cancelled, den closes the form.
 - den closes every open form at `/reload`, at the exit, and when the user goes to another session or another point of `/tree`.
 - ⚠ den waits for a `session_start` handler. So ask inside `den.task` there, or den cannot start.
+
+### Previews
+
+The `preview` of an option shows while the option has the mark, such as `preview = { text = "The menu at the left", image = "shots/menu.png" }`. Give one to each option that the user should compare.
+
+- `text` is required. It shows as it is, in a fixed grid, so a drawing keeps its shape. Only a line that is too long wraps. The user scrolls a long text with `d` and `u`, or with the mouse wheel.
+- `image` is the path of a PNG, JPEG, GIF or WebP file. den draws it in Ghostty and kitty. Another terminal shows a link to the file and the `text` under it. A client without images shows only the `text`.
+- An `image` needs the capability `fs`, or `fs:cwd` for a file in the working directory, because den reads the file for you. A `text` needs none.
+- den raises no error for an image that is gone: the user sees the reason and the `text`. To tell the model of a wrong path, call `den.fs.image` before you open the form.
+- For a text file, read its start with `den.fs.read` and `max_bytes`, and give that as the `text`. The user then sees what was in the file when you asked.
 
 ### Forms in the background
 
