@@ -159,6 +159,8 @@ void main() {
       final live = _rowsFrom(tester, '┃ fourth').where((row) => row.startsWith('┃')).toList();
       expect(live, contains(startsWith('┃ ▸ ✓ Compacted the context: ')));
 
+      // A session opens in one den at a time.
+      await core.close();
       final resumed = await h.core(resume: core.log.sessionId);
       await pumpTui(tester, resumed);
       await tester.pump();
