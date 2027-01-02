@@ -50,12 +50,17 @@ class Option {
     if (from != null && !_withNames.contains(type)) {
       throw FormatException('setting "$key" cannot have from: its type is $type');
     }
+    final byDefault = switch (emptyTableAs('$type', json['default'])) {
+      _ when type == 'secret' => '',
+      final Map<Object?, Object?> numbers when from == 'providers' => _oneForEachProvider(numbers),
+      final value => value,
+    };
     final option = Option(
       key,
       type as String,
       json['label'] as String? ?? key,
       description: json['description'] as String?,
-      byDefault: type == 'secret' ? '' : emptyTableAs(type, json['default']),
+      byDefault: byDefault,
       choices: _names(json['choices']),
       from: from as String?,
       min: json['min'] as int?,

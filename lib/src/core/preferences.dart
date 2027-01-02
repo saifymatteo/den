@@ -135,22 +135,18 @@ class Preferences {
     }
   }
 
-  /// The options that [saveOptions] changed and [applyOptions] did not apply yet, each with its value of before.
-  final _unapplied = <(String, String), ({Option option, Object? before})>{};
+  /// The options that [saveOptions] changed, by extension and key. [applyOptions] looks only at these, and not at what
+  /// the user wrote into the file.
+  final _edited = <(String, String)>{};
 
   /// Saves [changes], a list of `{extension, key, value}`. Nothing uses them before [applyOptions]. Returns whether it
   /// saved them; it saves none when one is wrong.
   bool saveOptions(List<Object?> changes) {
     try {
       final next = _checked(changes);
+      _edited.addAll([for (final (owner, option) in next.keys) (owner, option.key)]);
       Settings.change(_options.dataDir, (settings) {
         for (final MapEntry(key: (owner, option), :value) in next.entries) {
-          final key = (owner, option.key);
-          final (option: _, :before) = _unapplied.putIfAbsent(
-            key,
-            () => (option: option, before: settings.valueOf(owner, option)),
-          );
-          if (Option.same(before, value)) _unapplied.remove(key);
           settings.setOption(owner, option, value);
         }
       });
@@ -176,33 +172,41 @@ class Preferences {
   }
 
   /// Applies what [saveOptions] saved, if [saved], and ends the command. Extensions read their options while they load,
-  /// so a change of theirs reloads; when that fails, the values of before come back.
+  /// so a change of theirs reloads; when that fails, the values of the running extensions come back.
   Future<void> applyOptions({required bool saved}) async {
     String? text;
     var reloaded = false;
-    if (saved) {
-      final changed = {..._unapplied};
-      _unapplied.clear();
-      try {
-        if (changed.keys.any((key) => key.$1 != 'den')) {
+    try {
+      if (saved) {
+        final running = loaded().settings;
+        final file = Settings.read(_options.dataDir);
+        final changed = [
+          for (final (owner, option) in _all)
+            if (owner != 'den' && _edited.contains((owner, option.key)))
+              if (!Option.same(file.valueOf(owner, option), running.valueOf(owner, option))) (owner, option),
+        ];
+        _edited.clear();
+        if (changed.isEmpty) {
+          loaded().settings = file;
+          text = 'Saved the settings.';
+        } else {
           try {
             text = await reload();
             reloaded = true;
           } catch (_) {
             Settings.change(_options.dataDir, (settings) {
-              for (final MapEntry(key: (owner, _), value: (:option, :before)) in changed.entries) {
-                settings.setOption(owner, option, before);
+              for (final (owner, option) in changed) {
+                // The user can have changed it again during the reload.
+                if (!Option.same(settings.valueOf(owner, option), file.valueOf(owner, option))) continue;
+                settings.setOption(owner, option, running.valueOf(owner, option));
               }
             });
             rethrow;
           }
-        } else {
-          loaded().settings = Settings.read(_options.dataDir);
-          text = 'Saved the settings.';
         }
-      } catch (e) {
-        onError('/settings: $e');
       }
+    } catch (e) {
+      onError('/settings: $e');
     }
     // A reload sends the theme itself. Else a client can show other values already, and the file can have another theme.
     if (!reloaded) send({'type': 'theme', ...look});

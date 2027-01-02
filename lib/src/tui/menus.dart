@@ -804,15 +804,14 @@ class Menus {
     'value': value,
   };
 
-  /// Saves [value] for the option at [i], and returns [changes] with it; without it when the option had that value
-  /// before the menu opened.
+  /// Saves [value] for the option at [i], and returns [changes] with it.
   Map<int, Object?> _change(List<_Setting> settings, Map<int, Object?> changes, int i, Object? value) {
     send({
       'type': 'settings',
       'set': [_setTo(settings[i], value)],
       'apply': false,
     });
-    return Option.same(value, settings[i].value) ? ({...changes}..remove(i)) : {...changes, i: value};
+    return {...changes, i: value};
   }
 
   String _numberPlease(Option option) =>
@@ -826,8 +825,9 @@ class Menus {
   /// What shows at a [name] that is saved for [option] but is none of its choices; null when nothing is wrong.
   static String? _missing(Option option, String name) => switch (option.from) {
     _ when option.choices.contains(name) => null,
-    // A provider can go on with the start of a model.
-    'providers' => option.choices.contains(name.split('/').first) ? null : 'provider not loaded',
+    // In numbers, a provider can go on with the start of a model.
+    'providers' =>
+      option.type == 'numbers' && option.choices.contains(name.split('/').first) ? null : 'provider not loaded',
     'extensions' => 'extension not installed',
     // Without choices, den does not know which names are right.
     _ => option.type == 'numbers' && option.choices.isEmpty ? null : 'not available now',

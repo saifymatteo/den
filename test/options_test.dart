@@ -69,7 +69,7 @@ String _named(Harness h, {String init = ''}) {
         'hosts': {
           'type': 'numbers',
           'label': 'Hosts',
-          'default': {'away': 4},
+          'default': {'away/': 4},
           'from': 'providers',
         },
         'plain': {'type': 'text', 'label': 'Plain', 'default': ''},
@@ -201,6 +201,37 @@ void main() {
     expect(saved(h), {
       'tuned': {'mode': 'two'},
     }, reason: 'the value of before the first change');
+  });
+
+  test('a change during a reload that fails stays', () async {
+    final h = Harness.create();
+    final core = await h.core(extensions: [_tuned(h)]);
+    final reloads = core.messages.firstWhere((m) => m['type'] == 'work' && m['kind'] == 'reload');
+    final failed = _send(core, {
+      'type': 'settings',
+      'set': [
+        {'extension': 'tuned', 'key': 'mode', 'value': 'bad'},
+        {'extension': 'tuned', 'key': 'size', 'value': 7},
+      ],
+    });
+    await reloads;
+    core.send({..._set('tuned', 'size', 8), 'apply': false});
+    expect((await failed).$2.single, contains('mode is bad'));
+    expect(saved(h), {
+      'tuned': {'size': 8},
+    });
+    await _send(core, _set('tuned', 'size', 8));
+    expect(await _show(core), 'one 8 false []');
+  });
+
+  test('a change that goes back after a /reload used it reloads again', () async {
+    final h = Harness.create();
+    final core = await h.core(extensions: [_tuned(h)]);
+    core.send({..._set('tuned', 'mode', 'two'), 'apply': false});
+    await _send(core, {'type': 'command', 'name': 'reload'});
+    expect(await _show(core), 'two 5 false []');
+    expect((await _send(core, _set('tuned', 'mode', 'one'))).$1, startsWith('Reloaded '));
+    expect(await _show(core), 'one 5 false []');
   });
 
   test('a change during a turn is saved at once, and an older one that waits does not replace it', () async {
