@@ -28,6 +28,26 @@ const words = {'verb': 'searched the web', 'one': 'time', 'many': 'times'};
 const luaWords = 'words = { verb = "searched the web", one = "time", many = "times" }';
 
 void main() {
+  test('a client gets whether a tool is top level and whether its result starts open', () async {
+    final h = Harness.create();
+    final ext = h.extension('ask', '''
+      den.tool({ name = "ask", top_level = true, open = true, run = function() end })
+      den.tool({ name = "quiet", top_level = false, open = false, run = function() end })
+    ''');
+    final tools = await toolsOf(await h.core(extensions: [ext]));
+
+    expect(tools['ask'], {'top_level': true, 'open': true});
+    expect(tools['quiet'], {'top_level': false, 'open': false});
+    expect(
+      [
+        for (final MapEntry(key: name, value: facts) in tools.entries)
+          if ((facts as Map)['top_level'] == true) name,
+      ],
+      ['ask'],
+      reason: 'den itself makes none top level',
+    );
+  });
+
   test('a client gets the words and the subject of each loaded tool in `session`', () async {
     final h = Harness.create();
     final ext = h.extension('web', '''
@@ -88,6 +108,8 @@ void main() {
       'subject = 1': 'den.tool: subject must be a template of one line, or a list of them',
       'subject = {}': 'den.tool: subject must be a template of one line, or a list of them',
       'subject = { "{a}", "" }': 'den.tool: subject must be a template of one line, or a list of them',
+      'top_level = "yes"': 'den.tool: top_level must be true or false',
+      'open = 1': 'den.tool: open must be true or false',
     };
     for (final MapEntry(key: field, value: problem) in wrong.entries) {
       final ext = h.extension('wrong', 'den.tool({ name = "x", $field, run = function() end })');
@@ -99,7 +121,8 @@ void main() {
   test('the model and other extensions get nothing of the facts', () async {
     final h = Harness.create();
     final ext = h.extension('spy', '''
-      den.tool({ name = "x", description = "X", $luaWords, subject = "{query}", run = function() end })
+      den.tool({ name = "x", description = "X", $luaWords, subject = "{query}",
+        top_level = true, open = true, run = function() end })
       den.provider({ name = "spy", context_window = 100000, stream = function(request, emit)
         emit({ type = "text", text = den.json.encode({ request = request, tools = den.tools() }) })
       end })
@@ -107,7 +130,7 @@ void main() {
     final core = await h.core(extensions: [ext], provider: 'spy');
     final text = (await prompt(core, 'go')).last['text'];
     expect(text, contains('"name":"x"'));
-    expect(text, isNot(anyOf(contains('searched the web'), contains('{query}'))));
+    expect(text, isNot(anyOf(contains('searched the web'), contains('{query}'), contains('top_level'))));
   });
 
   test('a tool that names nothing shows its first text argument, and JSON only without one', () async {

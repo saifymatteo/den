@@ -380,11 +380,15 @@ final _keys = _listOf(_closed({'key': _string, 'action': _string, 'description':
 
 /// How the calls of each loaded tool show, by the name of the tool (ADR 0044). words: for a count of calls, such as
 /// `searched the web`, `time`, `times`. subject: templates for what a call is about. `{name}` stands for the first line
-/// of that argument, and the first template whose arguments are all there wins. A tool without a field has no wish.
+/// of that argument, and the first template whose arguments are all there wins. top_level: its calls
+/// always show at the left edge of their group, and no count has them. open: the result of such a call starts open. A tool
+/// without a field has no wish.
 final _tools = _mapOf(
   _closed({
     'words': _optional(_closed({'verb': _string, 'one': _string, 'many': _string})),
     'subject': _optional(_listOf(_string)),
+    'top_level': _optional(_bool),
+    'open': _optional(_bool),
   }),
 );
 
