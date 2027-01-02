@@ -299,6 +299,8 @@ class _Calls {
         answer = await send<String>(Event.toolOutput, '${data['text'] ?? ''}');
       case Event.toolResult:
         answer = await send<Map<String, Object?>>(Event.toolResult, {'id': data['id'], ...toolResult(data)});
+      case Event.deferredTools:
+        answer = await send(Event.deferredTools, const <String>[]);
       case Event.beforeReply:
         final messages = await send(Event.beforeReply, const <Steering>[]);
         answer = [for (final message in messages) message.text];

@@ -239,7 +239,10 @@ den = { json = json, fs = {}, proc = {} }
 --- Registers a tool: {name, description, parameters (JSON schema), run = function(input, call)}.
 --- `run` returns a string, or {content = string, is_error = bool, images = {reference, ...}} with
 --- references from den.fs.image. A provider finds them in the `images` of a tool_result block.
---- `call.id` is the tool call id; `call.output(text)` streams partial output to clients.
+--- `deferred = "<group>"` keeps a tool out of the request while the model has a tool with `finds_deferred = true`, which
+--- finds and calls it. The group is what belongs together, such as an MCP server. Without such a tool, the model gets it.
+--- `call.id` is the tool call id; `call.parent` the id of the calling tool call, nil when the model calls.
+--- `call.output(text)` streams partial output to clients.
 --- `call.run(name, input)` calls another tool and returns its {content, is_error, images}; only this tool gets that,
 --- not the model. Handlers of tool_call and tool_result run as for a call of the model. `call.run_all({{name, input},
 --- ...})` makes several calls at the same time and returns their results in the same order. A tool that fails, is
@@ -248,24 +251,33 @@ den = { json = json, fs = {}, proc = {} }
 function den.tool(spec)
   local tool_run = spec.run
   if type(tool_run) ~= "function" then error("den.tool: run must be a function", 2) end
-  local function run(input, id)
-    local call = { id = id }
+  local function run(input, id, parent)
+    local call = { id = id, parent = parent }
     function call.output(text) host("tool.output", { id = id, text = text }) end
     function call.run_all(calls) return host("tool.run", { id = id, calls = calls }) end
     function call.run(name, args) return call.run_all({ { name = name, input = args } })[1] end
     return tool_run(input, call)
   end
   host("register", { kind = "tool", name = spec.name, description = spec.description,
-    parameters = spec.parameters, handler = handler(run) })
+    parameters = spec.parameters, deferred = spec.deferred, finds_deferred = spec.finds_deferred, handler = handler(run) })
 end
 
 --- Takes away a tool that this extension registered. No error when there is none. The model
 --- no longer sees it from the next provider call.
 function den.remove_tool(name) host("unregister", { name = name }) end
 
---- The tools that `call.run` can call now, of every extension, sorted by name: {{name, description, parameters}, ...}.
+--- The tools that `call.run` can call now, of every extension, sorted by name: {{name, description, parameters,
+--- deferred, finds_deferred}, ...}.
 --- `--tools` limits them. An extension can add tools later, such as `mcp` when a server answers. Needs no capability.
 function den.tools() return host("tools") end
+
+--- The deferred tools of one group, or of all without `group`, as den.tools() gives them. It fires the event
+--- deferred_tools first and waits, so an extension can still add tools. Returns a second list with the notes of the
+--- handlers, such as why tools are missing. Needs no capability.
+function den.deferred_tools(group)
+  local found = host("deferred_tools", { group = group })
+  return found.tools, found.notes
+end
 
 --- Whether the user cancelled the running turn. A tool that waits with den.sleep must ask it.
 function den.cancelled() return host("cancelled") end
@@ -288,8 +300,8 @@ function den.provider(spec)
 end
 
 --- Registers an event handler for session_start, prompt, before_turn, before_reply, steer, tool_call, tool_output,
---- tool_result, before_compact, compact, branch, stop, shutdown, model or meter. session_start gets {session_id, cwd, data_dir, interactive, resumed, provider, model, level, history};
---- interactive is false for `den -p`. stop gets {text} after each turn, and {error} after a failed one.
+--- tool_result, deferred_tools, before_compact, compact, branch, stop, shutdown, model or meter. session_start gets {session_id, cwd, data_dir, interactive, tools, resumed, provider, model, level, history};
+--- interactive is false for `den -p`; tools lists the names of `--tools`, nil without it. stop gets {text} after each turn, and {error} after a failed one.
 --- shutdown gets {reason}: "quit", "signal" (SIGTERM) or "reload"; den waits for it a few seconds at most.
 --- prompt gets {text} of each prompt before the model does; a string it returns replaces the text, and clients
 --- go on showing what the user sent. It may return {text, note} too: clients show the note, such as "skill grilling".
@@ -319,6 +331,8 @@ end
 --- replaces the text ("" sends none). It does not run for tools of its own extension.
 --- A tool_result handler gets {id, name, parent, content, is_error, images}; returning a table {content, is_error}
 --- replaces the result (the log and the model see the new one). Its images stay unless the table has `images`.
+--- A deferred_tools handler gets {group} when a tool asks for the deferred tools, of all groups when it is nil. It can
+--- wait, register tools, and return a text that tells why some are missing.
 --- `opts.preview = true` on a before_turn handler: it only returns text and changes nothing, so /context may
 --- run it before the first turn.
 function den.on(event, fn, opts)
@@ -398,6 +412,10 @@ function den.session.open(spec) return host("session.open", spec) end
 --- The conversation of the open session, as the model has it now: {{role, content}, ...}, in the form of `messages` of
 --- before_compact. Empty before the first prompt. Needs no capability.
 function den.session.history() return host("session.history") end
+
+--- The text of the session file at `path`, one JSON entry per line, with the `data` of each image empty: images can be
+--- larger than the memory of an extension. Another den can be writing the file, so the last line can be cut. Needs `fs`.
+function den.session.read(path) return host("session.read", { path = path }) end
 
 den.ui = {}
 
@@ -592,6 +610,7 @@ function Response:read() return host("http.read", { id = self.id }) end
 function Response:close() host("http.close", { id = self.id }) end
 
 --- Opens a streaming request: {method = "GET", url, headers = {}, body, timeout = ms (whole request)}.
+--- In place of timeout, idle_timeout = ms ends the request when no data comes for that long. Use it for a reply of a model.
 --- In a body, a JSON string "den-image:<id>" (or a data URL that ends in ";base64,den-image:<id>")
 --- becomes the base64 bytes of that image.
 --- Returns after the response headers: {status, headers = {name = value, lower case}, read, close}.

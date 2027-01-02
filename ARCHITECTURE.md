@@ -70,7 +70,8 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/tui/command_query.dart](lib/src/tui/command_query.dart) | What the user types after the name of a command: the subcommands and values that fit. Pure. |
 | [lib/src/tui/prompt_editor.dart](lib/src/tui/prompt_editor.dart) | The input: editor keys, the prompts sent before, and the completion popup. |
 | [lib/src/tui/menus.dart](lib/src/tui/menus.dart) | The commands that open a menu, such as `/model` and `/settings`: `run` starts one, `receive` opens it when the core answers, `current` is the open one. |
-| [lib/src/tui/form_view.dart](lib/src/tui/form_view.dart) | Draws a form in place of the input, and takes its keys. `DenTui` holds the open forms and shows the oldest one. |
+| [lib/src/tui/form_view.dart](lib/src/tui/form_view.dart) | Draws a form in place of the input, and takes its keys: a page for each question, then the review. `DenTui` holds the open forms and shows the oldest one. |
+| [lib/src/tui/form_answer.dart](lib/src/tui/form_answer.dart) | What the user has answered so far to one question of a form, and its fields in `form_answer`. |
 | [lib/src/tui/session_tree.dart](lib/src/tui/session_tree.dart) | The sessions of `/resume` as the rows of a tree. Pure function. |
 | [lib/src/tui/tree.dart](lib/src/tui/tree.dart) | The entries of `/tree` as rows, and its filters. Pure function. |
 | [lib/src/tui/status.dart](lib/src/tui/status.dart) | The status items of the extensions. |
@@ -113,7 +114,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/core/capabilities.dart](lib/src/core/capabilities.dart) | The capability gate before each host function. |
 | [lib/src/core/hooks.dart](lib/src/core/hooks.dart) | The events of `den.on`, each with the rule that combines the answers of its handlers, and the one loop that calls handlers. |
 | [lib/src/core/tool_calls.dart](lib/src/core/tool_calls.dart) | The tool calls that run now, and the inner calls that they make. See "Inner calls". |
-| [lib/src/core/files.dart](lib/src/core/files.dart) | `den.fs.read`, `write`, `list` and `temp`. |
+| [lib/src/core/files.dart](lib/src/core/files.dart) | `den.fs.read`, `write`, `list` and `temp`, and `den.session.read`. |
 | [lib/src/core/extension_ui.dart](lib/src/core/extension_ui.dart) | `den.ui`: checks and keeps the status items, the look, the widgets and what the extensions loaded, and sends each change but the last. |
 | [lib/src/core/colors.dart](lib/src/core/colors.dart) | The color names that an extension can use, and the check of a color. |
 | [lib/src/core/preferences.dart](lib/src/core/preferences.dart) | Answers `/extensions`, `/settings` and `/widgets`: reads and saves the choices of the user. |
@@ -177,7 +178,7 @@ A `cancel` message kills the processes and closes the HTTP streams that the runn
 
 An `error` that ended a turn, also a cancelled one, has `ends_turn: true`, in the message and in the event log. Of the errors in a log, the TUI replays only these: the others were of a command or a handler. Logs from before this mark show none.
 
-[`runHandlers`](lib/src/core/hooks.dart) calls the handlers of every event, one after another in load order. A handler error becomes an `error` message; the other handlers still run. The enum `Event` in the same file holds the rule of each event: collect (`before_turn`: texts and messages apart), messages (`before_reply`), first block wins (`tool_call`), first answer wins (`before_compact`), last text wins (`compact`), replace (`prompt`, `tool_output`, `tool_result`: the next handler gets the changed value), or no answer. A new event is one entry there.
+[`runHandlers`](lib/src/core/hooks.dart) calls the handlers of every event, one after another in load order. A handler error becomes an `error` message; the other handlers still run. The enum `Event` in the same file holds the rule of each event: collect (`before_turn`: texts and messages apart), messages (`before_reply`), texts (`deferred_tools`), first block wins (`tool_call`), first answer wins (`before_compact`), last text wins (`compact`), replace (`prompt`, `tool_output`, `tool_result`: the next handler gets the changed value), or no answer. A new event is one entry there.
 
 ## Inner calls
 
@@ -186,6 +187,8 @@ A tool calls other tools with `call.run` and `call.run_all` while it runs ([ADR 
 - `Core._runTool` runs them too, so the handlers, `--tools` and a cancel count as for a call of the model. All calls of one `call.run_all` run at the same time. The id is that of the parent with a number, such as `c1.2`.
 - Their entries are `inner_call` and `inner_result`: the data of `tool_call` and `tool_result`, with `parent`. Nothing that den derives for the model reads these types. The client messages are `tool_call` and `tool_result`, with `parent`.
 - `RunningCalls` knows the call of each tool that runs. It refuses inner calls for one that is over, or of another extension. A call ends only after its inner calls, so these stand between its two entries.
+- `Core._requestTools` leaves the deferred tools out of the request while an offered tool has `finds_deferred`. `/context` shows the same list. `Core._offeredTools` has all that can be called.
+- `den.deferred_tools` runs the handlers of the event `deferred_tools` before it reads the list, so they can wait for a server.
 - `den test` runs `test.tool` through `RunningCalls` too, so a tool can make inner calls there.
 
 ## The system prompt and messages
@@ -247,7 +250,7 @@ The system prompt stays the same bytes in a session, or the prompt cache is lost
 - A session that goes on first takes the images that its results name, in any branch, from `<data-dir>/images/`, where an older den kept them. den only reads there.
 - A `den-image:` marker needs an image in the log, so the derived history puts a note in the place of one that is gone. `deriveHistory` gets the ids in the log as `images`.
 - `EventLog` knows only the place of each `image` line, and reads the data at a request. `/fork` copies the images that its branch names.
-- [log_lines.dart](lib/src/core/log_lines.dart) reads every session file. It jumps over the data of an `image` line with its `bytes`, so the fields before `data` keep their order.
+- [log_lines.dart](lib/src/core/log_lines.dart) reads every session file. It jumps over the data of an `image` line with its `bytes`, so the fields before `data` keep their order. `den.session.read` gives an extension the same lines as text, with `data` empty.
 - A provider writes `den-image:<id>` where its API takes base64. `den.http.open` replaces the marker with the bytes, so they never enter a Lua state. The marker must be a whole JSON string or end a base64 data URL; in running text it stays text.
 - `claude-code` sends Claude Code the text of such a result only; the relay puts the image into the request.
 - `anthropic-messages` sends image blocks inside the tool result, except to a model whose `input` lists no `image`.
@@ -293,7 +296,7 @@ A function made with `HostFunction.ofCore` needs the running core, so it fails w
 
 | Capability | Host functions |
 |---|---|
-| `fs` | `den.fs.read`, `den.fs.write`, `den.fs.list`, `den.fs.image`, `den.ui.image` (any path), `den.fs.temp` (a file in a temp directory that only the user can enter; den deletes it at `/reload` and at its exit, after it killed the processes) |
+| `fs` | `den.fs.read`, `den.fs.write`, `den.fs.list`, `den.fs.image`, `den.session.read`, `den.ui.image` (any path), `den.fs.temp` (a file in a temp directory that only the user can enter; den deletes it at `/reload` and at its exit, after it killed the processes) |
 | `fs:cwd` | the same functions, only inside the working directory (symlinks resolved); `den.fs.temp` as with `fs` |
 | `env` | `den.env` (the environment of den, plus `<data dir>/.env`; without a name, all of it as a table) |
 | `proc` | `den.proc.spawn`, `den.proc.which`, process methods |
@@ -303,7 +306,7 @@ A function made with `HostFunction.ofCore` needs the running core, so it fails w
 | `secrets` | `den.secrets` (the secrets of every extension; its own ones an extension gets from `den.setting`) |
 | `session.open` | `den.session.open` (only in a command that the user runs) |
 | `tools` | `call.run` and `call.run_all` of a running tool |
-| none | `den.tool`, `den.remove_tool`, `den.tools`, `den.cancelled`, `den.provider`, `den.on`, `den.command`, `den.key`, `den.ui.status`, `den.ui.style`, `den.ui.widget`, `den.ui.loaded`, `den.ui.list_changed`, `den.ui.insert`, `den.ui.form`, `den.ui.shows_forms`, `den.setting`, `den.platform`, `den.executable`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, `den.record`, `den.name`, `den.session.history`, `den.task`, tool output, provider `emit` |
+| none | `den.tool`, `den.remove_tool`, `den.tools`, `den.deferred_tools`, `den.cancelled`, `den.provider`, `den.on`, `den.command`, `den.key`, `den.ui.status`, `den.ui.style`, `den.ui.widget`, `den.ui.loaded`, `den.ui.list_changed`, `den.ui.insert`, `den.ui.form`, `den.ui.shows_forms`, `den.setting`, `den.platform`, `den.executable`, `den.cwd`, `den.date`, `den.now`, `den.sleep`, `den.record`, `den.name`, `den.session.history`, `den.task`, tool output, provider `emit` |
 
 With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` for an extension with `"confinable": true` in its `extension.json`: `read`, `write` and `edit`. `bash` stays free, so this is no sandbox ([ADR 0015](docs/adr/0015-confine-file-tools.md)).
 
@@ -448,7 +451,7 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
   - The page of output in `/jobs` is no tool output, so `redact` does not mask it; the model and the event log never get it.
   - `den -p` refuses background jobs, because it exits at the end of the turn.
 - **skills** ([extensions/skills/init.lua](extensions/skills/init.lua)): reads each `<place>/<name>/SKILL.md` once per load. Places in order, the first skill of a name wins: `.agents/skills` from the working directory up to the repository root, `~/.den/skills`, `~/.agents/skills`. The option `off` names global skills that do not load; it never turns off one of the project. `/skill:<name>` inside a prompt adds the instructions after the text (a `prompt` handler).
-- **mcp** ([extensions/mcp/init.lua](extensions/mcp/init.lua), [ADR 0009](docs/adr/0009-mcp-servers.md)): connects in tasks from `session_start`; `before_turn` waits up to 10 s for servers that still start. A stdio server is a `background` process, so a cancel stops the call and not the server. One that stopped starts again at the next call; den never repeats a call that was running. `shutdown` closes the input of each server and waits 500 ms. `/mcp` is a command list: each change of a state calls `den.ui.list_changed`, so the TUI opens it at once. In `den -p` it waits for the servers as a turn does.
+- **mcp** ([extensions/mcp/init.lua](extensions/mcp/init.lua), [ADR 0009](docs/adr/0009-mcp-servers.md)): connects in tasks from `session_start`; `before_turn` waits up to 10 s for servers that still start and whose tools are in the request. Its tools are deferred, except those of a `direct` server. So the system prompt has a line for each server, made only from `mcp.json` at the start of the session: a server that connects late or drops changes no byte of the request. A `tool_call` handler waits up to 60 s for the server of a tool that is not there yet, and the `deferred_tools` handler for a lookup. A stdio server is a `background` process, so a cancel stops the call and not the server. One that stopped starts again at the next call; den never repeats a call that was running. `shutdown` closes the input of each server and waits 500 ms. `/mcp` is a command list: each change of a state calls `den.ui.list_changed`, so the TUI opens it at once. In `den -p` it waits for the servers as a turn does.
 - **clipboard** ([extensions/clipboard/init.lua](extensions/clipboard/init.lua)): on Alt+V a clipboard program writes a PNG to the temp directory of the system, and `[Image #<n>] ` goes into the input. A `prompt` handler adds the path of each image the prompt still names, and the model uses `read`.
   - On Linux and macOS, `mktemp -d` makes a directory for each image that only the user can enter. On Windows, the temp directory belongs to the user.
   - den never deletes the images, so they are not from `den.fs.temp`. The system cleans up.
@@ -459,7 +462,7 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 [program_status.dart](lib/src/tui/program_status.dart) tells the terminal what den does. It uses open escape sequences, so any terminal app can read them; the Herdr GUI (`herdr-app` with `herdr-core`, a different program from [herdr](https://herdr.dev)) does. Only the TUI sends them. It is part of the TUI and not an extension, because the TUI owns the terminal.
 
 - Title (OSC 2): `den - <session name> - <folder>`.
-- State ([OSC 7501](https://www.superlogical.com/rex/docs/build/program-status)), `app=den`: `idle` at the start and after a cancel, `working` during a turn or `/compact`, `done` after a turn, `error` after a failed one. The message is the session name or the first line of the error, never a prompt or a reply. den sends it without asking for support: a terminal must ignore an unknown sequence.
+- State ([OSC 7501](https://www.superlogical.com/rex/docs/build/program-status)), `app=den`: `idle` at the start and after a cancel, `working` during a turn or `/compact`, `done` after a turn, `error` after a failed one, and `blocked` with `kind=question` while a form is open, whatever the turn does. The message is the session name or the first line of the error, never a prompt, a reply or a question. den sends it without asking for support: a terminal must ignore an unknown sequence.
 - Resume command ([OSC 7577](https://control-codes.page/proposals/osc-7577/)): `den [--data-dir <dir>] [-e <dir>] [--disable <name>] -r <id>`, signed with `OSC7577_TOKEN`; without that variable den sends none. `/new` and `/resume` replace it.
 - A quit clears all three. SIGTERM and SIGHUP do not, so the terminal can reopen the session after a reboot.
 - A shell profile that replaces the shell (Lig) loses the resume command. So the `herdr` extension of [den-extensions](https://github.com/saifymatteo/den-extensions) also keeps a resume record of its own; its source describes it. It depends on the `reason` of the `shutdown` event: only `quit` removes the record; `signal` and `reload` keep it.

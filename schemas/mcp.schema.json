@@ -79,6 +79,15 @@
             "type": "number",
             "description": "Seconds for one call",
             "default": 60
+          },
+          "description": {
+            "type": "string",
+            "description": "What the server offers, in one line. The model reads it to decide when to use the server."
+          },
+          "direct": {
+            "type": "boolean",
+            "description": "Whether the model always gets all tools, also with codemode, which else looks them up.",
+            "default": false
           }
         },
         "additionalProperties": {},

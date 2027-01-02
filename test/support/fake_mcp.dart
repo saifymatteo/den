@@ -68,6 +68,10 @@ class FakeMcp {
           case 'crash':
             stderr.writeln('crashed on request');
             exit(3);
+          case 'echo' when '${input['text']}'.startsWith('big '):
+            // JSON of that many bytes.
+            final size = int.parse('${input['text']}'.substring(4));
+            return _text(ok, jsonEncode({'data': 'x' * (size - 11)}));
           case 'echo' when input['text'] == 'bad':
             return ok({
               'isError': true,
@@ -110,6 +114,8 @@ Future<void> main(List<String> args) async {
   final fake = FakeMcp(args.single);
   final log = Platform.environment['FAKE_MCP_LOG'];
   var first = true;
+  // The answers to calls with the text `hold`, which wait for the answer to the next message.
+  final held = <Object?>[];
   stdout.writeln('this line is no message');
   await for (final line in stdin.transform(utf8.decoder).transform(const LineSplitter())) {
     if (log != null) File(log).writeAsStringSync('$line\n', mode: FileMode.append);
@@ -122,8 +128,16 @@ Future<void> main(List<String> args) async {
     }
     if (odd && fake.mode == 'silent') continue;
     final answer = fake.answer(message);
-    if (answer != null) stdout.writeln(jsonEncode(answer));
-    if ((message['params'] as Map?)?['arguments'] case {'text': 'grow'}) {
+    final arguments = (message['params'] as Map?)?['arguments'];
+    if (arguments case {'text': 'hold'}) {
+      held.add(answer);
+      continue;
+    }
+    for (final ready in [?answer, ...held]) {
+      stdout.writeln(jsonEncode(ready));
+    }
+    held.clear();
+    if (arguments case {'text': 'grow'}) {
       fake.extraTool = true;
       stdout.writeln(jsonEncode({'jsonrpc': '2.0', 'method': 'notifications/tools/list_changed'}));
     }
