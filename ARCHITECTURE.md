@@ -70,7 +70,8 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/tui/command_query.dart](lib/src/tui/command_query.dart) | What the user types after the name of a command: the subcommands and values that fit. Pure. |
 | [lib/src/tui/prompt_editor.dart](lib/src/tui/prompt_editor.dart) | The input: editor keys, the prompts sent before, and the completion popup. |
 | [lib/src/tui/menus.dart](lib/src/tui/menus.dart) | The commands that open a menu, such as `/model` and `/settings`: `run` starts one, `receive` opens it when the core answers, `current` is the open one. |
-| [lib/src/tui/form_view.dart](lib/src/tui/form_view.dart) | Draws a form in place of the input, and takes its keys. `DenTui` holds the open forms and shows the oldest one. |
+| [lib/src/tui/form_view.dart](lib/src/tui/form_view.dart) | Draws a form in place of the input, and takes its keys: a page for each question, then the review. `DenTui` holds the open forms and shows the oldest one. |
+| [lib/src/tui/form_answer.dart](lib/src/tui/form_answer.dart) | What the user has answered so far to one question of a form, and its fields in `form_answer`. |
 | [lib/src/tui/session_tree.dart](lib/src/tui/session_tree.dart) | The sessions of `/resume` as the rows of a tree. Pure function. |
 | [lib/src/tui/tree.dart](lib/src/tui/tree.dart) | The entries of `/tree` as rows, and its filters. Pure function. |
 | [lib/src/tui/status.dart](lib/src/tui/status.dart) | The status items of the extensions. |
