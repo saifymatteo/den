@@ -175,6 +175,7 @@ Future<int> runCli(
 
   final disabled = {...opts.multiOption('disable')};
   final extraDirs = opts.multiOption('extension');
+  final hasScreen = prompt == null && !isAcp;
   final vars = env ?? Platform.environment;
   final otherDataDir = dataDir == _defaultDataDir(vars) ? null : dataDir;
   Future<Core> startCore(String cwd, {void Function(Map<String, Object?>)? onMessage}) => Core.start(
@@ -191,9 +192,9 @@ Future<int> runCli(
       extensionDirs: extraDirs,
       disabled: disabled,
       interactive: prompt == null,
-      terminal: prompt == null && !isAcp,
-      forms: prompt == null && !isAcp,
-      backgroundForms: prompt == null && !isAcp,
+      terminal: hasScreen,
+      forms: hasScreen,
+      backgroundForms: hasScreen,
       env: env,
     ),
     onMessage: onMessage,

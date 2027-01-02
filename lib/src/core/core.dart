@@ -570,20 +570,13 @@ class Core {
   List<Map<String, Object?>> get sessions {
     final found = [
       ...EventLog.summaries(options.sessionDir),
-      ...EventLog.summaries(options.subagentDir).where((s) => s.forkedFrom != null || s.subagentOf != null),
+      ...EventLog.summaries(options.subagentDir).where((s) => s.kind != null),
     ].where((s) => isSameDirectory(s.cwd, options.cwd) && s.label != null);
     // With `--session-dir`, both directories can be the same one.
     final all = {for (final s in found) s.id: s}.values.toList();
     all.sort((a, b) => (b.used ?? '').compareTo(a.used ?? ''));
     return [
-      for (final s in all)
-        {
-          'id': s.id,
-          'label': s.label,
-          'ts': s.used,
-          'parent': ?s.forkedFrom ?? s.subagentOf ?? s.openedFrom,
-          if (s.forkedFrom != null) 'kind': 'fork' else if (s.subagentOf != null) 'kind': 'subagent',
-        },
+      for (final s in all) {'id': s.id, 'label': s.label, 'ts': s.used, 'parent': ?s.parent, 'kind': ?s.kind},
     ];
   }
 

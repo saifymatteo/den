@@ -343,7 +343,6 @@ class SessionStore {
     if (stat.type == .notFound) return null;
     final id = place.last.substring(0, place.last.length - '.jsonl'.length);
     final summary = EventLog.summaryOf(file);
-    final parent = summary?.forkedFrom ?? summary?.subagentOf ?? summary?.openedFrom;
     final modified = stat.modified.millisecondsSinceEpoch;
     return (
       place: place,
@@ -352,14 +351,14 @@ class SessionStore {
       modified: modified,
       size: stat.size,
       id: id,
-      parent: parent,
+      parent: summary?.parent,
       json: {
         'id': id,
         'label': ?_short(summary?.label),
         'cwd': ?summary?.cwd,
         'used': modified,
-        'parent': ?parent,
-        if (summary?.forkedFrom != null) 'kind': 'fork' else if (summary?.subagentOf != null) 'kind': 'subagent',
+        'parent': ?summary?.parent,
+        'kind': ?summary?.kind,
       },
     );
   }
