@@ -63,6 +63,7 @@ Both transports use the same extension API.
 | `den.ui.loaded(...)` | the start screen | new |
 | `den.key(...)` | `registerShortcut` | 9 |
 | `den.ui.insert(...)` | `ctx.ui.pasteToEditor` | new |
+| `den.ui.form(...)` | `ctx.ui.custom` of pi-agent-ask | new |
 | `den.setting(...)` | settings of packages | new |
 | `den.record(...)` | `pi.appendEntry` | new |
 | `den.name(...)` | `pi.setSessionName` | new |
@@ -80,6 +81,7 @@ Both transports use the same extension API.
 - An extension that is not bundled can have a `version` in `extension.json` and a `CHANGELOG.md`. After an update, the TUI shows what changed, as for den itself. `/changelog` shows all releases of den, `/changelog <name>` those of an extension ([ADR 0020](docs/adr/0020-changelogs.md)).
 - A command declares its argument or its subcommands, with descriptions and choices. den completes them, refuses the rest and explains a mistake, so an extension has no parser ([ADR 0034](docs/adr/0034-declared-arguments.md)). The commands of den do the same.
 - A command can return a list with actions as data. den draws it as its own menus: typing filters, and a key runs an action on the marked row ([ADR 0034](docs/adr/0034-declared-arguments.md)).
+- An extension asks the user with a form, which is data too ([ADR 0039](docs/adr/0039-forms.md)). `den -p` has no forms, and an extension knows that when it registers its tools.
 - Custom TUI overlays are out of version 1: an extension gives data, and the client draws it.
 
 ### Bundled extensions
@@ -258,6 +260,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 - `claude-code` shows the Claude usage (`Claude 5h 45% ↻2h18m · 7d 90% ↻3d4h`, with the time to each reset; orange from 75%, red from 90%) as a status item, only while it is the current provider.
 - `den.ui.widget(id, {title, count, summary, rows, …})`: a widget as structured rows; the TUI places and draws it (ADR 0017).
 - `den.ui.loaded(kind, names)`: what an extension loaded, for the block at the start of a session (ADR 0027).
+- `den.ui.form(form)`: questions to the user; it returns the answer (ADR 0039).
 - Not built: `den.ui.message`, custom renderers.
 
 #### Terminal status
