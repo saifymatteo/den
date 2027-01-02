@@ -19,6 +19,7 @@ class Processes {
   }
   final Map<String, String> _env;
 
+  /// Also those that ended: an extension can read their last output and their exit later.
   final _procs = <int, _Proc>{};
   var _next = 0;
 
@@ -110,7 +111,6 @@ class Processes {
       timeout: timeout is num ? Duration(milliseconds: timeout.toInt()) : null,
     );
     owningTurn?.add(id);
-    unawaited(proc.done.future.then((_) => _procs.remove(id)));
     if (owningTurn != null && identical(owningTurn, _cancelled)) unawaited(proc.kill());
     return {'id': id, 'pid': process.pid};
   }
