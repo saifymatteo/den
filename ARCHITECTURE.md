@@ -238,7 +238,7 @@ The system prompt stays the same bytes in a session, or the prompt cache is lost
 
 ## Images
 
-- `den.fs.image(path)` keeps a copy in a private temp file and returns `{id, media_type, bytes, width, height}`; the id is `<sha256>.<ext>`. It scales down an image above 2000 pixels or 3.75 MB, in an isolate, and writes a cut JPEG anew.
+- `den.fs.image(path)` keeps a copy in a private temp file and returns `{id, media_type, bytes, width, height}`; the id is `<sha256>.<ext>`. It scales down an image above 2000 pixels or 3.75 MB, in an isolate, and writes a cut JPEG anew. It refuses a file above 50 MB, and an image above 50 million pixels before it decodes it, because a small file can unpack to very many.
 - A tool returns such references in `images`. The `tool_result` entry, the client message and the derived history hold `{id, media_type, bytes}` only; the meter counts 1600 tokens for each.
 - Just before that `tool_result` entry, `Core._keepImages` writes an `image` entry `{id, media_type, bytes, data}` for each image that the log lacks ([ADR 0038](docs/adr/0038-images-in-the-session-file.md)). `EventLog.addImage` is the only writer. No entry has an `image` as its parent, and `EventLog.entries` and `path` leave them out.
 - A session that goes on first takes the images that its results name, in any branch, from `<data-dir>/images/`, where an older den kept them. den only reads there.

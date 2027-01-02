@@ -206,7 +206,7 @@ The rows of both types come from one of these places:
 - `from`: names that den knows. `"extensions"` gives the other extensions, and `"providers"` gives the providers.
 - `den.setting("off", { choices = names })` in `init.lua`: names that you find while the extension loads. `extension.json` still declares the option. The call also returns the value.
 
-A saved name can be missing from the rows, such as that of a removed extension. Your code still gets it, so ignore a name that you do not know. In `numbers`, the user can also add a name. With `from = "providers"`, such a name is a provider, `/` and the start of the names of its models. A name never ends right after the provider with a `/`.
+A saved name can be missing from the rows, such as that of a removed extension. Your code still gets it, so ignore a name that you do not know. In `numbers`, the user can also add a name. With `from = "providers"`, such a name is one model, as in `router/cx/gpt-6`, or ends with a `/` for a group of models, as in `router/cx/`. Let the most exact name win: the model, then the group, then the provider. All models of a provider have only its name, without a `/`.
 
 Some options are known only when the extension runs, such as a key for each server in a file of the user. Declare such an option in `init.lua`, with the same fields: `den.setting("home", { type = "secret", label = "Key of home" })`. The call also returns the value. You can declare an option only while the extension loads, and once for each key.
 
@@ -341,7 +341,7 @@ An error in `run` becomes a result with `is_error`, so the model can try again.
 - `call.parent` is the id of the tool call that made this one. It is nil when the model made it.
 - `call.run(name, input)` and `call.run_all(calls)` call [other tools](#calls-of-other-tools).
 
-To give the model an image, put what `den.fs.image(path)` returned into `images`. The function takes PNG, JPEG, GIF and WebP. It returns nil when the file is missing or no image. It raises an error when the image is larger than 50 MB or den cannot decode it.
+To give the model an image, put what `den.fs.image(path)` returned into `images`. The function takes PNG, JPEG, GIF and WebP. It returns nil when the file is missing or no image. It raises an error when the image is larger than 50 MB, has more than 50 million pixels, or den cannot decode it.
 
 When a tool result names the image, den writes it into the session file, where it stays. Before that, den keeps it only until `/reload` or the exit, so do not save such a value for later.
 

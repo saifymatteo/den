@@ -554,7 +554,12 @@ void main() {
 
     /// Opens `/settings` with [_named] and the saved [options], and runs [body] in the group of the extension. Then it
     /// saves, and returns what the file has.
-    Future<Object?> inGroup(Map<String, Object?> options, Future<void> Function(NoctermTester tester) body) async {
+    late Core core;
+    Future<Object?> inGroup(
+      Map<String, Object?> options,
+      Future<void> Function(NoctermTester tester) body, {
+      String init = '',
+    }) async {
       final h = Harness.create();
       final file = File('${h.dataDir}/settings.json')
         ..writeAsStringSync(
@@ -562,7 +567,7 @@ void main() {
             'options': {'named': options},
           }),
         );
-      final core = await h.core(extensions: [_named(h)]);
+      core = await h.core(extensions: [_named(h, init: init)]);
       await testNocterm('names', (tester) async {
         await pumpTui(tester, core);
         final listed = core.messages.firstWhere((m) => m['type'] == 'settings');
@@ -606,7 +611,7 @@ void main() {
           expect(screen(), matches(RegExp(r'\[ \] gone +not available now')));
 
           await delete(tester);
-          expect(screen(), isNot(contains('again')), reason: 'blue is there');
+          expect(screen(), contains('cannot remove blue, because it is available'));
           await tester.sendEnter();
           expect(screen(), contains('› [ ] blue'));
           await tester.enterText('old');
@@ -649,11 +654,14 @@ void main() {
           await tester.sendEnter();
           expect(screen(), matches(RegExp(r'› claude-code +50')));
           await delete(tester);
-          expect(screen(), contains('ctrl+d again removes claude-code'));
+          expect(screen(), contains('ctrl+d again removes the number of claude-code'));
           await delete(tester);
           expect(screen(), matches(RegExp(r'› claude-code +not set')));
+          await delete(tester);
+          expect(screen(), contains('claude-code has no number. Its row stays'));
 
           await tester.enterText('gone');
+          expect(screen(), isNot(contains('has no number')), reason: 'the next key counts as always');
           await delete(tester);
           await tester.sendEscape();
           expect(screen(), contains('gone '), reason: 'it only cancels');
@@ -668,37 +676,64 @@ void main() {
       });
     });
 
-    test('numbers can have models of a provider, or any name when they are not for providers', () async {
-      final left = await inGroup({}, (tester) async {
+    test('numbers of providers take a model, or a group of them, from the list of all models', () async {
+      const router = '''
+        den.provider({ name = "router", context_window = 1000, stream = function() end, models = function()
+          return { { id = "cx/gpt-6" }, { id = "cx/gpt-6-review" }, { id = "kr/glm" }, { id = "plain" } }
+        end })
+      ''';
+      final left = await inGroup({}, init: router, (tester) async {
         String screen() => tester.terminalState.getText();
+        Future<void> openModels() async {
+          await tester.enterText('add models');
+          final all = core.messages.firstWhere((m) => m['type'] == 'models' && m['loading'] == null);
+          await tester.sendEnter();
+          await all;
+          await tester.pump();
+        }
+
         await tester.enterText('hosts');
         await tester.sendEnter();
-        await tester.enterText('add models');
-        await tester.sendEnter();
-        await tester.enterText('echo');
-        await tester.sendEnter();
-        await tester.sendEnter();
-        expect(screen(), contains('a name, please'));
-        await tester.enterText('gpt ');
+        await openModels();
+        await tester.enterText('router');
+        expect(screen(), matches(RegExp(r'› router/cx/ +all 2 models')));
+        expect(screen(), matches(RegExp(r'  router/kr/ +its 1 model')));
+        expect(screen(), isNot(contains('router/plain/')));
         await tester.sendEnter();
         await tester.enterText('25');
         await tester.sendEnter();
-        expect(screen(), matches(RegExp(r'› echo/gpt +25')));
-        await tester.sendEscape();
-        await tester.sendArrowUp();
-        await tester.sendArrowUp();
+        expect(screen(), matches(RegExp(r'› router/cx/ +25')));
+
+        await openModels();
+        await tester.enterText('review');
+        expect(screen(), contains('› router/cx/gpt-6-review'));
         await tester.sendEnter();
-        await tester.enterText('add a name');
+        await tester.enterText('0');
         await tester.sendEnter();
-        await tester.enterText('two');
-        await tester.sendEnter();
-        await tester.enterText('7');
-        await tester.sendEnter();
-        expect(screen(), matches(RegExp(r'› two +7')));
+        expect(screen(), matches(RegExp(r'› router/cx/gpt-6-review +0')));
         await tester.sendEscape();
       });
       expect(left, {
-        'hosts': {'away': 4, 'echo/gpt': 25},
+        'hosts': {'away': 4, 'router/cx/': 25, 'router/cx/gpt-6-review': 0},
+      });
+    });
+
+    test('numbers that are not for providers can have any name', () async {
+      final left = await inGroup({}, (tester) async {
+        await tester.enterText('times');
+        await tester.sendEnter();
+        await tester.enterText('add a name');
+        await tester.sendEnter();
+        await tester.sendEnter();
+        expect(tester.terminalState, containsText('a name, please'));
+        await tester.enterText('two ');
+        await tester.sendEnter();
+        await tester.enterText('7');
+        await tester.sendEnter();
+        expect(tester.terminalState.getText(), matches(RegExp(r'› two +7')));
+        await tester.sendEscape();
+      });
+      expect(left, {
         'times': {'one': 5, 'two': 7},
       });
     });
@@ -866,6 +901,8 @@ void main() {
         expect(auth(h).readAsStringSync(), contains(secret));
         await tester.sendKeyEvent(ctrl(LogicalKey.keyD));
         expect(tester.terminalState.getText(), matches(RegExp(r'› API key +not set')));
+        await tester.sendKeyEvent(ctrl(LogicalKey.keyD));
+        expect(tester.terminalState, containsText('nothing to remove: API key is not set'));
       });
       expect(auth(h).readAsStringSync(), isNot(contains(secret)));
     });
