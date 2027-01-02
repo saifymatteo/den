@@ -223,15 +223,17 @@ const _drainGrace = Duration(milliseconds: 500);
 
 class _Proc {
   final Object owner;
-  final Process process;
-  final _events = Queue<Map<String, Object?>>();
+
+  /// Null once the extension read the exit: nothing is left to do with the process then.
+  Process? _process;
+  var _events = Queue<Map<String, Object?>>();
   final done = Completer<Map<String, Object?>>();
   Completer<void>? _wake;
   Timer? _timer;
   var _killed = false;
   var _timedOut = false;
 
-  _Proc(this.owner, this.process, {required bool lines, Duration? timeout}) {
+  _Proc(this.owner, Process process, {required bool lines, Duration? timeout}) : _process = process {
     // A write to a process that exited fails asynchronously; write() reports it.
     process.stdin.done.catchError((_) {});
     if (timeout != null) {
@@ -272,7 +274,13 @@ class _Proc {
       if (done.isCompleted) return done.future;
       await (_wake ??= Completer<void>()).future;
     }
-    return _events.removeFirst();
+    final event = _events.removeFirst();
+    // An extension can start thousands of processes until the next reload. Of this one, only [done] stays.
+    if (event.containsKey('exit')) {
+      _process = null;
+      _events = Queue();
+    }
+    return event;
   }
 
   /// The last write. Each one waits for the one before: stdin refuses data during a flush.
@@ -285,19 +293,22 @@ class _Proc {
   }
 
   /// Closes stdin after the writes that still wait.
-  Future<void> closeStdin() => _written.then((_) => process.stdin.close()).catchError((_) {});
+  Future<void> closeStdin() => _written.then((_) => _process?.stdin.close()).catchError((_) {});
 
   Future<void> _write(String data) async {
+    final stdin = _process?.stdin;
+    if (stdin == null) throw HostError('den.proc: cannot write to stdin: the process ended');
     try {
-      process.stdin.add(utf8.encode(data));
-      await process.stdin.flush();
+      stdin.add(utf8.encode(data));
+      await stdin.flush();
     } catch (e) {
       throw HostError('den.proc: cannot write to stdin: $e');
     }
   }
 
   Future<void> kill() async {
-    if (done.isCompleted) return;
+    final process = _process;
+    if (process == null || done.isCompleted) return;
     _killed = true;
     await _killTree(process.pid);
     await done.future;

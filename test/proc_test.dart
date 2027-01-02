@@ -187,13 +187,18 @@ void main() {
         p:close_stdin()
         p:kill()
         local words = p:read().data
-        return words .. " " .. p:read().exit .. " " .. p:read().exit
+        local first = p:read().exit
+        -- den keeps only the exit from here on.
+        local _, problem = pcall(p.write, p, "late")
+        p:close_stdin()
+        p:kill()
+        return table.concat({ words, first, p:read().exit, p:wait().exit, problem:match("cannot write .*") }, " ")
       end })
     ''',
       capabilities: ['proc'],
     );
 
-    expect((await runTool(h, [ext], 'late'))['content'], 'last words 0 0');
+    expect((await runTool(h, [ext], 'late'))['content'], 'last words 0 0 0 cannot write to stdin: the process ended');
   });
 
   test('den.proc keeps stdin writable while stdout streams line by line', () async {
