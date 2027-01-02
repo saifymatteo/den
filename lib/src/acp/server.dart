@@ -10,6 +10,9 @@ import 'rpc.dart';
 /// The version of ACP that den speaks.
 const _protocolVersion = 1;
 
+/// How long a new chat waits for the models of all providers. The models of a slower one join the list later.
+const _modelsTimeout = Duration(seconds: 2);
+
 /// Starts the core of a chat in the directory [cwd]. [onMessage] gets each of its messages, from the start on.
 typedef StartCore = Future<Core> Function(String cwd, {void Function(Map<String, Object?> message)? onMessage});
 
@@ -107,10 +110,14 @@ class _Server {
           'authMethods': <Object?>[],
         };
       case 'session/new':
-        return {'sessionId': await _during(_opening, _open(_directory(params)))};
+        final chat = await _during(_opening, _open(_directory(params)));
+        return {'sessionId': chat.id, 'configOptions': chat.options};
       case 'session/prompt':
         final chat = _chat(params);
         return {'stopReason': await chat.prompt(_text(params['prompt']))};
+      case 'session/set_config_option':
+        final chat = _chat(params)..setOption(_string(params, 'configId'), params['value']);
+        return {'configOptions': chat.options};
       case 'session/cancel':
         _chat(params).cancel();
         return const {};
@@ -122,13 +129,13 @@ class _Server {
     }
   }
 
-  /// Opens a chat and returns the id of its session.
-  Future<String> _open(String cwd) async {
-    late final String id;
-    final chat = Chat(
+  /// Opens a chat.
+  Future<Chat> _open(String cwd) async {
+    late final Chat chat;
+    chat = Chat(
       cwd,
       _dataDir,
-      update: (update) => _rpc.notify('session/update', {'sessionId': id, 'update': update}),
+      update: (update) => _rpc.notify('session/update', {'sessionId': chat.id, 'update': update}),
       warn: _warn,
     );
     final Core core;
@@ -140,14 +147,18 @@ class _Server {
     final asked = core.messages.firstWhere((m) => m['type'] == 'session');
     core.send({'type': 'session'});
     final session = await asked;
-    id = session['id']! as String;
+    chat.id = session['id']! as String;
     for (final warning in session['warnings']! as List<Object?>) {
       _warn('warning: $warning');
     }
-    _chats[id] = chat;
+    // An editor sets the model that it remembers only when the first list has it.
+    final listed = core.messages.firstWhere((m) => m['type'] == 'models' && m['loading'] == null);
+    core.send({'type': 'models'});
+    await Future.any([listed, Future<void>.delayed(_modelsTimeout)]);
+    _chats[chat.id] = chat;
     // The editor knows the chat only after the answer, so the updates come after it.
     Timer.run(chat.start);
-    return id;
+    return chat;
   }
 
   void _warn(String message) => _err.writeln('den: $message');

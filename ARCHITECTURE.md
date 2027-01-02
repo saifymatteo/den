@@ -58,6 +58,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/acp/server.dart](lib/src/acp/server.dart) | `den acp`: the methods of ACP that den answers, and the open chats. |
 | [lib/src/acp/chat.dart](lib/src/acp/chat.dart) | One chat of the editor, a client of its own core. Turns core messages into updates of ACP. |
 | [lib/src/acp/tool_calls.dart](lib/src/acp/tool_calls.dart) | The tool calls of a chat in ACP: titles, kinds, files, diffs, output and images. |
+| [lib/src/acp/chat_options.dart](lib/src/acp/chat_options.dart) | The model and the thinking level of a chat, as options of ACP. |
 | [lib/src/acp/rpc.dart](lib/src/acp/rpc.dart) | JSON-RPC over lines: reads requests, sends answers, errors and notifications. |
 | [lib/src/extension_commands.dart](lib/src/extension_commands.dart) | `den list`, `install`, `remove` and `update` of extensions. A git source is fetched to `<data dir>/extensions/.new-*`, checked, then renamed to `<data dir>/extensions/collection@<hash of the source>`, which all extensions of the source share. The rename and the write of `settings.json` succeed together, or the old files come back. A checkout goes when no installed extension uses it. |
 | [lib/src/new_extension.dart](lib/src/new_extension.dart) | `den new`: writes a new extension from a template, and the types for editors. It never changes a file that exists. The guide shows the same files, and a test compares them. |
@@ -324,6 +325,8 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
 - `ToolCalls` reads the file of `write` when the call starts, before the tool changes it: a diff without the old text means a new file, which an editor deletes to undo the call. A file above 1 MB, or one that is no text, shows no diff.
 - A diff stays after the call, in place of its result. When the call fails or is blocked, the reason takes its place.
 - The output of a running call goes out at most five times per second, with the last 10 KB of it, because each update replaces the one before. The result has all of it.
+- Each new chat asks for `models` at once, and again after a reload. The answer to `session/new` waits up to 2 s for the lists of all providers, because Winc sets the model that it remembers only when that answer has it. `config_option_update` adds the models of a slower provider.
+- The core changes the model and the level only after the running turn. `ChatOptions` shows a choice at once and keeps it until the core has it, so the panel never jumps back.
 - Only `Rpc` writes to stdout, and `print` in Lua goes to stderr. An error that does not end a turn goes to stderr.
 
 ### What clients ask for
