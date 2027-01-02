@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import '../lua/host.dart' show HostError;
+import 'confine.dart' show resolvePath;
 import 'control_characters.dart';
 import 'given.dart';
+import 'images.dart' show imageProblem;
 
 /// How a form ended, for the extension: `{action, answers, clarify, closed}`.
 typedef FormResult = Map<String, Object?>;
@@ -10,10 +12,13 @@ typedef FormResult = Map<String, Object?>;
 /// The forms that wait for an answer of the user (ADR 0039). Each `form` message is followed by one `form_closed`,
 /// whatever ended it.
 class Forms {
-  Forms(this._send);
+  Forms(this._send, {required String cwd}) : _cwd = cwd;
 
   /// Sends a message to the clients.
   final void Function(Map<String, Object?> message) _send;
+
+  /// Where the relative path of an image starts.
+  final String _cwd;
 
   final _open = <String, _OpenForm>{};
   var _count = 0;
@@ -42,7 +47,7 @@ class Forms {
     _end(form, {
       'action': action,
       if (action == 'submit') ...{
-        'answers': _answers(form.data, message['answers'] as Map? ?? const {}),
+        'answers': _answers(form.data, message['answers'] as Map? ?? const {}, _cwd),
         if (message['clarify'] == true) 'clarify': true,
       },
     });
@@ -149,23 +154,31 @@ String? _text(String name, Object? value) {
 }
 
 /// The [given] answers of the client to [form], by the id of the question, without those that say nothing.
-Map<String, Object?> _answers(Map<String, Object?> form, Map<Object?, Object?> given) {
+Map<String, Object?> _answers(Map<String, Object?> form, Map<Object?, Object?> given, String cwd) {
   final questions = {for (final q in (form['questions'] as List).cast<Map<String, Object?>>()) q['id']: q};
   final answers = <String, Object?>{};
   for (final MapEntry(key: id, value: answer as Map) in given.entries) {
     final question = questions[id];
     if (question == null) throw HostError('answers.$id: the form has no such question');
+    Map<String, Object?>? words(Object? given) {
+      try {
+        return _words(given, cwd);
+      } on HostError catch (e) {
+        throw HostError('answers.$id: ${e.message}');
+      }
+    }
+
     final known = {for (final option in question['options'] as List) (option as Map)['value']};
     final values = {...?answer['values'] as List?};
     final notes = {
       for (final MapEntry(key: value, value: note) in (answer['option_notes'] as Map? ?? const {}).entries)
-        value: ?_words(note),
+        value: ?words(note),
     };
     for (final value in [...values, ...notes.keys]) {
       if (!known.contains(value)) throw HostError('answers.$id: the question has no option "$value"');
     }
     if (values.length > 1 && question['multiple'] != true) throw HostError('answers.$id: choose one option');
-    final (own, note) = (_words(answer['own']), _words(answer['note']));
+    final (own, note) = (words(answer['own']), words(answer['note']));
     if (values.isEmpty && own == null && note == null && notes.isEmpty) continue;
     answers['$id'] = {
       'values': values.toList(),
@@ -177,13 +190,20 @@ Map<String, Object?> _answers(Map<String, Object?> form, Map<Object?, Object?> g
   return answers;
 }
 
-/// What the user wrote, `{text, images}`; null when it has neither.
-Map<String, Object?>? _words(Object? given) {
+/// What the user wrote, `{text, images}`; null when it has neither. Throws [HostError] for a path that is no image, so
+/// the user can correct the answer.
+Map<String, Object?>? _words(Object? given, String cwd) {
   if (given is! Map) return null;
   final text = given['text'] as String? ?? '';
   final images = [
-    for (final image in given['images'] as List? ?? const []) {'path': (image as Map)['path']},
+    for (final image in (given['images'] as List? ?? const []).cast<Map<Object?, Object?>>())
+      {'path': image['path'] as String, 'mark': ?image['mark']},
   ];
+  for (final {'path': path as String} in images) {
+    if (imageProblem(resolvePath(path, cwd)) case final problem?) {
+      throw HostError('the image $path $problem; remove it or add it again');
+    }
+  }
   if (text.trim().isEmpty && images.isEmpty) return null;
   return {if (text.trim().isNotEmpty) 'text': text, if (images.isNotEmpty) 'images': images};
 }

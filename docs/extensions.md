@@ -287,7 +287,7 @@ In `extension.json`, name each capability that you use. The user sees the list b
 | `den.ui.style(style)` | | no | Changes [colors](#style) |
 | `den.ui.loaded(kind, names)` | | no | Tells the user [what you loaded](#what-you-loaded) |
 | `den.ui.list_changed(name)` | | no | Tells den that the [list](#lists) of a command changed |
-| `den.ui.insert(text)` | | no | Puts text into the input, at the cursor |
+| `den.ui.insert(text, opts)` | | no | Puts text, or an image, into the [text field](#keys) where the user types |
 | `den.ui.shows_forms(opts)` | | yes | Whether the client can show a [form](#forms), or with `{background = true}` one in the background |
 | `den.ui.form(form, opts)` | | no | Asks the user with a [form](#forms) and waits for the answer, or goes on [in the background](#forms-in-the-background) |
 | `den.prompt(text, opts)` | `prompt` | no | Sends a prompt. See below. |
@@ -677,6 +677,13 @@ den.key("alt+d", function() den.ui.insert(den.date()) end, {
   description = "Put the date into the prompt",
 })
 ```
+
+`den.ui.insert` puts the text at the cursor: into the input, or into the text field of a [form](#forms) while the user types an answer or a note. In other parts of a form, den ignores the key.
+
+To insert an image, give a text that stands for it, and its path: `den.ui.insert("[Image #1] ", { image = path })`. Give each image a different text. The user deletes the text to remove the image.
+
+- In a form, den puts the image into the answer.
+- In the input, den inserts only the text. Your [`prompt` handler](#events) tells the model about the image.
 
 The user can choose another key in `/keys`. `action` is the name of the action in `keybindings.json`. A key that den itself uses never reaches the extension.
 
@@ -1150,7 +1157,9 @@ The screen of den shows a page for each question, with the `label` as its name, 
 | `note` | A note to the question |
 | `option_notes` | Notes to options, by the `value` of the option. The user can write one to an option without choosing it. |
 
-`own` and each note are a table `{text, images}`. Each image is `{path}`. One of the two can be missing.
+`own` and each note are a table `{text, images}`. One of the two can be missing. Each image is `{path, mark}`, in the order of the text. `mark` is the part of `text` that stands for the image, such as `[Image #1]`. It is missing when there is no such part.
+
+den refuses an answer with a path that is no image, and the form stays open. To show the images to the model, give each path to `den.fs.image` and put what it returns into the `images` of your [result](#tools). Use `pcall`: the file can be gone by then, or den cannot decode it. Say in the text which question each image belongs to, because the model gets the images after the text.
 
 These rules hold for forms:
 

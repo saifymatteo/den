@@ -19,7 +19,8 @@ The agent can only ask in its reply, and the user types the whole answer. pi has
 - **Without forms, `den.ui.form` raises an error.** An invented answer would look like one of the user.
 - **No field type for a secret.** A field that the core does not know is an error. Secrets go into `/settings` ([ADR 0012](0012-secrets-in-auth-json.md)).
 - **No capability.** A form gives an extension nothing that it could not get before: a `prompt` handler reads each prompt of the user without one. The form names its extension in `from`, and a client shows that.
-- **An image in an answer is the path of a file.** The bytes stay out of Lua and of the client messages.
+- **An image in an answer is the path of a file.** The bytes stay out of Lua and of the client messages. The core refuses a path that is no image, so the user can correct the answer. `mark` is the part of the text that stands for the image. Without it, the agent could not tell which image a text with several of them means.
+- **The key of an extension works in a text field of a form.** `insert` goes to the text field that has the focus, and its `image` names the file that the text stands for. So `clipboard` needs no rule in the core or in a client.
 
 ### Forms in the background
 

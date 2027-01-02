@@ -176,6 +176,8 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md), [AD
   - A form with one question needs no review: Enter sends the answer. Tab still opens the review, where the user can ask for an explanation.
   - A number chooses an option. It never sends the form, because one wrong key must not answer.
   - `n` writes a note to the option and `N` one to the question. The last row of each question takes an answer in the user's own words. Esc leaves the text field and keeps the text.
+  - In the text field, the keys of extensions work, such as Alt+V. An image shows as the same `[Image #1]` as in the input, also in the review, and the user deletes this text to remove it. An image without a text is an answer too.
+  - A form stays until the core closes it. When the core refuses the answer, such as for an image that is gone, the error stands in the transcript and the user can correct the answer.
   - The top lines name the keys that work now. Rows that do not fit scroll with the mark, between `↑ more` and `↓ more`.
   - A form in the background never opens by itself, because the user can be typing. A row above the input says `a question waits for you · alt+a to answer`. Alt+A or a click opens it, and Alt+A sets it aside and keeps the answers. After one form the next one shows, until none waits. Esc cancels only the form. A form that a turn waits for shows at once, before one in the background.
   - When the input has text, no option is marked at first, and only the keys that move the mark or the page work. So the text that the user types just then answers nothing.
@@ -224,7 +226,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 | Home, End, Ctrl+A, Ctrl+E | Go to the start and end of the line |
 | Ctrl+W, Alt+Backspace, Ctrl+Backspace, Alt+D | Delete the word before or after the cursor |
 | Ctrl+U, Ctrl+K | Delete to the start or end of the line |
-| Alt+V | Put the image on the clipboard into the prompt (the `clipboard` extension) |
+| Alt+V | Put the image on the clipboard into the prompt, or into the text field of a form (the `clipboard` extension) |
 | Shift+Tab | Next thinking level |
 | Alt+Up | Take the last queued prompt back into the input, to edit it; again for the one before |
 | Alt+S | Save the draft of the prompt now |

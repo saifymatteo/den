@@ -91,7 +91,12 @@ class ExtensionUi {
   void insert(Map<String, Object?> args) {
     final text = args['text'];
     if (text is! String) throw HostError('den.ui.insert: text must be a string');
-    _send({'type': 'insert', 'text': text});
+    final image = args['image'];
+    if (image is! String?) throw HostError('den.ui.insert: image must be a path');
+    if (image != null && text.trim().isEmpty) {
+      throw HostError('den.ui.insert: an image needs a text that stands for it');
+    }
+    _send({'type': 'insert', 'text': text, 'image': ?image});
   }
 
   /// Serves `den.ui.style`.
