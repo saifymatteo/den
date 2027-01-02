@@ -29,6 +29,9 @@ List<Command> commandsOf(Map<String, Object?> message) => [
 /// An option in `/settings`: the extension that has it, and its saved value.
 typedef _Setting = ({String owner, Option option, Object? value});
 
+/// The list of /[command] in its [menu]. [problem]: the error of its last action.
+typedef _CommandList = ({Component menu, String command, Map<Object?, Object?> list, String? problem});
+
 /// Opens a menu with [models]. [loading]: what it still waits for, or null.
 typedef _ShowModels = void Function(List<Map<Object?, Object?>> models, String? loading);
 
@@ -97,11 +100,8 @@ class Menus {
   Component? _page;
   final pageScroll = ScrollController();
 
-  /// The menu with the list of a command, the name of that command, and the error of its last action.
-  Component? _listPicker;
-  String? _listCommand;
-  String? _listProblem;
-  Map<Object?, Object?> _listed = const {};
+  /// The last list of a command that showed, also after its menu closed.
+  _CommandList? _list;
 
   /// Whether the next `commands` message opens `/keys`.
   bool _keysDue = false;
@@ -173,49 +173,43 @@ class Menus {
         final command = '${m['name']}';
         // It can come after a turn, when the user does something else: the other menu can have unsaved changes.
         if (_current != null) return note('/$command is ready: close this menu and run it again', 'dim');
-        _listProblem = null;
         _showList(command, m['list'] as Map);
-      case 'list' when _showsList(m['command']):
-        _listProblem = m['problem'] as String? ?? _listProblem;
-        _showList(_listCommand!, m['list'] as Map? ?? _listed);
+      case 'list' when _openList?.command == m['command']:
+        final (menu: _, :command, :list, :problem) = _openList!;
+        _showList(command, m['list'] as Map? ?? list, problem: m['problem'] as String? ?? problem);
         if (m['text'] case final String text) {
           _showPage([if (hasMarkdownBlocks(text)) Markdown(text) else ..._lines(text)]);
         }
-      case 'list_changed' when _showsList(m['command']):
+      case 'list_changed' when _openList?.command == m['command']:
       // After `/reload`, the new extension has the list.
-      case 'loaded' when _showsList(_listCommand):
-        send({'type': 'list', 'command': _listCommand});
+      case 'loaded' when _openList != null:
+        send({'type': 'list', 'command': _openList!.command});
       case 'commands' when _keysDue:
         _keysDue = false;
         _pickKey(commandsOf(m));
     }
   }
 
-  bool _showsList(Object? command) =>
-      _listPicker != null && identical(_current, _listPicker) && command == _listCommand;
+  /// [_list] while its menu is open.
+  _CommandList? get _openList => identical(_current, _list?.menu) ? _list : null;
 
   /// Shows [list], the rows of /[command] as they are now. A key runs its action on the marked row, and the answer draws
-  /// the list again.
-  void _showList(String command, Map<Object?, Object?> list) {
-    _listCommand = command;
-    _listed = list;
+  /// the list again. [problem] shows under the rows.
+  void _showList(String command, Map<Object?, Object?> list, {String? problem}) {
     final actions = (list['actions'] as List).cast<Map<Object?, Object?>>();
     bool act(String? key, String id) {
       if (!actions.any((action) => action['key'] == key)) return false;
-      update(() {
-        _listProblem = null;
-        _showList(command, list);
-      });
+      update(() => _showList(command, list));
       send({'type': 'action', 'command': command, 'key': key, 'row': id});
       return true;
     }
 
-    _current = _listPicker = Picker(
+    final menu = Picker(
       key: ValueKey('list $command'),
       title: '${list['title']}',
       keys: [for (final action in actions) '${action['key']} ${action['label']}', 'esc closes'].join(' · '),
       empty: '${list['empty'] ?? 'nothing to show'}',
-      problem: _listProblem,
+      problem: problem,
       items: [
         for (final row in (list['rows'] as List).cast<Map<Object?, Object?>>())
           PickerItem.row(id: '${row['id']}', row: row, group: row['group'] as String?),
@@ -225,6 +219,8 @@ class Menus {
       onKey: _scrollPage,
       onClose: _close,
     );
+    _current = menu;
+    _list = (menu: menu, command: command, list: list, problem: problem);
   }
 
   /// Shows [parts] in place of the transcript, from the top.
