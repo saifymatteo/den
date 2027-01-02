@@ -6,6 +6,7 @@
 ---@field env? table<string, string|den.Null> Variables. den.json.null removes one, such as HOME.
 ---@field settings? table<string, any> Values of the options in extension.json
 ---@field interactive? boolean As in the TUI. Default: as in `den -p`.
+---@field terminal? boolean Whether den owns the terminal. Default: the value of interactive.
 ---@field provider? string Who answers. Default: "echo", which plays test.replies.
 ---@field timeout? number Milliseconds. Default: 30000.
 

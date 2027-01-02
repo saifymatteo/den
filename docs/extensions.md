@@ -1178,6 +1178,7 @@ In the root of a collection, `den new <name>` makes one more extension. It does 
 | `env` | Variables. `den.json.null` removes one, such as `HOME`. |
 | `settings` | Values of your settings, also of secrets |
 | `interactive` | `true`: as in den with its screen. Default: as in `den -p`. |
+| `terminal` | Whether den owns the terminal. Default: the value of `interactive`. Set `false` beside `interactive = true` to test a den that someone drives without a terminal. |
 | `provider` | Who answers. Default: `"echo"`. |
 | `timeout` | Milliseconds. Default: 30000. |
 
