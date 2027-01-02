@@ -132,8 +132,8 @@ class ToolGroup extends Block implements Foldable {
   final String? skill;
   final tools = <ToolCall>[];
 
-  /// The calls that show while the group is closed: those that run or failed.
-  Iterable<ToolCall> get urgent => tools.where((t) => t.result == null || t.isError);
+  /// The calls that show while the group is closed.
+  Iterable<ToolCall> get urgent => tools.where((t) => t.isUrgent);
 
   /// Whether the group hides a call while it is closed.
   bool get folds => urgent.length < tools.length;
@@ -146,6 +146,9 @@ class ToolCall implements Foldable {
   ToolCall(this.name, this.input, {required this.open});
   final String name;
   final Object? input;
+
+  /// The calls that the tool made itself, in order.
+  final inner = <ToolCall>[];
 
   /// Partial output while the tool runs; the result replaces it.
   final output = StringBuffer();
@@ -166,8 +169,22 @@ class ToolCall implements Foldable {
   /// How many of [lines] show while the call is closed: the first ones while it runs, the first one of an error.
   int get closedLines => result == null ? shortResultLines : (isError ? 1 : 0);
 
-  /// Whether the call hides lines while it is closed.
-  bool get folds => lines.length > closedLines;
+  /// Whether it runs or failed.
+  bool get isUrgent => result == null || isError;
+
+  /// Those of [inner] that show while the call is closed. After its end none does: its result says what counts.
+  Iterable<ToolCall> get closedInner => result == null ? inner.where((t) => t.isUrgent) : const [];
+
+  /// Whether the call hides lines or inner calls while it is closed.
+  bool get folds => lines.length > closedLines || closedInner.length < inner.length;
+
+  /// Opens or closes the call with its inner calls.
+  void openAll(bool open) {
+    this.open = open;
+    for (final tool in inner) {
+      tool.openAll(open);
+    }
+  }
 
   @override
   bool open;
@@ -376,6 +393,10 @@ class Transcript {
       case 'tool_call':
         final tool = ToolCall('${m['name']}', m['input'], open: _expanded);
         _tools[m['id']] = tool;
+        if (_tools[m['parent']] case final parent?) {
+          parent.inner.add(tool);
+          return;
+        }
         final skill = skillOf(tool.name, tool.input);
         final last = blocks.lastOrNull;
         final joins = skill == null && last is ToolGroup && last.skill == null;
@@ -449,6 +470,10 @@ class Transcript {
         return;
       case 'tool_call' || 'tool_result' || 'error' || 'compact':
         receive({...data, 'type': entry['type']});
+      case 'inner_call':
+        receive({...data, 'type': 'tool_call'});
+      case 'inner_result':
+        receive({...data, 'type': 'tool_result'});
     }
   }
 
@@ -497,7 +522,7 @@ class Transcript {
       if (block case final Foldable foldable) foldable.open = _expanded;
       if (block is ToolGroup) {
         for (final tool in block.tools) {
-          tool.open = _expanded;
+          tool.openAll(_expanded);
         }
       }
     }

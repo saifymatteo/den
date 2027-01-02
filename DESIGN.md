@@ -173,6 +173,7 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md), [AD
   - A mouse click on a call line opens or closes the full output of that call.
   - Ctrl+O opens or closes all groups and calls.
   - A failed call always shows its line, also in a closed group.
+  - The calls that a tool made itself stand under its line, one step to the right ([ADR 0040](docs/adr/0040-an-extension-calls-a-tool.md)). While the tool runs, those that run or failed always show; after its end, a click on the call shows all of them. The group counts only the calls of the model.
   - A `read` of a `SKILL.md` leaves the group and gets a block of its own, `▸ ✓ skill tdd`, in the colors of `/skill:tdd`. So the user sees each skill that the model uses.
   - The sign `▸` shows only on a block that hides something.
 - The input sits between two rules, next to the sidebar: no sides, no prompt sign, no placeholder. Its text is in line with the replies. During a turn, the rule above it shows a word that changes every few seconds, and the time: `Cooking · 12s`, then `✓ done · 14s` or `✗ stopped · 14s` ([ADR 0032](docs/adr/0032-words-above-the-input.md)). It has the real text for what the transcript does not show, such as `Compacting the context`, also when that happens inside a turn. Esc cancels.

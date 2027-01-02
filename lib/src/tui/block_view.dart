@@ -353,7 +353,10 @@ class BlockView extends StatelessComponent {
   /// call is open, else its [ToolCall.closedLines]. A click on any of it opens or closes the call, and `▸` shows,
   /// only when there is more to see. A call that runs opens too, because its line can be cut.
   /// With [signs] a call without one keeps its room, in line with the others.
-  Component _tool(ToolCall tool, bool signs) {
+  ///
+  /// The calls that the tool made itself ([isInner]) stand between the line and the output, one step to the right. They
+  /// have click areas of their own, beside those of the call.
+  Component _tool(ToolCall tool, bool signs, {bool isInner = false}) {
     final result = tool.result;
     final (lines, folds) = (tool.lines, tool.folds);
     final limit = tool.open ? lines.length : tool.closedLines;
@@ -363,11 +366,16 @@ class BlockView extends StatelessComponent {
       (_, true) => ('✗', palette.bad),
       _ => ('✓', palette.good),
     };
-    return GestureDetector(
+    final inner = (tool.open ? tool.inner : tool.closedInner).toList();
+    final innerSigns = inner.any((t) => t.folds);
+    Component area(List<Component> children) => GestureDetector(
       onTap: folds || result == null ? () => _flip(tool) : null,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        area([
           RichText(
             text: TextSpan(
               children: [
@@ -397,7 +405,12 @@ class BlockView extends StatelessComponent {
             // A finished call that cannot open shows its whole line at once.
             maxLines: tool.open || result != null && !folds ? null : 1,
           ),
-          if (result == null) Text('    running…', style: _grey),
+          // For an inner call the sign is enough: many can run at the same time.
+          if (result == null && !isInner && inner.isEmpty) Text('    running…', style: _grey),
+        ]),
+        for (final call in inner)
+          Padding(padding: const EdgeInsets.only(left: 2), child: _tool(call, innerSigns, isInner: true)),
+        area([
           if (limit > 0 && lines.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(left: 4),
@@ -409,8 +422,8 @@ class BlockView extends StatelessComponent {
               ), () => _output(tool, lines.take(limit).toList())),
             ),
           if (cut && limit > 0) Text('    … ${lines.length - limit} more lines (click to open)', style: _grey),
-        ],
-      ),
+        ]),
+      ],
     );
   }
 }
