@@ -139,6 +139,8 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/core/command_lists.dart](lib/src/core/command_lists.dart) | Runs the commands of extensions and keeps the last list of each: serves the messages `list` and `action`, and sends `list_changed`. |
 | [lib/src/core/forms.dart](lib/src/core/forms.dart) | The open forms of `den.ui.form`: checks each form and its answer, and closes them. See "Forms". |
 | [lib/src/core/event_log.dart](lib/src/core/event_log.dart) | Append-only JSONL event log. |
+| [lib/src/core/session_store.dart](lib/src/core/session_store.dart) | `den.sessions`: the groups of sessions and their trash. See "The trash of sessions". |
+| [lib/src/core/session_request.dart](lib/src/core/session_request.dart) | `den.session.open`: reads and checks what the extension asks for. |
 | [lib/src/core/log_lines.dart](lib/src/core/log_lines.dart) | Reads the lines of a session file, and jumps over the data of images. |
 | [lib/src/core/session_lock.dart](lib/src/core/session_lock.dart) | The lock of a den on the session that it has open. |
 | [lib/src/core/history.dart](lib/src/core/history.dart) | Derived history and compacted path. Pure functions. |
@@ -241,7 +243,7 @@ The system prompt stays the same bytes in a session, or the prompt cache is lost
 
 [ADR 0039](docs/adr/0039-forms.md) has the reasons, and `protocol.dart` the fields of `form`, `form_answer` and `form_closed`.
 
-- `CoreOptions.forms` says whether the client shows forms. The TUI does, `den -p` does not. It never changes while den runs.
+- `CoreOptions.forms` says whether the client shows forms. The TUI does, `den -p` and `den acp` do not. It never changes while den runs.
 - `den.ui.form` waits for the end of its form. A form that opens during a turn belongs to that turn (`Processes.turnOfCaller`), as a process does; that of a `stop` handler does not.
 - den gives the extension a `reason` for each form that it closes (`FormClose`). A cancel that comes from the exit is `exit`, not `cancelled`, so an extension can show the form again in the next den.
 - `Core._cancel` closes the forms of the turn. A `form_answer` with `cancel` calls it for the turn of the form.

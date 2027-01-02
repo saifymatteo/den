@@ -88,7 +88,7 @@ Both transports use the same extension API.
 - An extension that is not bundled can have a `version` in `extension.json` and a `CHANGELOG.md`. After an update, the TUI shows what changed, as for den itself. `/changelog` shows all releases of den, `/changelog <name>` those of an extension ([ADR 0020](docs/adr/0020-changelogs.md)).
 - A command declares its argument or its subcommands, with descriptions and choices. den completes them, refuses the rest and explains a mistake, so an extension has no parser ([ADR 0034](docs/adr/0034-declared-arguments.md)). The commands of den do the same.
 - A command can return a list with actions as data. den draws it as its own menus: typing filters, and a key runs an action on the marked row ([ADR 0034](docs/adr/0034-declared-arguments.md)).
-- An extension asks the user with a form, which is data too ([ADR 0039](docs/adr/0039-forms.md)). `den -p` has no forms, and an extension knows that when it registers its tools.
+- An extension asks the user with a form, which is data too ([ADR 0039](docs/adr/0039-forms.md)). `den -p` and an editor (`den acp`) have no forms, and an extension knows that when it registers its tools.
 - A command can open a new session with a model, a thinking level, a parent and a first prompt ([ADR 0037](docs/adr/0037-open-a-session.md)).
 - The core moves groups of old sessions to a trash, restores and deletes them, and knows which ones are open in any den. An extension with the capability `sessions` decides which and when: `session-cleanup` of den-extensions ([ADR 0044](docs/adr/0044-cleanup-of-sessions.md)).
 - Custom TUI overlays are out of version 1: an extension gives data, and the client draws it.
@@ -187,7 +187,7 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md), [AD
   - The top lines name the keys that work now. Rows that do not fit scroll with the mark, between `↑ more` and `↓ more`.
   - A form in the background never opens by itself, because the user can be typing. A row above the input says `a question waits for you · alt+a to answer`. Alt+A or a click opens it, and Alt+A sets it aside and keeps the answers. After one form the next one shows, until none waits. Esc cancels only the form. A form that a turn waits for shows at once, before one in the background.
   - When the input has text, no option is marked at first, and only the keys that move the mark or the page work. So the text that the user types just then answers nothing.
-- An image that an extension shows ([ADR 0043](docs/adr/0043-images-in-the-transcript.md)) scrolls with the text, in Ghostty and in kitty, also inside tmux with `allow-passthrough on`. Over it stands its path, a link that opens the file. Another terminal shows only the link. When the file is gone, the reason follows the path.
+- An image that an extension shows ([ADR 0043](docs/adr/0043-images-in-the-transcript.md)) scrolls with the text, in Ghostty and in kitty, also inside tmux with `allow-passthrough on`. Over it stands its path, a link that opens the file. Another terminal shows only the link, and an editor the text and the path. When the file is gone, the reason follows the path.
 - The result of a command is grey, with no sign before it. The command, such as `/hindsight`, stands over a result of several lines.
 - The last line of a turn is `14:32 · 3.1s`.
 - Replies render as markdown: headings without `#` (h1 underlined and bold, h2 bold, the others only in color), `- ` bullets, inline code and headings in color, one blank line between blocks, one column of left padding. A link is an OSC 8 link of the terminal and shows only its text; the URL follows it where the terminal is not known to open links, or cannot open that target. den renders it itself (`lib/src/tui/markdown.dart`), because Nocterm's `MarkdownText` cannot change bullets or spacing. Thinking text and tool output stay plain text, but a file that `read` shows has the colors of its language ([ADR 0025](docs/adr/0025-colors-in-blocks.md)).
@@ -235,6 +235,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 | Alt+V | Put the image on the clipboard into the prompt, or into the text field of a form (the `clipboard` extension) |
 | Shift+Tab | Next thinking level |
 | Alt+Up | Take the last queued prompt back into the input, to edit it; again for the one before |
+| Alt+A | Open the question of an extension that waits in the background, or set it aside |
 | Alt+S | Save the draft of the prompt now |
 | PageUp, PageDown | Scroll the transcript |
 | Ctrl+Up, Ctrl+Down | Scroll to the prompt before or after |

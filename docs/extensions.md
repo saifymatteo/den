@@ -1103,9 +1103,9 @@ In place of a name you can give `{ name = "greeting", from = path }`. Then den a
 
 ## Forms
 
-`den.ui.form(form)` asks the user and returns when the form is over. den draws the form, and an editor that works with den can show a simpler one. ⚠ Never ask for a password, a key or a token: what the user types reaches your extension as plain text. Use a [setting](#settings) of the type `secret`.
+`den.ui.form(form)` asks the user and returns when the form is over. Only the screen of den shows forms today. ⚠ Never ask for a password, a key or a token: what the user types reaches your extension as plain text. Use a [setting](#settings) of the type `secret`.
 
-`den -p` and subagents have nobody to ask. There `den.ui.shows_forms()` is false and `den.ui.form` raises an error. Ask it while your extension loads, and register a tool only when it can work. The answer stays the same while den runs.
+`den -p` and subagents have nobody to ask, and an editor (`den acp`) shows no forms. There `den.ui.shows_forms()` is false and `den.ui.form` raises an error. Ask it while your extension loads, and register a tool only when it can work. The answer stays the same while den runs.
 
 This extension lets the model ask where to deploy. It is `deploy/extension.json`:
 

@@ -4,7 +4,7 @@ Status: accepted (2027-01-02).
 
 ## Context
 
-The agent can only ask in its reply, and the user types the whole answer. pi has `ask_user`: a form with choices, notes and images. It draws the form itself, so it works in the terminal of pi and nowhere else. A client for editors is planned, over the [Agent Client Protocol](https://agentclientprotocol.com/protocol/v1/elicitation) (ACP). It can show only flat forms.
+The agent can only ask in its reply, and the user types the whole answer. pi has `ask_user`: a form with choices, notes and images. It draws the form itself, so it works in the terminal of pi and nowhere else. Editors drive den over the Agent Client Protocol ([ADR 0042](0042-den-in-an-editor.md)). It has [flat forms](https://agentclientprotocol.com/protocol/v1/elicitation) only, and `den acp` shows none yet.
 
 ## Decision
 
@@ -35,6 +35,8 @@ The agent can only ask in its reply, and the user types the whole answer. pi has
 
 ## How it maps to ACP
 
+`den acp` does not use this yet.
+
 | Form | Elicitation |
 |---|---|
 | `title`, `prompt` | `message`, and the `title` and `description` of the field |
@@ -60,5 +62,6 @@ No question is a required field, because a form can have open questions. Notes, 
 - An extension must handle own words and a missing answer, also when its own question looks closed.
 - A form that opens during a turn belongs to that turn, as a process does, except one in the background.
 - Two dens with the same session each show the form. Each is a branch of its own in the log, so each conversation gets the answer that the user gave there.
+- `/fork` copies the record of an open form in the background. So the original and the copy each show the form, and each can get an answer.
 - A `session_start` handler that waits for a form holds the start of den. It has to ask in a task.
 - An open form is lost at the exit. An extension that wants it back writes a record ([ADR 0014](0014-records-of-extensions.md)).

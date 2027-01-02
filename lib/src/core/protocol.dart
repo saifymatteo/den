@@ -43,8 +43,8 @@ final clientMessages = <String, Fields>{
   'action': {'command': _string, 'key': _string, 'row': _string},
   // Ends the form with this id; see `form`. The core ignores it when that form is closed already. `submit`: with the
   // answers by the id of the question; a question can be missing. `decline`: the agent goes on without an answer.
-  // `cancel`: the turn that waits for the form stops too; none waits for one with `background`. clarify: the user asks for an explanation in place of an
-  // answer; the notes say of what.
+  // `cancel`: the turn that waits for the form stops too; none waits for one with `background`. clarify: the user asks
+  // for an explanation in place of an answer; the notes say of what.
   'form_answer': {
     'id': _string,
     'action': _oneOf(const ['submit', 'decline', 'cancel']),
