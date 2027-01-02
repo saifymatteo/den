@@ -1,14 +1,11 @@
--- Bundled `clipboard` extension: Alt+V puts the image on the clipboard into the prompt.
--- It saves the image as a PNG file in the data dir and inserts "[Image #1] " at the cursor, as in pi.
+-- Bundled `clipboard` extension: Alt+V puts the image on the clipboard into the prompt or the answer of a form.
+-- It saves the image as a PNG file in the temp directory and inserts "[Image #1] " at the cursor, as in pi.
 -- A sent prompt gets the path of each image it still names; the model sees them with the read
--- tool. A deleted mark drops its image. The bytes go from the clipboard program to the file and never
--- through Lua. Programs: wl-paste or xclip on Linux, osascript on macOS, PowerShell on Windows.
+-- tool. The answer of a form gets its images from den. A deleted mark drops its image. The bytes go
+-- from the clipboard program to the file and never through Lua. Programs: wl-paste or xclip on Linux, osascript on macOS, PowerShell on Windows.
 -- DEN_WL_PASTE replaces wl-paste.
 
 local paths = require("den.paths")
-local dir
-
-den.on("session_start", function(event) dir = event.data_dir end)
 
 -- The command that writes the clipboard image to the file in $DEN_PASTE_FILE. It fails, or
 -- leaves the file empty, when the clipboard has no image.
@@ -36,22 +33,45 @@ local function writer()
   error("install wl-clipboard (Wayland) or xclip (X11) to paste images", 0)
 end
 
+-- A path for a new image that only the user can read. It is not from den.fs.temp, whose files go at
+-- /reload: the model can read an image later. Nothing but the system removes it.
+local function new_file()
+  if den.platform() == "windows" then
+    -- This temp directory belongs to the user.
+    local temp = den.env("TMP") or den.env("TEMP") or error("TEMP is not set", 0)
+    return paths.join(temp, "den-clipboard-" .. den.now() .. ".png")
+  end
+  -- Other users share this one, so the image gets a directory that mktemp makes for the user alone.
+  local template = paths.join(den.env("TMPDIR") or "/tmp", "den-clipboard-XXXXXX")
+  local out, err, exit = den.proc.spawn({ cmd = "mktemp", args = { "-d", template }, timeout = 10000,
+    background = true }):collect()
+  if exit.exit ~= 0 then error("cannot make a temp directory: " .. err, 0) end
+  return paths.join((out:gsub("\n$", "")), "image.png")
+end
+
 -- Files of the pasted images, by number. The numbers go on after /new, so a prompt from the
--- history still finds its images.
-local images, saved = {}, 0
+-- history still finds its images. A record takes them over a /reload.
+local images = {}
+
+den.on("shutdown", function(event)
+  if event.reason == "reload" and #images > 0 then den.record({ images = images }) end
+end)
+
+den.on("session_start", function(event)
+  local last = event.records[#event.records]
+  if last and #images == 0 then images = last.images end
+end)
 
 den.key("alt+v", function()
   local cmd, argv = writer()
-  saved = saved + 1
-  local path = paths.join(dir, "clipboard", den.now() .. "-" .. saved .. ".png")
-  den.fs.write(path, "") -- makes the directory
+  local path = new_file()
   local proc = den.proc.spawn({ cmd = cmd, args = argv, env = { DEN_PASTE_FILE = path }, timeout = 10000,
     background = true })
   proc:close_stdin()
   local _, _, exit = proc:collect()
   if exit.exit ~= 0 or not den.fs.image(path) then error("the clipboard has no image", 0) end
   images[#images + 1] = path
-  den.ui.insert("[Image #" .. #images .. "] ")
+  den.ui.insert("[Image #" .. #images .. "] ", { image = path })
 end, { action = "app.clipboard.pasteImage", description = "Put the image on the clipboard into the prompt" })
 
 den.on("prompt", function(event)

@@ -7,6 +7,9 @@ import '../core/commands.dart';
 import '../release_notes.dart';
 import 'block_view.dart';
 import 'copy_area.dart';
+import 'form_answer.dart';
+import 'form_view.dart';
+import 'image_view.dart';
 import 'items.dart';
 import 'glow_rule.dart';
 import 'keymap.dart';
@@ -19,6 +22,7 @@ import 'prompt_editor.dart';
 import 'prompt_history.dart';
 import 'scroll_thumb.dart';
 import 'status.dart';
+import 'terminal_images.dart';
 import 'theme.dart';
 import 'transcript.dart';
 import 'transcript_scroll.dart';
@@ -42,7 +46,9 @@ import 'widgets.dart';
 /// then the draft. A click on a group line or a call line opens or
 /// closes it; a drag or a double click on any text copies it ([CopyArea]).
 /// A `/` opens a popup of the commands, inside a text one of the skills: Up and Down move the mark,
-/// Tab completes, Enter runs, Esc closes. After the name of a command it shows what that accepts. An `@` opens one of the files. `/keys` changes the keys ([Keymap]); the keys above are the defaults.
+/// Tab completes, Enter runs, Esc closes. After the name of a command it shows what that accepts. An `@` opens one of the files.
+/// A form of an extension takes the place of the input ([FormView]); one in the background waits in a row above it until
+/// Alt+A. `/keys` changes the keys ([Keymap]); the keys above are the defaults.
 class DenTui extends StatefulComponent {
   const DenTui({
     super.key,
@@ -58,6 +64,7 @@ class DenTui extends StatefulComponent {
     this.home,
     this.version,
     this.opensLinks = false,
+    this.images,
     this.now = DateTime.now,
   });
 
@@ -93,6 +100,9 @@ class DenTui extends StatefulComponent {
   /// Whether the terminal opens links; else their URLs show too.
   final bool opensLinks;
 
+  /// The images of the terminal, which its backend has too. Default: each image is a link.
+  final TerminalImages? images;
+
   /// The clock for the time of a turn and the words above the input; a test gives its own.
   final DateTime Function() now;
 
@@ -108,6 +118,7 @@ class _DenTuiState extends State<DenTui> {
   late final _keymap = component.keymap ?? Keymap.memory();
   late final _themes = component.themes ?? Themes.builtIn();
   late final _releaseNotes = component.releaseNotes ?? ReleaseNotes.none();
+  late final _images = component.images ?? TerminalImages(asks: false);
   late final _draft = component.draft ?? PromptDraft.memory();
   late final _editor = PromptEditor(
     history: component.history ?? PromptHistory.memory(),
@@ -155,6 +166,20 @@ class _DenTuiState extends State<DenTui> {
 
   /// The key that each action of an extension has in the core, such as `alt+v`.
   Map<String, String> _extensionKeys = const {};
+
+  /// The open forms, oldest first. The first one shows in place of the input, once no menu is open. One in the
+  /// background counts only while the user is [_answering].
+  final _forms = <Map<Object?, Object?>>[];
+
+  /// The view of each form that showed, by the id of the form.
+  final _formKeys = <Object?, GlobalKey<FormViewState>>{};
+
+  /// What the user answered so far, by the id of the form.
+  final _formAnswers = <Object?, List<FormAnswer>>{};
+
+  /// Whether the user opened the forms in the background.
+  bool _answering = false;
+  Iterable<Map<Object?, Object?>> get _backgroundForms => _forms.where((form) => form['background'] == true);
 
   final _scroll = TranscriptScroll();
 
@@ -210,6 +235,7 @@ class _DenTuiState extends State<DenTui> {
   /// Shows the session in [info] (a `session` message) in place of the old one.
   void _showSession(Map<String, Object?> info) {
     _session = info;
+    _images.clear();
     _meter = (info['meter'] as Map?)?.cast<String, Object?>();
     _scroll.scrollToBottom();
     _status.start(info);
@@ -220,6 +246,25 @@ class _DenTuiState extends State<DenTui> {
     _setOptions(info);
     _setKeys(info['keys']);
     _transcript.start(info);
+    _forms.clear();
+    _formKeys.clear();
+    _formAnswers.clear();
+    _answering = false;
+    ((info['forms'] as List?) ?? const []).cast<Map<Object?, Object?>>().forEach(_forms.add);
+  }
+
+  void _closeForm(Object? id) {
+    _forms.removeWhere((form) => form['id'] == id);
+    _formKeys.remove(id);
+    _formAnswers.remove(id);
+    // The next one must not take the input away.
+    if (_backgroundForms.isEmpty) _answering = false;
+  }
+
+  /// Puts [text] into the text field that has the focus.
+  void _insert(String text, String? image) {
+    final form = _formKeys.values.map((key) => key.currentState).nonNulls.firstOrNull;
+    if (form == null || !form.insert(text, image: image)) _editor.insert(text);
   }
 
   void _receive(Map<String, Object?> m) {
@@ -244,8 +289,12 @@ class _DenTuiState extends State<DenTui> {
         _themes.load();
         _setKeys(m['keys']);
         _showProblems();
+      case 'form':
+        _forms.add(m);
+      case 'form_closed':
+        _closeForm(m['id']);
       case 'insert':
-        _editor.insert('${m['text']}');
+        _insert('${m['text']}', m['image'] as String?);
       case 'taken_back':
         if (m['text'] case final String text) _editor.takeBack(text);
       case 'commands':
@@ -395,6 +444,16 @@ class _DenTuiState extends State<DenTui> {
     return _editor.onKey(event) ?? _keymap.isIdle(event);
   }
 
+  /// The keys that a form does not use: those that read the conversation or set the form aside work, and in its text
+  /// field those of extensions, which can insert something.
+  void _onFormKey(KeyboardEvent event, {required bool inField}) {
+    const working = {'app.tools.expand', 'app.thinking.toggle', 'app.widgets.toggle', 'app.form.answer'};
+    final action = _keymap.actionOf(event);
+    if (action == null) return;
+    final works = working.contains(action) || action.startsWith('tui.altScreen.');
+    if (works || inField && _extensionKeys.containsKey(action)) _act(action);
+  }
+
   /// Work of the turn before, such as a memory retain, can hold the exit for seconds.
   void _quit() {
     setState(() => _quitting = true);
@@ -431,6 +490,8 @@ class _DenTuiState extends State<DenTui> {
         setState(_transcript.toggleThinking);
       case 'app.message.dequeue':
         if (_transcript.canTakeBack) component.send({'type': 'take_back'});
+      case 'app.form.answer':
+        if (_backgroundForms.isNotEmpty) setState(() => _answering = !_answering);
       case 'app.draft.save':
         _draft.save(force: true);
         if (_draft.problem != null) return;
@@ -475,7 +536,10 @@ class _DenTuiState extends State<DenTui> {
       motion: Motion.named(_menus.previewedOptions['motion']),
       child: LinkScope(
         opens: component.opensLinks,
-        child: LayoutBuilder(builder: _screen),
+        child: ImageScope(
+          images: _images,
+          child: LayoutBuilder(builder: _screen),
+        ),
       ),
     ),
   );
@@ -506,9 +570,9 @@ class _DenTuiState extends State<DenTui> {
 
   /// All but the sidebar: the conversation, the input, and with no sidebar [beside] it the items in one line.
   Component _main(List<ScreenItem> items, int width, double height, {required bool beside}) {
-    final menu = _menus.current;
     final short = items.where((i) => i.short.isNotEmpty).toList();
     final inputWidth = beside ? width - sidebarWidth : width;
+    final menu = _menus.current ?? _form(inputWidth - 1, height);
     return Column(
       children: [
         Expanded(child: _conversation()),
@@ -542,6 +606,31 @@ class _DenTuiState extends State<DenTui> {
             ItemLine(items: short, width: width, open: !_wide && _panel, onTap: () => _act('app.widgets.toggle')),
           ),
       ],
+    );
+  }
+
+  /// The oldest form that shows now, or null.
+  Component? _form(int width, double height) {
+    final form = _forms.where((form) => _answering || form['background'] != true).firstOrNull;
+    if (form == null) return null;
+    final background = form['background'] == true;
+    return FormView(
+      key: _formKeys.putIfAbsent(form['id'], GlobalKey.new),
+      form: form,
+      answers: _formAnswers[form['id']] ??= [
+        for (final question in form['questions'] as List) FormAnswer(question as Map<Object?, Object?>),
+      ],
+      asideKey: background ? _keyHint('app.form.answer') : null,
+      width: width,
+      // The conversation above it has what the question is about.
+      maxRows: max(4, height * 2 ~/ 3),
+      // The user can press Enter for the text that they type when the form opens.
+      marksFirst: background || _editor.text.trim().isEmpty,
+      keymap: _keymap,
+      // The form stays until `form_closed`: the core can refuse the answer.
+      onAnswer: (answer) => component.send({'type': 'form_answer', 'id': form['id'], ...answer}),
+      onKey: _onFormKey,
+      onQuit: _quit,
     );
   }
 
@@ -597,6 +686,7 @@ class _DenTuiState extends State<DenTui> {
           ),
         ),
         if (_queue() case final rows when rows.isNotEmpty) _copyable(Column(children: rows)),
+        if (!_answering && _backgroundForms.isNotEmpty) _waitingForms(),
       ],
     );
   }
@@ -633,6 +723,37 @@ class _DenTuiState extends State<DenTui> {
     itemCount: 1,
     itemBuilder: (context, _) => Padding(padding: const EdgeInsets.only(left: 1), child: page),
   );
+
+  /// The row for the forms in the background. A click opens them too.
+  Component _waitingForms() {
+    final count = _backgroundForms.length;
+    final waits = count == 1 ? 'a question waits for you' : '$count forms wait for you';
+    final key = _keyHint('app.form.answer');
+    return GestureDetector(
+      onTap: () => _act('app.form.answer'),
+      child: Row(
+        children: [
+          Expanded(
+            child: RichText(
+              maxLines: 1,
+              text: TextSpan(
+                children: [
+                  TextSpan(
+                    text: ' $waits',
+                    style: TextStyle(color: _palette.warning),
+                  ),
+                  TextSpan(
+                    text: ' · $key to answer · ${formTitle(_backgroundForms.first)}',
+                    style: TextStyle(color: _palette.dim),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   /// The prompts and commands that wait, above the input: one row for each, under a title that says when they run.
   List<Component> _queue() {

@@ -115,6 +115,8 @@ class Harness {
     String? resume,
     Set<String> disabled = const {},
     bool interactive = false,
+    bool forms = false,
+    bool backgroundForms = false,
     bool? terminal,
     String? dataDir,
   }) async {
@@ -128,6 +130,8 @@ class Harness {
         extensionDirs: extensions,
         disabled: disabled,
         interactive: interactive,
+        forms: forms,
+        backgroundForms: backgroundForms,
         terminal: terminal,
         env: {...this.env, ...env},
       ),

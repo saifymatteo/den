@@ -21,10 +21,10 @@ class ExtensionSet {
   final CoreOptions _options;
   final Map<String, String> _dotenv;
   final registry = Registry();
-  final ImageStore images;
-  final HttpStreams http;
   final Processes procs;
   final TempFiles temps;
+  late final images = ImageStore(_options.dataDir, temps, (id) => core?.imageData(id));
+  late final http = HttpStreams(images);
 
   /// The enabled extensions that did not load, and why.
   final warnings = <String>[];
@@ -50,10 +50,9 @@ class ExtensionSet {
   /// The settings that the extensions see: they change only with a reload.
   final Settings _settingsAtLoad;
 
-  ExtensionSet._(this._options, this._dotenv, this.images, this.settings)
+  ExtensionSet._(this._options, this._dotenv, this.settings)
     : _settingsAtLoad = settings,
       procs = Processes(_options.env, _dotenv),
-      http = HttpStreams(images),
       temps = TempFiles(_options.env['TMPDIR'] ?? Directory.systemTemp.path);
 
   /// The value of the core option [key].
@@ -64,7 +63,7 @@ class ExtensionSet {
   static Future<ExtensionSet> load(CoreOptions options, {required bool skipBroken}) async {
     final dotenv = readDotEnv(options.dataDir, options.env);
     final settings = Settings.read(options.dataDir);
-    final loaded = ExtensionSet._(options, dotenv, ImageStore(options.dataDir), settings);
+    final loaded = ExtensionSet._(options, dotenv, settings);
     final extensions = findExtensions(
       options.dataDir,
       settings,
@@ -137,7 +136,22 @@ class ExtensionSet {
     return function.serve(core, HostCall(this, manifest, ext, args));
   }
 
+  /// The absolute path of [what], a file that the extension of [manifest] names deep inside the arguments of a call. It
+  /// passes the same gate as the `path` of a file function.
+  String fileOf(Manifest manifest, String what, String path) {
+    checkGranted(manifest, what, 'fs');
+    final allowed = allowedPath(manifest, path, cwd: cwd, confineFiles: option('confine_files') == true);
+    if (allowed == null) throw HostError('$path is outside the working directory');
+    return absolutePath(resolvePath(allowed, cwd));
+  }
+
   String get cwd => _options.cwd;
+
+  /// Whether the client can show a form.
+  bool get showsForms => _options.forms;
+
+  /// Whether the client can also show a form that no turn waits for.
+  bool get showsBackgroundForms => _options.forms && _options.backgroundForms;
 
   /// The secrets of every extension.
   Map<String, Object?> get secrets => _settingsAtLoad.secrets;
@@ -181,7 +195,7 @@ class ExtensionSet {
 
   /// Kills the processes, deletes the temp files they used, closes the streams and closes the Lua states.
   Future<void> close() async {
-    await procs.kill();
+    await procs.close();
     await temps.delete();
     await http.closeAll();
     registry.close();

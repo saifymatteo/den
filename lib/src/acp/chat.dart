@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import '../core/core.dart';
+import '../core/shown_image.dart';
 import 'chat_options.dart';
 import 'rpc.dart';
 import 'tool_calls.dart';
@@ -16,16 +17,14 @@ const _stopReasons = {'max_tokens', 'refusal'};
 
 /// One chat of the editor: a client of its own [Core]. It turns the messages of the core into updates of ACP.
 class Chat {
-  /// A chat in the directory [cwd]. [dataDir] has the images of tools, and [warn] takes the errors that are not the end
-  /// of a turn: ACP has no place for them.
+  /// A chat in the directory [cwd]. [warn] takes the errors that are not the end of a turn: ACP has no place for them.
   Chat(
-    String cwd,
-    String dataDir, {
+    String cwd, {
     required void Function(Map<String, Object?> update) update,
     required void Function(String message) warn,
   }) : _send = update,
        _warn = warn {
-    _tools = ToolCalls(cwd, dataDir, _update);
+    _tools = ToolCalls(cwd, (id) => core.log.imageData(id), _update);
   }
 
   /// The id of its session.
@@ -124,6 +123,9 @@ class Chat {
         _chunk('agent_message_chunk', text);
       case {'type': 'thinking_delta', 'text': final String text}:
         _chunk('agent_thought_chunk', text);
+      case {'type': 'shown_image'}:
+        // A paragraph of its own: the editor joins the chunks of a reply.
+        _chunk('agent_message_chunk', '\n\n${shownImageLine(message)}\n\n');
       case {'type': 'tool_call', 'id': final String id, 'name': final String name, 'input': final input}:
         _tools.start(id, name, input);
       case {'type': 'tool_output', 'id': final String id, 'text': final String text}:

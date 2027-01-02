@@ -238,21 +238,47 @@ den = { json = json, fs = {}, proc = {} }
 
 --- Registers a tool: {name, description, parameters (JSON schema), run = function(input, call)}.
 --- `run` returns a string, or {content = string, is_error = bool, images = {reference, ...}} with
---- references from den.fs.image. A provider finds them in the `images` of a tool_result block.
---- `call.id` is the tool call id; `call.output(text)` streams partial output to clients.
+--- references from den.fs.image. A provider finds them in the `images` of a tool_result block. `record = table` comes
+--- back in `records`, as from den.record: den writes it at once with the result, and the model does not get it.
+--- `deferred = "<group>"` keeps a tool out of the request while the model has a tool with `finds_deferred = true`, which
+--- finds and calls it. The group is what belongs together, such as an MCP server. Without such a tool, the model gets it.
+--- `call.id` is the tool call id; `call.parent` the id of the calling tool call, nil when the model calls.
+--- `call.output(text)` streams partial output to clients.
+--- `call.run(name, input)` calls another tool and returns its {content, is_error, images}; only this tool gets that,
+--- not the model. Handlers of tool_call and tool_result run as for a call of the model. `call.run_all({{name, input},
+--- ...})` makes several calls at the same time and returns their results in the same order. A tool that fails, is
+--- blocked or is not there gives a result with is_error. Both raise "cancelled" after a cancel of the turn, and an
+--- error once this call is over. They need the `tools` capability.
 function den.tool(spec)
   local tool_run = spec.run
   if type(tool_run) ~= "function" then error("den.tool: run must be a function", 2) end
-  local function run(input, id)
-    return tool_run(input, { id = id, output = function(text) host("tool.output", { id = id, text = text }) end })
+  local function run(input, id, parent)
+    local call = { id = id, parent = parent }
+    function call.output(text) host("tool.output", { id = id, text = text }) end
+    function call.run_all(calls) return host("tool.run", { id = id, calls = calls }) end
+    function call.run(name, args) return call.run_all({ { name = name, input = args } })[1] end
+    return tool_run(input, call)
   end
   host("register", { kind = "tool", name = spec.name, description = spec.description,
-    parameters = spec.parameters, handler = handler(run) })
+    parameters = spec.parameters, deferred = spec.deferred, finds_deferred = spec.finds_deferred, handler = handler(run) })
 end
 
 --- Takes away a tool that this extension registered. No error when there is none. The model
 --- no longer sees it from the next provider call.
 function den.remove_tool(name) host("unregister", { name = name }) end
+
+--- The tools that `call.run` can call now, of every extension, sorted by name: {{name, description, parameters,
+--- deferred, finds_deferred}, ...}.
+--- `--tools` limits them. An extension can add tools later, such as `mcp` when a server answers. Needs no capability.
+function den.tools() return host("tools") end
+
+--- The deferred tools of one group, or of all without `group`, as den.tools() gives them. It fires the event
+--- deferred_tools first and waits, so an extension can still add tools. Returns a second list with the notes of the
+--- handlers, such as why tools are missing. Needs no capability.
+function den.deferred_tools(group)
+  local found = host("deferred_tools", { group = group })
+  return found.tools, found.notes
+end
 
 --- Whether the user cancelled the running turn. A tool that waits with den.sleep must ask it.
 function den.cancelled() return host("cancelled") end
@@ -275,9 +301,9 @@ function den.provider(spec)
 end
 
 --- Registers an event handler for session_start, prompt, before_turn, before_reply, steer, tool_call, tool_output,
---- tool_result, before_compact, compact, branch, stop, shutdown, model or meter. session_start gets {session_id, cwd, data_dir, interactive, terminal, resumed, provider, model, level, history};
+--- tool_result, deferred_tools, before_compact, compact, branch, stop, shutdown, model or meter. session_start gets {session_id, cwd, data_dir, interactive, terminal, tools, resumed, provider, model, level, history};
 --- interactive: someone drives the session, and den goes on after a turn. terminal: den owns the terminal, as in the TUI.
---- Both are false for `den -p`. stop gets {text} after each turn, and {error} after a failed one.
+--- Both are false for `den -p`. tools: the names of `--tools`, nil without it. stop gets {text} after each turn, and {error} after a failed one.
 --- shutdown gets {reason}: "quit", "signal" (SIGTERM) or "reload"; den waits for it a few seconds at most.
 --- prompt gets {text} of each prompt before the model does; a string it returns replaces the text, and clients
 --- go on showing what the user sent. It may return {text, note} too: clients show the note, such as "skill grilling".
@@ -292,7 +318,8 @@ end
 --- point. The user sees it in the transcript, under the label or the name of the extension.
 --- steer gets {prompt}: a prompt that joined the running turn, for which before_turn does not run.
 --- branch gets {session_id, history, records} after /tree went to another point of the session.
---- session_start and branch have `records`: what the extension wrote with den.record, oldest first.
+--- session_start and branch have `records`: what the extension wrote with den.record, oldest first. session_start has
+--- `reloaded = true` after /reload.
 --- A model handler gets {provider, model, level} after a change of any of them (model nil: the default).
 --- A meter handler gets {used, limit}, the tokens in the context and its size, at the start of a session, after
 --- each reply, and after a change of the model or the context (limit 0: not known).
@@ -300,16 +327,22 @@ end
 --- optional: a summary in place of that of the model, and the number of the first message that stays. false waits
 --- until the next reply; den ignores it for /compact (manual) and when the context is nearly full.
 --- A compact handler gets {summary, messages, from, to}; a string it returns replaces the summary.
---- A tool_call handler gets {id, name, input}; returning {block = "reason"} stops the call: the tool does
+--- A tool_call handler gets {id, name, input, parent}: `parent` is there only for a call that a tool made with
+--- call.run, and is the id of the call of that tool. Returning {block = "reason"} stops the call: the tool does
 --- not run and the model gets an error result with the reason.
 --- A tool_output handler gets {id, text} for each piece of output a tool streams; a string it returns
 --- replaces the text ("" sends none). It does not run for tools of its own extension.
---- A tool_result handler gets {id, name, content, is_error, images}; returning a table {content, is_error}
+--- A tool_result handler gets {id, name, parent, content, is_error, images}; returning a table {content, is_error}
 --- replaces the result (the log and the model see the new one). Its images stay unless the table has `images`.
+--- A deferred_tools handler gets {group} when a tool asks for the deferred tools, of all groups when it is nil. It can
+--- wait, register tools, and return a text that tells why some are missing.
 --- `opts.preview = true` on a before_turn handler: it only returns text and changes nothing, so /context may
 --- run it before the first turn.
+--- `opts.block_on_error = true` on a tool_call handler: when it fails, den stops the call, as for {block = reason}. Use
+--- it for a check that must not be skipped: pcall cannot catch the error of a handler that runs too long.
 function den.on(event, fn, opts)
-  host("register", { kind = "event", event = event, handler = handler(fn), preview = opts and opts.preview })
+  host("register", { kind = "event", event = event, handler = handler(fn), preview = opts and opts.preview,
+    block_on_error = opts and opts.block_on_error })
 end
 
 -- `value` with `id_of(fn)` in the place of each function, because JSON has no functions.
@@ -363,11 +396,62 @@ end
 --- Returns at once. `opts.label`: what clients show in place of a long text. `opts.note`: the title to show
 --- instead when the text is an addition, such as "skill grilling"; `opts.request` is then the part that the user
 --- typed. `opts.session`: the id of the session that the prompt is for; nothing happens when another one runs by now.
+--- `opts.record`: a table that comes back in `records` once the prompt is in the conversation, as from den.record. den
+--- writes both at once. Before it gives the records to session_start or branch, den drops such a prompt that still waits: when its
+--- record is missing there, send it again. `opts.starts_turn = false`: it joins the running turn or the next one.
 --- Needs the `prompt` capability.
 function den.prompt(text, opts)
   opts = opts or {}
   host("prompt", { text = text, label = opts.label, note = opts.note, request = opts.request,
-    session = opts.session })
+    session = opts.session, record = opts.record, starts_turn = opts.starts_turn })
+end
+
+den.session = {}
+
+--- Opens a new session in place of this one, as /new does, and returns its id. Works only in a command that the user
+--- runs, once. spec = {model, level, parent, record, prompt, message, label}, all optional:
+--- model = "<provider>/<model>" and level: those of now without them. parent: the id of the session under which
+--- /resume shows it. record: a table that session_start gets in `records` there, as from den.record.
+--- prompt: the first prompt, as if the user typed it; "/skill:<name> text" runs that command. message: a text for the
+--- model after the prompt, or alone; clients show it as a closed block with the title `label`.
+--- den checks all of it first: after an error the old session is still open, and nothing was sent. It sends the
+--- prompt when the command ended without an error. Needs the `session.open` capability.
+function den.session.open(spec) return host("session.open", spec) end
+
+--- The conversation of the open session, as the model has it now: {{role, content}, ...}, in the form of `messages` of
+--- before_compact. Empty before the first prompt. Needs no capability.
+function den.session.history() return host("session.history") end
+
+--- The text of the session file at `path`, one JSON entry per line, with the `data` of each image empty: images can be
+--- larger than the memory of an extension. Another den can be writing the file, so the last line can be cut. Needs `fs`.
+function den.session.read(path) return host("session.read", { path = path }) end
+
+--- The sessions of all projects in the data directory, and their trash. All need the `sessions` capability. One den at
+--- a time can do this, so each can raise an error when another one does. Times are as from den.now().
+den.sessions = {}
+
+--- The groups of sessions: an original with its forks, its subagents and the sessions opened under it. {{id, used, open,
+--- sessions = {{id, label, cwd, used, parent, kind}, ...}}, ...}, the one used last first. open: a den has one of them
+--- open. kind: "fork", "subagent" or nil.
+function den.sessions.groups() return host("sessions.groups") end
+
+--- Moves whole groups to the trash, by their ids. One that is open, or was used since the time `unused_since`, stays.
+--- Returns {done = {id, ...}, kept = {[id] = reason}}.
+function den.sessions.trash(ids, unused_since)
+  return host("sessions.trash", { ids = ids, unused_since = unused_since })
+end
+
+--- The groups in the trash, the newest first: as from den.sessions.groups, with `trashed`, the time of the move, and
+--- without `open`. Their ids are others than before.
+function den.sessions.trashed() return host("sessions.trashed") end
+
+--- Puts a group of the trash back. It counts as used now. Never overwrites: raises an error, and nothing moved.
+function den.sessions.restore(id) host("sessions.restore", { id = id }) end
+
+--- ⚠ Deletes groups of the trash for good. One that came there or changed since the time `unused_since` stays, and so
+--- does one that a program has open. Returns the same as den.sessions.trash.
+function den.sessions.delete(ids, unused_since)
+  return host("sessions.delete", { ids = ids, unused_since = unused_since })
 end
 
 den.ui = {}
@@ -403,8 +487,48 @@ function den.ui.loaded(kind, names) host("ui.loaded", { kind = kind, names = nam
 --- it open, den runs the command again. Needs no capability.
 function den.ui.list_changed(name) host("ui.list_changed", { command = name }) end
 
---- Puts text into the input of the client, at the cursor. Needs no capability.
-function den.ui.insert(text) host("ui.insert", { text = text }) end
+--- Puts text at the cursor of the text field that has the focus: the input, or that of a form. `opts.image`: the path
+--- of the image that the text stands for, such as "[Image #1] ". An answer of a form then has the image. To a prompt,
+--- your `prompt` handler adds it. Needs no capability.
+function den.ui.insert(text, opts) host("ui.insert", { text = text, image = opts and opts.image }) end
+
+--- Whether the client can show a form. Ask it before you register a tool that needs one. Works while the extension
+--- loads, and stays the same while den runs. `opts.background = true` asks for forms in the background.
+--- Needs no capability.
+function den.ui.shows_forms(opts) return host("ui.shows_forms", { background = opts and opts.background }) end
+
+--- Asks the user and waits for the end of the form. Raises when the client cannot show forms.
+--- form = {title, questions = {{id, label, prompt, multiple, options = {{value, label, description, recommended,
+--- preview = {text, image}}, ...}}, ...}}. Required: id, prompt, options and value. preview: what the user sees beside
+--- the option. Its image is the path of a file and needs `fs`; its text is required, for where no image can show.
+--- Returns {action, answers, clarify, closed, reason}. action: "submit", "decline" (go on without an answer) or
+--- "cancel", which also stops the turn. closed: den closed the form, not the user. reason, only with closed:
+--- "cancelled" (the turn was cancelled), "reload", "session" (another session, or another point of /tree) or "exit".
+--- answers, only for "submit", has for each question that
+--- the user answered, by its id: {values, own, note, option_notes}. values: the chosen options, a list that can be
+--- empty. own: the user's own words; own, note and each option note are {text, images = {{path, mark}, ...}}. mark:
+--- the part of the text that stands for the image, if any. clarify: the user wants an explanation first. Never ask
+--- for a secret. In session_start, call it inside den.task.
+--- With `opts.background`, a function, it returns at once, and den calls the function with the result when the form is
+--- over. No turn waits for such a form, so "cancel" stops none, and a cancelled turn leaves the form open.
+--- Without an image, it needs no capability.
+function den.ui.form(form, opts)
+  local on_end = opts and opts.background
+  if on_end == nil then return host("ui.form", { form = form }) end
+  if type(on_end) ~= "function" then error("den.ui.form: background must be a function", 2) end
+  local id
+  id = handler(function(result)
+    handlers[id] = nil
+    on_end(result)
+  end)
+  host("ui.form", { form = form, on_end = id })
+end
+
+--- Shows the user the PNG, JPEG, GIF or WebP file at `path`, at this place of the conversation. Returns the absolute
+--- path. The model gets nothing of it. `text` says in one line what the image shows; a client without images shows it
+--- with the path. The session file has the path only, so the image goes when the file goes. Raises when the file is
+--- missing, no image or larger than 50 MB. Needs `fs`.
+function den.ui.image(path, text) return host("ui.image", { path = path, text = text }) end
 
 --- Changes parts of the look of the TUI. Each section of `style` replaces the same section of earlier calls:
 --- prompt = {background, color} (the band of each sent prompt), code = {color} (the text of code blocks),
@@ -415,8 +539,9 @@ function den.ui.style(style)
   host("ui.style", { style = style })
 end
 
---- Reads a whole file as text. Needs the `fs` capability.
-function den.fs.read(path) return host("fs.read", { path = path }) end
+--- Reads a file as text: all of it, or with `opts.max_bytes` only its start. That never cuts a character. Needs the
+--- `fs` capability.
+function den.fs.read(path, opts) return host("fs.read", { path = path, max_bytes = opts and opts.max_bytes }) end
 
 --- Writes text to a file: creates parent directories, replaces an existing file. Needs `fs`.
 function den.fs.write(path, content) return host("fs.write", { path = path, content = content }) end
@@ -429,7 +554,7 @@ function den.fs.temp(name, content) return host("fs.temp", { name = name, conten
 --- what it points to. Needs `fs`.
 function den.fs.list(path) return host("fs.list", { path = path }) end
 
---- Stores a copy of the PNG, JPEG, GIF or WebP image at `path` in the data dir, scaled down when model
+--- Takes a copy of the PNG, JPEG, GIF or WebP image at `path`, scaled down when model
 --- APIs would refuse its size. Returns {id, media_type, width, height}, or nil when the file is missing or no
 --- image. A tool returns such references in `images`. Needs `fs`.
 function den.fs.image(path) return host("fs.image", { path = path }) end
@@ -542,6 +667,7 @@ function Response:read() return host("http.read", { id = self.id }) end
 function Response:close() host("http.close", { id = self.id }) end
 
 --- Opens a streaming request: {method = "GET", url, headers = {}, body, timeout = ms (whole request)}.
+--- In place of timeout, idle_timeout = ms ends the request when no data comes for that long. Use it for a reply of a model.
 --- In a body, a JSON string "den-image:<id>" (or a data URL that ends in ";base64,den-image:<id>")
 --- becomes the base64 bytes of that image.
 --- Returns after the response headers: {status, headers = {name = value, lower case}, read, close}.

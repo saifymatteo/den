@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:den/src/core/proc.dart' show which;
+import 'package:den/src/core/proc.dart' show Processes, resumeTokenVariable, which;
 import 'package:test/test.dart';
 
 import 'support/harness.dart';
@@ -57,6 +57,149 @@ void main() {
     }
     expect(await running(), isFalse);
   }, testOn: '!windows');
+
+  test('tasks that write to one process at the same time all reach it, and a close waits for them', () async {
+    final h = Harness.create();
+    h.file('count.dart', r'''
+      import 'dart:io';
+      void main() {
+        var bytes = 0;
+        for (String? l; (l = stdin.readLineSync()) != null;) bytes += l!.length;
+        print(bytes);
+      }
+    ''');
+    final ext = h.extension(
+      'writers',
+      '''
+      den.tool({ name = "writers", run = function()
+        local p = den.proc.spawn({ cmd = ${jsonEncode(Platform.resolvedExecutable)}, args = { "count.dart" }, lines = true })
+        local problems = {}
+        for i = 1, 8 do
+          den.task(function()
+            local ok, problem = pcall(p.write, p, ("x"):rep(100000) .. "\\n")
+            if not ok then problems[#problems + 1] = problem end
+          end)
+        end
+        den.sleep(1)
+        p:close_stdin()
+        return p:read().data .. table.concat(problems)
+      end })
+    ''',
+      capabilities: ['proc'],
+    );
+
+    expect((await runTool(h, [ext], 'writers'))['content'], '800000');
+  });
+
+  test('a process that still starts when den closes does not stay behind', () async {
+    final h = Harness.create();
+    final marker = '97${DateTime.now().microsecondsSinceEpoch % 10000000}';
+    addTearDown(() => Process.run('pkill', ['-9', '-f', 'sleep $marker']));
+    final ext = h.extension(
+      'late-start',
+      '''
+      den.on("session_start", function()
+        for i = 1, 20 do den.task(function() den.proc.spawn({ cmd = "sleep", args = { "$marker" } }) end) end
+      end)
+    ''',
+      capabilities: ['proc'],
+    );
+
+    final core = await h.core(extensions: [ext]);
+    await core.close();
+
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect('${(await Process.run('ps', ['-A', '-o', 'args='])).stdout}', isNot(contains('sleep $marker')));
+  }, testOn: '!windows');
+
+  group('a program that den runs for itself', () {
+    /// Runs the shell [script] as den runs `lsof`, in an environment with the token.
+    Future<({int exitCode, String stdout})?> run(Processes procs, String script, {int seconds = 20}) => procs.output(
+      'sh',
+      ['-c', script],
+      cwd: Directory.systemTemp.path,
+      timeout: Duration(seconds: seconds),
+    );
+    Processes processes() => Processes({...Platform.environment, resumeTokenVariable: 'secret'}, const {});
+    Future<bool> runs(String text) async => '${(await Process.run('ps', ['-A', '-o', 'args='])).stdout}'.contains(text);
+
+    test('gives its output and its exit code, and never gets the token of the terminal', () async {
+      final answer = await run(processes(), 'echo "token:\$$resumeTokenVariable"; exit 1');
+      expect(answer, (exitCode: 1, stdout: 'token:\n'));
+    });
+
+    test('is killed at the timeout, and a part of its output does not count', () async {
+      final marker = 'sleep 96${DateTime.now().microsecondsSinceEpoch % 10000000}';
+      expect(await run(processes(), 'echo part; $marker; echo end', seconds: 1), isNull);
+      expect(await runs(marker), isFalse);
+    });
+
+    test('is killed when den closes, and no other one starts', () async {
+      final marker = 'sleep 95${DateTime.now().microsecondsSinceEpoch % 10000000}';
+      final procs = processes();
+      final answer = run(procs, 'echo part; $marker; echo end');
+      while (!await runs(marker)) {}
+      await procs.close();
+      expect(await answer, isNull);
+      expect(await runs(marker), isFalse);
+      expect(await run(procs, 'echo late'), isNull);
+    });
+  }, testOn: '!windows');
+
+  test('the ps of a kill does not get the token of the terminal', () async {
+    final h = Harness.create();
+    final seen = '${h.root.path}/seen';
+    final real = which('ps', Platform.environment, windows: false);
+    final fake = File('${h.root.path}/bin/ps')..createSync(recursive: true);
+    fake.writeAsStringSync('#!/bin/sh\necho "token:\$$resumeTokenVariable" >> "$seen"\nexec $real "\$@"\n');
+    Process.runSync('chmod', ['700', fake.path]);
+    h.script([
+      {'text': 'Done.'},
+    ]);
+    final ext = h.extension(
+      'kills',
+      'den.on("session_start", function() den.proc.spawn({ cmd = "sleep", args = { "60" } }):kill() end)',
+      capabilities: ['proc'],
+    );
+    final result = await Process.run(
+      Platform.resolvedExecutable,
+      ['run', 'bin/den.dart', '--data-dir', h.dataDir, '--cwd', h.workDir, '-e', ext, '--provider', 'echo', '-p', 'hi'],
+      environment: {
+        ...h.env,
+        'PATH': '${fake.parent.path}:${Platform.environment['PATH']}',
+        resumeTokenVariable: 'secret',
+      },
+    );
+    expect(result.exitCode, 0, reason: '${result.stderr}');
+    expect(File(seen).readAsLinesSync().toSet(), {'token:'});
+  }, testOn: '!windows');
+
+  test('a process that ended keeps its output and its exit for the extension', () async {
+    final h = Harness.create();
+    h.file('short.dart', "void main() => print('last words');");
+    final ext = h.extension(
+      'late',
+      '''
+      den.tool({ name = "late", run = function()
+        local p = den.proc.spawn({ cmd = ${jsonEncode(Platform.resolvedExecutable)}, args = { "short.dart" }, lines = true })
+        p:wait()
+        den.sleep(50)
+        p:close_stdin()
+        p:kill()
+        local words = p:read().data
+        local first = p:read().exit
+        -- den keeps only the exit from here on.
+        local _, problem = pcall(p.write, p, "late")
+        p:close_stdin()
+        p:kill()
+        return table.concat({ words, first, p:read().exit, p:wait().exit, problem:match("cannot write .*") }, " ")
+      end })
+    ''',
+      capabilities: ['proc'],
+    );
+
+    expect((await runTool(h, [ext], 'late'))['content'], 'last words 0 0 0 cannot write to stdin: the process ended');
+  });
 
   test('den.proc keeps stdin writable while stdout streams line by line', () async {
     final h = Harness.create();

@@ -8,8 +8,9 @@
  * call that code there: no global lookups (_G can have a metatable), and no
  * finalizers, which Lua runs with the hooks off.
  *
- * Limit: the hook counts Lua instructions. One long call of a C function, such
- * as string.find with a pattern that backtracks, counts as one. */
+ * The hook counts Lua instructions, and a call of a C function counts as one.
+ * A pattern can backtrack for minutes in one call, so lstrlib.c has a change of
+ * den: it also takes each compared character from the budget (den_charge). */
 #include <stdio.h>
 #include <stdlib.h>
 #ifndef _WIN32
@@ -17,8 +18,10 @@
 #include <unistd.h>
 #endif
 
-#include "lauxlib.h"
 #include "lua.h"
+
+#include "lauxlib.h"
+#include "lstate.h" /* internal: the fields that charge changes */
 #include "lualib.h"
 
 #ifdef _WIN32
@@ -50,18 +53,35 @@ static void *limited_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
   return block;
 }
 
-static void budget_hook(lua_State *L, lua_Debug *ar) {
-  (void)ar;
+static void budget_hook(lua_State *L, lua_Debug *ar);
+
+static void charge(lua_State *L, int instructions) {
   void *ud;
   lua_getallocf(L, &ud);
   DenLimits *lim = (DenLimits *)ud;
-  lim->budget -= HOOK_EVERY;
+  lim->budget -= instructions;
   if (lim->budget <= 0) {
     /* A pcall may swallow this error; fire again on the next instruction so
      * the error also escapes outside any pcall. */
     lua_sethook(L, budget_hook, LUA_MASKCOUNT, 1);
+    /* Lua runs a hook with the hooks off, and an error that leaves the hook
+     * keeps them off for the message handler of xpcall and, in a coroutine that
+     * ends with it, for __close. Code there would have no budget. So turn the
+     * hooks on again, and call no handler: it could not run one instruction. */
+    L->allowhook = 1;
+    L->errfunc = 0;
     luaL_error(L, "instruction budget exceeded");
   }
+}
+
+static void budget_hook(lua_State *L, lua_Debug *ar) {
+  (void)ar;
+  charge(L, HOOK_EVERY);
+}
+
+/* Called by lstrlib.c. The main state has no hook and no budget. */
+void den_charge(lua_State *L, int steps) {
+  if (lua_gethook(L) == budget_hook) charge(L, steps);
 }
 
 /* setmetatable of Lua without __gc: Lua calls finalizers with the hooks off,
@@ -240,8 +260,8 @@ DEN_API int den_resume(lua_State *L, lua_State *T, const char *data, size_t len,
 
 /* Ends task T and drops its registry anchor, so the GC can free it. A task that
  * failed can have variables to close; lua_closethread calls their __close
- * protected and on what is left of the budget. After a budget error the hooks
- * of T can be off, so then nothing is closed. */
+ * protected and on what is left of the budget. With none left, nothing is
+ * closed: no __close could run. */
 DEN_API void den_release(lua_State *L, lua_State *T, int ref) {
   void *ud;
   lua_getallocf(L, &ud);

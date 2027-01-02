@@ -37,16 +37,69 @@ final rows = <String, Row>{
   'sleep': row(null, 'den.sleep(1)', null, loading: false),
   'cancelled': row(null, 'den.cancelled()', false, loading: false),
   'tool.output': row(null, 'raw("tool.output", { id = "t", text = "out\\n" })', null, loading: false),
+  'tools': row(null, 'type(den.tools()[1].name)', 'string', loading: false),
+  'deferred_tools': row(null, '#den.deferred_tools("none")', 0, loading: false),
+  // Outside a tool call the core answers with this error.
+  'tool.run': row(
+    'tools',
+    'select(2, pcall(raw, "tool.run", { id = "t", calls = {} }))',
+    'call.run: this tool call is over',
+    loading: false,
+  ),
   'ui.status': row(null, 'den.ui.status("s", "text")', null, loading: false),
   'ui.widget': row(null, 'den.ui.widget("w", { title = "W", rows = { { label = "r" } } })', null, loading: false),
   'ui.loaded': row(null, 'den.ui.loaded("skills", { "tdd" })', null, loading: false),
   'ui.list_changed': row(null, 'den.ui.list_changed("none")', null, loading: false),
   'ui.insert': row(null, 'den.ui.insert("typed")', null, loading: false),
+  'ui.shows_forms': row(null, 'den.ui.shows_forms()', false),
+  // This core has no client that shows forms. test/form_test.dart has one.
+  'ui.form': row(
+    null,
+    'select(2, pcall(raw, "ui.form", {}))',
+    'den.ui.form: this client cannot show forms; ask den.ui.shows_forms() first',
+    loading: false,
+  ),
+  'ui.image': row(
+    'fs',
+    'select(2, pcall(raw, "ui.image", { path = "a.txt" }))',
+    'den.ui.image: cannot show a.txt: it is no PNG, JPEG, GIF or WebP image',
+    loading: false,
+  ),
   'ui.style': row(null, 'den.ui.style({ reply = { time = false } })', null, loading: false),
   'env': row('env', 'den.env("GREETING")', 'from env'),
   'secrets': row('secrets', 'type(den.secrets())', 'table'),
   'prompt': row('prompt', 'den.prompt("hello")', null, loading: false),
+  // One that works replaces the session of this test.
+  'session.open': row(
+    'session.open',
+    'select(2, pcall(raw, "session.open", { parent = "none" }))',
+    'den.session.open: no session "none"',
+    loading: false,
+  ),
+  // This session has no prompt yet.
+  'session.history': row(null, '#den.session.history()', 0, loading: false),
+  'sessions.groups': row('sessions', 'den.sessions.groups()[1].open', true, loading: false),
+  'sessions.trash': row(
+    'sessions',
+    'den.sessions.trash({ "none" }, 0).kept.none',
+    'there is no such group',
+    loading: false,
+  ),
+  'sessions.trashed': row('sessions', '#den.sessions.trashed()', 0, loading: false),
+  'sessions.restore': row(
+    'sessions',
+    'select(2, pcall(raw, "sessions.restore", { id = "none" }))',
+    'den.sessions.restore: the trash has no group "none"',
+    loading: false,
+  ),
+  'sessions.delete': row(
+    'sessions',
+    'den.sessions.delete({ "none" }, 0).kept.none',
+    'there is no such group',
+    loading: false,
+  ),
   'fs.read': row('fs', 'den.fs.read("a.txt")', 'alpha'),
+  'session.read': row('fs', 'den.session.read("a.txt")', 'alpha\n'),
   'fs.write': row('fs', 'den.fs.write("new.txt", "x")', null),
   'fs.list': row('fs', 'den.fs.list("dir")[1].name', 'b.txt'),
   'fs.image': row('fs', 'den.fs.image("none.png")', null),
@@ -70,7 +123,18 @@ final rows = <String, Row>{
 };
 
 /// All but `fs:cwd`, which grants a part of `fs`.
-const capabilities = ['env', 'fs', 'http', 'http.serve', 'proc', 'prompt', 'secrets'];
+const capabilities = [
+  'env',
+  'fs',
+  'http',
+  'http.serve',
+  'proc',
+  'prompt',
+  'secrets',
+  'session.open',
+  'sessions',
+  'tools',
+];
 
 /// Calls a host function as the prelude does, but by its name in the core.
 const raw = '''
@@ -196,6 +260,26 @@ void main() {
     expect(h.entries.map((e) => e['type']), contains('record'));
   });
 
+  test('den.fs.read with max_bytes gives the start of a file, and never a part of a character', () async {
+    final h = Harness.create()..file('a.txt', 'aé€𝄞b');
+    File('${h.workDir}/binary').writeAsBytesSync([0x61, 0xff, 0xfe, 0x61]);
+    final reads = {
+      for (var most = 1; most <= 12; most++) '$most': 'den.fs.read("a.txt", { max_bytes = $most })',
+      'binary': 'den.fs.read("binary", { max_bytes = 99 })',
+      'zero': 'den.fs.read("a.txt", { max_bytes = 0 })',
+    };
+    final ext = h.extension(
+      'reads',
+      'den.command("reads", function() ${resultsOf(reads)} return den.json.encode(results) end)',
+      capabilities: ['fs'],
+    );
+    final results = await run(await h.core(extensions: [ext]), 'reads');
+    expect(results.remove('binary'), {'error': endsWith('den.fs.read: It is no UTF-8 text: binary')});
+    expect(results.remove('zero'), {'error': endsWith('den.fs.read: max_bytes must be a whole number above 0')});
+    final texts = [for (var most = 1; most <= 12; most++) (results['$most'] as Map)['value']];
+    expect(texts.join(' '), 'a a aé aé aé aé€ aé€ aé€ aé€ aé€𝄞 aé€𝄞b aé€𝄞b');
+  });
+
   test('each host function refuses an extension without its capability', () async {
     final h = Harness.create();
     final extensions = [
@@ -226,9 +310,9 @@ void main() {
     }
   });
 
-  test('fs:cwd keeps each fs host function with a path in the working directory', () async {
+  test('fs:cwd keeps each host function with a path in the working directory', () async {
     final h = Harness.create();
-    final withPath = rows.keys.where((op) => op.startsWith('fs.') && op != 'fs.temp');
+    final withPath = rows.keys.where((op) => rows[op]!.needs == 'fs' && op != 'fs.temp');
     final ext = h.extension(
       'confined',
       '''

@@ -9,7 +9,13 @@ import 'history.dart';
 import 'meter.dart';
 
 /// Whether the user typed the prompt in [data]; false for one of an extension, such as a report.
-bool isTyped(Map<Object?, Object?> data) => data['from'] == null || '${data['label']}'.startsWith('/');
+bool isTyped(Map<Object?, Object?> data) =>
+    data['from'] == null || '${data['label']}'.startsWith('/') || isRequest(data);
+
+/// Whether an extension sent the prompt in [data], but all of it is what the user typed, as the first prompt of a
+/// session that it opened.
+bool isRequest(Map<Object?, Object?> data) =>
+    data['request'] != null && data['request'] == (data['label'] ?? data['text']);
 
 /// The first prompt in [entries] that the user typed, as clients show it. Null before one.
 String? firstTyped(Iterable<Entry> entries) {

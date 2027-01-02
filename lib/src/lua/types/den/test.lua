@@ -6,6 +6,7 @@
 ---@field env? table<string, string|den.Null> Variables. den.json.null removes one, such as HOME.
 ---@field settings? table<string, any> Values of the options in extension.json
 ---@field interactive? boolean As in the TUI. Default: as in `den -p`.
+---@field forms? boolean The client can show forms, as the TUI. Default: as in `den -p`.
 ---@field terminal? boolean Whether den owns the terminal. Default: the value of interactive.
 ---@field provider? string Who answers. Default: "echo", which plays test.replies.
 ---@field timeout? number Milliseconds. Default: 30000.
@@ -16,13 +17,20 @@
 ---@field tool_calls? {id: string, name: string, input: table}[]
 ---@field usage? {input?: integer, output?: integer, cache_read?: integer, cache_write?: integer, model?: string}
 
+---@class den.test.FormAnswer
+---@field action? "submit"|"decline"|"cancel" Default: "submit"
+---@field answers? table<string, {values?: string[], own?: den.Words, note?: den.Words, option_notes?: table<string, den.Words>}> By the id of the question
+---@field clarify? boolean
+---@field reason? "cancelled" Cancels the turn in place of an answer, for a form that opens in test.prompt
+
 ---Defines a test. Its name is unique in the file.
 ---@class den.test
 ---@overload fun(name: string, run: fun())
 ---@overload fun(name: string, options: den.test.Options, run: fun())
 local test = {}
 
----Calls a tool of the extension. An error in it is a result with is_error. No event handler runs.
+---Calls a tool of the extension. An error in it is a result with is_error. No event handler runs, except for the calls
+---that the tool makes with call.run.
 ---@param name string
 ---@param input? table
 ---@return den.ToolResult
@@ -52,6 +60,10 @@ function test.action(name, key, id) end
 ---Adds replies of the model, one for each call of it.
 ---@param replies den.test.Reply[]
 function test.replies(replies) end
+
+---Adds answers of the user to forms, one for each form in the order in which they open. Needs the option `forms`.
+---@param answers den.test.FormAnswer[]
+function test.answers(answers) end
 
 ---Sends a prompt, waits for the end of the turn and returns the last text of the model. Raises when the turn or an
 ---event handler in it fails.

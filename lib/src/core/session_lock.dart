@@ -39,6 +39,10 @@ class SessionLock {
     return SessionLock._(file, byte);
   }
 
+  /// The lock file of the directory [sessions]. ⚠ Only this class opens it.
+  static String pathIn(Directory sessions) =>
+      [sessions.resolveSymbolicLinksSync(), 'locks', 'sessions.lock'].join(Platform.pathSeparator);
+
   void release() {
     final file = _file;
     if (file == null || !file.held.remove(_byte)) return;
@@ -71,8 +75,7 @@ class _LockFile {
   static final _open = <String, _LockFile>{};
 
   static _LockFile of(Directory sessions) {
-    final separator = Platform.pathSeparator;
-    final path = [sessions.resolveSymbolicLinksSync(), 'locks', 'sessions.lock'].join(separator);
+    final path = SessionLock.pathIn(sessions);
     return _open[path] ??= _LockFile(path, (File(path)..parent.createSync()).openSync(mode: FileMode.append));
   }
 

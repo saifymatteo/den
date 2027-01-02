@@ -2,6 +2,7 @@ import 'dart:math' show Random;
 
 import 'package:nocterm/nocterm.dart' show Component;
 
+import '../core/session_views.dart' show isRequest;
 import 'format.dart';
 import 'glow_rule.dart' show workTexts, workWords;
 import 'status.dart' show tilde;
@@ -109,6 +110,18 @@ class Thinking extends Block implements Foldable {
   bool open;
 }
 
+/// An image file that an extension shows.
+class ShownImage extends Block {
+  ShownImage(this.path, {required this.text, required this.size});
+  final String path;
+
+  /// What the image shows, or the path again.
+  final String text;
+
+  /// The pixels at the time of the call. The file can change later.
+  final (int width, int height) size;
+}
+
 /// A compaction: what it did, and the summary that the model now has instead.
 class Compaction extends Block implements Foldable {
   Compaction(this.data, {required this.open});
@@ -132,8 +145,8 @@ class ToolGroup extends Block implements Foldable {
   final String? skill;
   final tools = <ToolCall>[];
 
-  /// The calls that show while the group is closed: those that run or failed.
-  Iterable<ToolCall> get urgent => tools.where((t) => t.result == null || t.isError);
+  /// The calls that show while the group is closed.
+  Iterable<ToolCall> get urgent => tools.where((t) => t.isUrgent);
 
   /// Whether the group hides a call while it is closed.
   bool get folds => urgent.length < tools.length;
@@ -146,6 +159,9 @@ class ToolCall implements Foldable {
   ToolCall(this.name, this.input, {required this.open});
   final String name;
   final Object? input;
+
+  /// The calls that the tool made itself, in order.
+  final inner = <ToolCall>[];
 
   /// Partial output while the tool runs; the result replaces it.
   final output = StringBuffer();
@@ -166,8 +182,22 @@ class ToolCall implements Foldable {
   /// How many of [lines] show while the call is closed: the first ones while it runs, the first one of an error.
   int get closedLines => result == null ? shortResultLines : (isError ? 1 : 0);
 
-  /// Whether the call hides lines while it is closed.
-  bool get folds => lines.length > closedLines;
+  /// Whether it runs or failed.
+  bool get isUrgent => result == null || isError;
+
+  /// Those of [inner] that show while the call is closed. After its end none does: its result says what counts.
+  Iterable<ToolCall> get closedInner => result == null ? inner.where((t) => t.isUrgent) : const [];
+
+  /// Whether the call hides lines or inner calls while it is closed.
+  bool get folds => lines.length > closedLines || closedInner.length < inner.length;
+
+  /// Opens or closes the call with its inner calls.
+  void openAll(bool open) {
+    this.open = open;
+    for (final tool in inner) {
+      tool.openAll(open);
+    }
+  }
 
   @override
   bool open;
@@ -376,6 +406,10 @@ class Transcript {
       case 'tool_call':
         final tool = ToolCall('${m['name']}', m['input'], open: _expanded);
         _tools[m['id']] = tool;
+        if (_tools[m['parent']] case final parent?) {
+          parent.inner.add(tool);
+          return;
+        }
         final skill = skillOf(tool.name, tool.input);
         final last = blocks.lastOrNull;
         final joins = skill == null && last is ToolGroup && last.skill == null;
@@ -390,6 +424,9 @@ class Transcript {
         tool
           ..result = '${m['content'] ?? ''}'
           ..isError = m['is_error'] == true;
+      case 'shown_image':
+        final size = (m['width'] as int, m['height'] as int);
+        blocks.add(ShownImage('${m['path']}', text: '${m['text']}', size: size));
       case 'error':
         // The core sends it right before the `turn_end`, which can have a part of the reply.
         if (_busy && m['message'] == 'cancelled') _cancelled = true;
@@ -447,8 +484,12 @@ class Transcript {
       // Any other error was of a command or a handler, or is in a log from before the mark.
       case 'error' when data['ends_turn'] != true:
         return;
-      case 'tool_call' || 'tool_result' || 'error' || 'compact':
+      case 'tool_call' || 'tool_result' || 'shown_image' || 'error' || 'compact':
         receive({...data, 'type': entry['type']});
+      case 'inner_call':
+        receive({...data, 'type': 'tool_call'});
+      case 'inner_result':
+        receive({...data, 'type': 'tool_result'});
     }
   }
 
@@ -457,7 +498,9 @@ class Transcript {
   void _addExtra(Map<String, Object?> m) {
     final (text, label) = ('${m['text']}', m['label'] as String?);
     final notes = (m['notes'] as List?)?.join(', ');
-    if (m['from'] == null) {
+    final typed = isRequest(m);
+    if (typed) blocks.add(Prompt('${m['request']}'));
+    if (m['from'] == null || typed) {
       if (notes == null) return;
       final added = label != null && text.startsWith(label) ? text.substring(label.length) : text;
       return blocks.add(Extra(notes, added.trim(), open: _expanded));
@@ -497,7 +540,7 @@ class Transcript {
       if (block case final Foldable foldable) foldable.open = _expanded;
       if (block is ToolGroup) {
         for (final tool in block.tools) {
-          tool.open = _expanded;
+          tool.openAll(_expanded);
         }
       }
     }

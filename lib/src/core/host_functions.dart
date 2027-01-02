@@ -6,7 +6,10 @@ import 'extension_set.dart';
 import 'extension_ui.dart';
 import 'extensions.dart';
 import 'files.dart';
+import 'history.dart' show Message;
 import 'http.dart';
+import 'session_store.dart';
+import 'tool_calls.dart';
 
 /// One call of a host function, after the gate checked it.
 class HostCall {
@@ -21,6 +24,7 @@ class HostCall {
 /// What the running core does for the host functions that need it.
 abstract interface class CoreFunctions {
   ExtensionUi get ui;
+  String get dataDir;
 
   /// Whether `/reload` replaced the extension of [call], so it has no say any more.
   bool isReplaced(HostCall call);
@@ -29,10 +33,28 @@ abstract interface class CoreFunctions {
   void startTask(HostCall call);
   void prompt(HostCall call);
   void record(HostCall call);
+  Future<String> openSession(HostCall call);
+
+  /// The derived history of the open session.
+  List<Message> get history;
   void listChanged(HostCall call);
   bool nameSession(HostCall call);
   bool get cancelled;
+
+  /// The tools that an extension can call, by name: `{name, description, parameters, deferred, finds_deferred}`.
+  List<Map<String, Object?>> get tools;
+
+  /// `{tools, notes}`: the deferred tools of one group or of all, after the extensions had time to complete them.
+  Future<Map<String, Object?>> deferredTools(HostCall call);
+
+  /// Makes the inner calls that a running tool asks for, and returns their results.
+  Future<List<ToolResultData>> runTools(HostCall call);
   Future<void> toolOutput(HostCall call);
+  Future<Object?> form(HostCall call);
+  Future<String> showImage(HostCall call);
+
+  /// The base64 data of the image [id] in the log of the session, or null.
+  String? imageData(String id);
 }
 
 /// Declares one host function: the capability it needs, when it works, and what serves it.
@@ -78,7 +100,17 @@ final hostFunctions = <String, HostFunction>{
   'sleep': HostFunction.ofCore((_, call) => _sleep(call.args['ms'])),
   'cancelled': HostFunction.ofCore((core, _) => core.cancelled),
   'tool.output': HostFunction.ofCore((core, call) => core.toolOutput(call)),
+  'tools': HostFunction.ofCore((core, _) => core.tools),
+  'deferred_tools': HostFunction.ofCore((core, call) => core.deferredTools(call)),
+  'tool.run': HostFunction.ofCore((core, call) => core.runTools(call), capability: 'tools'),
   'prompt': HostFunction.ofCore((core, call) => core.prompt(call), capability: 'prompt'),
+  'session.open': HostFunction.ofCore((core, call) => core.openSession(call), capability: 'session.open'),
+  'session.history': HostFunction.ofCore((core, _) => core.history),
+  for (final name in const ['groups', 'trash', 'trashed', 'restore', 'delete'])
+    'sessions.$name': HostFunction.ofCore(
+      (core, call) => serveSessions(name, core.dataDir, call.set.procs, call.args),
+      capability: 'sessions',
+    ),
 
   'ui.status': HostFunction.ofCore((core, call) => core.ui.status(call.args)),
   'ui.widget': HostFunction.ofCore(
@@ -89,6 +121,12 @@ final hostFunctions = <String, HostFunction>{
   ),
   'ui.list_changed': HostFunction.ofCore((core, call) => core.listChanged(call)),
   'ui.insert': HostFunction.ofCore((core, call) => core.ui.insert(call.args)),
+  'ui.shows_forms': HostFunction(
+    (call) => call.args['background'] == true ? call.set.showsBackgroundForms : call.set.showsForms,
+  ),
+  'ui.form': HostFunction.ofCore((core, call) => core.form(call)),
+  // Reads a file, so the gate confines its `path` too.
+  'ui.image': HostFunction.ofCore((core, call) => core.showImage(call), capability: 'fs'),
   'ui.style': HostFunction.ofCore((core, call) => core.ui.style(call.args)),
 
   'env': HostFunction((call) => call.set.env(call.args['name']), capability: 'env'),
@@ -96,6 +134,7 @@ final hostFunctions = <String, HostFunction>{
 
   // The gate confines the `path` of these for `fs:cwd` and `confine_files`.
   'fs.read': HostFunction((call) => readFile(call.set.cwd, call.args), capability: 'fs'),
+  'session.read': HostFunction((call) => readSession(call.set.cwd, call.args), capability: 'fs'),
   'fs.write': HostFunction((call) => writeFile(call.set.cwd, call.args), capability: 'fs'),
   'fs.list': HostFunction((call) => listDirectory(call.set.cwd, call.args), capability: 'fs'),
   'fs.image': HostFunction((call) => call.set.addImage(call.args['path']), capability: 'fs'),

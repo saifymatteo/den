@@ -15,6 +15,7 @@ enum Event<T> {
   steer<void>('steer', _ignore),
   toolCall<String?>('tool_call', _firstBlock),
   toolOutput<String>('tool_output', _lastText, _textSoFar),
+  deferredTools<List<String>>('deferred_tools', _collectTexts),
   toolResult<Map<String, Object?>>('tool_result', _replaceResult, _resultSoFar),
   beforeCompact<CompactAnswer?>('before_compact', _firstCompaction),
   compact<String>('compact', _lastText),
@@ -97,6 +98,10 @@ String? _messageOf(Object? answer) {
   return message is String && message.trim().isNotEmpty ? message : null;
 }
 
+/// Collect: each text.
+List<String> _collectTexts(List<String> soFar, Object? answer, String extension) =>
+    answer is String ? [...soFar, answer] : soFar;
+
 /// First answer wins: false, or a table with `summary`, `keep` or both.
 CompactAnswer? _firstCompaction(CompactAnswer? soFar, Object? answer, String extension) {
   if (soFar != null) return soFar;
@@ -141,29 +146,31 @@ Map<String, Object?> _replaceResult(Map<String, Object?> soFar, Object? answer, 
 
 Map<String, Object?> _resultSoFar(Map<String, Object?> soFar) => soFar;
 
-/// The result `{content, is_error, images}` that [value] stands for, the answer of a tool or of a `tool_result`
-/// handler.
+/// The result `{content, is_error, images, record}` that [value] stands for, the answer of a tool or of a `tool_result`
+/// handler. Only the `record` of a tool counts.
 Map<String, Object?> toolResult(Object? value) => switch (value) {
   String text => {'content': text, 'is_error': false},
   Map map => {
     'content': '${map['content'] ?? ''}',
     'is_error': map['is_error'] == true,
     if (imageReferences(map['images']) case final images when images.isNotEmpty) 'images': images,
+    if (map['record'] case final Map<Object?, Object?> record) 'record': record,
   },
   _ => {'content': '${value ?? ''}', 'is_error': false},
 };
 
 /// Runs [tool] for the call [id] and returns its [toolResult]. An error in the tool is a result too.
-Future<Map<String, Object?>> callTool(Tool tool, Object? input, Object? id) async {
+Future<Map<String, Object?>> callTool(Tool tool, Object? input, Object? id, Object? parent) async {
   try {
-    return toolResult(await tool.run.call([input, id]));
+    return toolResult(await tool.run.call([input, id, parent]));
   } on LuaError catch (e) {
     return {'content': e.message, 'is_error': true};
   }
 }
 
 /// Calls the handlers of [event] in [registry] one after another, in load order, and combines their answers by the
-/// rule of the event, from [start]. A failed handler goes to [onError]; the others still run.
+/// rule of the event, from [start]. A failed handler goes to [onError]; the others still run. One with
+/// `block_on_error` stops the tool call then.
 ///
 /// [payload] gives the fields for a handler of an extension, just before it runs. A handler for which [when] is
 /// false does not run.
@@ -186,6 +193,10 @@ Future<T> runHandlers<T>(
       soFar = event.combine(soFar, answer, extension);
     } on LuaError catch (e) {
       onError('$extension: ${event.id} handler failed: $e');
+      if (registry.blocksOnError.contains(handler)) {
+        final reason = '$extension failed, and its check must run before this call: $e';
+        soFar = event.combine(soFar, {'block': reason}, extension);
+      }
     }
   }
   return soFar;

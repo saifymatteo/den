@@ -26,7 +26,8 @@ class Manifest {
 
   /// Host function groups the extension may use: `fs`, `fs:cwd` (fs limited
   /// to the working directory), `env`, `proc`, `http` (`den.http`,
-  /// `den.http.open`), `http.serve` (`den.http.serve`), `prompt` (`den.prompt`) and `secrets` (`den.secrets`).
+  /// `den.http.open`), `http.serve` (`den.http.serve`), `prompt` (`den.prompt`), `secrets` (`den.secrets`),
+  /// `session.open` (`den.session.open`), `sessions` (`den.sessions`) and `tools` (`call.run`).
   final Set<String> capabilities;
 
   /// Whether `fs` means `fs:cwd` while the option `confine_files` is on: its tools take the paths
@@ -134,6 +135,9 @@ const capabilityMeaning = {
   'proc': 'run any command',
   'prompt': 'send prompts to the model',
   'secrets': 'read the keys and tokens of every extension',
+  'session.open': 'open a new session with any model, and send prompts and commands there',
+  'sessions': 'list your sessions of all projects, and move them to a trash, restore and delete them',
+  'tools': 'call the tools of every extension, such as bash',
 };
 
 /// An extension den knows: bundled, installed or from `--extension`.
@@ -365,9 +369,18 @@ class Tool {
   final String description;
   final Object? parameters;
   final Handler run;
-  Tool(this.name, this.description, this.parameters, this.run);
 
+  /// The group of a **deferred tool**, such as the name of an MCP server; null: a normal tool. A deferred tool is not
+  /// in the request while the model has a tool that [findsDeferred] (ADR 0040).
+  final String? deferred;
+  final bool findsDeferred;
+  Tool(this.name, this.description, this.parameters, this.run, {this.deferred, this.findsDeferred = false});
+
+  /// What a provider gets.
   Map<String, Object?> get schema => {'name': name, 'description': description, 'parameters': parameters};
+
+  /// What an extension gets.
+  Map<String, Object?> get info => {...schema, 'deferred': ?deferred, if (findsDeferred) 'finds_deferred': true};
 }
 
 class Provider {
@@ -396,6 +409,9 @@ class Registry {
   /// The `before_turn` handlers that may run without a turn, to show their text in `/context`.
   final previews = <Handler>{};
 
+  /// The `tool_call` handlers whose failure stops the call: nobody else makes their check.
+  final blocksOnError = <Handler>{};
+
   /// Handlers by key, such as `alt+v`.
   final keys = <String, Handler>{};
 
@@ -412,7 +428,16 @@ class Registry {
       case 'tool':
         if (name == null || name.isEmpty) throw HostError('den.tool: name is required');
         if (tools.containsKey(name)) throw HostError('den.tool: tool "$name" already exists');
-        tools[name] = Tool(name, args['description'] as String? ?? '', args['parameters'], handler);
+        final deferred = args['deferred'];
+        if (deferred is! String? || deferred == '') throw HostError('den.tool: deferred must be the name of a group');
+        tools[name] = Tool(
+          name,
+          args['description'] as String? ?? '',
+          args['parameters'],
+          handler,
+          deferred: deferred,
+          findsDeferred: args['finds_deferred'] == true,
+        );
       case 'provider':
         if (name == null || name.isEmpty) throw HostError('den.provider: name is required');
         if (providers.containsKey(name)) throw HostError('den.provider: provider "$name" already exists');
@@ -448,8 +473,12 @@ class Registry {
         final id = args['event'] as String;
         final event = Event.values.where((e) => e.id == id).firstOrNull;
         if (event == null) throw HostError('den.on: unknown event "$id"');
+        if (args['block_on_error'] == true && event != Event.toolCall) {
+          throw HostError('den.on: block_on_error is only for tool_call');
+        }
         handlers.putIfAbsent(event, () => []).add(handler);
         if (args['preview'] == true) previews.add(handler);
+        if (args['block_on_error'] == true) blocksOnError.add(handler);
       default:
         throw HostError('unknown registration ${args['kind']}');
     }
@@ -467,6 +496,7 @@ class Registry {
     commands.removeWhere((_, command) => command.run.extension == ext);
     keys.removeWhere((_, handler) => handler.extension == ext);
     previews.removeWhere((handler) => handler.extension == ext);
+    blocksOnError.removeWhere((handler) => handler.extension == ext);
     for (final list in handlers.values) {
       list.removeWhere((handler) => handler.extension == ext);
     }

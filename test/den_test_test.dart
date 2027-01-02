@@ -195,6 +195,56 @@ void main() {
     );
   });
 
+  test('a test cancels the turn of a form, and the extension gets the reason', () async {
+    await passes(
+      '''
+      den.tool({ name = "ask", run = function()
+        local form = { questions = { { id = "one", prompt = "Sure?", options = { { value = "yes" } } } } }
+        den.ui.status("asks", den.ui.form(form).reason)
+      end })
+      ''',
+      '''
+      test("cancels", { forms = true }, function()
+        test.replies({ { tool_calls = { { id = "1", name = "ask", input = {} } } } })
+        test.answers({ { reason = "cancelled" } })
+        test.fails(function() test.prompt("go") end, "cancelled")
+        test.equal(test.messages("status")[1].text, "cancelled")
+      end)
+      ''',
+    );
+  });
+
+  test('a test answers the forms of an extension in the order in which they open', () async {
+    await passes(
+      '''
+      local function ask(id)
+        local form = { questions = { { id = id, prompt = id .. "?", options = { { value = "yes" }, { value = "no" } } } } }
+        return den.ui.form(form)
+      end
+      den.command("ask", function()
+        if not den.ui.shows_forms() then return "no forms" end
+        local first, second = ask("one"), ask("two")
+        return first.answers.one.values[1] .. " " .. second.action
+      end)
+      ''',
+      '''
+      test("answers", { forms = true }, function()
+        test.answers({ { answers = { one = { values = { "no" } } } }, { action = "decline" } })
+        test.equal(test.command("ask"), "no decline")
+        test.equal(test.messages("form")[2].questions[1].prompt, "two?")
+      end)
+      test("answers a form that is open", { forms = true }, function()
+        local text
+        den.task(function() text = test.command("ask") end)
+        test.wait(function() return test.messages("form")[1] end)
+        test.answers({ { answers = { one = { values = { "yes" } } } }, { action = "cancel" } })
+        test.equal(test.wait(function() return text end), "yes cancel")
+      end)
+      test("none by default", function() test.equal(test.command("ask"), "no forms") end)
+      ''',
+    );
+  });
+
   test('a test scripts the replies of the model', () async {
     await passes(_shout, '''
       test("the model shouts", function()

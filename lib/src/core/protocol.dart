@@ -41,6 +41,28 @@ final clientMessages = <String, Fields>{
   'list': {'command': _string},
   // Runs an action of that list on the row with this id. It works during a turn. Gives `list`.
   'action': {'command': _string, 'key': _string, 'row': _string},
+  // Ends the form with this id; see `form`. The core ignores it when that form is closed already. `submit`: with the
+  // answers by the id of the question; a question can be missing. `decline`: the agent goes on without an answer.
+  // `cancel`: the turn that waits for the form stops too; none waits for one with `background`. clarify: the user asks
+  // for an explanation in place of an answer; the notes say of what.
+  'form_answer': {
+    'id': _string,
+    'action': _oneOf(const ['submit', 'decline', 'cancel']),
+    'answers': _optional(
+      _mapOf(
+        _object({
+          // The chosen options, by value: at most one without `multiple`.
+          'values': _optional(_listOf(_string)),
+          // The answer in the user's own words. Every question takes one, beside the options or in place of them.
+          'own': _optional(_words),
+          'note': _optional(_words),
+          // By the value of the option, also of one that is not chosen.
+          'option_notes': _optional(_mapOf(_words)),
+        }),
+      ),
+    ),
+    'clarify': _optional(_bool),
+  },
   // Asks for `files`. With `directory`, absolute or relative to the working directory: for what is right in it.
   'files': {'directory': _optional(_string)},
   // Asks for `context`.
@@ -97,6 +119,8 @@ final coreMessages = <String, Fields>{
     'keys': _keys,
     // Null: the user turned it off. See `loaded`.
     'loaded': _optional(_loaded),
+    // The open forms, oldest first. See `form`.
+    'forms': _listOf(_closed(_form)),
     'meter': _closed(_meter),
     // The entries of the active branch, as in the event log, without records and the messages of `before_turn`.
     // The answer to `session` always has them. A message that the core sends by itself has them only when the session
@@ -107,7 +131,8 @@ final coreMessages = <String, Fields>{
     'draft': _optional(_string),
   },
   // The sessions of the directory with the current one, the one used last first. ts: the last prompt or name.
-  // parent: the original of a `fork`, or the session that started a `subagent`, by `kind`. It can be missing in the list.
+  // parent: the original of a `fork`, or the session that started a `subagent`, by `kind`. Without a kind: the session
+  // from which an extension opened this one. It can be missing in the list.
   'sessions': {
     'sessions': _listOf(
       _closed({
@@ -237,7 +262,8 @@ final coreMessages = <String, Fields>{
     'from': _optional(_string),
     // What extensions added to it, such as `skill grilling`.
     'notes': _optional(_listOf(_string)),
-    // The part of an extension's prompt that the user typed.
+    // The part of an extension's prompt that the user typed. When it is the whole label, or the text without one, clients
+    // show the prompt as one of the user.
     'request': _optional(_string),
     // The running turn took it, so it has no `turn_end` of its own.
     'steered': _bool,
@@ -248,16 +274,23 @@ final coreMessages = <String, Fields>{
   'taken_back': {'text': _optional(_string)},
   'text_delta': {'text': _string},
   'thinking_delta': {'text': _string},
-  'tool_call': {'id': _string, 'name': _string, 'input': _any},
+  // parent: for an inner call, the id of the call whose tool made it. It starts after that call and ends before it, and
+  // several can run at the same time. In the `transcript` its entries are `inner_call` and `inner_result`.
+  'tool_call': {'id': _string, 'name': _string, 'input': _any, 'parent': _optional(_string)},
   // A part of the output of a tool that runs.
   'tool_output': {'id': _string, 'text': _string},
-  // images: references to the files in `<data dir>/images`.
+  // images: references to images in the session file. parent: see `tool_call`.
   'tool_result': {
     'id': _string,
+    'parent': _optional(_string),
     'content': _string,
     'is_error': _bool,
     'images': _optional(_listOf(_closed({'id': _string, 'media_type': _string, 'bytes': _optional(_int)}))),
   },
+  // An extension shows the user an image file, at this place of the conversation. path: absolute, and it can have control
+  // characters; the file can change or go later. text: always there, for a client that cannot show the image. width and
+  // height: the pixels of the upright image. The model does not get it. The `transcript` has it as an entry.
+  'shown_image': {'from': _string, 'path': _string, 'text': _string, 'width': _int, 'height': _int},
   // text: the last reply; null when the turn failed. stop_reason: why the provider ended that reply, such as `end_turn`,
   // `max_tokens` or `refusal`. It is missing when the turn failed or was cancelled.
   'turn_end': {'text': _optional(_string), 'stop_reason': _optional(_string)},
@@ -295,6 +328,12 @@ final coreMessages = <String, Fields>{
   },
   // The list of this command changed. A client that shows it asks for `list`.
   'list_changed': {'command': _string},
+  // An extension asks the user. Only for a client that can show forms (`CoreOptions.forms`). It answers with
+  // `form_answer`. Several forms can be open: a client can show one after another.
+  'form': _form,
+  // The form with this id is over: it has an answer, or the core closed it, after a cancelled turn, a reload, a change
+  // of the session or the branch, or at the exit. It follows each `form`.
+  'form_closed': {'id': _string},
   // Also a problem that ends nothing, such as a handler that failed. ends_turn: a turn failed or was cancelled, and its
   // `turn_end` follows.
   'error': {'message': _string, 'ends_turn': _optional(_bool)},
@@ -317,8 +356,9 @@ final coreMessages = <String, Fields>{
   'keys': {'keys': _keys},
   // What loaded, after `/reload`. Null: the user turned it off, so what a client shows of it goes.
   'loaded': {'loaded': _optional(_loaded)},
-  // Text to put into the input at the cursor.
-  'insert': {'text': _string},
+  // Text to put at the cursor of the text field that has the focus: the input, or that of a form. image: the path of the
+  // image that the text stands for. In the input, the text is enough: the extension adds the image to the prompt.
+  'insert': {'text': _string, 'image': _optional(_string)},
 };
 
 /// What follows the name of a command or of a subcommand. choices: it takes only the values that `choices` gives.
@@ -346,6 +386,47 @@ final _loaded = _listOf(
 );
 
 final _places = _listOf(_closed({'id': _string, 'visible': _bool}));
+
+/// Questions of an extension to the user (ADR 0039). from: the extension. A client that cannot show an optional part
+/// leaves it out, and an answer without it is valid. There is no field for a secret.
+final _form = <String, Check>{
+  'id': _string,
+  'from': _string,
+  'title': _optional(_string),
+  // No turn waits for it, so the client lets the user go on. `cancel` then ends only the form.
+  'background': _optional(_bool),
+  'questions': _listOf(
+    _closed({
+      'id': _string,
+      // A short name for it, such as for a tab.
+      'label': _optional(_string),
+      // The question itself. It can have several lines.
+      'prompt': _string,
+      // Whether the user can choose several options.
+      'multiple': _optional(_bool),
+      'options': _listOf(
+        _closed({
+          // What the answer has.
+          'value': _string,
+          // What the user sees.
+          'label': _string,
+          'description': _optional(_string),
+          // A mark only: the client does not choose it for the user.
+          'recommended': _optional(_bool),
+          // image: the absolute path of a file, which can be gone. text: always there, also in place of the image.
+          'preview': _optional(_closed({'text': _string, 'image': _optional(_string)})),
+        }),
+      ),
+    }),
+  ),
+};
+
+/// What the user wrote into a form. images: files on the computer of the core. The text can be missing beside them.
+/// mark: the part of the text that stands for the image, if there is one.
+final _words = _object({
+  'text': _optional(_string),
+  'images': _optional(_listOf(_object({'path': _string, 'mark': _optional(_string)}))),
+});
 
 /// `{section: {field: value}}`.
 final _style = _mapOf(_mapOf(_any));

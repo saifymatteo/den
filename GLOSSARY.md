@@ -15,10 +15,11 @@
 - **Subcommand**: a part of a command with a name and a function of its own, such as `on` in `/mcp on <server>`.
 - **Command list**: a list that a command returns as data, such as that of `/jobs`: rows, and actions for them. The client draws it as a **picker** (ADR 0034).
 - **Action**: something that the user can do with the marked row of a command list, with a key, such as Ctrl+X to stop a job.
+- **Form**: questions of an extension to the user, as data. The client draws it, and the user submits, declines or cancels it. Declined: the agent goes on. Cancelled: the turn stops. The answer in the user's own words stands apart from the chosen options. No turn waits for a form in the **background**, so its cancel stops none (ADR 0039).
 - **Hook**: a handler that an extension registers with `den.on` for a core event, such as `before_turn` or `stop`.
 - **Transport**: how an extension talks to the core. Today that is Lua, in-process. A process transport (JSON-RPC over stdio) is planned.
 - **Host function**: a core function that Lua extensions call, such as `den.proc`, `den.fs` or `den.http`.
-- **Capability**: a permission that an extension declares to use a host function, such as `fs`, `proc`, `http`, `prompt` or `http.serve` (the loopback server of `den.http.serve`).
+- **Capability**: a permission that an extension declares to use a host function, such as `fs`, `proc`, `http`, `prompt`, `tools` or `http.serve` (the loopback server of `den.http.serve`).
 - **Client**: a UI that talks to the core through the client protocol. The TUI is the first client.
 - **Client protocol**: the messages between the core and a client. [protocol.dart](lib/src/core/protocol.dart) defines them.
 - **ACP**: the Agent Client Protocol, which editors and agents speak over stdin and stdout. Not the **client protocol**, which only den speaks.
@@ -41,8 +42,14 @@
 - **Prompt label**: the short text a client shows in place of a long prompt, such as `/skill:tdd` for the instructions of that skill.
 - **Background job**: a command that `bash` runs outside the turn. It has a number, and its end sends a prompt.
 - **Skill**: a directory with a `SKILL.md`: instructions for one kind of task, in the Agent Skills format. The model reads it when its description matches; `/skill:<name>` sends it.
-- **Image reference**: `{id, media_type, bytes}` of an image (`bytes` is its size) in `<data-dir>/images/`. The event log and Lua hold references, never image bytes.
+- **Image reference**: `{id, media_type, bytes}` of an image (`bytes` is its size) in the event log. Tool results, Lua and clients hold references, never image bytes.
+- **Image entry**: an entry of the event log with the bytes of an image that the model saw. Each image has one in a session. It is in no branch (ADR 0038).
+- **Shown image**: an image file that an extension shows to the user with `den.ui.image`. The session file has its path and not the image, and the model gets nothing of it (ADR 0043).
+- **Placeholder**: a sign in a cell of the screen that stands for a part of an image. The terminal draws the image there (ADR 0043).
 - **Prompt history**: the prompts sent in one working directory, which the TUI browses with Up and Down. The TUI keeps it in `<data-dir>/history/`; it is not part of the event log.
+- **Inner call**: a tool call that a tool makes with `call.run` while it runs. Its **parent** is the call of that tool. The transcript shows it under its parent, and the model does not get it (ADR 0040).
+- **Deferred tool**: a tool that the request leaves out while the model has another tool that finds and calls it, such as `codemode`. Its **group** is what it belongs to, such as an MCP server (ADR 0040).
+- **codemode**: the extension of den-extensions with a tool of the same name. The model gives it a Lua script that makes **inner calls** and finds **deferred tools**. The model gets only the output of the script.
 - **Tool group**: tool calls in a row, shown in the TUI as one line that opens into one line per call. A call that reads a skill has a group of its own.
 - **Look**: how the TUI draws the session. den has one look of its own (ADR 0018); extensions change parts of it with `den.ui.style`.
 - **Theme**: a named set of colors by role, chosen with `/theme`. It changes no layout.
@@ -55,6 +62,9 @@
 - **Sidebar**: the column at the right of a wide screen. Its **info** part has the items of den and the widgets, its **status** part the status items.
 - **Item line**: the line under the input of a narrow screen with the items in short. It opens a panel with all of them.
 - **Subagent**: a den process that works on one task for the main session and sends back a report. Its **agent file** gives its name, tools, model and instructions. Its session has a **parent**: the session that started it, from the flag `--parent`. `/resume` shows it there.
+- **Opened session**: a new session that a command of an extension starts with `den.session.open`. It can have a **parent** too. Not a fork: it copies nothing of the conversation.
+- **Session group**: an original with its forks, its subagents and the sessions opened under it: a tree of `/resume`. It moves to the trash and back only as a whole (ADR 0044).
+- **Trash**: `<data dir>/trash`, where session groups wait before den deletes them. `/resume` does not show them.
 - **Option**: a value that `/settings` changes, of den or of an extension. In ACP, it is a value that the user sets for one **chat** in the editor: the model or the thinking level.
 - **herdr**: a terminal workspace manager for coding agents. The extension `herdr` of den-extensions reports den's state to the pane den runs in.
 - **Herdr GUI**: a desktop app for terminals and agents (`herdr-app` with `herdr-core`), separate from herdr. It reads the program status of den.
@@ -62,6 +72,8 @@
 - **den-extensions**: the collection of den's own extensions that den does not bundle, in a repository of its own (ADR 0022).
 - **Moved extension**: one of den-extensions that den bundled before.
 - **redact**: the extension of den-extensions that masks secrets in tool output with `[redacted:<variable or format>]`. It holds streamed output until a line ends, so a secret split across two reads never shows.
+- **guard**: the extension of den-extensions that refuses calls which would open files with secrets, and a few commands that cannot be undone. It stops mistakes and is no sandbox. Not **redact**, which changes the output of a call that ran.
+- **Phase**: a step of a workflow, such as plan, build or review, that `/flow <phase>` of den-extensions starts. It has a prompt, and mostly a session, a model and a thinking level of its own.
 - **Disabled extension**: an extension that does not load, because `/extensions` turned it off, or because `--disable <name>` keeps it out of one run.
 - **Installed extension**: an extension from an item of `extensions` in `settings.json`: a git repository or a directory. `den install` adds the item, or the user writes it. For one from git, the user approves its capabilities.
 - **Local extension**: an extension that the user put into `~/.den/extensions`. It loads without an install.

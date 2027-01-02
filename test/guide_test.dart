@@ -152,6 +152,7 @@ void main() {
       expect(hostFunctions.keys.toSet().difference(seen), {
         'emit',
         'tool.output',
+        'tool.run',
         ...['proc.read', 'proc.write', 'proc.close_stdin', 'proc.kill', 'proc.wait'],
         ...['http.read', 'http.close', 'http.server_close', 'http.respond', 'http.write', 'http.finish'],
       });
@@ -233,13 +234,16 @@ void main() {
       final look = h.extension(
         'look',
         '''
+        den.tool({ name = "deep", run = function() return "deep" end })
         den.tool({ name = "look", run = function(_, call)
           call.output("out\\n")
+          call.run("deep")
+          den.deferred_tools()
           den.prompt("join") -- joins the running turn: steer
           return { content = "in", images = { den.fs.image("dot.png") } }
         end })
       ''',
-        capabilities: ['fs', 'prompt'],
+        capabilities: ['fs', 'prompt', 'tools'],
       );
       final core = await h.core(extensions: [watch, look], provider: 'talk');
       final seen = <String, Set<String>>{};

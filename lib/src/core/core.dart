@@ -8,21 +8,27 @@ import 'commands.dart';
 import 'confine.dart';
 import 'core_options.dart';
 import 'event_log.dart';
+import 'extension_command.dart';
 import 'extension_set.dart';
 import 'extension_ui.dart';
 import 'extensions.dart';
 import 'file_list.dart';
+import 'forms.dart';
 import 'git.dart';
 import 'history.dart';
 import 'hooks.dart';
 import 'host_functions.dart';
 import 'http.dart';
+import 'images.dart';
 import 'meter.dart';
 import 'preferences.dart';
 import 'proc.dart';
 import 'protocol.dart';
+import 'session_request.dart';
+import 'shown_image.dart';
 import 'session_views.dart';
 import 'settings.dart';
+import 'tool_calls.dart';
 
 const systemPrompt =
     '''You are an agent working in a project directory. Use the tools to inspect and change it. Decide the workflow yourself. Be brief.''';
@@ -87,11 +93,15 @@ class Core {
   /// Whether the running command failed.
   var _failed = false;
 
+  /// The running command of an extension, which can open a session. Null while there is none.
+  SessionOpener? _opener;
+
   /// Whether the client cancelled the running turn. False between turns.
   var _cancelled = false;
   final _stops = <Future<void>>[];
 
   late final _ui = ExtensionUi(_out.add);
+  late final _forms = Forms(_out.add, cwd: options.cwd);
   late final _commandLists = CommandLists((name) => registry.commands[name], (message) {
     // den can exit while a command still makes its list.
     if (!_out.isClosed) _out.add(message);
@@ -103,6 +113,9 @@ class Core {
     send: _out.add,
     onError: _error,
   );
+
+  /// The tool calls that run now.
+  final calls = RunningCalls();
 
   /// The model and thinking level of the next provider call. A resumed session
   /// starts on its last `model` entry.
@@ -238,18 +251,32 @@ class Core {
 
   /// Appends the `session_start` entry and fires the `session_start` hooks. A
   /// new session on a known model logs it too, so the next start finds it.
-  Future<void> _startSession({required bool resumed, String? forkedFrom, String? subagentOf}) async {
+  /// [opened] is what an extension asked for when it opened the session.
+  Future<void> _startSession({
+    required bool resumed,
+    String? forkedFrom,
+    String? subagentOf,
+    SessionRequest? opened,
+  }) async {
     _resumed = resumed;
+    // An older den kept the images outside the log.
+    if (resumed) _keepImages(imagesNamedIn(log.entries));
     log.append(EntryType.sessionStart, {
       'cwd': options.cwd,
       'provider': _provider?.name,
       if (resumed) 'resumed': true,
       'forked_from': ?forkedFrom,
       'subagent_of': ?subagentOf,
+      'opened_from': ?opened?.parent,
     });
     if (!resumed && _model != null) log.append(EntryType.model, _modelData);
+    if (opened?.record case final record?) log.append(EntryType.record, {'extension': opened!.from, 'data': record});
     await _fireSessionStart(resumed: resumed);
   }
+
+  /// Before the extensions get their records: who sent a prompt with a record then sees that it did not arrive, and can
+  /// send it again.
+  void _dropUnrecorded() => _waiting.removeWhere((p) => p.record != null || !p.startsTurn);
 
   /// Takes the window of the current model from the model list, for a resumed session whose log does not
   /// have it. It runs before the next prompt: with a wrong window, den can compact far too early.
@@ -268,12 +295,21 @@ class Core {
     if (_window != null && last['context_window'] != _window) log.append(EntryType.model, _modelData);
   }
 
-  Future<void> _fireSessionStart({required bool resumed}) async {
+  Future<void> _fireSessionStart({required bool resumed, bool reloaded = false}) async {
     _systemParts = null;
-    final payload = _sessionStart(resumed: resumed);
+    _dropUnrecorded();
+    // Those that the old session or the old extensions opened since [_finishStops].
+    _forms.close(reloaded ? .reload : .session);
+    final payload = {..._sessionStart(resumed: resumed), if (reloaded) 'reloaded': true};
     await _handle(Event.sessionStart, null, (extension) => {...payload, 'records': _recordsOf(extension)});
     await _tell(Event.meter, _meter);
   }
+
+  /// The derived history: what the model gets of the active branch.
+  List<Message> get _history => deriveHistory(log.path, images: log.images);
+
+  List<Message> _messagesOf(List<Entry> path, {List<Entry?>? starts}) =>
+      messagesOf(path, images: log.images, starts: starts);
 
   Map<String, int> get _meter => meter(log.path, _contextWindow);
 
@@ -283,11 +319,10 @@ class Core {
     await _tell(Event.meter, _meter);
   }
 
-  /// What [extension] wrote with `den.record` on the active branch, oldest first.
+  /// What [extension] wrote on the active branch, with `den.record` or beside a prompt or a tool result, oldest first.
   List<Object?> _recordsOf(String extension) => [
     for (final entry in log.path)
-      if (entry['type'] == EntryType.record && (entry['data'] as Map)['extension'] == extension)
-        (entry['data'] as Map)['data'],
+      if (recordOf(entry) case {'extension': final from, 'data': final data} when from == extension) data,
   ];
 
   /// The messages of [extension] that the model still has, oldest first: a compaction takes them away.
@@ -301,6 +336,7 @@ class Core {
     'session_id': log.sessionId,
     'cwd': options.cwd,
     'interactive': options.interactive,
+    'tools': options.tools?.toList(),
     'terminal': options.terminal,
     'data_dir': Directory(options.dataDir).absolute.path,
     'resumed': resumed,
@@ -308,7 +344,7 @@ class Core {
     'model': _model,
     'level': _level,
     // The derived history of a resumed session; empty for a new one.
-    'history': resumed ? deriveHistory(log.path) : <Object?>[],
+    'history': resumed ? _history : <Object?>[],
   };
 
   /// `/reload`: loads every extension and the `.env` file again; the session
@@ -328,7 +364,7 @@ class Core {
       await next.close();
       throw StateError('provider "${_provider!.name}" is gone; the old extensions stay');
     }
-    await Future.wait(List.of(_stops));
+    await _finishStops(.reload);
     // Before the old extensions stop: an error of theirs is one of this reload.
     _out.add({'type': 'reload'});
     await _fireShutdown('reload');
@@ -342,20 +378,116 @@ class Core {
     _ui.clear();
     _out.add({'type': 'keys', 'keys': registry.keyInfo});
     _out.add({'type': 'theme', ..._preferences.look});
-    await _fireSessionStart(resumed: true);
+    await _fireSessionStart(resumed: true, reloaded: true);
     _out.add({'type': 'loaded', 'loaded': _whatLoaded});
     return ['Reloaded ${next.registry.count} extensions.', ...next.warnings].join('\n');
+  }
+
+  /// Waits for the `stop` work of the session that ends, so it cannot reach the next one. Nobody answers its forms any
+  /// more, and that work can wait for one.
+  Future<void> _finishStops([FormClose why = .session]) {
+    _forms.close(why);
+    return Future.wait(List.of(_stops));
   }
 
   /// `/new`: closes the current log and starts a new session in the same
   /// working directory. Sends a new `session` message.
   Future<void> _newSession() async {
-    // `stop` work of the old session finishes first, so it cannot reach the new log.
-    await Future.wait(List.of(_stops));
+    await _finishStops();
+    await _begin(EventLog.create(options.sessionDir));
+  }
+
+  /// Goes to the new session [next]. Sends a new `session` message.
+  Future<void> _begin(EventLog next, {SessionRequest? opened}) async {
     _log.close();
-    _log = EventLog.create(options.sessionDir);
-    await _startSession(resumed: false);
+    _log = next;
+    await _startSession(resumed: false, opened: opened);
     _out.add(info);
+  }
+
+  /// `den.session.open`: starts the session that [request] describes and returns its id. Every check comes before the
+  /// change, so after a [HostError] the old session goes on. [_firstPrompt] sends the prompt when the command ended.
+  Future<String> _openSession(SessionRequest request) async {
+    final SessionRequest(:model, :level, :parent, :prompt) = request;
+    if (level != null && !thinkingLevels.contains(level)) {
+      throw HostError('unknown thinking level "$level"; known: ${thinkingLevels.join(', ')}');
+    }
+    if (parent != null && !EventLog.exists([options.sessionDir, options.subagentDir], parent)) {
+      throw HostError('no session "$parent"');
+    }
+    if (prompt != null) await _commandIn(prompt);
+    final listed = model == null ? null : await _listed(model.provider, model.name);
+    if (model == null && _provider == null && request.sends) throw HostError(_noProvider);
+    await _finishStops();
+    final next = EventLog.create(options.sessionDir);
+    if (model != null) {
+      _provider = registry.providers[model.provider];
+      _model = model.name;
+      _window = listed?['context_window'] as int?;
+    }
+    _level = level ?? _level;
+    await _begin(next, opened: request);
+    return log.sessionId;
+  }
+
+  /// The command of an extension that the first prompt [text] runs, and its argument; null for other text. Throws
+  /// [HostError] for a command that cannot run.
+  Future<({ExtensionCommand command, String args})?> _commandIn(String text) async {
+    final typed = splitCommand(text.trim());
+    if (typed == null) return null;
+    final (name, args) = (typed.name, typed.rest ?? '');
+    final command = registry.commands[name];
+    if (command == null) {
+      final ofDen = coreCommands.containsKey(name) || clientCommands.containsKey(name);
+      throw HostError(ofDen ? '/$name cannot be the first prompt' : 'unknown command /$name');
+    }
+    try {
+      await _commandLists.check(command, args);
+    } on CommandProblem catch (e) {
+      throw HostError('$e');
+    }
+    return (command: command, args: args);
+  }
+
+  /// The model [name] as the provider [provider] lists it; null when that has no list, so nobody can tell. Throws
+  /// [HostError] for an unknown one.
+  Future<Map<String, Object?>?> _listed(String provider, String name) async {
+    final from = registry.providers[provider];
+    if (from == null) {
+      throw HostError('no provider "$provider" for the model "$name"; known: ${registry.providers.keys.join(', ')}');
+    }
+    final List<Map<String, Object?>>? list;
+    try {
+      list = await _listOf(from);
+    } on LuaError catch (e) {
+      throw HostError('cannot list the models of $provider: $e');
+    }
+    final model = list?.where((m) => m['model'] == name).firstOrNull;
+    if (list != null && model == null) throw HostError('unknown model "$provider/$name"; /model shows all');
+    return model;
+  }
+
+  /// The first prompt of the session that [request] opened, and what a command in it gave as a text.
+  Future<({_Prompt? first, String? text})> _firstPrompt(SessionRequest request) async {
+    final SessionRequest(:from, :prompt, :message, :label) = request;
+    final session = log.sessionId;
+    final typed = prompt == null ? null : await _commandIn(prompt);
+    _Prompt? first;
+    Object? answer;
+    if (typed != null) {
+      answer = await _commandLists.run(typed.command, typed.args);
+      final sender = typed.command.run.extension.name;
+      first = _waiting.where((p) => p.session == session && p.from == sender).firstOrNull;
+    } else if (prompt != null) {
+      first = _Prompt(prompt, from: from, session: session, request: prompt);
+    }
+    if (message != null) {
+      first == null
+          ? first = _Prompt(message, label: label, from: from, session: session)
+          : first.message = (extension: from, text: message, label: label ?? from);
+    }
+    if (first != null) _prompted = true;
+    return (first: first, text: answer is String ? answer : null);
   }
 
   /// `/resume <id>`: closes the current log and continues the session [id].
@@ -365,7 +497,7 @@ class Core {
     // The lock refuses the session that is open here too.
     final isOwn = id == _log.sessionId || File(id).existsSync() && FileSystemEntity.identicalSync(id, _log.file.path);
     final next = isOwn ? _log : _openLog(options, id);
-    await Future.wait(List.of(_stops));
+    await _finishStops();
     if (next != _log) _log.close();
     _log = next;
     _restoreModel(_lastModel(next), next.warnings);
@@ -378,13 +510,12 @@ class Core {
   /// now. The old session stays as it is. Its cache still counts for the
   /// provider, because the history is the same.
   Future<void> _fork() async {
-    final path = log.path;
-    final first = path.where((e) => e['type'] == EntryType.user).firstOrNull?['data'] as Map?;
+    final first = log.path.where((e) => e['type'] == EntryType.user).firstOrNull?['data'] as Map?;
     if (first == null) return _fail('/fork: the session has no prompt yet');
-    await Future.wait(List.of(_stops));
+    await _finishStops();
     final title = '${log.name ?? first['label'] ?? first['text']}'.split('\n').first;
     final short = title.length > 60 ? '${title.substring(0, 60).trimRight()}…' : title;
-    final next = EventLog.fork(options.sessionDir, path);
+    final next = log.fork(options.sessionDir);
     final from = log.sessionId;
     _log.close();
     _log = next;
@@ -409,18 +540,22 @@ class Core {
       if (target == log.leaf) {
         text = 'Already at this point.';
       } else {
-        await Future.wait(List.of(_stops));
         final kept = {for (final e in pathTo(log.entries, target)) e['id']};
         final left = compactedPath(log.path).where((e) => !kept.contains(e['id'])).toList();
         String? summary;
-        if (summarize && messagesOf(left).isNotEmpty) {
-          summary = await _showWork('summary', () => _summarize(messagesOf(left)));
+        if (summarize && _messagesOf(left).isNotEmpty) {
+          summary = await _showWork('summary', () => _summarize(_messagesOf(left)));
         }
+        // Only now, because it closes the forms: without the summary, the user stays here and can still answer them.
+        await _finishStops();
         final model = _lastModel(log);
         log.append(EntryType.branch, {'from': log.leaf, 'summary': ?summary}, parent: target);
         // The model stays; the other branch may have ended on another one.
         if (model != null && '${_lastModel(log)}' != '$_modelData') log.append(EntryType.model, _modelData);
-        final payload = {'session_id': log.sessionId, 'history': deriveHistory(log.path)};
+        // One can have opened while the `stop` work ended.
+        _forms.close(.session);
+        _dropUnrecorded();
+        final payload = {'session_id': log.sessionId, 'history': _history};
         await _handle(Event.branch, null, (extension) => {...payload, 'records': _recordsOf(extension)});
         await _tell(Event.meter, _meter);
         _resumed = true;
@@ -438,22 +573,13 @@ class Core {
   List<Map<String, Object?>> get sessions {
     final found = [
       ...EventLog.summaries(options.sessionDir),
-      ...EventLog.summaries(options.subagentDir).where((s) => s.forkedFrom != null || s.subagentOf != null),
+      ...EventLog.summaries(options.subagentDir).where((s) => s.kind != null),
     ].where((s) => isSameDirectory(s.cwd, options.cwd) && s.label != null);
     // With `--session-dir`, both directories can be the same one.
     final all = {for (final s in found) s.id: s}.values.toList();
     all.sort((a, b) => (b.used ?? '').compareTo(a.used ?? ''));
     return [
-      for (final s in all)
-        {
-          'id': s.id,
-          'label': s.label,
-          'ts': s.used,
-          if (s.forkedFrom ?? s.subagentOf case final parent?) ...{
-            'parent': parent,
-            'kind': s.forkedFrom != null ? 'fork' : 'subagent',
-          },
-        },
+      for (final s in all) {'id': s.id, 'label': s.label, 'ts': s.used, 'parent': ?s.parent, 'kind': ?s.kind},
     ];
   }
 
@@ -529,15 +655,34 @@ class Core {
       case 'action':
         final (command, key, row) = (message['command'], message['key'], message['row']);
         unawaited(_commandLists.act(command as String, key as String, row as String));
+      case 'form_answer':
+        _answerForm(message);
       case 'files':
         unawaited(_sendFiles(message['directory'] as String?));
       case 'cancel':
-        if (_procs.turn == null) return;
-        _cancelled = true;
-        _procs.cancel();
-        _http.cancel();
+        _cancel(_terminated ? .exit : .cancelled);
       default:
         _error('unknown client message ${message['type']}');
+    }
+  }
+
+  /// Stops the running turn, if any. Its forms close for the reason [why].
+  void _cancel([FormClose why = .cancelled]) {
+    final turn = _procs.turn;
+    if (turn == null) return;
+    _cancelled = true;
+    _forms.close(why, turn: turn);
+    _procs.cancel();
+    _http.cancel();
+  }
+
+  /// Ends a form. A cancel stops the turn that waits for it too, so every client does the same.
+  void _answerForm(Map<String, Object?> message) {
+    try {
+      final turn = _forms.answer(message);
+      if (message['action'] == 'cancel' && turn != null && identical(turn, _procs.turn)) _cancel();
+    } on HostError catch (e) {
+      _error('client message form_answer: ${e.message}');
     }
   }
 
@@ -593,10 +738,12 @@ class Core {
   }
 
   /// Runs [prompt] as a turn, or lets the running turn take it (see [_steer]).
-  /// Behind a queued command it only waits: `/new` and then a prompt means the new session.
+  /// Behind a queued command it only waits: `/new` and then a prompt means the new session. One with a record belongs
+  /// to this session, so it still joins the turn that runs before the command.
   void _prompt(_Prompt prompt) {
-    prompt.joins = _pending == 0;
+    prompt.joins = _pending == 0 || prompt.record != null;
     _waiting.add(prompt);
+    if (!prompt.startsTurn) return;
     Future<void> start() async {
       // The running turn took it, or the client took it back.
       if (!_waiting.remove(prompt)) return;
@@ -620,9 +767,10 @@ class Core {
 
   /// Adds the prompts that came in during the turn to the history. Runs only
   /// after the tool calls of a reply, where a provider accepts a user message.
-  Future<void> _steer() async {
+  /// With [atStart], before the first reply, only those that cannot start a turn.
+  Future<void> _steer({bool atStart = false}) async {
     while (true) {
-      final next = _waiting.where((p) => p.joins).firstOrNull;
+      final next = _waiting.where((p) => atStart ? !p.startsTurn : p.joins).firstOrNull;
       if (next == null) return;
       _waiting.remove(next);
       final prompt = await _rewritten(next);
@@ -643,6 +791,7 @@ class Core {
       notes: notes,
       request: prompt.request,
       received: receiver != null,
+      record: prompt.record,
     );
   }
 
@@ -656,7 +805,7 @@ class Core {
     };
     // First the message: when the log cannot be written, a client must still know whose turn fails.
     _out.add({'type': 'prompt', ...data, 'steered': steered, if (prompt.received) 'received': true});
-    log.append(EntryType.user, data);
+    log.append(EntryType.user, {...data, 'record': ?prompt.record});
   }
 
   /// Sends a `models` message at once, and one more after each provider answered. They ask at the same time, and a
@@ -766,7 +915,7 @@ class Core {
 
   /// The entries of the active branch that clients can show.
   List<Map<String, Object?>> get _transcript =>
-      log.path.where((e) => e['type'] != EntryType.record && !_isHidden(e)).toList();
+      log.path.where((e) => e['type'] != EntryType.record && !_isHidden(e)).map(withoutRecord).toList();
 
   /// Whether clients do not get the message [entry]: one of `before_turn`, which has no label.
   static bool _isHidden(Entry entry) => entry['type'] == EntryType.message && (entry['data'] as Map)['label'] == null;
@@ -789,6 +938,7 @@ class Core {
     ..._preferences.look,
     'keys': registry.keyInfo,
     'loaded': _whatLoaded,
+    'forms': _forms.open,
     'meter': _meter,
     if (_resumed) 'transcript': _transcript,
     'warnings': log.warnings,
@@ -822,6 +972,9 @@ class Core {
   final _giveUp = Completer<void>();
 
   Future<void> _close(String reason) async {
+    // Nobody is there to answer.
+    if (_forms.waits(_procs.turn)) _cancel(.exit);
+    _forms.close(.exit);
     var finished = false;
     Future<void> finish() async {
       await _queue;
@@ -853,6 +1006,8 @@ class Core {
       for (final message in context.messages) {
         log.append(EntryType.message, {'extension': message.extension, 'text': message.text});
       }
+      if (sent.message case final message?) _addMessage(message);
+      await _steer(atStart: true);
       final system = [systemPrompt, for (final part in context.system) part.text].join('\n\n');
       var text = '';
       String? stopReason;
@@ -860,7 +1015,7 @@ class Core {
         if (!_cancelled) await _beforeReply();
         if (!_cancelled) await _autoCompact();
         if (_cancelled) break;
-        final reply = await _ask(system, deriveHistory(log.path));
+        final reply = await _ask(system, _history);
         text = reply.text;
         if (_cancelled) {
           // The user saw this text, so the model gets it too. A provider refuses a message without text.
@@ -929,7 +1084,7 @@ class Core {
         : (system: sent, messages: const <Contribution>[]);
     final parts = contextParts(
       system: [(extension: 'den', title: null, text: systemPrompt), ...system],
-      tools: _offeredTools,
+      tools: _requestTools,
       path: log.path,
       next: messages,
     );
@@ -939,12 +1094,21 @@ class Core {
   /// Fires `stop` after a turn, a failed one too. Slow `stop` work (memory retain) must not hold
   /// the prompt back, so the turn does not wait for it; [close] does.
   void _stop(Map<String, Object?> payload) {
-    final stop = Processes.outsideTurn(
-      () => _tell(Event.stop, payload),
-    ).then<void>((_) {}, onError: (Object e) => _error('$e'));
-    _stops.add(stop);
-    stop.whenComplete(() => _stops.remove(stop));
+    _keepStop(
+      Processes.outsideTurn(() => _tell(Event.stop, payload)).then<void>((_) {}, onError: (Object e) => _error('$e')),
+    );
   }
+
+  /// Lets a change of the session and [close] wait for [work] beside the turns.
+  void _keepStop(Future<void> work) {
+    _stops.add(work);
+    work.whenComplete(() => _stops.remove(work));
+  }
+
+  /// Gives the end of the form [ended] to [handler], beside the turns. A change of the session waits for that, so what
+  /// the handler writes goes into the session of the form.
+  void _whenFormEnds(Future<FormResult> ended, Handler handler, Registry owner) =>
+      _keepStop(Processes.outsideTurn(() => ended.then((result) => _task(handler, owner, [result]))));
 
   /// With no model set, takes [answered], the model that answered, as the
   /// model of the session, so the bar names it and the next start uses it.
@@ -956,11 +1120,12 @@ class Core {
 
   Future<void> _command(String name, String args) async {
     Object? answer;
+    _Prompt? first;
     _prompted = _failed = false;
     _commandLists.begin(name);
     try {
       if (registry.commands[name] case final extension?) {
-        answer = await _commandLists.run(extension, args);
+        (:answer, :first) = await _extensionCommand(extension, args);
       } else if (coreCommands[name]?.read(args) case final call?) {
         if (call.problem(const []) case final problem?) throw CommandProblem(problem);
         answer = await _coreCommand(name, call.value);
@@ -981,6 +1146,30 @@ class Core {
       if (_failed) 'failed': true,
     });
     if (answer is CommandList) _commandLists.end(name);
+    // At once, so nothing that the user sent meanwhile comes before it in the new session.
+    if (first != null) {
+      _waiting.remove(first);
+      await _start(first);
+    }
+  }
+
+  /// Runs [command]. When it opened a session, [first] is the first prompt there, which did not start yet.
+  Future<({Object? answer, _Prompt? first})> _extensionCommand(ExtensionCommand command, String args) async {
+    final opener = _opener = SessionOpener(command.run.extension);
+    final Object? answer;
+    try {
+      answer = await _commandLists.run(command, args);
+    } finally {
+      // A task of the command can try again after an error.
+      while (opener.running != null) {
+        await opener.running;
+      }
+      _opener = null;
+    }
+    final opened = opener.opened;
+    if (opened == null) return (answer: answer, first: null);
+    final (:first, :text) = await _firstPrompt(opened);
+    return (answer: answer ?? text, first: first);
   }
 
   /// Runs one of [coreCommands] with the [argument] that it accepts. Returns a line for the client, or null.
@@ -1017,11 +1206,14 @@ class Core {
       (extension) => {..._meter, 'compact_at': _compactAt, 'sent': _sentBy(extension)},
       when: (_) => !_cancelled,
     );
-    for (final message in messages) {
-      final (:extension, :text, :label) = message;
-      log.append(EntryType.message, {'extension': extension, 'text': text, 'label': label});
-      _out.add({'type': 'prompt', 'text': text, 'label': label, 'from': extension, 'steered': true});
-    }
+    messages.forEach(_addMessage);
+  }
+
+  /// Gives [message] to the model at this point of the turn, and shows it.
+  void _addMessage(Steering message) {
+    final (:extension, :text, :label) = message;
+    log.append(EntryType.message, {'extension': extension, 'text': text, 'label': label});
+    _out.add({'type': 'prompt', 'text': text, 'label': label, 'from': extension, 'steered': true});
   }
 
   /// The tokens at which den compacts: the option `compact_at` is a percentage of the context window.
@@ -1070,7 +1262,7 @@ class Core {
     final path = compactedPath(log.path);
     final starts = <Entry?>[];
     final before = _meter;
-    final event = {...before, 'manual': manual, 'messages': messagesOf(path, starts: starts)};
+    final event = {...before, 'manual': manual, 'messages': _messagesOf(path, starts: starts)};
     final answer = await _handle(Event.beforeCompact, null, (_) => event);
     final full = before['used']! >= before['limit']! * _nearlyFull;
     if (answer != null && answer.postpone && !manual && !full) return false;
@@ -1078,7 +1270,7 @@ class Core {
     final range = path.sublist(0, _firstKept(path, starts, answer?.keep));
     // Else the range holds at most an earlier summary.
     if (!range.any((e) => e['type'] == EntryType.user || e['type'] == EntryType.assistant)) return false;
-    final messages = messagesOf(range);
+    final messages = _messagesOf(range);
     final written = answer?.summary ?? await _summarize(messages);
     if (_cancelled) throw StateError('cancelled');
     final (from, to) = (range.first['id'], range.last['id']);
@@ -1160,7 +1352,7 @@ class Core {
         {
           'system': system,
           'messages': messages,
-          'tools': stream ? [for (final t in _offeredTools) t.schema] : const <Object?>[],
+          'tools': stream ? [for (final t in _requestTools) t.schema] : const <Object?>[],
           'purpose': purpose,
           'model': ?_model,
           'level': _level,
@@ -1174,15 +1366,25 @@ class Core {
     return reply;
   }
 
-  /// The tools that the model gets, by name: they stand at the start of a request, and the order in which they
+  /// The tools in a request. The deferred ones are not in it while another tool finds them (ADR 0040).
+  List<Tool> get _requestTools {
+    final offered = _offeredTools;
+    if (!offered.any((tool) => tool.findsDeferred)) return offered;
+    return offered.where((tool) => tool.deferred == null).toList();
+  }
+
+  /// The tools that can be called, by name: they stand at the start of a request, and the order in which they
   /// registered can differ after a resume. MCP servers register theirs when they answer.
   List<Tool> get _offeredTools =>
       registry.tools.values.where((t) => _offers(t.name)).toList()..sort((a, b) => a.name.compareTo(b.name));
 
   bool _offers(Object? tool) => options.tools?.contains(tool) ?? true;
 
-  Future<void> _runTool(Map<String, Object?> call) async {
-    log.append(EntryType.toolCall, call);
+  /// Runs a call of the model, or an inner call, which has a `parent`: the handlers and the limits are the same. Only
+  /// the entry types differ, so that nothing takes an inner call for a part of the conversation (ADR 0040).
+  Future<ToolResultData> _runTool(ToolCallData call) async {
+    final parent = call['parent'];
+    log.append(parent == null ? EntryType.toolCall : EntryType.innerCall, call);
     _out.add({'type': 'tool_call', ...call});
     final blocked = await _handle(Event.toolCall, null, (_) => call);
     final tool = _offers(call['name']) ? registry.tools[call['name']] : null;
@@ -1191,12 +1393,33 @@ class Core {
       result = {'content': 'blocked: $blocked', 'is_error': true};
     } else if (tool == null) {
       result = {'content': 'unknown tool "${call['name']}"', 'is_error': true};
+    } else if (_cancelled) {
+      // The cancel came while the handlers ran.
+      result = {'content': 'cancelled', 'is_error': true};
     } else {
-      result = await callTool(tool, call['input'], call['id']);
+      result = await calls.run(tool, call['input'], call['id'], parent: parent);
     }
-    result = await _handle(Event.toolResult, {'id': call['id'], ...result}, (_) => {'name': call['name']});
-    log.append(EntryType.toolResult, result);
-    _out.add({'type': 'tool_result', ...result});
+    final record = result.remove('record');
+    result = await _handle(Event.toolResult, {
+      'id': call['id'],
+      ...result,
+    }, (_) => {'name': call['name'], 'parent': ?parent});
+    final data = {'id': call['id'], 'parent': ?parent, ...result};
+    // The model sees an image of an inner call only when the outer result names it too.
+    if (parent == null) _keepImages(imageIds(result['images']));
+    log.append(parent == null ? EntryType.toolResult : EntryType.innerResult, {
+      ...data,
+      if (record != null) 'record': {'extension': tool!.run.extension.name, 'data': record},
+    });
+    _out.add({'type': 'tool_result', ...data});
+    return result..remove('id');
+  }
+
+  /// Puts the images [ids] into the log, if it does not have them. One that is gone stays out.
+  void _keepImages(Iterable<String> ids) {
+    for (final id in ids.toSet().difference(log.images)) {
+      if (_loaded.images.find(id) case final data?) log.addImage(id, data);
+    }
   }
 
   /// [runHandlers] on the loaded extensions. A failed handler becomes an error message.
@@ -1211,9 +1434,9 @@ class Core {
   Future<void> _tell(Event<void> event, Map<String, Object?> payload) => _handle(event, null, (_) => payload);
 
   /// Runs a `den.task` function on its own. Its extension can close first, at `/reload` or at exit.
-  Future<void> _task(Handler task, Registry owner) async {
+  Future<void> _task(Handler task, Registry owner, [List<Object?> arguments = const []]) async {
     try {
-      await task.call(const []);
+      await task.call(arguments);
     } on LuaError catch (e) {
       if (owner == registry && _closing == null) _error('${task.extension.name}: task failed: $e');
     }
@@ -1258,6 +1481,9 @@ class _CoreFunctions implements CoreFunctions {
   ExtensionUi get ui => _core._ui;
 
   @override
+  String get dataDir => _core.options.dataDir;
+
+  @override
   bool isReplaced(HostCall call) => call.set != _core._loaded;
 
   @override
@@ -1279,14 +1505,56 @@ class _CoreFunctions implements CoreFunctions {
     if (label is! String?) throw HostError('den.prompt: label must be a string');
     final (note, request) = (args['note'], args['request']);
     if (note is! String? || request is! String?) throw HostError('den.prompt: note and request must be strings');
+    final record = args['record'];
+    if (record is! Map?) throw HostError('den.prompt: record must be a table with names');
+    final startsTurn = args['starts_turn'] ?? true;
+    if (startsTurn is! bool) throw HostError('den.prompt: starts_turn must be true or false');
     // The text can be for a session that `/new` replaced meanwhile.
     if (args['session'] case final id? when id != _core.log.sessionId) return;
     if (isReplaced(call)) return;
-    _core._prompted = true;
+    if (startsTurn) _core._prompted = true;
     _core._prompt(
-      _Prompt(text, label: label, from: ext.name, session: _core.log.sessionId, notes: [?note], request: request),
+      _Prompt(
+        text,
+        label: label,
+        from: ext.name,
+        session: _core.log.sessionId,
+        notes: [?note],
+        request: request,
+        record: record == null ? null : {'extension': ext.name, 'data': record},
+        startsTurn: startsTurn,
+      ),
     );
   }
+
+  @override
+  Future<String> openSession(HostCall call) async {
+    if (_core._procs.turn != null) throw HostError('den.session.open does not work during a turn');
+    final opener = _core._opener;
+    // Only there the queue of the core waits for it.
+    if (opener == null || opener.extension != call.ext) {
+      throw HostError('den.session.open works only in a command that the user runs');
+    }
+    if (opener.opened != null || opener.running != null) {
+      throw HostError('den.session.open: a command opens one session');
+    }
+    final ended = Completer<void>();
+    opener.running = ended.future;
+    try {
+      final request = SessionRequest.from(call.manifest, call.args);
+      final id = await _core._openSession(request);
+      opener.opened = request;
+      return id;
+    } on HostError catch (e) {
+      throw HostError('den.session.open: ${e.message}');
+    } finally {
+      opener.running = null;
+      ended.complete();
+    }
+  }
+
+  @override
+  List<Message> get history => _core._history;
 
   @override
   void listChanged(HostCall call) {
@@ -1322,7 +1590,75 @@ class _CoreFunctions implements CoreFunctions {
   }
 
   @override
+  Future<Object?> form(HostCall call) async {
+    if (!call.set.showsForms) {
+      throw HostError('den.ui.form: this client cannot show forms; ask den.ui.shows_forms() first');
+    }
+    final onEnd = call.args['on_end'];
+    if (onEnd != null && !call.set.showsBackgroundForms) {
+      throw HostError('den.ui.form: this client cannot show forms in the background');
+    }
+    final form = checkForm(
+      call.args['form'],
+      fileOf: (path) => call.set.fileOf(call.manifest, 'the image of a preview', path),
+    );
+    final closing = _core._closing != null;
+    final FormClose? gone = closing ? .exit : (isReplaced(call) ? .reload : null);
+    if (onEnd is int) {
+      final ended = gone != null
+          ? Future.value(gone.result)
+          : _core._forms.ask(call.ext.name, {...form, 'background': true});
+      _core._whenFormEnds(ended, Handler(call.ext, onEnd), call.set.registry);
+      return null;
+    }
+    final turn = call.set.procs.turnOfCaller;
+    if (closing && turn != null) _core._cancel(.exit);
+    if (gone != null) return gone.result;
+    if (turn != null && _core._cancelled) return FormClose.cancelled.result;
+    return _core._forms.ask(call.ext.name, form, turn: turn);
+  }
+
+  @override
+  Future<String> showImage(HostCall call) async {
+    final image = await ShownImage.of(call.args, call.set.cwd);
+    if (isReplaced(call)) return image.path;
+    final data = image.data(from: call.ext.name);
+    _core.log.append(EntryType.shownImage, data);
+    _core._out.add({'type': 'shown_image', ...data});
+    return image.path;
+  }
+
+  @override
   bool get cancelled => _core._cancelled;
+
+  @override
+  String? imageData(String id) => _core.log.imageData(id);
+
+  @override
+  List<Map<String, Object?>> get tools => [for (final tool in _core._offeredTools) tool.info];
+
+  @override
+  Future<Map<String, Object?>> deferredTools(HostCall call) async {
+    final group = call.args['group'];
+    if (group is! String?) throw HostError('den.deferred_tools: group must be a string');
+    final notes = await _core._handle(Event.deferredTools, const <String>[], (_) => {'group': group});
+    final tools = _core._offeredTools.where(
+      (tool) => tool.deferred != null && (tool.deferred == group || group == null),
+    );
+    return {
+      'tools': [for (final tool in tools) tool.info],
+      'notes': notes,
+    };
+  }
+
+  @override
+  Future<List<ToolResultData>> runTools(HostCall call) async {
+    if (_core._cancelled) throw HostError('cancelled');
+    final results = await _core.calls.runInner(call, _core._runTool);
+    // The tool that asked must stop too.
+    if (_core._cancelled) throw HostError('cancelled');
+    return results;
+  }
 
   @override
   Future<void> toolOutput(HostCall call) async {
@@ -1358,10 +1694,29 @@ class _Prompt {
   /// The session that was open when [from] sent it.
   final String? session;
 
+  /// The record `{extension, data}` that goes into the log line of the prompt, so one is never there without the other.
+  final Map<String, Object?>? record;
+
+  /// False: it waits until a turn runs.
+  final bool startsTurn;
+
   /// Whether a running turn may take it. False behind a queued command.
   var joins = false;
 
-  _Prompt(this.text, {this.label, this.from, this.session, this.notes = const [], this.request, this.received = false});
+  /// What the extension that opened the session tells the model after this first prompt.
+  Steering? message;
+
+  _Prompt(
+    this.text, {
+    this.label,
+    this.from,
+    this.session,
+    this.notes = const [],
+    this.request,
+    this.received = false,
+    this.record,
+    this.startsTurn = true,
+  });
 }
 
 class _Reply {

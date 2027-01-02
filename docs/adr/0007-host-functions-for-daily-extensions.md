@@ -1,6 +1,6 @@
 # 0007: Host functions for skills, background jobs and images
 
-Status: accepted (2026-12-27)
+Status: accepted (2026-12-27). [ADR 0038](0038-images-in-the-session-file.md) replaces where den keeps an image: in the session file, not in `<data dir>/images/`.
 
 ## Context
 

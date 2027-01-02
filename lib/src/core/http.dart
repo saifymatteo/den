@@ -118,25 +118,29 @@ class HttpStreams {
 
   /// Serves `den.http.open`.
   Future<Map<String, Object?>> open(Object owner, Map<String, Object?> args) async {
-    final (url, method, headers, body, timeout) = (
+    final (url, method, headers, body, timeout, idle) = (
       args['url'],
       args['method'] ?? 'GET',
       args['headers'] ?? const {},
       args['body'],
       args['timeout'],
+      args['idle_timeout'],
     );
     if (url is! String) throw HostError('den.http: url must be a string');
     if (method is! String) throw HostError('den.http: method must be a string');
     if (headers is! Map) throw HostError('den.http: headers must be a table');
     if (timeout != null && timeout is! num) throw HostError('den.http: timeout must be a number of ms');
+    if (idle != null && idle is! num) throw HostError('den.http: idle_timeout must be a number of ms');
+    if (timeout != null && idle != null) throw HostError('den.http: use timeout or idle_timeout, not both');
     final uri = Uri.tryParse(url);
     if (uri == null || !uri.isScheme('http') && !uri.isScheme('https')) {
       throw HostError('den.http: not an http(s) url: $url');
     }
-    final limit = timeout is num ? Duration(milliseconds: timeout.toInt()) : _defaultTimeout;
+    final given = idle ?? timeout;
+    final limit = given is num ? Duration(milliseconds: given.toInt()) : _defaultTimeout;
     final what = 'den.http: $method $url';
     final id = ++_next;
-    final open = _Open(owner, what, limit);
+    final open = _Open(owner, what, limit, isIdle: idle != null);
     _responses[id] = open;
     turn?.add(id);
     try {
@@ -144,7 +148,7 @@ class HttpStreams {
       headers.forEach((name, value) => request.headers.set('$name', '$value'));
       if (body != null) {
         if (body is! String) request.headers.contentType ??= ContentType.json;
-        request.add(utf8.encode(await _images.fill(body is String ? body : jsonEncode(body))));
+        request.add(utf8.encode(_images.fill(body is String ? body : jsonEncode(body))));
       }
       final response = await request.close();
       open.start(response);
@@ -229,6 +233,9 @@ class _Open implements _Owned {
   final Object owner;
   final String what;
   final Duration limit;
+
+  /// Whether [limit] counts only the time without data, and not the whole request.
+  final bool isIdle;
   final client = HttpClient();
   StreamIterator<String>? _chunks;
   Timer? _timer;
@@ -236,7 +243,12 @@ class _Open implements _Owned {
   var _aborted = false;
   var _cancelled = false;
 
-  _Open(this.owner, this.what, this.limit) {
+  _Open(this.owner, this.what, this.limit, {required this.isIdle}) {
+    _startTimer();
+  }
+
+  void _startTimer() {
+    _timer?.cancel();
     _timer = Timer(limit, () {
       timedOut = true;
       abort();
@@ -244,6 +256,7 @@ class _Open implements _Owned {
   }
 
   void start(HttpClientResponse response) {
+    if (isIdle) _timer?.cancel();
     _chunks = StreamIterator(response.cast<List<int>>().transform(const Utf8Decoder(allowMalformed: true)));
   }
 
@@ -251,8 +264,13 @@ class _Open implements _Owned {
     final chunks = _chunks;
     if (chunks == null || _aborted && !timedOut && !_cancelled) return null;
     try {
+      // The time in which the extension works on a chunk does not count.
+      if (isIdle && !_aborted) _startTimer();
       while (await chunks.moveNext()) {
-        if (chunks.current.isNotEmpty) return chunks.current;
+        if (isIdle) _startTimer();
+        if (chunks.current.isEmpty) continue;
+        if (isIdle) _timer?.cancel();
+        return chunks.current;
       }
     } catch (e) {
       if (timedOut) throw HostError('$what timed out after ${limit.inMilliseconds} ms');

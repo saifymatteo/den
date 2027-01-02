@@ -19,11 +19,15 @@ class Processes {
   }
   final Map<String, String> _env;
 
+  /// Also those that ended: an extension can read their last output and their exit later.
   final _procs = <int, _Proc>{};
   var _next = 0;
 
   /// Ids of the processes started while a turn runs; a cancel kills them.
   Set<int>? turn;
+
+  /// The running [turn], unless the caller works outside of it (see [outsideTurn]).
+  Set<int>? get turnOfCaller => Zone.current[#outsideTurn] == true ? null : turn;
 
   /// Runs [work] beside the turns: a process that it starts belongs to none, whichever turn runs then.
   static T outsideTurn<T>(T Function() work) => runZoned(work, zoneValues: {#outsideTurn: true});
@@ -54,7 +58,7 @@ class Processes {
   }
 
   Future<void> closeStdin(Object owner, Map<String, Object?> args) async {
-    await _find(owner, args).process.stdin.close().catchError((_) {});
+    await _find(owner, args).closeStdin();
   }
 
   /// Kills the process `args.id` of [owner].
@@ -75,8 +79,58 @@ class Processes {
   Future<void> kill([Iterable<int>? ids]) =>
       Future.wait([for (final id in (ids ?? _procs.keys).toList()) ?_procs[id]?.kill()]);
 
+  /// The processes that the system starts now. They have no id yet, so [kill] does not know them.
+  final _starting = <Future<void>>{};
+  var _closed = false;
+
+  /// Kills all processes, also those that are still starting. No other one can start from now on.
+  Future<void> close() async {
+    _closed = true;
+    await Future.wait(_starting.toList());
+    await kill();
+  }
+
   /// Starts a process for [owner]. A relative directory starts at [cwd].
-  Future<Map<String, Object?>> spawn(Object owner, Map<String, Object?> args, String cwd) async {
+  Future<Map<String, Object?>> spawn(Object owner, Map<String, Object?> args, String cwd) {
+    if (_closed) throw HostError('den.proc.spawn: den closes');
+    final started = _spawn(owner, args, cwd);
+    final done = started.then<void>((_) {}, onError: (_) {});
+    _starting.add(done);
+    done.whenComplete(() => _starting.remove(done));
+    return started;
+  }
+
+  /// Runs [cmd] for den itself, not for an extension, and returns its exit code and its stdout. Null when it cannot start
+  /// or does not end within [timeout]: a part of the output must not pass for all of it. A cancel of the turn does not
+  /// stop it.
+  Future<({int exitCode, String stdout})?> output(
+    String cmd,
+    List<String> args, {
+    required String cwd,
+    required Duration timeout,
+  }) async {
+    final owner = Object();
+    final out = StringBuffer();
+    try {
+      final started = await spawn(owner, {
+        'cmd': cmd,
+        'args': args,
+        'timeout': timeout.inMilliseconds,
+        'background': true,
+      }, cwd);
+      while (true) {
+        final event = await read(owner, {'id': started['id']});
+        if (event['stream'] == 'stdout') out.write(event['data']);
+        if (event['exit'] case final int code) {
+          return event['killed'] == true ? null : (exitCode: code, stdout: '$out');
+        }
+      }
+    } on HostError {
+      return null;
+    }
+  }
+
+  Future<Map<String, Object?>> _spawn(Object owner, Map<String, Object?> args, String cwd) async {
     final cmd = args['cmd'];
     if (cmd is! String || cmd.isEmpty) throw HostError('den.proc.spawn: cmd is required');
     final argv = [for (final a in args['args'] as List? ?? const []) '$a'];
@@ -84,7 +138,7 @@ class Processes {
     final env = _override(_env, args['env']);
     final timeout = args['timeout'];
     // The turn can end, and the next one start, while the process starts.
-    final owningTurn = args['background'] == true || Zone.current[#outsideTurn] == true ? null : turn;
+    final owningTurn = args['background'] == true ? null : turnOfCaller;
     final Process process;
     try {
       process = await Process.start(
@@ -107,7 +161,6 @@ class Processes {
       timeout: timeout is num ? Duration(milliseconds: timeout.toInt()) : null,
     );
     owningTurn?.add(id);
-    unawaited(proc.done.future.then((_) => _procs.remove(id)));
     if (owningTurn != null && identical(owningTurn, _cancelled)) unawaited(proc.kill());
     return {'id': id, 'pid': process.pid};
   }
@@ -170,15 +223,17 @@ const _drainGrace = Duration(milliseconds: 500);
 
 class _Proc {
   final Object owner;
-  final Process process;
-  final _events = Queue<Map<String, Object?>>();
+
+  /// Null once the extension read the exit: nothing is left to do with the process then.
+  Process? _process;
+  var _events = Queue<Map<String, Object?>>();
   final done = Completer<Map<String, Object?>>();
   Completer<void>? _wake;
   Timer? _timer;
   var _killed = false;
   var _timedOut = false;
 
-  _Proc(this.owner, this.process, {required bool lines, Duration? timeout}) {
+  _Proc(this.owner, Process process, {required bool lines, Duration? timeout}) : _process = process {
     // A write to a process that exited fails asynchronously; write() reports it.
     process.stdin.done.catchError((_) {});
     if (timeout != null) {
@@ -219,20 +274,41 @@ class _Proc {
       if (done.isCompleted) return done.future;
       await (_wake ??= Completer<void>()).future;
     }
-    return _events.removeFirst();
+    final event = _events.removeFirst();
+    // An extension can start thousands of processes until the next reload. Of this one, only [done] stays.
+    if (event.containsKey('exit')) {
+      _process = null;
+      _events = Queue();
+    }
+    return event;
   }
 
-  Future<void> write(String data) async {
+  /// The last write. Each one waits for the one before: stdin refuses data during a flush.
+  Future<void> _written = Future.value();
+
+  Future<void> write(String data) {
+    final write = _written.then((_) => _write(data));
+    _written = write.catchError((_) {});
+    return write;
+  }
+
+  /// Closes stdin after the writes that still wait.
+  Future<void> closeStdin() => _written.then((_) => _process?.stdin.close()).catchError((_) {});
+
+  Future<void> _write(String data) async {
+    final stdin = _process?.stdin;
+    if (stdin == null) throw HostError('den.proc: cannot write to stdin: the process ended');
     try {
-      process.stdin.add(utf8.encode(data));
-      await process.stdin.flush();
+      stdin.add(utf8.encode(data));
+      await stdin.flush();
     } catch (e) {
       throw HostError('den.proc: cannot write to stdin: $e');
     }
   }
 
   Future<void> kill() async {
-    if (done.isCompleted) return;
+    final process = _process;
+    if (process == null || done.isCompleted) return;
     _killed = true;
     await _killTree(process.pid);
     await done.future;
@@ -247,7 +323,7 @@ class _Proc {
 /// faster than `ps` reads it.
 Future<void> _killTree(int pid) async {
   if (Platform.isWindows) {
-    await Process.run('taskkill', ['/F', '/T', '/PID', '$pid']);
+    await _runOfSystem('taskkill', ['/F', '/T', '/PID', '$pid']);
     return;
   }
   final tree = {pid};
@@ -268,9 +344,17 @@ Future<void> _killTree(int pid) async {
   }
 }
 
+/// Runs a program of the system that ends by itself, in the environment of den without [resumeTokenVariable].
+Future<ProcessResult> _runOfSystem(String cmd, List<String> args) => Process.run(
+  cmd,
+  args,
+  environment: {...Platform.environment}..remove(resumeTokenVariable),
+  includeParentEnvironment: false,
+);
+
 Future<Map<int, List<int>>> _childrenByParent() async {
   final children = <int, List<int>>{};
-  final ps = await Process.run('ps', ['-A', '-o', 'pid=,ppid=']);
+  final ps = await _runOfSystem('ps', ['-A', '-o', 'pid=,ppid=']);
   for (final line in '${ps.stdout}'.split('\n')) {
     final fields = line.trim().split(RegExp(r'\s+')).map(int.tryParse).toList();
     if (fields.length == 2 && fields[0] != null && fields[1] != null) {

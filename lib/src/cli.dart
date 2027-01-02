@@ -11,6 +11,7 @@ import 'core/core.dart';
 import 'core/core_options.dart';
 import 'core/event_log.dart';
 import 'core/proc.dart' show resumeTokenVariable;
+import 'core/shown_image.dart' show shownImageLine;
 import 'extension_commands.dart';
 import 'extension_tests.dart';
 import 'list_text.dart';
@@ -21,6 +22,7 @@ import 'signals.dart';
 import 'tui/backend.dart';
 import 'tui/keymap.dart';
 import 'tui/link.dart' show opensLinks;
+import 'tui/terminal_images.dart';
 import 'tui/theme.dart';
 import 'tui/program_status.dart';
 import 'tui/prompt_draft.dart';
@@ -173,6 +175,7 @@ Future<int> runCli(
 
   final disabled = {...opts.multiOption('disable')};
   final extraDirs = opts.multiOption('extension');
+  final hasScreen = prompt == null && !isAcp;
   final vars = env ?? Platform.environment;
   final otherDataDir = dataDir == _defaultDataDir(vars) ? null : dataDir;
   Future<Core> startCore(String cwd, {void Function(Map<String, Object?>)? onMessage}) => Core.start(
@@ -189,7 +192,9 @@ Future<int> runCli(
       extensionDirs: extraDirs,
       disabled: disabled,
       interactive: prompt == null,
-      terminal: prompt == null && !isAcp,
+      terminal: hasScreen,
+      forms: hasScreen,
+      backgroundForms: hasScreen,
       env: env,
     ),
     onMessage: onMessage,
@@ -205,7 +210,6 @@ Future<int> runCli(
         out: out,
         err: err,
         version: installedVersion(installedRoot()) ?? 'dev',
-        dataDir: dataDir,
         startCore: startCore,
         watchSignal: watchSignal,
       );
@@ -337,7 +341,8 @@ Future<int> _tui(
   final session = await _ask(core, 'session');
   // A new session starts with an empty screen: its first entries are only those of the start.
   if (!resumed) session.remove('transcript');
-  final backend = DenBackend();
+  final images = TerminalImages();
+  final backend = DenBackend(null, null, images);
   final status = ProgramStatus(
     write: backend.writeRaw,
     info: session,
@@ -377,6 +382,7 @@ Future<int> _tui(
       home: home,
       version: installedVersion(installedRoot()),
       opensLinks: opensLinks(Platform.environment),
+      images: images,
     ),
     enableHotReload: false,
     backend: backend,
@@ -434,6 +440,8 @@ Future<int> _headless(
         }
       case 'meter':
         meter = m;
+      case 'shown_image':
+        err.writeln('den: image: ${shownImageLine(m)}');
       case 'error':
         err.writeln('den: ${m['message']}');
       case 'turn_end':

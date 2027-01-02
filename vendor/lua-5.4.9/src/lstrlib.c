@@ -355,12 +355,18 @@ static const luaL_Reg stringmetamethods[] = {
 #define CAP_POSITION	(-2)
 
 
+/* den: defined in native/den_shim.c */
+extern void den_charge (lua_State *L, int steps);
+#define DEN_STEPS	100
+
+
 typedef struct MatchState {
   const char *src_init;  /* init of source string */
   const char *src_end;  /* end ('\0') of source string */
   const char *p_end;  /* end ('\0') of pattern */
   lua_State *L;
   int matchdepth;  /* control for recursive depth (to avoid C stack overflow) */
+  int steps;  /* den: characters compared since the last den_charge */
   unsigned char level;  /* total number of captures (finished or unfinished) */
   struct {
     const char *init;
@@ -467,8 +473,15 @@ static int matchbracketclass (int c, const char *p, const char *ec) {
 }
 
 
+/* den: counts a compared character against the instruction budget of the script */
+#define den_step(ms)  \
+  { if (l_unlikely(++(ms)->steps >= DEN_STEPS)) \
+      { (ms)->steps = 0; den_charge((ms)->L, DEN_STEPS); } }
+
+
 static int singlematch (MatchState *ms, const char *s, const char *p,
                         const char *ep) {
+  den_step(ms);
   if (s >= ms->src_end)
     return 0;
   else {
@@ -493,6 +506,7 @@ static const char *matchbalance (MatchState *ms, const char *s,
     int e = *(p+1);
     int cont = 1;
     while (++s < ms->src_end) {
+      den_step(ms);
       if (*s == e) {
         if (--cont == 0) return s+1;
       }
@@ -757,6 +771,7 @@ static int nospecials (const char *p, size_t l) {
 static void prepstate (MatchState *ms, lua_State *L,
                        const char *s, size_t ls, const char *p, size_t lp) {
   ms->L = L;
+  ms->steps = 0;
   ms->src_init = s;
   ms->src_end = s + ls;
   ms->p_end = p + lp;

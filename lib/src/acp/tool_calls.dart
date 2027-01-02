@@ -5,7 +5,6 @@ import 'dart:math';
 
 import '../core/confine.dart';
 import '../core/control_characters.dart' show oneLine;
-import '../core/images.dart' show imageFile;
 import '../tui/format.dart' show skillOf;
 
 /// How long the output of a running call waits for more, so that a loud command does not flood the editor.
@@ -25,12 +24,13 @@ const _fileTools = {'read', 'edit', 'write'};
 
 /// What the editor shows of the tool calls in one chat.
 class ToolCalls {
-  /// [cwd] is the absolute working directory of the chat. [dataDir] has the images of tools.
-  ToolCalls(String cwd, this._dataDir, this._update) : _cwd = _withoutEnd(_native(cwd));
+  /// [cwd] is the absolute working directory of the chat. [_imageData] gives the base64
+  /// data of an image in the session, or null.
+  ToolCalls(String cwd, this._imageData, this._update) : _cwd = _withoutEnd(_native(cwd));
 
   /// Without a separator at its end.
   final String _cwd;
-  final String _dataDir;
+  final String? Function(String id) _imageData;
   final void Function(Map<String, Object?> update) _update;
 
   /// The calls that run, by their id in den.
@@ -169,15 +169,12 @@ class ToolCalls {
   }
 
   Map<String, Object?>? _image(Map<Object?, Object?> image) {
-    try {
-      final bytes = imageFile(_dataDir, image['id']! as String).readAsBytesSync();
-      return {
-        'type': 'content',
-        'content': {'type': 'image', 'data': base64.encode(bytes), 'mimeType': image['media_type']},
-      };
-    } on FileSystemException {
-      return null; // The text of the result still names it.
-    }
+    final data = _imageData(image['id']! as String);
+    if (data == null) return null; // The text of the result still names it.
+    return {
+      'type': 'content',
+      'content': {'type': 'image', 'data': data, 'mimeType': image['media_type']},
+    };
   }
 }
 

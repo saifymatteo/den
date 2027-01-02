@@ -10,8 +10,9 @@ import '../core/control_characters.dart' show controlCharacters;
 ///
 /// - the window title: `den - <session name> - <folder>`;
 /// - the state, with the Program Status Protocol (OSC 7501): `idle`,
-///   `working`, `done` or `error`. The message is the session name, or the
-///   first line of the error; never a prompt or a reply;
+///   `working`, `done` or `error`, and `blocked` while a form waits for the
+///   user. The message is the session name, or the first line of the error;
+///   never a prompt, a reply or a question;
 /// - the command that reopens the session after the terminal restarts, with
 ///   the Program Resume Protocol (OSC 7577). Only when the terminal gave a
 ///   [token].
@@ -48,6 +49,9 @@ class ProgramStatus {
   String? _lastError;
   bool _closed = false;
 
+  /// The ids of the open forms.
+  final _forms = <Object?>{};
+
   void sent(Map<String, Object?> m) {
     switch (m) {
       case {'type': 'prompt'} || {'type': 'command', 'name': 'compact'}:
@@ -74,8 +78,17 @@ class ProgramStatus {
         _report('working', _name);
       case {'type': 'prompt', 'steered': true} when !m.containsKey('from') || m['received'] == true:
         if (_running > 1) _running--;
+      case {'type': 'form'}:
+        _forms.add(m['id']);
+        if (_forms.length == 1) _reportWait();
+      case {'type': 'form_closed'}:
+        // The user was here, so a turn that ended meanwhile is no news.
+        if (_forms.remove(m['id'])) _running > 0 ? _report('working', _name) : _report('idle');
       case {'type': 'taken_back', 'text': String _}:
         if (_running > 0 && --_running == 0) _report('idle');
+      // The cancel of a form stops the turn too, without the message `cancel`.
+      case {'type': 'error', 'message': 'cancelled', 'ends_turn': true}:
+        _cancelled = true;
       case {'type': 'error'}:
         _lastError = '${m['message']}';
       case {'type': 'turn_end'}:
@@ -106,7 +119,10 @@ class ProgramStatus {
     _name = info['name'] as String?;
     _folder = cwd.split(RegExp(r'[/\\]')).lastWhere((part) => part.isNotEmpty, orElse: () => cwd);
     _title();
-    _report('idle');
+    _forms
+      ..clear()
+      ..addAll([for (final form in (info['forms'] as List?) ?? const []) (form as Map)['id']]);
+    _forms.isEmpty ? _report('idle') : _reportWait();
     final argv = resumeCommand('${info['id']}').map(_base64).join(',');
     _resume('argv=$argv:cwd=${_base64(cwd)}');
   }
@@ -120,7 +136,12 @@ class ProgramStatus {
 
   void _title() => _osc('2;${['den', ?_name, _folder].map(_oneLine).join(' - ')}');
 
+  /// As pi reports a question: the Herdr GUI then lists den as `blocked`.
+  void _reportWait() => _osc('7501;state=blocked:app=den:kind=question:msg=${_base64('Waiting for your answer')}');
+
+  /// Reports nothing while a form is open: that den waits for the user comes first.
   void _report(String state, [String? message]) {
+    if (_forms.isNotEmpty) return;
     final msg = message == null ? '' : ':msg=${_base64(_oneLine(message))}';
     _osc('7501;state=$state:app=den$msg');
   }

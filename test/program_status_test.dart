@@ -103,6 +103,61 @@ void main() {
     expect(_states(sequences), ['idle', 'working', 'working', 'working', 'idle']);
   });
 
+  test('a turn that the core cancelled, such as after a cancelled form, reports idle', () async {
+    final core = await Harness.create().core();
+    final (status, sequences) = _watch(core);
+
+    status
+      ..sent({'type': 'prompt', 'text': 'one'})
+      ..sent({'type': 'form_answer', 'id': 'form-1', 'action': 'cancel'})
+      ..received({'type': 'error', 'message': 'cancelled', 'ends_turn': true})
+      ..received({'type': 'turn_end', 'text': ''});
+
+    expect(_states(sequences), ['idle', 'working', 'idle']);
+  });
+
+  test('while a form is open, den waits for the user, whatever the turn does', () async {
+    final core = await Harness.create().core();
+    final (status, sequences) = _watch(core);
+    Map<String, Object?> form(String id) => {
+      'type': 'form',
+      'id': id,
+      'from': 'ask-user',
+      'title': 'A private question',
+    };
+
+    status
+      ..sent({'type': 'prompt', 'text': 'one'})
+      ..received(form('form-1'))
+      ..received(form('form-2'))
+      ..received({'type': 'name', 'name': 'paint'})
+      ..received({'type': 'form_closed', 'id': 'form-1'})
+      ..received({'type': 'form_closed', 'id': 'form-2'})
+      ..received(form('form-3'))
+      ..received({'type': 'turn_end', 'text': 'ok'})
+      ..received({'type': 'form_closed', 'id': 'form-3'});
+
+    const waits = 'blocked: Waiting for your answer';
+    expect(_states(sequences), ['idle', 'working', waits, 'working: paint', waits, 'idle']);
+    expect(sequences.where((s) => s.contains('state=blocked')), everyElement(contains(':kind=question')));
+  });
+
+  test('a session that starts with an open form reports that den waits', () async {
+    final core = await Harness.create().core();
+    final (status, sequences) = _watch(core);
+
+    status.received({
+      'type': 'session',
+      ...core.info,
+      'forms': [
+        {'id': 'form-1'},
+      ],
+    });
+    expect(_states(sequences), ['idle', 'blocked: Waiting for your answer']);
+    status.received({'type': 'session', ...core.info});
+    expect(_states(sequences).last, 'idle');
+  });
+
   test('a prompt that the user took back does not keep den working', () async {
     final core = await Harness.create().core();
     final (status, sequences) = _watch(core);

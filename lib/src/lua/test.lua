@@ -29,6 +29,7 @@ local defined = false -- whether the test file ran to its end
 --- env = {NAME = text}: variables for den.env and for processes. den.json.null removes one, such as HOME.
 --- settings = {key = value}: the options that extension.json declares, also those of type "secret".
 --- interactive = true: as in the TUI. Default: as in `den -p`.
+--- forms = true: the client can show forms, as the TUI. Default: as in `den -p`. test.answers answers them.
 --- terminal = false, with interactive = true: someone drives den, but den owns no terminal. Default: as interactive.
 --- provider = name: the provider that answers. Default: "echo", which plays test.replies.
 --- timeout = ms: the limit of the test. Default: 30000.
@@ -49,12 +50,13 @@ setmetatable(test, {
 })
 
 --- Calls a tool of the extension and returns {content, is_error, images}, as the model would get it. An error in
---- the tool is a result with is_error. No hook runs: for a whole turn, use test.replies and test.prompt.
+--- the tool is a result with is_error. No hook runs, except for the calls that the tool makes with call.run: for a
+--- whole turn, use test.replies and test.prompt.
 function test.tool(name, input) return ask("tool", { name = name, input = input or {} }) end
 
 --- Sends an event to the handlers of the extension. `data` is what they get; den adds nothing to it. Returns what
 --- their answers combine to: prompt: {text, notes, received}; before_turn: {system, messages}, the text for the system prompt or nil, and the list of messages;
---- before_reply: the list of messages; before_compact: false, {summary, keep} or nil;
+--- before_reply: the list of messages; deferred_tools: the list of notes; before_compact: false, {summary, keep} or nil;
 --- tool_call: the reason of the block, or nil; tool_output and compact: the text; tool_result: the result; else
 --- nil. Raises when a handler fails.
 function test.event(name, data) return ask("event", { name = name, data = data or {} }) end
@@ -73,6 +75,11 @@ end
 
 --- Adds replies of the model, one for each call: {{text, thinking, tool_calls = {{id, name, input}}, usage}, ...}.
 function test.replies(replies) return ask("replies", { replies = replies }) end
+
+--- Adds answers of the user to forms, one for each form in the order in which they open: {{action, answers, clarify},
+--- ...}, as den.ui.form returns them. action: "submit" (the default), "decline" or "cancel". {reason = "cancelled"}
+--- cancels the turn in place of an answer, for a form that opens in test.prompt. A form without an answer stays open. test.messages("form") has the forms. Needs the option `forms`.
+function test.answers(answers) return ask("answers", { answers = answers }) end
 
 --- Sends a prompt as the user does, waits for the end of the turn and returns the last text of the model.
 --- Raises when the turn fails, also when no reply is left, and for each other error of den during the turn, such as

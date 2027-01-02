@@ -12,8 +12,30 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - For extension authors: two types of options for several names. `list` is a checklist in `/settings`, and `numbers` has a number for each name. The names come from you or from den. Use them in place of a `text` with commas; den still reads the old text. For numbers of providers, the user picks models, or a group of models such as `router/cx/`, from a list.
 - For extension authors: a command declares its `argument` or its `subcommands`, with descriptions and choices. den then completes them, checks them and explains a mistake.
 - For extension authors: a command can return a list with rows and actions, which den shows as a menu. `den.ui.list_changed` tells den that the rows changed. In `den test`, `test.command` gives the list as data and `test.action` runs an action. An action that deletes uses `ctrl+d` and sets `confirm = true`: den then asks for a second press of the key.
+- When a tool calls other tools, the transcript shows these calls under it: those that run at once, and all of them after a click on the call.
+- For extension authors: a tool can call other tools with `call.run` and `call.run_all`, several at the same time. This needs the new capability `tools`. Handlers of `tool_call` and `tool_result` run for these calls too, and get the id of the calling tool call as `parent`. The model gets only what your tool returns. `den.tools()` lists the tools with their descriptions and parameters.
+- For extension authors: a tool can wait outside of the request until the model needs it. Set `deferred` to the name of its group. The request leaves it out while the model has a tool with `finds_deferred`, such as `codemode`, which finds it with `den.deferred_tools`. The event `deferred_tools` lets you complete the list first.
+- For extension authors: `call.parent` tells a tool which tool call made it, and `session_start` has the names of `--tools` in `tools`.
+- For extension authors: `den.ui.form` asks the user questions with options and waits for the answers. The user chooses one option or several, answers in their own words, adds notes, and reviews all answers before sending them. They can also ask for an explanation first, decline with Ctrl+N, or cancel with Esc, which also stops the turn. The top of the form names the keys. `den.ui.shows_forms()` is false in `den -p` and in an editor, so you can leave out a tool that needs a form. In `den test`, the option `forms` and `test.answers` answer the forms.
+- A question of an extension can wait in the background while the agent goes on. A row above the input tells you, and your input stays as it is. Press Alt+A to answer, and again to set the question aside. `/keys` changes the key.
+- For extension authors: `den.ui.form(form, { background = function(result) … end })` returns at once, and calls the function when the form is over. `den.ui.shows_forms({ background = true })` says whether the client can show such a form.
+- Alt+V also works while you type an answer or a note in a form. The image shows as `[Image #1]`, as in the input: delete that text to remove the image. An image without a text is an answer too.
+- For extension authors: the result of `den.ui.form` has a `reason` when den closed the form: `cancelled`, `reload`, `session` or `exit`. In `den test`, the answer `{ reason = "cancelled" }` cancels the turn.
+- For extension authors: `den.ui.insert` takes the path of an `image`, and puts text and images into the text field of an open form too. A key of your extension now works there. The images of an answer have a `mark`, the part of the text that stands for them, and den refuses an image that is gone.
+- An option of a form can have a preview: a text, such as a drawing, or an image. It stands beside the options, and on a narrow screen below them. `d`, `u` and the mouse wheel scroll a long one. A terminal without images shows a link and the text.
+- For extension authors: give an option a `preview` with a `text`, and an `image` if you have one. An image needs the capability `fs` or `fs:cwd`.
+- For extension authors: `den.fs.read(path, { max_bytes = n })` reads only the start of a file.
+- While a question of an extension is open, den tells the terminal that it waits for you. An app such as the Herdr GUI then shows den as blocked.
+- For extension authors: `den.ui.image(path, text)` shows the user an image file in the conversation. Ghostty and kitty draw it, also inside tmux with `allow-passthrough on`. Another terminal shows a link that opens the file, and an editor the text and the path. The model gets nothing of it, and the session file keeps only the path.
+- For extension authors: a `tool_call` handler with the option `block_on_error` stops the call when the handler fails or runs too long. Without it, the tool runs.
 - For extension authors: `den.prompt` takes the id of a `session`. It sends nothing when another session is open by then.
+- For extension authors: `den.prompt` and the result of a tool take a `record`, which den writes in the same line of the session file. So after a crash your extension knows whether the text reached the model. With `starts_turn = false`, a prompt waits for the next turn. `session_start` has `reloaded` after `/reload`.
 - For extension authors: `before_compact` replaces the summary of the model, chooses what stays and can wait for one more reply. `before_reply` gives the model a text in the middle of a turn, which the transcript shows.
+- For extension authors: `den.session.open` opens a new session from a command, with a model, a thinking level, a first prompt such as `/skill:tdd fix it`, and a record for the new session. `/resume` shows it under its `parent`. It needs the new capability `session.open`.
+- For extension authors: `den.http.open` takes `idle_timeout`, which ends a request only when no data comes.
+- For extension authors: `den.sessions` lists the groups of sessions of all projects, moves old ones to the trash in `~/.den/trash`, puts them back and deletes them. A session that is open in any den stays. It needs the new capability `sessions`. The extension `session-cleanup` of den-extensions uses it.
+- For extension authors: `den.session.history()` gives the conversation of the open session, as the model has it now.
+- For extension authors: `den.session.read(path)` gives the text of a session file without the data of its images. Use it in place of `den.fs.read`, because a session with many images does not fit in the memory of an extension.
 - For extension authors: `session_start` has the field `terminal`, which says whether den owns the terminal. `interactive` still says whether someone drives the session. Check `terminal` before you claim the terminal: a den can be driven without one. In `den test`, the option `terminal = false` beside `interactive = true` tests that.
 - den can change itself for you. It ships its guides and tells the agent where they are, so you can ask for a theme, a setting, a skill or an extension.
 - Guides for [each way to change den](https://github.com/saifymatteo/den/blob/main/docs/README.md): settings, themes and keys, instructions and skills, models, MCP servers and extensions.
@@ -28,6 +50,9 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 ### Changed
 
 - A session opens in one den at a time. `--resume`, `--continue` and `/resume` refuse one that is open in another den, and say so. Before, both wrote to it and mixed up its history. After a crash, the session is free again.
+- With the extension `codemode`, the tools of MCP servers no longer fill the context. The model gets one line for each server, with the new field `description` of `mcp.json`, and looks the tools up in a script. To show the tools of a server to the model as before, set `"direct": true` for it. Without `codemode`, nothing changes.
+- A session file holds the images that the model saw. You can copy it alone to another machine, and it goes on with them. den no longer writes to `~/.den/images`. An older session takes its images from there when you open it, so keep that directory while you have older sessions. When an image is gone, the model gets a note and the session goes on.
+- Images that you paste with Alt+V go to the temp directory of the system, where only you can read them. den writes nothing to `~/.den/clipboard` any more.
 - In `/settings`, Ctrl+D removes an API key, a number or a name that is no longer there. Press it twice. When there is nothing to remove, den says why. An empty line no longer deletes an API key.
 - `/settings` saves each change at once, not only when you leave it. The changes still take effect when you leave, with one reload.
 - `/settings` shows your skills as a checklist: `[x]` is on, and Enter turns one on or off. Before, you typed the names of those that are off. den keeps your old choice.
@@ -52,10 +77,18 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 
 ### Fixed
 
+- A reply of Claude can take longer than 3 minutes. den stopped it, also while it still wrote. Now den stops a reply only after 3 minutes without any data, and one of another provider after 10.
+- Esc no longer waits for a slow text search in an extension: den stops a pattern that runs too long.
+- An endless loop in an extension can no longer freeze den when the message handler of `xpcall` or a `__close` has it: den stops it, as any other.
+- No process stays behind when den closes while it starts one, such as an MCP server.
+- A question in the background stays when `/tree` fails to get the summary of a branch.
+- For extension authors: a process that ended keeps its output and its exit until you read them. Before, a late `read` failed with `no process`.
+- Several tools of one MCP server can run at the same time. Some of these calls failed with `StreamSink is bound to a stream`.
 - den refuses an image with more than 50 million pixels. Before, a small file could unpack to an image that takes about 1 GB of memory.
 - A resumed session keeps the size of the context that the model reported. Before, den could show a Claude model with 1M tokens as `260k of 200k` and compact far too early.
 - With several MCP servers, a resumed session or a `/reload` no longer pays for the whole context again when the servers start in another order. The tools now always have the same order.
 - With a provider that does not give the size of its context, den no longer compacts before each reply.
+- A prompt in the input keeps its pasted images after `/reload`.
 - A heading inside a list has the style of a heading.
 - A URL that wraps opens as a whole, not only the part on one line.
 - Text that you select with the mouse is marked while you drag, not only after you release the button.

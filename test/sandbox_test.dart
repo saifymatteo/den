@@ -63,4 +63,86 @@ void main() {
     final result = await open(work: 'while true do end', close: 'while true do end');
     expect(result['content'], contains('instruction budget exceeded'));
   });
+
+  // After the budget is spent, each of these gives Lua a function that it once called with the hooks off.
+  for (final (name, code) in [
+    ('the handler of xpcall', 'xpcall(loop, loop)'),
+    ('the handler of an error that is no budget error', 'xpcall(error, loop, "first")'),
+    ('a handler that fails itself', 'xpcall(loop, function() error("again") end)'),
+    ('an xpcall in a handler', 'xpcall(loop, function() xpcall(loop, loop) end)'),
+    ('a pattern in xpcall', 'xpcall(string.find, loop, ("a"):rep(300000), "a.-b")'),
+    ('__close in xpcall', 'xpcall(function() local open <close> = closing; loop() end, loop)'),
+    ('__close at the end of coroutine.wrap', 'coroutine.wrap(function() local open <close> = closing; loop() end)()'),
+    (
+      '__close in coroutine.close',
+      '''
+        local co = coroutine.create(function() local open <close> = closing; loop() end)
+        coroutine.resume(co)
+        coroutine.close(co)
+      ''',
+    ),
+    (
+      'coroutine.close after a new budget',
+      '''
+        local co = coroutine.create(function() local open <close> = closing; loop() end)
+        coroutine.resume(co)
+        coroutine.yield('{"op":"sleep","args":{"ms":1}}')
+        coroutine.close(co)
+      ''',
+    ),
+    ('a comparator of table.sort', 'xpcall(table.sort, loop, { 3, 2, 1 }, loop)'),
+    ('a callback of gsub', 'xpcall(string.gsub, loop, "abc", ".", loop)'),
+  ]) {
+    test('a loop has the budget: $name', () async {
+      final h = Harness.create();
+      final ext = h.extension('handler', '''
+        local function loop() while true do end end
+        local closing = setmetatable({}, { __close = loop })
+        den.tool({ name = "handler", run = function()
+          pcall(function() $code end)
+          for _ = 1, 2000 do end
+          return "not stopped"
+        end })
+      ''');
+
+      expect((await runTool(h, [ext], 'handler'))['content'], contains('instruction budget exceeded'));
+    }, timeout: const Timeout(Duration(seconds: 30)));
+  }
+
+  test('xpcall keeps its results, its arguments, its handler and yields', () async {
+    final h = Harness.create();
+    final ext = h.extension('xpcall', '''
+      den.tool({ name = "xpcall", run = function()
+        local function handler(problem) return "handled " .. tostring(problem) end
+        local function work(a, b) den.sleep(1); return b, a end
+        local function fail(text) den.sleep(1); error(text, 0) end
+        local good = table.pack(xpcall(work, handler, 1, nil))
+        local bad = table.pack(xpcall(fail, handler, "late"))
+        local inner = table.pack(xpcall(function() return pcall(error, "inner") end, handler))
+        return den.json.encode({ good.n, good[1], good[3], bad.n, bad[1], bad[2], inner[2], inner[3] })
+      end })
+    ''');
+
+    expect((await runTool(h, [ext], 'xpcall'))['content'], '[3,true,1,2,false,"handled late",false,"inner"]');
+  });
+
+  for (final call in [
+    'string.find(text, "a.-b")',
+    'text:gsub("a*a*b", "")',
+    'text:match("%b()")',
+    'text:gmatch("[ab]-c")()',
+  ]) {
+    test('a pattern that backtracks has the budget: $call', () async {
+      final h = Harness.create();
+      final ext = h.extension('pattern', '''
+        den.tool({ name = "pattern", run = function()
+          local text = ("${call.contains('%b') ? '(' : 'a'}"):rep(300000)
+          pcall(function() $call end)
+          return "not stopped"
+        end })
+      ''');
+
+      expect((await runTool(h, [ext], 'pattern'))['content'], contains('instruction budget exceeded'));
+    }, timeout: const Timeout(Duration(seconds: 20)));
+  }
 }

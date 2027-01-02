@@ -32,6 +32,13 @@ class CoreOptions {
   /// Extensions get it in `session_start`, so one can work in the background between turns.
   final bool interactive;
 
+  /// Whether the client can show a form, apart from [interactive]: an editor may lack them. It stays the same while den
+  /// runs, because extensions offer their tools by it, and a change of the tools costs the prompt cache.
+  final bool forms;
+
+  /// Whether it can also show one in the background, while the user goes on. It needs [forms].
+  final bool backgroundForms;
+
   /// True when den owns the terminal (the TUI). Default: [interactive]. A client without a terminal sets it to
   /// false. Extensions get it in `session_start`, so one that claims the terminal (herdr) can stay quiet.
   final bool terminal;
@@ -57,6 +64,8 @@ class CoreOptions {
     this.extensionDirs = const [],
     this.disabled = const {},
     this.interactive = false,
+    this.forms = false,
+    this.backgroundForms = false,
     bool? terminal,
     this.level,
     this.tools,

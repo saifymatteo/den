@@ -4,6 +4,7 @@ import 'package:test/test.dart';
 
 import 'capabilities_test.dart' show call, toolResults;
 import 'core_test.dart' show prompt;
+import 'proc_test.dart' show runTool;
 import 'support/fake_http.dart';
 import 'support/harness.dart';
 
@@ -83,6 +84,45 @@ void main() {
     // Windows retries a closed port until the timeout instead of refusing it at once.
     expect(results[1], allOf(startsWith('error: '), contains('den.http: GET http://127.0.0.1:1/x')));
     expect(results[2], contains('needs the "http" capability'));
+  });
+
+  test('idle_timeout ends a stream that gives no data, and not one that is only long', () async {
+    final h = Harness.create();
+    final ext = h.extension(
+      'slow',
+      '''
+      local function read(pieces, pause, options)
+        local server = den.http.serve({ handler = function(request)
+          request:respond({ status = 200 })
+          for i = 1, pieces do
+            den.sleep(pause)
+            if not pcall(request.write, request, "x") then return end
+          end
+        end })
+        options.url = server.url .. "/"
+        local ok, result = pcall(function()
+          local response, text = den.http.open(options), ""
+          for piece in function() return response:read() end do text = text .. piece end
+          return text
+        end)
+        server:close()
+        return ok and result or result:match("timed out.*") or result
+      end
+      den.tool({ name = "slow", run = function()
+        return table.concat({
+          read(12, 100, { idle_timeout = 800 }),
+          read(12, 100, { timeout = 800 }),
+          read(1, 3000, { idle_timeout = 300 }),
+          read(1, 1, { timeout = 1, idle_timeout = 1 }),
+        }, "|")
+      end })
+    ''',
+      capabilities: ['http', 'http.serve'],
+    );
+
+    final results = '${(await runTool(h, [ext], 'slow'))['content']}'.split('|');
+    expect(results.take(3), ['x' * 12, 'timed out after 800 ms', 'timed out after 300 ms']);
+    expect(results.last, endsWith('use timeout or idle_timeout, not both'));
   });
 
   test('an extension cannot read or close a stream that another extension opened', () async {

@@ -58,6 +58,18 @@
           {
             "const": "secrets",
             "description": "read the keys and tokens of every extension"
+          },
+          {
+            "const": "session.open",
+            "description": "open a new session with any model, and send prompts and commands there"
+          },
+          {
+            "const": "sessions",
+            "description": "list your sessions of all projects, and move them to a trash, restore and delete them"
+          },
+          {
+            "const": "tools",
+            "description": "call the tools of every extension, such as bash"
           }
         ]
       }
