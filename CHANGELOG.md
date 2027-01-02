@@ -20,6 +20,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - For extension authors: `den.session.open` opens a new session from a command, with a model, a thinking level, a first prompt such as `/skill:tdd fix it`, and a record for the new session. `/resume` shows it under its `parent`. It needs the new capability `session.open`.
 - For extension authors: `den.http.open` takes `idle_timeout`, which ends a request only when no data comes.
 - For extension authors: `den.session.history()` gives the conversation of the open session, as the model has it now.
+- For extension authors: `den.session.read(path)` gives the text of a session file without the data of its images. Use it in place of `den.fs.read`, because a session with many images does not fit in the memory of an extension.
 - den can change itself for you. It ships its guides and tells the agent where they are, so you can ask for a theme, a setting, a skill or an extension.
 - Guides for [each way to change den](https://github.com/saifymatteo/den/blob/main/docs/README.md): settings, themes and keys, instructions and skills, models, MCP servers and extensions.
 - After the name of a command and a space, the popup shows what the command accepts, with a description: type `/mcp ` for its subcommands, then `/mcp off ` for your servers. The commands of den do the same, such as `/theme `, `/thinking ` and `/changelog `. Tab completes and Enter runs. Enter with no row marked runs the command as it stands.

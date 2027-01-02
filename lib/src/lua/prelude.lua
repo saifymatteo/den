@@ -399,6 +399,10 @@ function den.session.open(spec) return host("session.open", spec) end
 --- before_compact. Empty before the first prompt. Needs no capability.
 function den.session.history() return host("session.history") end
 
+--- The text of the session file at `path`, one JSON entry per line, with the `data` of each image empty: images can be
+--- larger than the memory of an extension. Another den can be writing the file, so the last line can be cut. Needs `fs`.
+function den.session.read(path) return host("session.read", { path = path }) end
+
 den.ui = {}
 
 --- Shows a status item. A later call with the same id replaces the item; text

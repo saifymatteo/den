@@ -385,6 +385,12 @@ function den.session.open(spec) end
 ---@return den.Message[]
 function den.session.history() end
 
+---The text of a session file, one JSON entry per line, with the `data` of each image empty. The last line can be cut.
+---Raises when it cannot read the file. Needs `fs` or `fs:cwd`.
+---@param path string
+---@return string
+function den.session.read(path) end
+
 ---Writes a table with names into the session file, for this extension only. It comes back in `records` of
 ---"session_start" and "branch". Never write a secret.
 ---@param data table
