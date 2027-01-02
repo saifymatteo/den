@@ -27,6 +27,7 @@ What changes for a user of den. The format is [Keep a Changelog](https://keepach
 - For extension authors: `den.fs.read(path, { max_bytes = n })` reads only the start of a file.
 - While a question of an extension is open, den tells the terminal that it waits for you. An app such as the Herdr GUI then shows den as blocked.
 - For extension authors: `den.ui.image(path, text)` shows the user an image file in the conversation. Ghostty and kitty draw it, also inside tmux with `allow-passthrough on`. Another terminal shows a link that opens the file, and an editor the text and the path. The model gets nothing of it, and the session file keeps only the path.
+- For extension authors: a `tool_call` handler with the option `block_on_error` stops the call when the handler fails or runs too long. Without it, the tool runs.
 - For extension authors: `den.prompt` takes the id of a `session`. It sends nothing when another session is open by then.
 - For extension authors: `den.prompt` and the result of a tool take a `record`, which den writes in the same line of the session file. So after a crash your extension knows whether the text reached the model. With `starts_turn = false`, a prompt waits for the next turn. `session_start` has `reloaded` after `/reload`.
 - For extension authors: `before_compact` replaces the summary of the model, chooses what stays and can wait for one more reply. `before_reply` gives the model a text in the middle of a turn, which the transcript shows.

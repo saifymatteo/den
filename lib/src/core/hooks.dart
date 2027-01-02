@@ -169,7 +169,8 @@ Future<Map<String, Object?>> callTool(Tool tool, Object? input, Object? id, Obje
 }
 
 /// Calls the handlers of [event] in [registry] one after another, in load order, and combines their answers by the
-/// rule of the event, from [start]. A failed handler goes to [onError]; the others still run.
+/// rule of the event, from [start]. A failed handler goes to [onError]; the others still run. One with
+/// `block_on_error` stops the tool call then.
 ///
 /// [payload] gives the fields for a handler of an extension, just before it runs. A handler for which [when] is
 /// false does not run.
@@ -192,6 +193,10 @@ Future<T> runHandlers<T>(
       soFar = event.combine(soFar, answer, extension);
     } on LuaError catch (e) {
       onError('$extension: ${event.id} handler failed: $e');
+      if (registry.blocksOnError.contains(handler)) {
+        final reason = '$extension failed, and its check must run before this call: $e';
+        soFar = event.combine(soFar, {'block': reason}, extension);
+      }
     }
   }
   return soFar;

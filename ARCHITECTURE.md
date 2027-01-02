@@ -185,7 +185,7 @@ A `cancel` message kills the processes and closes the HTTP streams that the runn
 
 An `error` that ended a turn, also a cancelled one, has `ends_turn: true`, in the message and in the event log. Of the errors in a log, the TUI replays only these: the others were of a command or a handler. Logs from before this mark show none.
 
-[`runHandlers`](lib/src/core/hooks.dart) calls the handlers of every event, one after another in load order. A handler error becomes an `error` message; the other handlers still run. The enum `Event` in the same file holds the rule of each event: collect (`before_turn`: texts and messages apart), messages (`before_reply`), texts (`deferred_tools`), first block wins (`tool_call`), first answer wins (`before_compact`), last text wins (`compact`), replace (`prompt`, `tool_output`, `tool_result`: the next handler gets the changed value), or no answer. A new event is one entry there.
+[`runHandlers`](lib/src/core/hooks.dart) calls the handlers of every event, one after another in load order. A handler error becomes an `error` message; the other handlers still run. A `tool_call` handler with `block_on_error` also stops the call then. The enum `Event` in the same file holds the rule of each event: collect (`before_turn`: texts and messages apart), messages (`before_reply`), texts (`deferred_tools`), first block wins (`tool_call`), first answer wins (`before_compact`), last text wins (`compact`), replace (`prompt`, `tool_output`, `tool_result`: the next handler gets the changed value), or no answer. A new event is one entry there.
 
 ## Inner calls
 

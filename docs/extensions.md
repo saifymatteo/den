@@ -779,6 +779,8 @@ What the fields mean:
 
 `den.on("before_turn", handler, { preview = true })` says that the handler only returns a text and changes nothing. Then `/context` can show the text before the first turn.
 
+`den.on("tool_call", handler, { block_on_error = true })` stops the call when the handler fails, and the model gets the error as the reason. Use it for a check that must not be skipped. `pcall` is not enough for that: it cannot catch the error of a handler that runs too long. Without the option, the tool runs after an error.
+
 ⚠ Do not put text that changes, such as a time, into the system prompt. A provider keeps the start of a request in a cache. When the system prompt changes, the user pays for the whole conversation again.
 
 Return `{message = text}` for such text, and only when it is new. This extension tells the model the git branch. It is `branch/extension.json`:

@@ -409,6 +409,9 @@ class Registry {
   /// The `before_turn` handlers that may run without a turn, to show their text in `/context`.
   final previews = <Handler>{};
 
+  /// The `tool_call` handlers whose failure stops the call: nobody else makes their check.
+  final blocksOnError = <Handler>{};
+
   /// Handlers by key, such as `alt+v`.
   final keys = <String, Handler>{};
 
@@ -470,8 +473,12 @@ class Registry {
         final id = args['event'] as String;
         final event = Event.values.where((e) => e.id == id).firstOrNull;
         if (event == null) throw HostError('den.on: unknown event "$id"');
+        if (args['block_on_error'] == true && event != Event.toolCall) {
+          throw HostError('den.on: block_on_error is only for tool_call');
+        }
         handlers.putIfAbsent(event, () => []).add(handler);
         if (args['preview'] == true) previews.add(handler);
+        if (args['block_on_error'] == true) blocksOnError.add(handler);
       default:
         throw HostError('unknown registration ${args['kind']}');
     }
@@ -489,6 +496,7 @@ class Registry {
     commands.removeWhere((_, command) => command.run.extension == ext);
     keys.removeWhere((_, handler) => handler.extension == ext);
     previews.removeWhere((handler) => handler.extension == ext);
+    blocksOnError.removeWhere((handler) => handler.extension == ext);
     for (final list in handlers.values) {
       list.removeWhere((handler) => handler.extension == ext);
     }

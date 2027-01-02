@@ -75,7 +75,7 @@ Both transports use the same extension API.
 
 - Events: the enum `Event` in [hooks.dart](lib/src/core/hooks.dart) has them all, and [docs/extensions.md](docs/extensions.md) says what each is for.
   - The system prompt stays the same in a session, so the prompt cache holds. A `before_turn` handler returns a text for it, or several titled parts that `/context` shows apart, and text that can change as `{message = text}`: the model gets it after the prompt of that turn, and the user sees it in `/context` ([ADR 0024](docs/adr/0024-stable-system-prompt.md)).
-  - A `tool_call` handler that returns `{block = "reason"}` blocks the call: the tool does not run and the model gets an error result with the reason. The first block wins.
+  - A `tool_call` handler that returns `{block = "reason"}` blocks the call: the tool does not run and the model gets an error result with the reason. The first block wins. With `block_on_error`, a handler that fails blocks the call too.
   - A `tool_result` handler that returns a table `{content, is_error}` replaces the result, but keeps its images; later handlers see the replacement.
 - A tool can call other tools with `call.run`, which needs the capability `tools`. Handlers and `--tools` count as for a call of the model, and the model gets only what the calling tool returns ([ADR 0040](docs/adr/0040-an-extension-calls-a-tool.md)).
 - A tool can be **deferred**: the request leaves it out while the model has a tool that finds and calls such tools, as `codemode` of den-extensions does. `mcp` defers the tools of its servers and names each server in the system prompt ([ADR 0040](docs/adr/0040-an-extension-calls-a-tool.md)).

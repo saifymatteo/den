@@ -155,6 +155,53 @@ void main() {
     expect(failed.toSet(), {for (final event in combining) 'broken: $event'});
   });
 
+  for (final (why, code) in [
+    ('an error', 'error("no")'),
+    // pcall cannot catch the end of the budget.
+    ('an endless loop', 'pcall(function() while true do end end)'),
+  ]) {
+    test('a tool_call handler with block_on_error stops the call after $why', () async {
+      final h = Harness.create();
+      h.script([
+        {
+          'tool_calls': [
+            {
+              'id': 'c1',
+              'name': 'bash',
+              'input': {'command': 'echo ran > ran.txt'},
+            },
+          ],
+        },
+        {'text': 'Done.'},
+      ]);
+      final checks = h.extension('checks', 'den.on("tool_call", function() $code end, { block_on_error = true })');
+      final core = await h.core(extensions: [checks]);
+
+      final seen = await prompt(core, 'go');
+
+      final result = seen.singleWhere((m) => m['type'] == 'tool_result');
+      expect(result['is_error'], true);
+      expect(result['content'], startsWith('blocked: checks failed, and its check must run before this call: '));
+      expect(File('${h.workDir}/ran.txt').existsSync(), false);
+      expect(
+        [
+          for (final m in seen)
+            if (m['type'] == 'error') m['message'],
+        ],
+        [startsWith('checks: tool_call handler failed')],
+      );
+    });
+  }
+
+  test('block_on_error is only for tool_call', () async {
+    final h = Harness.create();
+    final wrong = h.extension('wrong', 'den.on("stop", function() end, { block_on_error = true })');
+
+    final core = await h.core(extensions: [wrong]);
+
+    expect(core.info['warnings'], [contains('block_on_error is only for tool_call')]);
+  });
+
   test('titled parts of before_turn join the system prompt in order, and a wrong one gives an error', () async {
     final h = Harness.create(context: false);
     final mirror = h.extension('mirror', '''

@@ -338,8 +338,11 @@ end
 --- wait, register tools, and return a text that tells why some are missing.
 --- `opts.preview = true` on a before_turn handler: it only returns text and changes nothing, so /context may
 --- run it before the first turn.
+--- `opts.block_on_error = true` on a tool_call handler: when it fails, den stops the call, as for {block = reason}. Use
+--- it for a check that must not be skipped: pcall cannot catch the error of a handler that runs too long.
 function den.on(event, fn, opts)
-  host("register", { kind = "event", event = event, handler = handler(fn), preview = opts and opts.preview })
+  host("register", { kind = "event", event = event, handler = handler(fn), preview = opts and opts.preview,
+    block_on_error = opts and opts.block_on_error })
 end
 
 -- `value` with `id_of(fn)` in the place of each function, because JSON has no functions.
