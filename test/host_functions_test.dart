@@ -92,6 +92,7 @@ final rows = <String, Row>{
     loading: false,
   ),
   'fs.read': row('fs', 'den.fs.read("a.txt")', 'alpha'),
+  'session.read': row('fs', 'den.session.read("a.txt")', 'alpha\n'),
   'fs.write': row('fs', 'den.fs.write("new.txt", "x")', null),
   'fs.list': row('fs', 'den.fs.list("dir")[1].name', 'b.txt'),
   'fs.image': row('fs', 'den.fs.image("none.png")', null),
@@ -282,9 +283,9 @@ void main() {
     }
   });
 
-  test('fs:cwd keeps each fs host function with a path in the working directory', () async {
+  test('fs:cwd keeps each host function with a path in the working directory', () async {
     final h = Harness.create();
-    final withPath = rows.keys.where((op) => op.startsWith('fs.') && op != 'fs.temp');
+    final withPath = rows.keys.where((op) => rows[op]!.needs == 'fs' && op != 'fs.temp');
     final ext = h.extension(
       'confined',
       '''

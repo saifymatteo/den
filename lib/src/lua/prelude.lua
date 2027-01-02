@@ -399,6 +399,10 @@ function den.session.open(spec) return host("session.open", spec) end
 --- before_compact. Empty before the first prompt. Needs no capability.
 function den.session.history() return host("session.history") end
 
+--- The text of the session file at `path`, one JSON entry per line, with the `data` of each image empty: images can be
+--- larger than the memory of an extension. Another den can be writing the file, so the last line can be cut. Needs `fs`.
+function den.session.read(path) return host("session.read", { path = path }) end
+
 --- The sessions of all projects in the data directory, and their trash. All need the `sessions` capability. One den at
 --- a time can do this, so each can raise an error when another one does. Times are as from den.now().
 den.sessions = {}

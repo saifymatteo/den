@@ -245,6 +245,52 @@ void main() {
     expect(resumed.log.warnings.single, contains('is not a valid entry'));
   });
 
+  test('den.session.read gives an extension a session with more images than fit in its memory', () async {
+    final up = await _model(h, [_reads('red.png'), _says]);
+    final copies = h.extension(
+      'copies',
+      '''
+      den.command("copies", function()
+        den.fs.write("copy.jsonl", den.session.read("session.jsonl"))
+        local found, problem = pcall(den.session.read, "none.jsonl")
+        return tostring(found) .. " " .. problem
+      end)
+    ''',
+      capabilities: ['fs'],
+    );
+    final core = await h.core(provider: 'local', extensions: [copies]);
+    await prompt(core, 'look');
+    expect(_sentImages(up), hasLength(1));
+    final written = h.logFile.readAsLinesSync();
+    String withData(String line, int bytes) {
+      final entry = jsonDecode(line) as Map;
+      (entry['data'] as Map)
+        ..['bytes'] = bytes
+        ..['data'] = 'A' * (bytes ~/ 3 * 4);
+      return jsonEncode(entry);
+    }
+
+    final image = written.firstWhere((line) => line.contains('"type":"image"'));
+    final large = withData(image, 52500000);
+    final cutImage = large.substring(0, large.length ~/ 2);
+    // Another den is in the middle of a "é".
+    final cut = utf8.encode('{"id":"1","parent":null,"type":"user","ts":"","data":{"text":"é').toList()..removeLast();
+    h.file('session.jsonl', [...written, large, cutImage, ''].join('\n'));
+    File('${h.workDir}/session.jsonl').writeAsBytesSync(cut, mode: FileMode.append);
+
+    final end = core.messages.firstWhere((m) => m['type'] == 'command_end' && m['name'] == 'copies');
+    core.send({'type': 'command', 'name': 'copies'});
+
+    expect((await end)['text'], startsWith('false den.session.read: Cannot open file: none.jsonl'));
+    final copy = File('${h.workDir}/copy.jsonl').readAsLinesSync();
+    final noData = withData(image, 0);
+    String withoutSize(String line) => line.replaceFirst(RegExp(r'"bytes":\d+'), '"bytes":0');
+    expect(copy.take(copy.length - 1).map(withoutSize), [
+      for (final line in [...written, large, large]) line.contains('"type":"image"') ? noData : withoutSize(line),
+    ]);
+    expect(copy.last, startsWith('{"id":"1","parent":null,"type":"user"'));
+  });
+
   test('an image of an inner call is in the session only when the result of the tool names it', () async {
     final call = ChatReply([toolChunk(0, id: 'o1', name: 'both', arguments: '{}'), finishChunk('tool_calls')]);
     final up = await _model(h, [call, _says]);

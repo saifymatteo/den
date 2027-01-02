@@ -292,6 +292,7 @@ In `extension.json`, name each capability that you use. The user sees the list b
 | `den.prompt(text, opts)` | `prompt` | no | Sends a prompt. See below. |
 | `den.session.open(spec)` | `session.open` | no | Opens a [new session](#open-a-session) and gives its id |
 | `den.session.history()` | | no | The [conversation](#messages-and-content-blocks) of the open session, as the model has it now |
+| `den.session.read(path)` | `fs` | yes | The text of a [session file](#session-files), without the data of its images |
 | `den.sessions.groups()` | `sessions` | no | The [groups of sessions](#old-sessions) of all projects |
 | `den.sessions.trash(ids, unused_since)` | `sessions` | no | Moves groups to the trash |
 | `den.sessions.trashed()` | `sessions` | no | The groups in the trash |
@@ -1134,6 +1135,14 @@ These rules hold for forms:
 ## Files
 
 A relative path starts at the working directory. A failed read or write raises an error, so use `pcall` for a file that can be missing.
+
+### Session files
+
+Read a session file with `den.session.read(path)`, not with `den.fs.read`. A session file holds the images that the model saw, and they can be larger than the memory of your extension. The file of the open session is `<data_dir>/sessions/<session_id>.jsonl`, with the fields of `session_start`.
+
+You get the text of the file: one JSON entry for each line, as den wrote it. Only the `data` of each image is empty. Another den can be writing the file, so the last line can be cut. Decode each line with `pcall`.
+
+### Example
 
 This extension gives the model your `TODO.md`. It is `todo/extension.json`:
 

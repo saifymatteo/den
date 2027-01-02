@@ -125,6 +125,7 @@ final hostFunctions = <String, HostFunction>{
 
   // The gate confines the `path` of these for `fs:cwd` and `confine_files`.
   'fs.read': HostFunction((call) => readFile(call.set.cwd, call.args), capability: 'fs'),
+  'session.read': HostFunction((call) => readSession(call.set.cwd, call.args), capability: 'fs'),
   'fs.write': HostFunction((call) => writeFile(call.set.cwd, call.args), capability: 'fs'),
   'fs.list': HostFunction((call) => listDirectory(call.set.cwd, call.args), capability: 'fs'),
   'fs.image': HostFunction((call) => call.set.addImage(call.args['path']), capability: 'fs'),
