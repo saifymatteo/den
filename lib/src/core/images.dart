@@ -24,13 +24,16 @@ final _id = RegExp(r'^[0-9a-f]{64}\.(png|jpg|gif|webp)$');
 /// The marker of an image in a request body: a whole JSON string, or the end of a data URL.
 final _marker = RegExp(r'(?<="|;base64,)den-image:([0-9a-f]{64}\.(?:png|jpg|gif|webp))(?=")');
 
+/// The file of the image [id], for a client that shows the images of a tool result.
+File imageFile(String dataDir, String id) => File([dataDir, 'images', id].join(Platform.pathSeparator));
+
 /// Images of sessions: copies in `<dataDir>/images/`, named by their content.
 /// The event log and Lua hold references `{id, media_type, bytes}` only.
 class ImageStore {
-  final String _dir;
-  ImageStore(String dataDir) : _dir = '$dataDir${Platform.pathSeparator}images';
+  final String _dataDir;
+  ImageStore(this._dataDir);
 
-  File _file(String id) => File('$_dir${Platform.pathSeparator}$id');
+  File _file(String id) => imageFile(_dataDir, id);
 
   /// Serves `den.fs.image`: stores a copy of the image at [path]. Null when the
   /// file is missing or no PNG, JPEG, GIF or WebP image.
@@ -68,7 +71,7 @@ class ImageStore {
       try {
         data[id] = base64.encode(await _file(id).readAsBytes());
       } on FileSystemException {
-        throw HostError('den.http: the image $id is missing in $_dir');
+        throw HostError('den.http: the image $id is missing: ${_file(id).path}');
       }
     }
     return body.replaceAllMapped(_marker, (match) => data[match[1]]!);
