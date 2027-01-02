@@ -110,6 +110,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/core/sources.dart](lib/src/core/sources.dart) | The items of `extensions` in `settings.json`: `<path>`, or `<git source>@<ref>:<directory>`. Pure functions. |
 | [lib/src/core/settings.dart](lib/src/core/settings.dart) | `<data dir>/settings.json`: the options of `/settings`, disabled and installed extensions. `<data dir>/auth.json` (mode 600): the options of type `secret`, `{extension: {key: value}}`. A write keeps unknown keys and a linked file. |
 | [lib/src/core/widgets.dart](lib/src/core/widgets.dart) | Checks the tables of `den.ui.widget`; the places of the widgets in `settings.json`. |
+| [lib/src/core/command_lists.dart](lib/src/core/command_lists.dart) | Runs the commands of extensions and keeps the last list of each: serves the messages `list` and `action`, and sends `list_changed`. |
 | [lib/src/core/event_log.dart](lib/src/core/event_log.dart) | Append-only JSONL event log. |
 | [lib/src/core/history.dart](lib/src/core/history.dart) | Derived history and compacted path. Pure functions. |
 | [lib/src/core/meter.dart](lib/src/core/meter.dart) | Token meter. Pure function. |
