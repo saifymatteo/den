@@ -30,6 +30,23 @@ final _json = json.fuse(utf8);
 Iterable<LogLine> readLogLines(RandomAccessFile file) =>
     _scan(file).map((line) => (number: line.number, place: line.place, entry: _withoutImageData(_decode(line.bytes))));
 
+/// The text of the session [file] with the `data` of each image empty. It decodes no entry, so it is fast, and a cut
+/// line stays as it is.
+String readWithoutImageData(File file) {
+  final open = file.openSync();
+  try {
+    final text = StringBuffer();
+    for (final (number: _, place: _, :bytes) in _scan(open)) {
+      // The scan does not jump over an image that is cut.
+      final image = _imageHeadOf(bytes);
+      text.writeln(image == null ? utf8.decode(bytes, allowMalformed: true) : '${image[0]}$_imageTail');
+    }
+    return text.toString();
+  } finally {
+    open.closeSync();
+  }
+}
+
 /// The lines of [file] as [readLogLines] gives them, not decoded. In the `bytes` of an image that it jumped over,
 /// `data` is empty.
 Iterable<({int number, LinePlace place, Uint8List bytes})> _scan(RandomAccessFile file) sync* {

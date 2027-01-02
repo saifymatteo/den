@@ -109,7 +109,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/core/capabilities.dart](lib/src/core/capabilities.dart) | The capability gate before each host function. |
 | [lib/src/core/hooks.dart](lib/src/core/hooks.dart) | The events of `den.on`, each with the rule that combines the answers of its handlers, and the one loop that calls handlers. |
 | [lib/src/core/tool_calls.dart](lib/src/core/tool_calls.dart) | The tool calls that run now, and the inner calls that they make. See "Inner calls". |
-| [lib/src/core/files.dart](lib/src/core/files.dart) | `den.fs.read`, `write`, `list` and `temp`. |
+| [lib/src/core/files.dart](lib/src/core/files.dart) | `den.fs.read`, `write`, `list` and `temp`, and `den.session.read`. |
 | [lib/src/core/extension_ui.dart](lib/src/core/extension_ui.dart) | `den.ui`: checks and keeps the status items, the look, the widgets and what the extensions loaded, and sends each change but the last. |
 | [lib/src/core/colors.dart](lib/src/core/colors.dart) | The color names that an extension can use, and the check of a color. |
 | [lib/src/core/preferences.dart](lib/src/core/preferences.dart) | Answers `/extensions`, `/settings` and `/widgets`: reads and saves the choices of the user. |
@@ -241,7 +241,7 @@ The system prompt stays the same bytes in a session, or the prompt cache is lost
 - A session that goes on first takes the images that its results name, in any branch, from `<data-dir>/images/`, where an older den kept them. den only reads there.
 - A `den-image:` marker needs an image in the log, so the derived history puts a note in the place of one that is gone. `deriveHistory` gets the ids in the log as `images`.
 - `EventLog` knows only the place of each `image` line, and reads the data at a request. `/fork` copies the images that its branch names.
-- [log_lines.dart](lib/src/core/log_lines.dart) reads every session file. It jumps over the data of an `image` line with its `bytes`, so the fields before `data` keep their order.
+- [log_lines.dart](lib/src/core/log_lines.dart) reads every session file. It jumps over the data of an `image` line with its `bytes`, so the fields before `data` keep their order. `den.session.read` gives an extension the same lines as text, with `data` empty.
 - A provider writes `den-image:<id>` where its API takes base64. `den.http.open` replaces the marker with the bytes, so they never enter a Lua state. The marker must be a whole JSON string or end a base64 data URL; in running text it stays text.
 - `claude-code` sends Claude Code the text of such a result only; the relay puts the image into the request.
 - `anthropic-messages` sends image blocks inside the tool result, except to a model whose `input` lists no `image`.
@@ -276,7 +276,7 @@ A function made with `HostFunction.ofCore` needs the running core, so it fails w
 
 | Capability | Host functions |
 |---|---|
-| `fs` | `den.fs.read`, `den.fs.write`, `den.fs.list`, `den.fs.image` (any path), `den.fs.temp` (a file in a temp directory that only the user can enter; den deletes it at `/reload` and at its exit, after it killed the processes) |
+| `fs` | `den.fs.read`, `den.fs.write`, `den.fs.list`, `den.fs.image`, `den.session.read` (any path), `den.fs.temp` (a file in a temp directory that only the user can enter; den deletes it at `/reload` and at its exit, after it killed the processes) |
 | `fs:cwd` | the same functions, only inside the working directory (symlinks resolved); `den.fs.temp` as with `fs` |
 | `env` | `den.env` (the environment of den, plus `<data dir>/.env`; without a name, all of it as a table) |
 | `proc` | `den.proc.spawn`, `den.proc.which`, process methods |
