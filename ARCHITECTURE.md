@@ -416,7 +416,7 @@ The tests use [test/support/fake_openai.dart](test/support/fake_openai.dart) and
 - **clipboard** ([extensions/clipboard/init.lua](extensions/clipboard/init.lua)): on Alt+V a clipboard program writes a PNG to the temp directory of the system, and `[Image #<n>] ` goes into the input. A `prompt` handler adds the path of each image the prompt still names, and the model uses `read`.
   - On Linux and macOS, `mktemp -d` makes a directory for each image that only the user can enter. On Windows, the temp directory belongs to the user.
   - den never deletes the images, so they are not from `den.fs.temp`. The system cleans up.
-  - The numbers live until `/reload` or the exit.
+  - The numbers live until the exit. At `/reload`, a record takes them to the new extension, so a prompt that waits in the input keeps its images.
 
 ## Program status
 

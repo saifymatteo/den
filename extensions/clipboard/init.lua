@@ -50,8 +50,17 @@ local function new_file()
 end
 
 -- Files of the pasted images, by number. The numbers go on after /new, so a prompt from the
--- history still finds its images.
+-- history still finds its images. A record takes them over a /reload.
 local images = {}
+
+den.on("shutdown", function(event)
+  if event.reason == "reload" and #images > 0 then den.record({ images = images }) end
+end)
+
+den.on("session_start", function(event)
+  local last = event.records[#event.records]
+  if last and #images == 0 then images = last.images end
+end)
 
 den.key("alt+v", function()
   local cmd, argv = writer()

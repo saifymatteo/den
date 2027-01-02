@@ -79,6 +79,37 @@ void main() {
     expect(Directory('${h.dataDir}/clipboard').existsSync(), isFalse);
   }, testOn: 'linux');
 
+  test('a pasted image works after /reload, in a sent prompt and in one that waits in the input', () async {
+    final h = Harness.create()
+      ..script([
+        {'text': 'Seen.'},
+        {'text': 'Seen again.'},
+      ]);
+    final shots = [
+      for (final size in [8, 9, 10]) img.encodePng(img.Image(width: size, height: size)),
+    ];
+    _wlPaste(h, shots.first);
+    final core = await h.core();
+    for (final shot in shots.take(2)) {
+      _wlPaste(h, shot);
+      await _paste(core);
+    }
+    final sent = _paths(await _send(h, core, 'Look at [Image #1]')).single;
+    // The images are not of one session: the input keeps its text after /new.
+    core.send({'type': 'command', 'name': 'new'});
+    for (var reloads = 0; reloads < 2; reloads++) {
+      final reloaded = core.messages.firstWhere((m) => m['type'] == 'loaded');
+      core.send({'type': 'command', 'name': 'reload'});
+      await reloaded;
+    }
+
+    expect(File(sent).readAsBytesSync(), shots[0]);
+    _wlPaste(h, shots[2]);
+    expect((await _paste(core))['text'], '[Image #3] ');
+    final paths = _paths(await _send(h, core, 'Compare [Image #2] with [Image #3]'));
+    expect(paths.map((p) => File(p).readAsBytesSync()), [shots[1], shots[2]]);
+  }, testOn: 'linux');
+
   test('Alt+V without an image on the clipboard says so and inserts nothing', () async {
     final h = Harness.create();
     _wlPaste(h, null);
