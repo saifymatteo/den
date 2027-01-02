@@ -184,6 +184,8 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md), [AD
 - Replies render as markdown: headings without `#` (h1 underlined and bold, h2 bold, the others only in color), `- ` bullets, inline code and headings in color, one blank line between blocks, one column of left padding. A link is an OSC 8 link of the terminal and shows only its text; the URL follows it where the terminal is not known to open links, or cannot open that target. den renders it itself (`lib/src/tui/markdown.dart`), because Nocterm's `MarkdownText` cannot change bullets or spacing. Thinking text and tool output stay plain text, but a file that `read` shows has the colors of its language ([ADR 0025](docs/adr/0025-colors-in-blocks.md)).
 - Thinking shows as one dim italic `Thinking...` line. A click on it, Ctrl+T or Ctrl+O shows the text.
 - Tool calls in a row form one **tool group**: one line that counts the calls by kind, as pi-compact-tools does: `▸ ✓ Read 2 files, ran 1 command  $ dart test`, with the last call at the end. The sign and the bar tell whether a call runs or failed. Each call line shows its state (`✓`, `✗`, `…`), the tool and its main argument.
+  - A lone call has no group line: it shows as one row, `▸ ✓ bash $ dart test`, and one click opens its output. The output stays open when a second call makes it a group.
+  - Each row has a column for the fold sign and one for the state, so the signs line up. A row that hides nothing leaves the first one blank.
   - A mouse click on a group line opens or closes its call lines.
   - A mouse click on a call line opens or closes the full output of that call.
   - Ctrl+O opens or closes all groups and calls.

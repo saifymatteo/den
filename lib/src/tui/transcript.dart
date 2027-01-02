@@ -137,13 +137,16 @@ class Compaction extends Block implements Foldable {
 const shortResultLines = 4;
 
 /// Tool calls in a row, with no text between them: one line that opens into
-/// one line per call. A call that reads a skill has a group of its own.
+/// one line per call. A lone call has no such line. A call that reads a skill has a group of its own.
 class ToolGroup extends Block implements Foldable {
   ToolGroup({required this.open, this.skill});
 
   /// The name of the skill that the only call reads; null for other calls.
   final String? skill;
   final tools = <ToolCall>[];
+
+  /// Whether the group has a line that counts its calls. For a lone call it would say the same thing twice.
+  bool get hasLine => tools.length > 1;
 
   /// The calls that show while the group is closed.
   Iterable<ToolCall> get urgent => tools.where((t) => t.isUrgent);
@@ -159,6 +162,9 @@ class ToolCall implements Foldable {
   ToolCall(this.name, this.input, {required this.open});
   final String name;
   final Object? input;
+
+  /// The name of the skill that the call reads; null for any other call.
+  late final skill = skillOf(name, input);
 
   /// The calls that the tool made itself, in order.
   final inner = <ToolCall>[];
@@ -415,6 +421,8 @@ class Transcript {
         final joins = skill == null && last is ToolGroup && last.skill == null;
         final group = joins ? last : ToolGroup(open: _expanded, skill: skill);
         if (!joins) blocks.add(group);
+        // The user can read the output of a lone call: the line of the group that comes now must not hide it.
+        if (group.tools.singleOrNull case final lone?) group.open = lone.open;
         group.tools.add(tool);
       case 'tool_output':
         _tools[m['id']]?.output.write(m['text']);

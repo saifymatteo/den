@@ -74,7 +74,7 @@ void main() {
       await tester.sendEnter();
       await done;
       await tester.pump();
-      expect(tester.terminalState, containsText('Read 1 file'));
+      expect(tester.terminalState, containsText('read a.txt'));
       await tester.enterText('one two');
       await tester.sendKeyEvent(ctrl(LogicalKey.keyO));
       await tester.sendKeyEvent(ctrl(LogicalKey.keyW));

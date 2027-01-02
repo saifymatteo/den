@@ -234,7 +234,7 @@ void main() {
 
     test('copies the raw text', () async {
       await show(call('a.md', '# T\n\n**b**\n'), (tester, _) async {
-        final title = tester.terminalState.findText('Read 1 file').single;
+        final title = tester.terminalState.findText('read a.md').single;
         await tester.hover(title.x, title.y);
         final button = tester.terminalState.findText('copy output').single;
         await tester.tap(button.x, button.y);
