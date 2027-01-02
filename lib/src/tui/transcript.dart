@@ -171,13 +171,13 @@ class ToolCall implements Foldable {
   /// The shown lines of the output.
   final view = KeptView();
 
-  /// The lines of the result, or of the output so far.
-  List<String> get lines => result == null ? _split('$output'.trimRight()) : _resultLines;
+  /// The lines of the result, or of the output so far, without the blank ones at the end.
+  List<String> get lines => result == null ? _split('$output') : _resultLines;
 
   /// Kept, because each frame asks for them.
   late final _resultLines = _split(result!);
 
-  static List<String> _split(String text) => text.isEmpty ? const [] : text.split('\n');
+  static List<String> _split(String text) => text.trim().isEmpty ? const [] : text.trimRight().split('\n');
 
   /// How many of [lines] show while the call is closed: the first ones while it runs, the first one of an error.
   int get closedLines => result == null ? shortResultLines : (isError ? 1 : 0);

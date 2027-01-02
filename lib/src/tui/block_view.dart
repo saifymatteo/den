@@ -76,7 +76,8 @@ class BlockView extends StatelessComponent {
         tools.length == 1 ? part(tools.single) : tools.map((t) => '# ${t.name}\n${part(t)}').join('\n\n');
     final verb = tools.length == 1 ? 'copy' : 'all';
     return [
-      if (tools.any((t) => t.lines.isNotEmpty)) (label: '$verb output', text: join((t) => t.lines.join('\n'))),
+      if (tools.any((t) => t.lines.isNotEmpty))
+        (label: '$verb output', text: join((t) => t.result ?? t.lines.join('\n'))),
       (label: '$verb input', text: join((t) => const JsonEncoder.withIndent('  ').convert(t.input))),
     ];
   }
