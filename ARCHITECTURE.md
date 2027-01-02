@@ -52,6 +52,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/extension_commands.dart](lib/src/extension_commands.dart) | `den list`, `install`, `remove` and `update` of extensions. A git source is fetched to `<data dir>/extensions/.new-*`, checked, then renamed to `<data dir>/extensions/collection@<hash of the source>`, which all extensions of the source share. The rename and the write of `settings.json` succeed together, or the old files come back. A checkout goes when no installed extension uses it. |
 | [lib/src/new_extension.dart](lib/src/new_extension.dart) | `den new`: writes a new extension from a template, and the types for editors. It never changes a file that exists. The guide shows the same files, and a test compares them. |
 | [lib/src/extension_tests.dart](lib/src/extension_tests.dart) | `den test`: runs the Lua tests of an extension, each beside a core of its own. See "Tests of extensions". |
+| [lib/src/list_text.dart](lib/src/list_text.dart) | The list of a command as plain text, for `den -p`. |
 | [lib/src/moved.dart](lib/src/moved.dart) | The notice about the extensions that left the binary (ADR 0022). |
 | [lib/src/signals.dart](lib/src/signals.dart) | The signals that end den. |
 | [lib/src/release_notes.dart](lib/src/release_notes.dart) | The changelogs of den and of extensions that are not bundled: what is new since the versions in `<data dir>/changelog.json`, and `/changelog` ([ADR 0020](docs/adr/0020-changelogs.md)). Only the TUI uses it. |
@@ -63,6 +64,7 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/tui/command_query.dart](lib/src/tui/command_query.dart) | What the user types after the name of a command: the subcommands and values that fit. Pure. |
 | [lib/src/tui/prompt_editor.dart](lib/src/tui/prompt_editor.dart) | The input: editor keys, the prompts sent before, and the completion popup. |
 | [lib/src/tui/menus.dart](lib/src/tui/menus.dart) | The commands that open a menu, such as `/model` and `/settings`: `run` starts one, `receive` opens it when the core answers, `current` is the open one. |
+| [lib/src/tui/session_tree.dart](lib/src/tui/session_tree.dart) | The sessions of `/resume` as the rows of a tree. Pure function. |
 | [lib/src/tui/status.dart](lib/src/tui/status.dart) | The status items of the extensions. |
 | [lib/src/tui/items.dart](lib/src/tui/items.dart) | The items of the screen: those of den, the widgets and the status items, in the order of the user. Pure functions. |
 | [lib/src/tui/look.dart](lib/src/tui/look.dart) | The sections of `den.ui.style`. |
@@ -105,13 +107,16 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/core/extensions.dart](lib/src/core/extensions.dart) | Manifests, extension sources, registry. |
 | [lib/src/core/commands.dart](lib/src/core/commands.dart) | A command of den or of an extension: what it accepts, how to read what the user typed, and the error for the rest. The core and the TUI share it. Pure functions. |
 | [lib/src/core/extension_command.dart](lib/src/core/extension_command.dart) | Checks what an extension declared with `den.command`, and calls its functions. |
+| [lib/src/core/given.dart](lib/src/core/given.dart) | Checks of the values that an extension gave: a table with known names, a list, a text of one line, a function. Pure functions. |
 | [lib/src/core/modules.dart](lib/src/core/modules.dart) | Reads the Lua modules of a directory, for den and for `tool/bundle.dart`, and the test files for `den test`. |
 | [lib/src/core/collection.dart](lib/src/core/collection.dart) | Reads and checks `collection.json`, and finds the collection of an extension. |
 | [lib/src/core/sources.dart](lib/src/core/sources.dart) | The items of `extensions` in `settings.json`: `<path>`, or `<git source>@<ref>:<directory>`. Pure functions. |
 | [lib/src/core/settings.dart](lib/src/core/settings.dart) | `<data dir>/settings.json`: the options of `/settings`, disabled and installed extensions. `<data dir>/auth.json` (mode 600): the options of type `secret`, `{extension: {key: value}}`. A write keeps unknown keys and a linked file. |
 | [lib/src/core/widgets.dart](lib/src/core/widgets.dart) | Checks the tables of `den.ui.widget`; the places of the widgets in `settings.json`. |
+| [lib/src/core/command_list.dart](lib/src/core/command_list.dart) | Checks the list that a command returned, and runs its actions. |
 | [lib/src/core/command_lists.dart](lib/src/core/command_lists.dart) | Runs the commands of extensions and keeps the last list of each: serves the messages `list` and `action`, and sends `list_changed`. |
 | [lib/src/core/event_log.dart](lib/src/core/event_log.dart) | Append-only JSONL event log. |
+| [lib/src/core/session_lock.dart](lib/src/core/session_lock.dart) | The lock of a subagent on its session while it runs, in a file beside the log. |
 | [lib/src/core/history.dart](lib/src/core/history.dart) | Derived history and compacted path. Pure functions. |
 | [lib/src/core/meter.dart](lib/src/core/meter.dart) | Token meter. Pure function. |
 | [lib/src/core/proc.dart](lib/src/core/proc.dart) | `den.proc`: processes, streamed output, tree kill. On Linux and macOS each process gets a session of its own (`den_own_session` in the shim), so an interactive shell cannot take the terminal from den; a program that asks for a password on the terminal, such as `sudo`, fails. |
