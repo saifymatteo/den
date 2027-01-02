@@ -12,6 +12,7 @@ Status: accepted (2027-01-02). Extends [ADR 0035](0035-options-with-names.md).
 - **Enter also deletes a missing name of a checklist**, because turning it on and removing it are the same change. It asks too.
 - **A delete needs a second press of the same key.** The first one shows what goes. Any other key only cancels.
 - **An action of an extension asks for it with `confirm = true`.** den draws the question, so each list has the same one.
+- **Ctrl+D in `/settings` always answers.** When it can delete nothing, den says why. A loaded provider without a number looked like a saved one that did not go away.
 - **An empty line deletes nothing.**
 - A stop has no confirmation: the user often needs it fast, and the output so far stays.
 
