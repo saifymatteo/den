@@ -1,7 +1,9 @@
 import 'dart:math' show max;
 
 import 'package:nocterm/nocterm.dart';
-// Nocterm does not export how wide a text is on the screen.
+// Nocterm does not export how it wraps a text, and how wide one is on the screen.
+// ignore: implementation_imports
+import 'package:nocterm/src/text/text_layout_engine.dart' show TextLayoutConfig, TextLayoutEngine;
 // ignore: implementation_imports
 import 'package:nocterm/src/utils/unicode_width.dart';
 
@@ -33,6 +35,12 @@ Component partLine(int width, List<LinePart> left, List<LinePart> right, {bool k
 
 int textWidth(String text) => UnicodeWidth.stringWidth(text);
 int widthOf(List<LinePart> parts) => parts.fold(0, (sum, part) => sum + textWidth(part.$1));
+
+/// The lines of [text] on a screen of [width] columns.
+List<String> wrapText(String text, int width) => [
+  for (final line in text.split('\n'))
+    ...TextLayoutEngine.layout(line, TextLayoutConfig(maxWidth: max(1, width))).lines,
+];
 
 /// [text] in at most [width] columns, with `…` where it is cut.
 String cutText(String text, int width, {bool keepEnd = false}) {
