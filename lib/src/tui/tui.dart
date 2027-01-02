@@ -8,6 +8,7 @@ import '../release_notes.dart';
 import 'block_view.dart';
 import 'copy_area.dart';
 import 'form_view.dart';
+import 'image_view.dart';
 import 'items.dart';
 import 'glow_rule.dart';
 import 'keymap.dart';
@@ -20,6 +21,7 @@ import 'prompt_editor.dart';
 import 'prompt_history.dart';
 import 'scroll_thumb.dart';
 import 'status.dart';
+import 'terminal_images.dart';
 import 'theme.dart';
 import 'transcript.dart';
 import 'transcript_scroll.dart';
@@ -60,6 +62,7 @@ class DenTui extends StatefulComponent {
     this.home,
     this.version,
     this.opensLinks = false,
+    this.images,
     this.now = DateTime.now,
   });
 
@@ -95,6 +98,9 @@ class DenTui extends StatefulComponent {
   /// Whether the terminal opens links; else their URLs show too.
   final bool opensLinks;
 
+  /// The images of the terminal, which its backend has too. Default: each image is a link.
+  final TerminalImages? images;
+
   /// The clock for the time of a turn and the words above the input; a test gives its own.
   final DateTime Function() now;
 
@@ -110,6 +116,7 @@ class _DenTuiState extends State<DenTui> {
   late final _keymap = component.keymap ?? Keymap.memory();
   late final _themes = component.themes ?? Themes.builtIn();
   late final _releaseNotes = component.releaseNotes ?? ReleaseNotes.none();
+  late final _images = component.images ?? TerminalImages(asks: false);
   late final _draft = component.draft ?? PromptDraft.memory();
   late final _editor = PromptEditor(
     history: component.history ?? PromptHistory.memory(),
@@ -215,6 +222,7 @@ class _DenTuiState extends State<DenTui> {
   /// Shows the session in [info] (a `session` message) in place of the old one.
   void _showSession(Map<String, Object?> info) {
     _session = info;
+    _images.clear();
     _meter = (info['meter'] as Map?)?.cast<String, Object?>();
     _scroll.scrollToBottom();
     _status.start(info);
@@ -510,7 +518,10 @@ class _DenTuiState extends State<DenTui> {
       motion: Motion.named(_menus.previewedOptions['motion']),
       child: LinkScope(
         opens: component.opensLinks,
-        child: LayoutBuilder(builder: _screen),
+        child: ImageScope(
+          images: _images,
+          child: LayoutBuilder(builder: _screen),
+        ),
       ),
     ),
   );

@@ -77,6 +77,10 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/tui/items.dart](lib/src/tui/items.dart) | The items of the screen: those of den, the widgets and the status items, in the order of the user. Pure functions. |
 | [lib/src/tui/look.dart](lib/src/tui/look.dart) | The sections of `den.ui.style`. |
 | [lib/src/tui/link.dart](lib/src/tui/link.dart) | Links that the terminal opens (OSC 8). Nocterm has none, so the target travels in the color of the text (`LinkColor`), and the backend ends each link (`closeLinks`). `opensLinks` tells which terminals need no URL on the screen. |
+| [lib/src/tui/image_view.dart](lib/src/tui/image_view.dart) | Shows an image file: its path as a link, and the image where the terminal draws it. Each part of the screen can use it. |
+| [lib/src/tui/terminal_images.dart](lib/src/tui/terminal_images.dart) | What the terminal can draw and which images it has. See "Images on the screen". |
+| [lib/src/tui/placeholder_marks.dart](lib/src/tui/placeholder_marks.dart) | The marks for the rows and columns of a placeholder. |
+| [lib/src/tui/picture.dart](lib/src/tui/picture.dart) | Reads an image file as the PNG for the terminal, in an isolate, and keeps the last ones. |
 | [lib/src/tui/theme.dart](lib/src/tui/theme.dart) | The themes: the built-in ones, the files of the user in `themes/`, and `Palette.of`, which gives a component its colors. |
 | [lib/src/tui/format.dart](lib/src/tui/format.dart) | Short texts for token counts, tool groups and call arguments. |
 | [lib/src/tui/picker.dart](lib/src/tui/picker.dart) | Picker: a filtered list of items to choose one from. Every menu uses it. A `PickerItem` has a label, which can have parts in their own colors, a detail, and a group, whose heading stands over its items until a filter is typed. |
@@ -137,6 +141,8 @@ The other extensions of den are in the collection [den-extensions](https://githu
 | [lib/src/core/proc.dart](lib/src/core/proc.dart) | `den.proc`: processes, streamed output, tree kill. On Linux and macOS each process gets a session of its own (`den_own_session` in the shim), so an interactive shell cannot take the terminal from den; a program that asks for a password on the terminal, such as `sudo`, fails. |
 | [lib/src/core/http.dart](lib/src/core/http.dart) | `den.http`, `den.http.open`, `den.http.serve`. |
 | [lib/src/core/images.dart](lib/src/core/images.dart) | `den.fs.image`: the image store, scaling, and the bytes in request bodies. |
+| [lib/src/core/image_file.dart](lib/src/core/image_file.dart) | Reads, checks and decodes an image file, for the core and the TUI. |
+| [lib/src/core/shown_image.dart](lib/src/core/shown_image.dart) | `den.ui.image`: checks the file and gives the fields of `shown_image`. |
 | [lib/src/core/confine.dart](lib/src/core/confine.dart) | Path helpers, and the path check for the `fs:cwd` capability. |
 | [lib/src/lua/ffi.dart](lib/src/lua/ffi.dart) | FFI bindings to the shim and a few Lua stack calls. |
 | [lib/src/lua/host.dart](lib/src/lua/host.dart) | One Lua state per extension; runs tasks as coroutines. |
@@ -249,6 +255,17 @@ The system prompt stays the same bytes in a session, or the prompt cache is lost
 - The derived history keeps at most 20 MB and 80 images, because an API refuses a larger request. Past that, all earlier images leave it at once, with a note; the event log keeps them.
 - A `tool_result` handler that returns no `images` leaves those of the tool.
 
+### Images on the screen
+
+`den.ui.image` shows a file to the user ([ADR 0041](docs/adr/0041-images-in-the-transcript.md)). The entry and the message `shown_image` have its path, a text and its size. The derived history has nothing of it.
+
+- `DenBackend` and `DenTui` share one `TerminalImages`. The backend gives it the input, and writes its commands with each frame. So an answer of the terminal never becomes a key.
+- It asks at the start: the name, then graphics only when a name came. Until then, and without an answer, each image is a link.
+- A cell of an image is U+10EEEE with three marks: the row, the column and the high 8 bits of the id. The low 8 bits are a color of the 256. Nocterm would change it into RGB, so the color is an object of its own (`_PlainColor`), as that of a link.
+- The data of an image goes out before the frame, and its size inside the frame. A new size deletes the old one first.
+- Past 60 million pixels, the images that were off the screen for the longest time leave the terminal. They come back when they show again.
+- `clear` deletes all of them for another session, and the backend does it before it leaves the screen.
+
 ## Dart and Lua
 
 - Data crosses the boundary only as JSON strings ([ADR 0001](docs/adr/0001-lua-extensions-gated-by-spike.md)).
@@ -276,7 +293,7 @@ A function made with `HostFunction.ofCore` needs the running core, so it fails w
 
 | Capability | Host functions |
 |---|---|
-| `fs` | `den.fs.read`, `den.fs.write`, `den.fs.list`, `den.fs.image` (any path), `den.fs.temp` (a file in a temp directory that only the user can enter; den deletes it at `/reload` and at its exit, after it killed the processes) |
+| `fs` | `den.fs.read`, `den.fs.write`, `den.fs.list`, `den.fs.image`, `den.ui.image` (any path), `den.fs.temp` (a file in a temp directory that only the user can enter; den deletes it at `/reload` and at its exit, after it killed the processes) |
 | `fs:cwd` | the same functions, only inside the working directory (symlinks resolved); `den.fs.temp` as with `fs` |
 | `env` | `den.env` (the environment of den, plus `<data dir>/.env`; without a name, all of it as a table) |
 | `proc` | `den.proc.spawn`, `den.proc.which`, process methods |
@@ -300,7 +317,7 @@ With the core option `confine_files` on (off by default), `fs` acts as `fs:cwd` 
 - `--parent <session id>` (`CoreOptions.parent`, [ADR 0033](docs/adr/0033-the-tree-of-resume.md)) starts a subagent of that session: its `session_start` entry has the id as `subagent_of`, as that of a fork has `forked_from`. Without `--session-dir`, its session goes to `sessions/agents`. An id for `--resume` or `/resume` can be that of a session in either directory. A continued subagent is a normal session: no limit of its first run is in the log. While the run with `--parent` goes on, it holds a [SessionLock](lib/src/core/session_lock.dart) on `<session id>.lock` beside the log, and `EventLog.open` refuses the session. Never lock the log itself: on Windows others could not read it, and on Linux and macOS the lock goes when the process closes any handle of the file.
 - One session is one file: `<data-dir>/sessions/<UTC start time>-<random id>.jsonl`. The default data dir is `~/.den`.
 - Each line is one entry: `{id, parent, type, ts, data}`. `ts` is UTC ISO 8601.
-- Entry types: `session_start`, `user`, `assistant`, `tool_call`, `tool_result`, `inner_call`, `inner_result`, `compact`, `branch`, `error`, `name`, `model`, `record`, `message`, `image`.
+- Entry types: `session_start`, `user`, `assistant`, `tool_call`, `tool_result`, `inner_call`, `inner_result`, `compact`, `branch`, `error`, `name`, `model`, `record`, `message`, `image`, `shown_image`.
 - **Records** ([ADR 0014](docs/adr/0014-records-of-extensions.md)): `den.record(data)` appends a `record` entry `{extension, data}`. The extension gets its own records of the active branch as `records` in `session_start` and `branch`. The derived history, the meter and the `transcript` leave them out. `claude-code` and `http-providers` keep there what the start of the next request depends on, so the prompt cache holds after a restart, `/reload`, `/fork` and `/tree`.
 - The core appends and flushes each entry. It never rewrites the file. A cut line is skipped with a warning.
 - Everything that the model gets, the meter and the transcript come from `EventLog.path`, the active branch. The name and the prompt list of `/resume` come from the whole file.

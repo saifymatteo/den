@@ -21,6 +21,7 @@ import 'signals.dart';
 import 'tui/backend.dart';
 import 'tui/keymap.dart';
 import 'tui/link.dart' show opensLinks;
+import 'tui/terminal_images.dart';
 import 'tui/theme.dart';
 import 'tui/program_status.dart';
 import 'tui/prompt_draft.dart';
@@ -318,7 +319,8 @@ Future<int> _tui(
   final session = await _ask(core, 'session');
   // A new session starts with an empty screen: its first entries are only those of the start.
   if (!resumed) session.remove('transcript');
-  final backend = DenBackend();
+  final images = TerminalImages();
+  final backend = DenBackend(null, null, images);
   final status = ProgramStatus(
     write: backend.writeRaw,
     info: session,
@@ -358,6 +360,7 @@ Future<int> _tui(
       home: home,
       version: installedVersion(installedRoot()),
       opensLinks: opensLinks(Platform.environment),
+      images: images,
     ),
     enableHotReload: false,
     backend: backend,

@@ -66,6 +66,7 @@ Both transports use the same extension API.
 | `den.key(...)` | `registerShortcut` | 9 |
 | `den.ui.insert(...)` | `ctx.ui.pasteToEditor` | new |
 | `den.ui.form(...)` | `ctx.ui.custom` of pi-agent-ask | new |
+| `den.ui.image(...)` | the tool `present` of pi-present | new |
 | `den.setting(...)` | settings of packages | new |
 | `den.record(...)` | `pi.appendEntry` | new |
 | `den.name(...)` | `pi.setSessionName` | new |
@@ -169,6 +170,7 @@ den has one look of its own ([ADR 0018](docs/adr/0018-a-look-of-its-own.md), [AD
 - **What loaded** ([ADR 0027](docs/adr/0027-show-what-loaded.md)): a new session starts with the version of den, then a line for each kind: context files, skills, MCP servers, extensions. A click or Ctrl+O shows all names, under the directory, file or source that they come from. It shows after `/new` and `/reload` too, but not in a session that goes on. The option `show_loaded` turns it off.
 - A list that a command of an extension returns is a menu as all others. Its top line names the keys, a key runs its action on the marked row, and the list stays open and shows the new state. A text that an action gives shows as a page, as in `/context`. Its error stands under the rows.
 - A form of an extension ([ADR 0039](docs/adr/0039-forms.md)) stands in place of the input, and the typed text comes back after it. Up and Down move the mark, Enter answers, Ctrl+N declines and Esc cancels, which also stops the turn. `recommended` stands under an option and selects nothing. The keys that scroll the transcript still work. When the input has text, no option is marked at first, so an Enter for that text answers nothing. Several forms show one after another, and a form waits for an open menu. The screen shows one question with a single choice so far.
+- An image that an extension shows ([ADR 0041](docs/adr/0041-images-in-the-transcript.md)) scrolls with the text, in Ghostty and in kitty, also inside tmux with `allow-passthrough on`. Over it stands its path, a link that opens the file. Another terminal shows only the link. When the file is gone, the reason follows the path.
 - The result of a command is grey, with no sign before it. The command, such as `/hindsight`, stands over a result of several lines.
 - The last line of a turn is `14:32 · 3.1s`.
 - Replies render as markdown: headings without `#` (h1 underlined and bold, h2 bold, the others only in color), `- ` bullets, inline code and headings in color, one blank line between blocks, one column of left padding. A link is an OSC 8 link of the terminal and shows only its text; the URL follows it where the terminal is not known to open links, or cannot open that target. den renders it itself (`lib/src/tui/markdown.dart`), because Nocterm's `MarkdownText` cannot change bullets or spacing. Thinking text and tool output stay plain text, but a file that `read` shows has the colors of its language ([ADR 0025](docs/adr/0025-colors-in-blocks.md)).
@@ -267,6 +269,7 @@ den does not read pi's file: it may turn off a key there that den needs. Ctrl+C,
 - `den.ui.widget(id, {title, count, summary, rows, …})`: a widget as structured rows; the TUI places and draws it (ADR 0017).
 - `den.ui.loaded(kind, names)`: what an extension loaded, for the block at the start of a session (ADR 0027).
 - `den.ui.form(form)`: questions to the user; it returns the answer (ADR 0039).
+- `den.ui.image(path, text)`: an image file in the transcript (ADR 0041).
 - Not built: `den.ui.message`, custom renderers.
 
 #### Terminal status

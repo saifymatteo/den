@@ -23,6 +23,7 @@ const _groupLabels = {
   'find': ('searched', 'pattern', 'patterns'),
   'ls': ('listed', 'directory', 'directories'),
   'codemode': ('ran', 'script', 'scripts'),
+  'present': ('showed', 'image', 'images'),
 };
 
 /// The summary of a tool group with calls of [names], in first-seen order:

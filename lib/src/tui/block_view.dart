@@ -7,6 +7,7 @@ import 'band.dart';
 import 'copy_button.dart';
 import 'copy_cell.dart';
 import 'format.dart';
+import 'image_view.dart';
 import 'long_column.dart';
 import 'line.dart';
 import 'look.dart';
@@ -58,6 +59,7 @@ class BlockView extends StatelessComponent {
     final ToolGroup group => _cell(() => _callActions(group.tools), _group(group)),
     final Thinking thinking => _thinking(thinking),
     final Compaction compaction => _compaction(compaction),
+    ShownImage(:final path, :final text, :final size) => ImageView(path, text: text, size: size),
   };
 
   void _flip(Foldable foldable) => update(() => foldable.open = !foldable.open);
